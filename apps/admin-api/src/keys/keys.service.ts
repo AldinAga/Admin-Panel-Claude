@@ -16,8 +16,10 @@ import { Actor } from '../operators/operators.service';
 import { KeyStore } from './key-store';
 
 // Fixed key for pg_advisory_xact_lock: two rotations must not interleave, or
-// both would read the same "current" key and publish competing sets.
-const ROTATION_LOCK = 8_100_001;
+// both would read the same "current" key and publish competing sets. Issuers
+// take it in SHARED mode, so a licence is never stamped with a signer that a
+// concurrent rotation has just retired; issuers do not block each other.
+export const KEY_ROTATION_LOCK = 8_100_001;
 // Used when there are no products to take lease+grace from (30 + 7 days).
 const DEFAULT_RETIRING_DAYS = 37;
 const MAX_SETS_PER_PAGE = 50;
@@ -44,8 +46,10 @@ export class KeysService {
     private readonly store: KeyStore,
   ) {}
 
-  async currentSigner(): Promise<{ keyId: string; privateKeyPem: string }> {
-    const rows = await this.db
+  // `exec` lets an issuer read the active key inside its own transaction, after
+  // it has taken the shared rotation lock.
+  async currentSigner(exec: Pick<Db, 'select'> = this.db): Promise<{ keyId: string; privateKeyPem: string }> {
+    const rows = await exec
       .select({ keyId: schema.signingKey.keyId, publicKey: schema.signingKey.publicKey })
       .from(schema.signingKey)
       .where(eq(schema.signingKey.status, 'active'));
@@ -117,7 +121,7 @@ export class KeysService {
     let writtenKeyId: string | null = null;
     try {
       return await withTransaction(this.db, async (tx) => {
-        await tx.execute(sql`SELECT pg_advisory_xact_lock(${ROTATION_LOCK})`);
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(${KEY_ROTATION_LOCK})`);
 
         const [last] = await tx
           .select({ issuedAt: schema.keySet.issuedAt })
