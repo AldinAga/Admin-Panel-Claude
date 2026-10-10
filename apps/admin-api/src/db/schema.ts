@@ -161,6 +161,7 @@ export const productLimitType = pgTable('product_limit_type', {
   key: text('key').notNull(),
   name: text('name').notNull(),
   unit: text('unit').notNull(),
+  deprecated: boolean('deprecated').notNull().default(false),
 });
 
 export const plan = pgTable(

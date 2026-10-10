@@ -161,4 +161,51 @@ describe('permissions (e2e)', () => {
       expect(res.body.code).toBe('forbidden');
     });
   });
+
+  describe('service tokens (service_token.manage)', () => {
+    it.each(ROLES)('POST role %s: only owner may mint a token, nothing is written otherwise', async (role) => {
+      const [product] = await db.insert(schema.product).values({ key: 'hotel', name: 'Hotel' }).returning();
+      const op = await seedOperator(db, { email: `${role}@example.com`, roles: [role] });
+      const token = await loginToken(app, op);
+      const res = await http()
+        .post(`/admin/v1/products/${product.id}/service-tokens`)
+        .set('Authorization', `Bearer ${token}`)
+        .set('X-TOTP', await totpFor(op.totpSecret))
+        .send({ role: 'product_publisher', name: 'ci' });
+      const rows = await db.select().from(schema.serviceToken);
+      const audits = await db.select().from(schema.auditEvent);
+      if (TABLE[role].includes('service_token.manage')) {
+        expect(res.status).toBe(201);
+        expect(rows).toHaveLength(1);
+        expect(audits).toHaveLength(1);
+      } else {
+        expect(res.status).toBe(403);
+        expect(res.body.code).toBe('forbidden');
+        expect(rows).toHaveLength(0);
+        expect(audits).toHaveLength(0);
+      }
+    });
+
+    it.each(ROLES)('DELETE role %s: only owner may revoke; the token stays active otherwise', async (role) => {
+      const [product] = await db.insert(schema.product).values({ key: 'hotel', name: 'Hotel' }).returning();
+      const [tok] = await db
+        .insert(schema.serviceToken)
+        .values({ productId: product.id, role: 'product_publisher', name: 'ci', tokenHash: Buffer.from(role) })
+        .returning();
+      const op = await seedOperator(db, { email: `${role}@example.com`, roles: [role] });
+      const token = await loginToken(app, op);
+      const res = await http()
+        .delete(`/admin/v1/products/${product.id}/service-tokens/${tok.id}`)
+        .set('Authorization', `Bearer ${token}`);
+      const [after] = await db.select().from(schema.serviceToken);
+      if (TABLE[role].includes('service_token.manage')) {
+        expect(res.status).toBe(200);
+        expect(after.revokedAt).not.toBeNull();
+      } else {
+        expect(res.status).toBe(403);
+        expect(after.revokedAt).toBeNull();
+        expect(await db.select().from(schema.auditEvent)).toHaveLength(0);
+      }
+    });
+  });
 });
