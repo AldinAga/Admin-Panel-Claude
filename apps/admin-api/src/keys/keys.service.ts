@@ -87,8 +87,11 @@ export class KeysService {
     }
   }
 
-  async latestKeySet(): Promise<SignedKeySet> {
-    const [row] = await this.db
+  // `exec` lets activation read the set inside the transaction that issues the
+  // first licence, so the pair it returns is consistent and a missing set
+  // rolls the activation back instead of failing after commit.
+  async latestKeySet(exec: Pick<Db, 'select'> = this.db): Promise<SignedKeySet> {
+    const [row] = await exec
       .select({ envelope: schema.keySet.envelope })
       .from(schema.keySet)
       .orderBy(desc(schema.keySet.issuedAt))

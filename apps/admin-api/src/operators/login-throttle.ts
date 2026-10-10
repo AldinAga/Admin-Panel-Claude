@@ -6,6 +6,8 @@ export const LOGIN_IP_LIMIT = 5;
 export const LOGIN_IP_TTL_MS = 60_000;
 export const LOGIN_EMAIL_LIMIT = 10;
 export const LOGIN_EMAIL_TTL_MS = 15 * 60_000;
+export const ACTIVATION_IP_LIMIT = 10;
+export const ACTIVATION_IP_TTL_MS = 60_000;
 
 // The bucket key for the email limit: trimmed and lower-cased so that
 // "Ana@x.rs" and " ana@x.rs" share a bucket (the column is citext). A request
@@ -18,7 +20,7 @@ export function emailTracker(req: Record<string, any>): Promise<string> {
 }
 
 export function loginThrottlers(
-  limits: { ipLimit?: number; emailLimit?: number } = {},
+  limits: { ipLimit?: number; emailLimit?: number; activationLimit?: number } = {},
 ): ThrottlerOptions[] {
   return [
     // Default tracker is req.ip. Behind a reverse proxy this is the proxy's
@@ -27,6 +29,9 @@ export function loginThrottlers(
     // client spoof X-Forwarded-For to dodge the limit).
     { name: 'ip', ttl: LOGIN_IP_TTL_MS, limit: limits.ipLimit ?? LOGIN_IP_LIMIT },
     { name: 'email', ttl: LOGIN_EMAIL_TTL_MS, limit: limits.emailLimit ?? LOGIN_EMAIL_LIMIT, getTracker: emailTracker },
+    // Named so the login guard and the activation guard can each skip the
+    // other's bucket (see @SkipThrottle on the two routes).
+    { name: 'activation', ttl: ACTIVATION_IP_TTL_MS, limit: limits.activationLimit ?? ACTIVATION_IP_LIMIT },
   ];
 }
 

@@ -6,6 +6,7 @@ import { AppModule } from '../src/app.module';
 import { DB, Db, PG_POOL } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
 import { getOptionsToken } from '@nestjs/throttler';
+import { ActivationThrottlerGuard } from '../src/installations/activation-throttle';
 import { LoginThrottlerGuard, loginThrottlers } from '../src/operators/login-throttle';
 import { hashPassword } from '../src/operators/password';
 import { generateTotp, newTotpSecret } from '../src/operators/totp';
@@ -24,7 +25,7 @@ export interface TestApp {
 // the real guard with these limits against a fresh in-memory counter.
 export async function createTestApp(
   extra: ModuleMetadata['imports'] = [],
-  opts: { throttle?: { ipLimit?: number; emailLimit?: number } } = {},
+  opts: { throttle?: { ipLimit?: number; emailLimit?: number; activationLimit?: number } } = {},
 ): Promise<TestApp> {
   const { pool, db } = await setupTestDb();
   let builder = Test.createTestingModule({ imports: [AppModule, ...(extra ?? [])] })
@@ -34,7 +35,10 @@ export async function createTestApp(
     .useValue(db);
   builder = opts.throttle
     ? builder.overrideProvider(getOptionsToken()).useValue(loginThrottlers(opts.throttle))
-    : builder.overrideGuard(LoginThrottlerGuard).useValue({ canActivate: () => true });
+    : builder.overrideGuard(LoginThrottlerGuard)
+        .useValue({ canActivate: () => true })
+        .overrideGuard(ActivationThrottlerGuard)
+        .useValue({ canActivate: () => true });
   const mod = await builder.compile();
   const app = mod.createNestApplication();
   await app.init();

@@ -1,0 +1,368 @@
+import { INestApplication } from '@nestjs/common';
+import { eq } from 'drizzle-orm';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import request from 'supertest';
+import { EMPTY_MEMORY, evaluateLicense, generateSigningKeyPair, type KeySet, type SignedKeySet } from '@platform/licensing';
+import { Db } from '../src/db/database.module';
+import * as schema from '../src/db/schema';
+import { hashCode } from '../src/installations/activation-code';
+import { KeysService } from '../src/keys/keys.service';
+import { createTestApp, loginToken, seedOperator } from './app-harness';
+import { resetDb, testDatabaseUrl } from './db-harness';
+import { seedSubscription, type Seed } from './license-fixtures';
+
+const SYSTEM_ACTOR = { id: '00000000-0000-4000-8000-000000000001', ip: '10.0.0.1' };
+const HOUR = 3_600_000;
+
+describe('installations and activation (e2e)', () => {
+  let app: INestApplication;
+  let db: Db;
+  let dir: string;
+  const saved = { dir: process.env.SIGNING_KEYS_DIR, url: process.env.DATABASE_URL };
+  const http = () => request(app.getHttpServer());
+  const bearer = (t: string) => ({ Authorization: `Bearer ${t}` });
+  // A fresh, valid-looking installation key each call.
+  const newPublicKey = () => generateSigningKeyPair().publicKey;
+
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'activation-keys-e2e-'));
+    process.env.SIGNING_KEYS_DIR = dir;
+    process.env.DATABASE_URL = testDatabaseUrl();
+    ({ app, db } = await createTestApp());
+  });
+  afterAll(async () => {
+    await app.close();
+    await rm(dir, { recursive: true, force: true });
+    for (const [name, v] of [['SIGNING_KEYS_DIR', saved.dir], ['DATABASE_URL', saved.url]] as const) {
+      if (v === undefined) delete process.env[name];
+      else process.env[name] = v;
+    }
+  });
+  beforeEach(async () => {
+    await resetDb(db);
+    tokens.clear();
+  });
+
+  const rotateKeys = () => app.get(KeysService).rotate(SYSTEM_ACTOR);
+  // One operator per role per test (the table is emptied before each test).
+  const tokens = new Map<string, string>();
+  async function login(role: string) {
+    const known = tokens.get(role);
+    if (known) return known;
+    const op = await seedOperator(db, { email: `${role}@example.com`, roles: [role] });
+    const token = await loginToken(app, op);
+    tokens.set(role, token);
+    return token;
+  }
+  async function seedSub(opts: { status?: string; installations?: number | null } = {}): Promise<Seed> {
+    const seed = await seedSubscription(db, { now: new Date(), status: opts.status });
+    if (opts.installations !== undefined) {
+      await db
+        .update(schema.subscription)
+        .set({ limitOverrides: { installations: opts.installations } })
+        .where(eq(schema.subscription.id, seed.subscriptionId));
+    }
+    return seed;
+  }
+  const createInstallation = (token: string, subscriptionId: string, body: unknown = { kind: 'on_prem', name: 'Lokal 1' }) =>
+    http().post(`/admin/v1/subscriptions/${subscriptionId}/installations`).set(bearer(token)).send(body as object);
+  const activate = (body: unknown) => http().post('/v1/installations/activate').send(body as object);
+  const installations = () => db.select().from(schema.installation);
+  const codes = () => db.select().from(schema.activationCode);
+  const audits = () => db.select().from(schema.auditEvent);
+  const licenses = () => db.select().from(schema.license);
+
+  async function pendingInstallation(subscriptionId?: string) {
+    const seed = subscriptionId ? { subscriptionId, clientId: null as string | null } : await seedSub();
+    const token = await login('owner');
+    const res = await createInstallation(token, seed.subscriptionId).expect(201);
+    return { token, seed, id: res.body.id as string, code: res.body.activationCode as string };
+  }
+
+  describe('POST /admin/v1/subscriptions/:id/installations', () => {
+    it('sales creates a pending installation; the code is shown once, only its hash is stored, valid for 72 h', async () => {
+      const seed = await seedSub();
+      const token = await login('sales');
+      const before = Date.now();
+      const res = await createInstallation(token, seed.subscriptionId).expect(201);
+
+      expect(res.body).toMatchObject({ subscriptionId: seed.subscriptionId, kind: 'on_prem', name: 'Lokal 1', status: 'pending' });
+      expect(res.body.activationCode).toMatch(/^[A-HJKMNP-Z2-9]{10}$/);
+      const [row] = await installations();
+      expect(row).toMatchObject({ id: res.body.id, status: 'pending', publicKey: null });
+      const [codeRow] = await codes();
+      expect(codeRow.codeHash.equals(hashCode(res.body.activationCode))).toBe(true);
+      expect(codeRow.usedAt).toBeNull();
+      const ttl = codeRow.expiresAt.getTime() - before;
+      expect(ttl).toBeGreaterThan(72 * HOUR - 60_000);
+      expect(ttl).toBeLessThan(72 * HOUR + 60_000);
+      expect(res.body.activationCodeExpiresAt).toBe(codeRow.expiresAt.toISOString());
+
+      // The plaintext appears nowhere that is stored: not in the code row, not in the audit trail.
+      expect(JSON.stringify(codeRow)).not.toContain(res.body.activationCode);
+      const [audit] = await audits();
+      expect(audit).toMatchObject({ actorType: 'operator', actorId: expect.any(String), action: 'installation.create', entityId: row.id, before: null });
+      expect(JSON.stringify(audit)).not.toContain(res.body.activationCode);
+    });
+
+    it.each(['support', 'finance', 'readonly'])('%s lacks installation.create: 403 and nothing is written', async (role) => {
+      const seed = await seedSub();
+      const res = await createInstallation(await login(role), seed.subscriptionId);
+      expect(res.status).toBe(403);
+      expect(await installations()).toHaveLength(0);
+      expect(await codes()).toHaveLength(0);
+      expect(await audits()).toHaveLength(0);
+    });
+
+    it('no session: 401', async () => {
+      const seed = await seedSub();
+      await http().post(`/admin/v1/subscriptions/${seed.subscriptionId}/installations`).send({ kind: 'on_prem', name: 'x' }).expect(401);
+    });
+
+    it('validates the body: unknown field, bad kind, empty name -> 422; unknown subscription -> 404; nothing written', async () => {
+      const seed = await seedSub();
+      const token = await login('owner');
+      expect((await createInstallation(token, seed.subscriptionId, { kind: 'on_prem', name: 'a', id: 'x' })).body.code).toBe('unknown_field');
+      expect((await createInstallation(token, seed.subscriptionId, { kind: 'cloud', name: 'a' })).body.code).toBe('invalid_kind');
+      expect((await createInstallation(token, seed.subscriptionId, { kind: 'hosted', name: '  ' })).status).toBe(422);
+      const missing = await createInstallation(token, '00000000-0000-4000-8000-0000000000aa');
+      expect(missing.status).toBe(404);
+      expect(missing.body.code).toBe('subscription_not_found');
+      expect((await createInstallation(token, 'not-a-uuid')).status).toBe(404);
+      expect(await installations()).toHaveLength(0);
+    });
+
+    it('over the limit: 409 installation_limit; a revoked installation frees its slot, a pending one holds it', async () => {
+      const seed = await seedSub(); // built-in default: one installation
+      const token = await login('owner');
+      const first = await createInstallation(token, seed.subscriptionId).expect(201);
+      const refused = await createInstallation(token, seed.subscriptionId);
+      expect(refused.status).toBe(409);
+      expect(refused.body.code).toBe('installation_limit');
+      expect(await installations()).toHaveLength(1);
+      expect(await audits()).toHaveLength(1);
+
+      await db.update(schema.installation).set({ status: 'revoked' }).where(eq(schema.installation.id, first.body.id));
+      await createInstallation(token, seed.subscriptionId).expect(201);
+    });
+
+    it('an unlimited (null) installations limit never refuses', async () => {
+      const seed = await seedSub({ installations: null });
+      const token = await login('owner');
+      for (let i = 0; i < 3; i++) await createInstallation(token, seed.subscriptionId).expect(201);
+    });
+
+    it.each(['past_due', 'suspended', 'cancelled'])('a %s subscription gets no installation: 409 subscription_not_live', async (status) => {
+      const seed = await seedSub({ status });
+      const res = await createInstallation(await login('owner'), seed.subscriptionId);
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe('subscription_not_live');
+      expect(await installations()).toHaveLength(0);
+    });
+
+    it('a trial subscription is live', async () => {
+      const seed = await seedSub({ status: 'trial' });
+      await createInstallation(await login('owner'), seed.subscriptionId).expect(201);
+    });
+
+    it('two parallel creations at limit 1: exactly one 201 and one 409 installation_limit (repeated)', async () => {
+      for (let round = 0; round < 5; round++) {
+        await resetDb(db);
+        tokens.clear();
+        const owner = await login('owner');
+        const seed = await seedSub();
+        const results = await Promise.all([
+          createInstallation(owner, seed.subscriptionId, { kind: 'on_prem', name: 'A' }),
+          createInstallation(owner, seed.subscriptionId, { kind: 'hosted', name: 'B' }),
+        ]);
+        expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+        expect(results.find((r) => r.status === 409)!.body.code).toBe('installation_limit');
+        expect(await installations()).toHaveLength(1);
+        expect(await codes()).toHaveLength(1);
+      }
+    });
+  });
+
+  describe('POST /v1/installations/activate', () => {
+    it('activates with the code, binds the key, and returns a licence a verifier rates VALID with the returned key set', async () => {
+      await rotateKeys();
+      const { id, code, seed } = await pendingInstallation();
+      const publicKey = newPublicKey();
+
+      const res = await activate({ code, publicKey }).expect(200);
+
+      expect(res.body.installationId).toBe(id);
+      const keySet = res.body.keySet as SignedKeySet;
+      const trusted: KeySet = { issued_at: keySet.payload.issued_at, keys: keySet.payload.keys };
+      const ev = evaluateLicense({ envelope: res.body.license, installationId: res.body.installationId, keySet: trusted, memory: EMPTY_MEMORY, now: new Date() });
+      expect(ev.state).toBe('VALID');
+      if (ev.state !== 'VALID') throw new Error('unreachable');
+      expect(ev.payload).toMatchObject({ installation_id: id, client_id: seed.clientId, revision: 1 });
+      // Another installation id must not verify the same licence.
+      expect(
+        evaluateLicense({ envelope: res.body.license, installationId: '00000000-0000-4000-8000-0000000000bb', keySet: trusted, memory: EMPTY_MEMORY, now: new Date() }),
+      ).toEqual({ state: 'INVALID', reason: 'wrong_installation' });
+
+      const [row] = await installations();
+      expect(row).toMatchObject({ status: 'active', publicKey });
+      expect((await codes())[0].usedAt).not.toBeNull();
+      expect(await licenses()).toHaveLength(1);
+      const activation = (await audits()).find((a) => a.action === 'installation.activate')!;
+      expect(activation).toMatchObject({ actorType: 'system', actorId: null, entityType: 'installation', entityId: id });
+      expect(activation.before).toEqual({ status: 'pending' });
+      expect(activation.after).toMatchObject({ status: 'active', publicKey, licenseRevision: 1 });
+    });
+
+    it('needs no operator session (public route) and accepts the code as typed from a printout', async () => {
+      await rotateKeys();
+      const { code } = await pendingInstallation();
+      const typed = `${code.slice(0, 5)}-${code.slice(5)}`.toLowerCase();
+      await activate({ code: ` ${typed} `, publicKey: newPublicKey() }).expect(200);
+    });
+
+    it('a second attempt with the same code is 409 activation_code_used and changes nothing', async () => {
+      await rotateKeys();
+      const { code } = await pendingInstallation();
+      const firstKey = newPublicKey();
+      await activate({ code, publicKey: firstKey }).expect(200);
+      const again = await activate({ code, publicKey: newPublicKey() });
+      expect(again.status).toBe(409);
+      expect(again.body.code).toBe('activation_code_used');
+      const [row] = await installations();
+      expect(row.publicKey).toBe(firstKey);
+      expect(await licenses()).toHaveLength(1);
+    });
+
+    it('an expired code is the same 409 with the same message as a used one, and its installation stays pending', async () => {
+      await rotateKeys();
+      const seed = await seedSub({ installations: 2 });
+      const spent = await pendingInstallation(seed.subscriptionId);
+      const stale = await pendingInstallation(seed.subscriptionId);
+      await activate({ code: spent.code, publicKey: newPublicKey() }).expect(200);
+      const used = await activate({ code: spent.code, publicKey: newPublicKey() });
+      await db.update(schema.activationCode).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(schema.activationCode.codeHash, hashCode(stale.code)));
+
+      const expired = await activate({ code: stale.code, publicKey: newPublicKey() });
+      expect(expired.status).toBe(409);
+      expect(expired.body).toEqual(used.body);
+      expect(expired.body.code).toBe('activation_code_used');
+      expect((await installations()).find((i) => i.id === stale.id)).toMatchObject({ status: 'pending', publicKey: null });
+      expect((await codes()).find((c) => c.codeHash.equals(hashCode(stale.code)))!.usedAt).toBeNull();
+    });
+
+    it('an unknown code is 404 activation_code_unknown', async () => {
+      await rotateKeys();
+      const res = await activate({ code: 'ABCDEFGH23', publicKey: newPublicKey() });
+      expect(res.status).toBe(404);
+      expect(res.body.code).toBe('activation_code_unknown');
+    });
+
+    it('two parallel requests with one code: exactly one 200 and one 409 activation_code_used, one key bound (repeated)', async () => {
+      await rotateKeys();
+      for (let round = 0; round < 5; round++) {
+        await resetDb(db);
+        tokens.clear();
+        await rotateKeys();
+        const { id, code } = await pendingInstallation();
+        const k1 = newPublicKey();
+        const k2 = newPublicKey();
+        const results = await Promise.all([activate({ code, publicKey: k1 }), activate({ code, publicKey: k2 })]);
+        expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+        const loser = results.find((r) => r.status === 409)!;
+        expect(loser.body.code).toBe('activation_code_used');
+        const winnerKey = results[0].status === 200 ? k1 : k2;
+        const [row] = await db.select().from(schema.installation).where(eq(schema.installation.id, id));
+        expect(row.publicKey).toBe(winnerKey);
+        expect(await licenses()).toHaveLength(1);
+        expect((await audits()).filter((a) => a.action === 'installation.activate')).toHaveLength(1);
+      }
+    });
+
+    it('activating one code leaves another installation of the same subscription untouched', async () => {
+      await rotateKeys();
+      const seed = await seedSub({ installations: 2 });
+      const a = await pendingInstallation(seed.subscriptionId);
+      const b = await pendingInstallation(seed.subscriptionId);
+      await activate({ code: a.code, publicKey: newPublicKey() }).expect(200);
+      const rows = await installations();
+      expect(rows.find((r) => r.id === a.id)!.status).toBe('active');
+      expect(rows.find((r) => r.id === b.id)).toMatchObject({ status: 'pending', publicKey: null });
+    });
+
+    it.each([
+      ['missing', undefined],
+      ['not a string', 42],
+      ['31 bytes', Buffer.alloc(31, 1).toString('base64url')],
+      ['standard base64', Buffer.alloc(32, 0xfb).toString('base64')],
+    ])('a %s public key is 422 invalid_public_key and the code is not spent', async (_label, publicKey) => {
+      await rotateKeys();
+      const { code } = await pendingInstallation();
+      const res = await activate({ code, publicKey });
+      expect(res.status).toBe(422);
+      expect(res.body.code).toBe('invalid_public_key');
+      expect((await codes())[0].usedAt).toBeNull();
+      expect((await installations())[0].status).toBe('pending');
+    });
+
+    it('a malformed body is 422 and nothing changes', async () => {
+      await rotateKeys();
+      await pendingInstallation();
+      expect((await activate({ publicKey: newPublicKey() })).status).toBe(422);
+      expect((await activate({ code: 'ABCDEFGH23', publicKey: newPublicKey(), extra: 1 })).body.code).toBe('unknown_field');
+      expect((await codes())[0].usedAt).toBeNull();
+    });
+
+    it('an installation revoked while pending cannot be activated: 409 installation_not_pending, code and row unchanged', async () => {
+      await rotateKeys();
+      const { id, code } = await pendingInstallation();
+      await db.update(schema.installation).set({ status: 'revoked' }).where(eq(schema.installation.id, id));
+
+      const res = await activate({ code, publicKey: newPublicKey() });
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe('installation_not_pending');
+      const [row] = await installations();
+      expect(row).toMatchObject({ status: 'revoked', publicKey: null });
+      expect(await licenses()).toHaveLength(0);
+    });
+
+    it('if issuing fails (no signing key: 503) the code stays unused, the installation pending, nothing is audited', async () => {
+      // No rotation: there is no key to sign with.
+      const { code } = await pendingInstallation();
+      const createAudits = (await audits()).length;
+
+      const res = await activate({ code, publicKey: newPublicKey() });
+      expect(res.status).toBe(503);
+      expect(res.body.code).toBe('no_signing_key');
+      expect((await codes())[0].usedAt).toBeNull();
+      expect((await installations())[0]).toMatchObject({ status: 'pending', publicKey: null });
+      expect(await licenses()).toHaveLength(0);
+      expect(await audits()).toHaveLength(createAudits);
+
+      // Once a key exists the very same code works.
+      await rotateKeys();
+      await activate({ code, publicKey: newPublicKey() }).expect(200);
+    });
+  });
+
+  describe('activation throttle', () => {
+    it('per IP: the 11th request within a minute is 429 even with a valid code; login is not affected by it', async () => {
+      await app.close();
+      ({ app, db } = await createTestApp([], { throttle: { ipLimit: 1000, emailLimit: 1000 } }));
+      await rotateKeys();
+      const { code } = await pendingInstallation();
+      for (let i = 0; i < 10; i++) {
+        const res = await activate({ code: 'ZZZZZZZZZZ', publicKey: newPublicKey() });
+        expect(res.status).toBe(404);
+      }
+      const blocked = await activate({ code, publicKey: newPublicKey() });
+      expect(blocked.status).toBe(429);
+      expect(blocked.body.code).toBe('rate_limited');
+      expect((await codes())[0].usedAt).toBeNull();
+      // Login uses its own buckets: activation traffic did not spend them.
+      const op = await seedOperator(db, { email: 'late@example.com', roles: ['owner'] });
+      await loginToken(app, op);
+    });
+  });
+});

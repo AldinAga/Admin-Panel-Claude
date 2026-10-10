@@ -13,6 +13,8 @@ import { SessionsService } from './sessions.service';
   imports: [ThrottlerModule.forRoot(loginThrottlers())],
   controllers: [AuthController, OperatorsController],
   providers: [SessionsService, OperatorAuthGuard, OperatorsService],
-  exports: [SessionsService, OperatorAuthGuard],
+  // ThrottlerModule is re-exported so the public activation route can use the
+  // same options and storage with its own guard.
+  exports: [SessionsService, OperatorAuthGuard, ThrottlerModule],
 })
 export class OperatorsModule {}

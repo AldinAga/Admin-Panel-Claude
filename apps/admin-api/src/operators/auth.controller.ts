@@ -1,4 +1,5 @@
 import { Body, Controller, Get, HttpCode, Inject, Post, Req, UseGuards } from '@nestjs/common';
+import { SkipThrottle } from '@nestjs/throttler';
 import { eq } from 'drizzle-orm';
 import { DB, Db } from '../db/database.module';
 import * as schema from '../db/schema';
@@ -17,6 +18,8 @@ export class AuthController {
   @Post('login')
   @HttpCode(200)
   @UseGuards(LoginThrottlerGuard)
+  // The activation bucket belongs to POST /v1/installations/activate.
+  @SkipThrottle({ activation: true })
   async login(@Body() body: unknown): Promise<{ token: string; expiresAt: string }> {
     const b = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
     const { token, expiresAt } = await this.sessions.login(b.email, b.password, b.totp);
