@@ -10,7 +10,7 @@ const logger = new Logger('OutboxWorker');
 // One iteration of the worker loop. `again` says whether to poll immediately
 // instead of sleeping: only when the batch was full of successes. A batch with
 // any failure must wait for the poll interval, or a failing event would be
-// retried in a hot loop and burn its attempt budget (the SQL backoff is the
+// retried in a hot loop, inflating its attempt count (the SQL backoff is the
 // second line of defence).
 //
 // After the outbox batch, expired request nonces are pruned. It is a separate

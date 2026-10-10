@@ -4,7 +4,6 @@ import type { LicenseEnvelope } from '@platform/licensing';
 import { Db, Tx, withTransaction } from '../../admin-api/src/db/database.module';
 import * as schema from '../../admin-api/src/db/schema';
 
-export const MAX_ATTEMPTS = 10;
 const MAX_ERROR_LENGTH = 1000;
 
 const logger = new Logger('OutboxWorker');
@@ -49,17 +48,20 @@ async function handle(tx: Tx, event: EventRow, issue: IssueFn): Promise<void> {
 // licences, then records the attempt and leaves the event unprocessed - it is
 // never marked done to make the queue look healthy.
 //
-// Eligibility: unprocessed, under the attempt budget, and past its backoff
-// (min(2^attempts, 3600) s after the last failed attempt; migration 0006).
-// Without the backoff a persistent failure would spend all attempts in seconds.
+// Eligibility: unprocessed and past its backoff (min(2^attempts, 3600) s after
+// the last failed attempt; migration 0006). There is NO attempt ceiling
+// (Ruling R17): a downgrade or revocation that was abandoned would be a licence
+// that never arrives, so a persistently failing event is retried hourly for as
+// long as it takes (see warnStuckEvents). The exponent is capped at 12 because
+// power(2, attempts) overflows double precision near 1024 attempts, which would
+// turn a very old stuck event into an error on every poll.
 async function processOne(db: Db, issue: IssueFn): Promise<'none' | 'processed' | 'failed'> {
   return withTransaction(db, async (tx) => {
     const { rows } = await tx.execute<{ id: string }>(sql`
       SELECT id FROM outbox_event
       WHERE processed_at IS NULL
-        AND attempts < ${MAX_ATTEMPTS}
         AND (last_attempt_at IS NULL
-             OR last_attempt_at < now() - least(power(2, attempts), 3600) * interval '1 second')
+             OR last_attempt_at < now() - least(power(2, least(attempts, 12)), 3600) * interval '1 second')
       ORDER BY seq
       FOR UPDATE SKIP LOCKED
       LIMIT 1`);
@@ -83,12 +85,10 @@ async function processOne(db: Db, issue: IssueFn): Promise<'none' | 'processed' 
     } catch (err) {
       const attempts = event.attempts + 1;
       const message = describe(err);
-      const gaveUp = attempts >= MAX_ATTEMPTS;
-      if (gaveUp) logger.error(`Outbox event ${event.id} (${event.kind}) gave up after ${attempts} attempts: ${message}`);
-      else logger.warn(`Outbox event ${event.id} (${event.kind}) failed, attempt ${attempts}: ${message}`);
+      logger.warn(`Outbox event ${event.id} (${event.kind}) failed, attempt ${attempts}: ${message}`);
       await tx
         .update(schema.outboxEvent)
-        .set({ attempts, lastError: gaveUp ? `gave_up: ${message}` : message, lastAttemptAt: sql`now()` })
+        .set({ attempts, lastError: message, lastAttemptAt: sql`now()` })
         .where(eq(schema.outboxEvent.id, event.id));
       return 'failed';
     }
@@ -109,4 +109,20 @@ export async function processOutboxBatch(
     else failed++;
   }
   return { processed, failed };
+}
+
+// Events that have failed at least STUCK_AFTER_ATTEMPTS times. The outbox never
+// gives up (Ruling R17), so this is the signal that something needs a human: it
+// is logged at worker start and hourly. Returns the count it warned about.
+export const STUCK_AFTER_ATTEMPTS = 10;
+
+export async function warnStuckEvents(db: Db, log: Pick<Logger, 'warn'> = logger): Promise<number> {
+  const { rows } = await db.execute<{ n: string }>(sql`
+    SELECT count(*) AS n FROM outbox_event
+    WHERE processed_at IS NULL AND attempts >= ${STUCK_AFTER_ATTEMPTS}`);
+  const count = Number(rows[0].n);
+  if (count > 0) {
+    log.warn(`${count} outbox event(s) have failed ${STUCK_AFTER_ATTEMPTS} or more times and are still being retried hourly; check last_error`);
+  }
+  return count;
 }

@@ -135,7 +135,9 @@ pnpm --filter admin-worker start         # worker koji izdaje licence iz reda (o
 ```
 
 Oba procesa čitaju isti `.env`. Worker se bez problema zaustavlja signalom `SIGTERM`/`SIGINT`
-(završi tekuću seriju). Zdravlje API-ja: `GET /health`.
+(završi tekuću seriju). Događaj iz reda se nikad ne odbacuje: neuspeh se ponavlja sa pauzom
+`min(2^pokušaji, 3600)` sekundi (najviše na sat) dok ne uspe, a worker pri pokretanju i na svaki sat
+upisuje upozorenje sa brojem događaja koji su neuspešni 10 ili više puta (`outbox_event.last_error`). Zdravlje API-ja: `GET /health`.
 
 ### Testovi
 

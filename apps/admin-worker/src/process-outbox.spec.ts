@@ -9,7 +9,7 @@ import { enqueueOutbox } from '../../admin-api/src/licenses/outbox';
 import type { KeysService } from '../../admin-api/src/keys/keys.service';
 import { resetDb, setupTestDb } from '../../admin-api/test/db-harness';
 import { makeKeys, publishedKeySet, seedInstallation, seedSubscription } from '../../admin-api/test/license-fixtures';
-import { IssueFn, processOutboxBatch } from './process-outbox';
+import { IssueFn, processOutboxBatch, warnStuckEvents } from './process-outbox';
 import { tick } from './tick';
 
 const actor = { id: '00000000-0000-4000-8000-000000000001', ip: '10.0.0.1' };
@@ -140,7 +140,9 @@ describe('processOutboxBatch', () => {
     expect(second.processedAt).not.toBeNull();
   });
 
-  it('after the 10th failure last_error starts with gave_up: and the event is never selected again', async () => {
+  // Ruling R17: the outbox never gives up. A downgrade or revocation that is
+  // dropped after ~17 minutes of trouble is a licence that never arrives.
+  it('the 10th failure keeps counting and updating last_error: no gave_up, and the event is retried after its backoff', async () => {
     const { seed } = await subscriptionWith(['active']);
     await changed(seed.subscriptionId);
     await db.update(schema.outboxEvent).set({ attempts: 9 });
@@ -151,12 +153,61 @@ describe('processOutboxBatch', () => {
     const [ev] = await events();
     expect(ev.attempts).toBe(10);
     expect(ev.processedAt).toBeNull();
-    expect(ev.lastError).toMatch(/^gave_up: .*still broken/);
+    expect(ev.lastError).toContain('still broken');
+    expect(ev.lastError).not.toMatch(/^gave_up:/);
 
-    issue.mockClear();
-    expect(await processOutboxBatch(db, issue)).toEqual({ processed: 0, failed: 0 });
-    expect(issue).not.toHaveBeenCalled();
-    expect((await events())[0].attempts).toBe(10);
+    // Past its backoff the event is selected again and keeps being counted.
+    await db.execute(sql`UPDATE outbox_event SET last_attempt_at = now() - interval '1 hour'`);
+    issue.mockClear().mockRejectedValue(new Error('different failure'));
+    expect(await processOutboxBatch(db, issue)).toEqual({ processed: 0, failed: 1 });
+    expect(issue).toHaveBeenCalledTimes(1);
+    const [again] = await events();
+    expect(again.attempts).toBe(11);
+    expect(again.lastError).toContain('different failure');
+  });
+
+  it('an event at 12 attempts is retried once its 3600 s backoff has passed, and then completes', async () => {
+    const { seed } = await subscriptionWith(['active']);
+    await changed(seed.subscriptionId);
+    await db.update(schema.outboxEvent).set({ attempts: 12, lastError: 'old failure' });
+    await db.execute(sql`UPDATE outbox_event SET last_attempt_at = now() - interval '3000 seconds'`);
+    expect(await processOutboxBatch(db, realIssue)).toEqual({ processed: 0, failed: 0 });
+    await db.execute(sql`UPDATE outbox_event SET last_attempt_at = now() - interval '3601 seconds'`);
+    expect(await processOutboxBatch(db, realIssue)).toEqual({ processed: 1, failed: 0 });
+    const [ev] = await events();
+    expect(ev.processedAt).not.toBeNull();
+    expect(ev.lastError).toBeNull();
+    expect(await licenses()).toHaveLength(1);
+  });
+
+  it('an absurd attempt count (5000) does not overflow the backoff arithmetic', async () => {
+    const { seed } = await subscriptionWith(['active']);
+    await changed(seed.subscriptionId);
+    await db.update(schema.outboxEvent).set({ attempts: 5000 });
+    await db.execute(sql`UPDATE outbox_event SET last_attempt_at = now() - interval '3601 seconds'`);
+    expect(await processOutboxBatch(db, realIssue)).toEqual({ processed: 1, failed: 0 });
+  });
+
+  describe('warnStuckEvents', () => {
+    it('counts unprocessed events at 10 or more attempts, warns with that count, and stays quiet at zero', async () => {
+      const { seed } = await subscriptionWith(['active']);
+      for (let i = 0; i < 3; i++) await changed(seed.subscriptionId);
+      const [e1, e2, e3] = await events();
+      await db.update(schema.outboxEvent).set({ attempts: 10 }).where(eq(schema.outboxEvent.id, e1.id));
+      await db.update(schema.outboxEvent).set({ attempts: 25 }).where(eq(schema.outboxEvent.id, e2.id));
+      await db.update(schema.outboxEvent).set({ attempts: 9 }).where(eq(schema.outboxEvent.id, e3.id));
+      const warn = jest.fn();
+
+      expect(await warnStuckEvents(db, { warn })).toBe(2);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toMatch(/2 .*10/);
+
+      // A processed event is not stuck any more.
+      await db.update(schema.outboxEvent).set({ processedAt: sql`now()` });
+      warn.mockClear();
+      expect(await warnStuckEvents(db, { warn })).toBe(0);
+      expect(warn).not.toHaveBeenCalled();
+    });
   });
 
   it('an event at 9 attempts is still tried', async () => {

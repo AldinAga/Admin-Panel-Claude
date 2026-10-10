@@ -13,9 +13,12 @@ import * as schema from '../../admin-api/src/db/schema';
 import { KeyStore } from '../../admin-api/src/keys/key-store';
 import { KeysService } from '../../admin-api/src/keys/keys.service';
 import { issueLicense } from '../../admin-api/src/licenses/license-issuer';
+import { warnStuckEvents } from './process-outbox';
 import { tick } from './tick';
 
 const logger = new Logger('AdminWorker');
+const STUCK_WARN_EVERY_MS = 3_600_000;
+const describeError = (err: unknown): string => (err instanceof Error ? (err.stack ?? err.message) : String(err));
 
 export function pollMs(env: NodeJS.ProcessEnv): number {
   const raw = env.WORKER_POLL_MS;
@@ -47,7 +50,18 @@ async function main(): Promise<void> {
   process.once('SIGINT', () => onSignal('SIGINT'));
 
   logger.log(`Outbox worker started, polling every ${interval} ms`);
+  // The outbox never gives up on an event (Ruling R17), so a stuck one is only
+  // visible if somebody says so: warn at start and then once an hour.
+  let lastStuckWarn = Number.NEGATIVE_INFINITY;
   while (!stopping) {
+    if (Date.now() - lastStuckWarn >= STUCK_WARN_EVERY_MS) {
+      lastStuckWarn = Date.now();
+      try {
+        await warnStuckEvents(db);
+      } catch (err) {
+        logger.error(describeError(err));
+      }
+    }
     let full = false;
     try {
       const { processed, failed, again } = await tick(db, (tx, id) => issueLicense(tx, id, keys));
