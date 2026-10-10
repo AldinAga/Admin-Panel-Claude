@@ -12,3 +12,7 @@ ALTER TABLE signing_key ADD COLUMN IF NOT EXISTS retire_after timestamptz;
 
 CREATE UNIQUE INDEX IF NOT EXISTS signing_key_single_active
   ON signing_key ((status)) WHERE status = 'active';
+
+-- Rows retired before this column existed carry only active_until; without a
+-- backfill they would never leave the published set.
+UPDATE signing_key SET retire_after = active_until WHERE status = 'retiring' AND retire_after IS NULL;

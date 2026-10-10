@@ -139,7 +139,13 @@ export class KeysService {
 
         // Keys whose window has closed leave the set (that is the revocation).
         const expired = live.filter(
-          (k) => k.status === 'retiring' && k.retireAfter !== null && k.retireAfter.getTime() <= issuedAt.getTime(),
+          // A retiring row without retire_after predates migration 0005's
+          // backfill; its active_until is the only date it has, so use that
+          // rather than keeping it in the published set forever.
+          (k) => {
+            const leaves = k.retireAfter ?? k.activeUntil;
+            return k.status === 'retiring' && leaves !== null && leaves.getTime() <= issuedAt.getTime();
+          },
         );
         const stillTrusted = live.filter((k) => k.status === 'retiring' && !expired.includes(k));
 

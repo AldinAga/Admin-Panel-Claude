@@ -318,7 +318,7 @@ describe('KeysService', () => {
     await expect(new KeysService(flaky, new AuditService(), store).rotate(actor)).rejects.toThrow('connection lost');
     const [row] = await db.select().from(schema.signingKey);
     expect(row.status).toBe('active');
-    expect(await readdir(dir)).toEqual([row.keyId + ".pem"]);
+    expect(await readdir(dir)).toEqual([`${row.keyId}.pem`]);
     expect((await service.currentSigner()).keyId).toBe(row.keyId);
   });
 
@@ -341,11 +341,11 @@ describe('KeysService', () => {
   it('refuses to sign with a PEM that does not match the stored public key (swapped file)', async () => {
     const a = (await service.rotate(actor)).newKeyId;
     const other = generateSigningKeyPair();
-    await writeFile(join(dir, a + ".pem"), other.privateKeyPem);
+    await writeFile(join(dir, `${a}.pem`), other.privateKeyPem);
     await expect(service.currentSigner()).rejects.toMatchObject({ status: 503, code: 'signing_key_unavailable' });
     // Rotation signs with the previous key too, so it refuses as well, and leaves no trace.
     await expect(service.rotate(actor)).rejects.toMatchObject({ status: 503, code: 'signing_key_unavailable' });
-    expect(await readdir(dir)).toEqual([a + ".pem"]);
+    expect(await readdir(dir)).toEqual([`${a}.pem`]);
     expect(await keySets()).toHaveLength(1);
     expect(await keyRow(a)).toMatchObject({ status: 'active' });
   });
@@ -369,6 +369,23 @@ describe('KeysService', () => {
     const { keySets } = await service.keySetsSince(new Date(0));
     expect(keySets).toHaveLength(50);
     expect((keySets[0] as unknown as { i: number }).i).toBe(0);
+  });
+
+  it('a retiring key with NULL retire_after and a past active_until is dropped and marked retired', async () => {
+    const a = (await service.rotate(actor)).newKeyId;
+    const legacy = generateSigningKeyPair();
+    await db.insert(schema.signingKey).values({
+      keyId: 'sig-legacy',
+      publicKey: legacy.publicKey,
+      activeFrom: new Date('2020-01-01T00:00:00.000Z'),
+      activeUntil: new Date('2020-02-01T00:00:00.000Z'),
+      retireAfter: null,
+      status: 'retiring',
+    });
+    const b = (await service.rotate(actor)).newKeyId;
+    const sets = await envelopes();
+    expect(sets[1].payload.keys.map((k) => k.key_id)).toEqual([a, b]);
+    expect((await keyRow('sig-legacy')).status).toBe('retired');
   });
 
   it('creates the keys directory owner-only', async () => {
