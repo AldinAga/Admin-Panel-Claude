@@ -1,5 +1,5 @@
 import { INestApplication } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { Db } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
@@ -517,6 +517,140 @@ describe('plans and subscriptions (e2e)', () => {
       expect(next.body.items[0].id).not.toBe(page.body.items[0].id);
       expect((await http().get(`${subsUrl(c.id)}?status=trial`).set(auth(reader)).expect(200)).body.items).toHaveLength(1);
       await http().get(`${subsUrl(c.id)}?status=bogus`).set(auth(reader)).expect(422);
+    });
+  });
+
+  describe('review fixes', () => {
+    const insertSub = async (
+      clientId: string,
+      productId: string,
+      planId: string,
+      o: Partial<typeof schema.subscription.$inferInsert> = {},
+    ) =>
+      (
+        await db
+          .insert(schema.subscription)
+          .values({ clientId, productId, planId, status: 'active', currentPeriodStart: new Date(now), currentPeriodEnd: new Date(now + 864e5), ...o })
+          .returning()
+      )[0];
+
+    it('a deprecated module the subscription removed cannot be un-removed or re-added as extra', async () => {
+      const token = await login('sales');
+      const p = await seedProduct();
+      const c = await seedClient();
+      // The plan carries the retired module; this subscription removed it.
+      const plan = await seedPlan(p.id, { modules: ['hotel.booking_engine', 'hotel.legacy'] });
+      const sub = await insertSub(c.id, p.id, plan.id, { removedModules: ['hotel.legacy'] });
+      const url = `${subsUrl(c.id)}/${sub.id}`;
+      const before = await counts();
+      expect((await http().patch(url).set(auth(token)).send({ removedModules: [] }).expect(422)).body.code).toBe('unknown_module');
+      expect((await http().patch(url).set(auth(token)).send({ removedModules: [], extraModules: ['hotel.legacy'] }).expect(422)).body.code).toBe('unknown_module');
+      expect(await counts()).toEqual(before);
+      // Unrelated edits to the same subscription are fine while it stays removed.
+      await http().patch(url).set(auth(token)).send({ extraModules: ['hotel.reports'] }).expect(200);
+
+      // Same through a removal of a module the plan never had.
+      const plan2 = await seedPlan(p.id, { modules: ['hotel.booking_engine'] });
+      const c2 = await seedClient('Drugi');
+      const sub2 = await insertSub(c2.id, p.id, plan2.id, { removedModules: ['hotel.legacy'] });
+      const res = await http()
+        .patch(`${subsUrl(c2.id)}/${sub2.id}`)
+        .set(auth(token))
+        .send({ removedModules: [], extraModules: ['hotel.legacy'] })
+        .expect(422);
+      expect(res.body.code).toBe('unknown_module');
+    });
+
+    it('a new subscription on a plan that carries a retired module is refused, naming the module', async () => {
+      const token = await login('sales');
+      const p = await seedProduct();
+      const c = await seedClient();
+      const plan = await seedPlan(p.id, { modules: ['hotel.legacy'] });
+      const res = await http().post(subsUrl(c.id)).set(auth(token)).send(subBody(plan.id)).expect(422);
+      expect(res.body.code).toBe('unknown_module');
+      expect(res.body.message).toContain('hotel.legacy');
+      expect(res.body.message).toContain('povučen');
+      expect(await db.select().from(schema.subscription)).toHaveLength(0);
+    });
+
+    describe('catalogue drift under a live subscription', () => {
+      async function drifted() {
+        const p = await seedProduct();
+        const c = await seedClient();
+        const plan = await seedPlan(p.id);
+        const sub = await insertSub(c.id, p.id, plan.id);
+        // A later manifest made booking_engine depend on reports, which the
+        // plan does not grant: the stored grant no longer computes.
+        await db
+          .update(schema.productModule)
+          .set({ dependsOn: ['hotel.reports'] })
+          .where(eq(schema.productModule.key, 'hotel.booking_engine'));
+        return { p, c, plan, sub };
+      }
+
+      it.each(['suspended', 'past_due', 'cancelled'])(
+        'status-only change to %s still succeeds and is audited, announced and fed',
+        async (status) => {
+          const token = await login('sales');
+          const { c, sub } = await drifted();
+          const before = await counts();
+          await http().patch(`${subsUrl(c.id)}/${sub.id}`).set(auth(token)).send({ status }).expect(200);
+          const after = await counts();
+          expect([after.audit, after.outbox, after.changes]).toEqual([before.audit + 1, before.outbox + 1, before.changes + 1]);
+          expect((await changes()).slice(-1)[0].kind).toBe(status === 'cancelled' ? 'cancelled' : 'updated');
+        },
+      );
+
+      it("but a change to the subscription's rights is still checked", async () => {
+        const token = await login('sales');
+        const { c, sub } = await drifted();
+        const before = await counts();
+        const res = await http().patch(`${subsUrl(c.id)}/${sub.id}`).set(auth(token)).send({ limitOverrides: { rooms: 5 } }).expect(422);
+        expect(res.body.code).toBe('module_dependency');
+        expect(await counts()).toEqual(before);
+      });
+
+      it('a limits-only plan edit goes through (and still validates limit types); a module edit is checked', async () => {
+        const token = await login('owner');
+        const { p, plan } = await drifted();
+        const url = `${plansUrl(p.id)}/${plan.id}`;
+        await http().patch(url).set(auth(token)).send({ limits: { rooms: 30 } }).expect(200);
+        await http().patch(url).set(auth(token)).send({ priceMinor: 7 }).expect(200);
+        expect((await http().patch(url).set(auth(token)).send({ limits: { seats: 1 } }).expect(422)).body.code).toBe('unknown_limit');
+        expect((await http().patch(url).set(auth(token)).send({ modules: ['hotel.booking_engine'] }).expect(422)).body.code).toBe('module_dependency');
+      });
+    });
+
+    describe('atomicity: a failing outbox write rolls the whole change back', () => {
+      const trigger = async (on: boolean) => {
+        if (on) {
+          await db.execute(
+            sql.raw(`CREATE OR REPLACE FUNCTION fail_outbox() RETURNS trigger AS 'BEGIN RAISE EXCEPTION ''outbox down''; END' LANGUAGE plpgsql`),
+          );
+          await db.execute(sql.raw('CREATE TRIGGER fail_outbox_trg BEFORE INSERT ON outbox_event FOR EACH ROW EXECUTE FUNCTION fail_outbox()'));
+        } else {
+          await db.execute(sql.raw('DROP TRIGGER IF EXISTS fail_outbox_trg ON outbox_event'));
+        }
+      };
+      afterEach(() => trigger(false));
+
+      it('create and patch leave no subscription change, audit or feed row behind (and answer 500, never success)', async () => {
+        const token = await login('sales');
+        const p = await seedProduct();
+        const c = await seedClient();
+        const plan = await seedPlan(p.id);
+        await trigger(true);
+        await http().post(subsUrl(c.id)).set(auth(token)).send(subBody(plan.id)).expect(500);
+        expect(await counts()).toMatchObject({ audit: 0, outbox: 0, changes: 0 });
+        expect(await db.select().from(schema.subscription)).toHaveLength(0);
+
+        await trigger(false);
+        const created = await http().post(subsUrl(c.id)).set(auth(token)).send(subBody(plan.id)).expect(201);
+        await trigger(true);
+        const before = await counts();
+        await http().patch(`${subsUrl(c.id)}/${created.body.id}`).set(auth(token)).send({ status: 'suspended' }).expect(500);
+        expect(await counts()).toEqual(before);
+      });
     });
   });
 });

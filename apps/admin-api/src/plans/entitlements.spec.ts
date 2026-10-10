@@ -1,4 +1,4 @@
-import { computeEntitlements, EntitlementInput, LimitTypeRow, ProductModuleRow } from './entitlements';
+import { computeEntitlements, storedEffectiveModules, EntitlementInput, LimitTypeRow, ProductModuleRow } from './entitlements';
 
 const mod = (key: string, o: Partial<ProductModuleRow> = {}): ProductModuleRow => ({
   key,
@@ -126,6 +126,40 @@ describe('computeEntitlements', () => {
         input({ plan: { modules: ['hotel.legacy_export'], limits: {} }, removedModules: ['hotel.legacy_export'], previous: { modules: ['hotel.legacy_export'], limitKeys: [] } }),
       );
       expect(r).toMatchObject({ ok: true, modules: ['hotel.core'] });
+    });
+  });
+
+  describe('dependencies and retired modules (stored state)', () => {
+    const chain = [mod('c'), mod('b', { dependsOn: ['c'] }), mod('a', { dependsOn: ['b'] })];
+
+    it('A -> B -> C is checked at every link', () => {
+      const base = { modules: chain, limitTypes: [], limitOverrides: {}, extraModules: [], removedModules: [] };
+      expect(computeEntitlements({ ...base, plan: { modules: ['a', 'b', 'c'], limits: {} } })).toMatchObject({ ok: true });
+      const noC = computeEntitlements({ ...base, plan: { modules: ['a', 'b'], limits: {} } });
+      expect(noC).toMatchObject({ ok: false, code: 'module_dependency' });
+      expect(!noC.ok && noC.detail).toContain('"b" zahteva modul "c"');
+      const onlyA = computeEntitlements({ ...base, plan: { modules: ['a'], limits: {} } });
+      expect(onlyA).toMatchObject({ ok: false, code: 'module_dependency' });
+      expect(!onlyA.ok && onlyA.detail).toContain('"a" zahteva modul "b"');
+      // Dropping the middle link breaks the top one even though C is present.
+      const noB = computeEntitlements({ ...base, plan: { modules: ['a', 'c'], limits: {} } });
+      expect(noB).toMatchObject({ ok: false, code: 'module_dependency' });
+    });
+
+    it('storedEffectiveModules is (plan U extra U core) minus removed', () => {
+      expect(storedEffectiveModules(MODULES, ['hotel.reports'], ['hotel.legacy'], ['hotel.reports'])).toEqual(['hotel.core', 'hotel.legacy'].sort());
+    });
+
+    it('a deprecated module the subscription REMOVED cannot be un-removed or re-added as extra', () => {
+      const previous = { modules: storedEffectiveModules(MODULES, ['hotel.legacy_export'], [], ['hotel.legacy_export']), limitKeys: [] };
+      expect(previous.modules).toEqual(['hotel.core']);
+      const unremove = computeEntitlements(input({ plan: { modules: ['hotel.legacy_export'], limits: {} }, removedModules: [], previous }));
+      expect(unremove).toMatchObject({ ok: false, code: 'unknown_module' });
+      const readd = computeEntitlements(input({ extraModules: ['hotel.legacy_export'], removedModules: [], previous }));
+      expect(readd).toMatchObject({ ok: false, code: 'unknown_module' });
+      // While it stays removed the stored state is still valid.
+      const stays = computeEntitlements(input({ plan: { modules: ['hotel.legacy_export'], limits: {} }, removedModules: ['hotel.legacy_export'], previous }));
+      expect(stays).toMatchObject({ ok: true, modules: ['hotel.core'] });
     });
   });
 

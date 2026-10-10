@@ -72,15 +72,6 @@ export function computeEntitlements(input: EntitlementInput): EntitlementResult 
     return fail('unknown_module', `Nepoznat modul: ${quote(unknownModules)}.`);
   }
 
-  // Only additions are checked: a plan that already carries a module the
-  // manifest has since retired must stay editable.
-  const addedDeprecated = [...new Set([...input.plan.modules, ...input.extraModules])]
-    .filter((k) => known.get(k)!.deprecated && !grandfatheredModules.has(k))
-    .sort();
-  if (addedDeprecated.length > 0) {
-    return fail('unknown_module', `Modul je povučen i ne može se dodati: ${quote(addedDeprecated)}.`);
-  }
-
   const coreKeys = input.modules.filter((m) => m.core).map((m) => m.key);
   const removedCore = input.removedModules.filter((k) => known.get(k)!.core);
   if (removedCore.length > 0) {
@@ -89,6 +80,21 @@ export function computeEntitlements(input: EntitlementInput): EntitlementResult 
 
   const removed = new Set(input.removedModules);
   const included = new Set([...input.plan.modules, ...input.extraModules, ...coreKeys].filter((k) => !removed.has(k)));
+
+  // Only additions are checked, and only for modules that end up granted: a
+  // plan that already carries a module the manifest has since retired must stay
+  // editable, a subscription may always remove one, and one it removed cannot be
+  // quietly brought back (previous.modules is the stored EFFECTIVE set, so a
+  // removed module is not in it). Core modules are always granted, never "added".
+  const addedDeprecated = [...included]
+    .filter((k) => {
+      const m = known.get(k)!;
+      return m.deprecated && !m.core && !grandfatheredModules.has(k);
+    })
+    .sort();
+  if (addedDeprecated.length > 0) {
+    return fail('unknown_module', `Modul je povučen i ne može se dodati: ${quote(addedDeprecated)}.`);
+  }
 
   const missing: string[] = [];
   for (const key of [...included].sort()) {
@@ -122,4 +128,18 @@ export function computeEntitlements(input: EntitlementInput): EntitlementResult 
     modules: [...included].sort(),
     limits: Object.fromEntries([...merged.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
   };
+}
+
+// What a stored plan/subscription pair grants today: (plan U extra U core) minus
+// removed. Used as `previous.modules`, so "already present" means "actually
+// granted", not merely "listed somewhere".
+export function storedEffectiveModules(
+  catalog: ProductModuleRow[],
+  planModules: string[],
+  extraModules: string[],
+  removedModules: string[],
+): string[] {
+  const removed = new Set(removedModules);
+  const core = catalog.filter((m) => m.core).map((m) => m.key);
+  return [...new Set([...planModules, ...extraModules, ...core])].filter((k) => !removed.has(k)).sort();
 }

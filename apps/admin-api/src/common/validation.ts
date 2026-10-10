@@ -73,3 +73,11 @@ export function rethrowConstraintViolation(err: unknown): never {
   }
   throw err;
 }
+
+// A unique violation on one NAMED constraint. Any other unique violation is not
+// the case the caller knows how to explain and must stay an error.
+export function isUniqueViolationOn(err: unknown, constraint: string): boolean {
+  const e = err as { code?: string; constraint?: string; cause?: { code?: string; constraint?: string } };
+  const state = e?.code ?? e?.cause?.code;
+  return state === '23505' && (e?.constraint ?? e?.cause?.constraint) === constraint;
+}

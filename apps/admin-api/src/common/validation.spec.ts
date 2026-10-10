@@ -1,5 +1,5 @@
 import { DomainError } from './errors';
-import { rethrowConstraintViolation } from './validation';
+import { isUniqueViolationOn, rethrowConstraintViolation } from './validation';
 
 describe('rethrowConstraintViolation', () => {
   const caught = (err: unknown): unknown => {
@@ -28,5 +28,15 @@ describe('rethrowConstraintViolation', () => {
     expect(caught(original)).toBe(original);
     const unique = { code: '23505' };
     expect(caught(unique)).toBe(unique);
+  });
+});
+
+describe('isUniqueViolationOn', () => {
+  it('matches only the named constraint, on the error or its cause', () => {
+    expect(isUniqueViolationOn({ code: '23505', constraint: 'x' }, 'x')).toBe(true);
+    expect(isUniqueViolationOn({ cause: { code: '23505', constraint: 'x' } }, 'x')).toBe(true);
+    expect(isUniqueViolationOn({ code: '23505', constraint: 'other' }, 'x')).toBe(false);
+    expect(isUniqueViolationOn({ code: '23505' }, 'x')).toBe(false);
+    expect(isUniqueViolationOn({ code: '23503', constraint: 'x' }, 'x')).toBe(false);
   });
 });

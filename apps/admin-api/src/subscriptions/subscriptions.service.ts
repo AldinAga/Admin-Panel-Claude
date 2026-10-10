@@ -5,7 +5,7 @@ import { DomainError } from '../common/errors';
 import { afterCursor, parseCursor, parseLimit, toPage } from '../common/pagination';
 import {
   asRecord,
-  isUniqueViolation,
+  isUniqueViolationOn,
   rejectUnknownFields,
   rethrowConstraintViolation,
   unprocessable,
@@ -15,7 +15,7 @@ import { DB, Db, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
 import { enqueueOutbox, recordSubscriptionChange } from '../licenses/outbox';
 import { Actor } from '../operators/operators.service';
-import { computeEntitlements, LimitValue } from '../plans/entitlements';
+import { computeEntitlements, LimitValue, ProductModuleRow, storedEffectiveModules } from '../plans/entitlements';
 import { entitlementError, limitMapOf, limitPairs, loadCatalog, moduleListOf, timestampOf } from '../plans/plan-input';
 
 export const STATUSES = ['trial', 'active', 'past_due', 'suspended', 'cancelled'] as const;
@@ -140,6 +140,7 @@ export class SubscriptionsService {
         if (!plan.active) throw unprocessable('Plan nije aktivan i ne može se dodeliti.', 'plan_inactive');
 
         const catalog = await loadCatalog(tx, plan.productId);
+        this.refuseRetiredPlan(catalog.modules, plan.modules, values.removedModules);
         const rights = computeEntitlements({
           ...catalog,
           plan: { modules: plan.modules, limits: limitMapOf('limits', plan.limits) },
@@ -170,7 +171,7 @@ export class SubscriptionsService {
         return view(row);
       });
     } catch (err) {
-      if (isUniqueViolation(err)) {
+      if (isUniqueViolationOn(err, 'subscription_one_live_per_client_product')) {
         throw new DomainError('subscription_exists', 'Klijent već ima aktivnu pretplatu za ovaj proizvod.', 409);
       }
       return rethrowConstraintViolation(err);
@@ -259,20 +260,35 @@ export class SubscriptionsService {
           throw unprocessable('Plan nije aktivan i ne može se dodeliti.', 'plan_inactive');
         }
 
-        const catalog = await loadCatalog(tx, current.productId);
-        const oldLimits = limitMapOf('limits', oldPlan.limits);
-        const rights = computeEntitlements({
-          ...catalog,
-          plan: { modules: plan.modules, limits: limitMapOf('limits', plan.limits) },
-          extraModules: after.extraModules,
-          removedModules: after.removedModules,
-          limitOverrides: after.limitOverrides,
-          previous: {
-            modules: [...oldPlan.modules, ...before.extraModules],
-            limitKeys: [...Object.keys(oldLimits), ...Object.keys(before.limitOverrides)],
-          },
-        });
-        if (!rights.ok) throw entitlementError(rights);
+        // Only a change to what the subscription is ENTITLED to is checked. A
+        // status-only change (cancel, suspend, mark past due) must still go
+        // through when a later manifest has changed the catalogue under a live
+        // subscription so that its stored grant no longer computes.
+        const rightsChanged =
+          after.planId !== before.planId ||
+          JSON.stringify(after.extraModules) !== JSON.stringify(before.extraModules) ||
+          JSON.stringify(after.removedModules) !== JSON.stringify(before.removedModules) ||
+          JSON.stringify(after.limitOverrides) !== JSON.stringify(before.limitOverrides);
+        if (rightsChanged) {
+          const catalog = await loadCatalog(tx, current.productId);
+          const oldLimits = limitMapOf('limits', oldPlan.limits);
+          const planModules = plan.modules;
+          if (after.planId !== current.planId) this.refuseRetiredPlan(catalog.modules, planModules, after.removedModules);
+          const rights = computeEntitlements({
+            ...catalog,
+            plan: { modules: planModules, limits: limitMapOf('limits', plan.limits) },
+            extraModules: after.extraModules,
+            removedModules: after.removedModules,
+            limitOverrides: after.limitOverrides,
+            previous: {
+              // What is actually granted today - a module this subscription
+              // removed is not "already present" and cannot be quietly re-added.
+              modules: storedEffectiveModules(catalog.modules, oldPlan.modules, before.extraModules, before.removedModules),
+              limitKeys: [...Object.keys(oldLimits), ...Object.keys(before.limitOverrides)],
+            },
+          });
+          if (!rights.ok) throw entitlementError(rights);
+        }
 
         const cancelling = after.status === 'cancelled';
         const [row] = await tx
@@ -301,6 +317,22 @@ export class SubscriptionsService {
       });
     } catch (err) {
       return rethrowConstraintViolation(err);
+    }
+  }
+
+  // A plan that still carries a retired module is grandfathered for the
+  // subscriptions already on it, but cannot be given to a new one. Say so by name
+  // rather than with the generic "cannot add" text.
+  private refuseRetiredPlan(catalog: ProductModuleRow[], planModules: string[], removed: string[]): void {
+    const retired = catalog
+      .filter((m) => m.deprecated && !m.core && planModules.includes(m.key) && !removed.includes(m.key))
+      .map((m) => m.key)
+      .sort();
+    if (retired.length > 0) {
+      throw unprocessable(
+        `Plan sadrži povučen modul (${retired.map((k) => `"${k}"`).join(', ')}) i ne može se dodeliti novoj pretplati.`,
+        'unknown_module',
+      );
     }
   }
 

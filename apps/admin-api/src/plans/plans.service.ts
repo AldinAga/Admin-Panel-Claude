@@ -15,7 +15,7 @@ import { DB, Db, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
 import { enqueueOutbox, recordSubscriptionChange } from '../licenses/outbox';
 import { Actor } from '../operators/operators.service';
-import { computeEntitlements, LimitValue } from './entitlements';
+import { computeEntitlements, LimitValue, storedEffectiveModules } from './entitlements';
 import { entitlementError, limitMapOf, limitPairs, loadCatalog, moduleListOf } from './plan-input';
 
 export interface PlanView {
@@ -202,28 +202,36 @@ export class PlansService {
         // The stored plan keeps its own deprecated modules/limits; only newly
         // added ones are refused (computeEntitlements, `previous`).
         const catalog = await loadCatalog(tx, productId);
+        const modulesChanged = !sameSet(before.modules, after.modules);
         const rights = computeEntitlements({
           ...catalog,
-          plan: { modules: after.modules, limits: after.limits },
+          // A limits-only or price-only edit must not be blocked by dependency
+          // drift in a module list it did not touch, but its limits are still
+          // checked against the limit types.
+          plan: { modules: modulesChanged ? after.modules : [], limits: after.limits },
           extraModules: [],
           removedModules: [],
           limitOverrides: {},
-          previous: { modules: before.modules, limitKeys: Object.keys(before.limits) },
+          previous: {
+            modules: storedEffectiveModules(catalog.modules, before.modules, [], []),
+            limitKeys: Object.keys(before.limits),
+          },
         });
         if (!rights.ok) throw entitlementError(rights);
 
         // A change to the plan's modules or limits changes what every live
         // subscription on it is entitled to. Each must still be a valid grant,
         // and each must be announced to the consumers of the change feed.
-        const affects =
-          !sameSet(before.modules, after.modules) || JSON.stringify(before.limits) !== JSON.stringify(after.limits);
+        const affects = modulesChanged || JSON.stringify(before.limits) !== JSON.stringify(after.limits);
         const live = affects
           ? await tx
               .select()
               .from(schema.subscription)
               .where(and(eq(schema.subscription.planId, id), ne(schema.subscription.status, 'cancelled')))
           : [];
-        for (const sub of live) {
+        // Only a module change can invalidate a subscription's grant; a limits-only
+        // edit is still announced below but not re-validated.
+        for (const sub of modulesChanged ? live : []) {
           const subRights = computeEntitlements({
             ...catalog,
             plan: { modules: after.modules, limits: after.limits },
@@ -231,7 +239,7 @@ export class PlansService {
             removedModules: sub.removedModules,
             limitOverrides: limitMapOf('limitOverrides', sub.limitOverrides),
             previous: {
-              modules: [...before.modules, ...sub.extraModules],
+              modules: storedEffectiveModules(catalog.modules, before.modules, sub.extraModules, sub.removedModules),
               limitKeys: [...Object.keys(before.limits), ...Object.keys(limitMapOf('limitOverrides', sub.limitOverrides))],
             },
           });
