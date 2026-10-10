@@ -1,8 +1,7 @@
-import { Controller, Get, INestApplication, InternalServerErrorException, ServiceUnavailableException } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
+import { Controller, Module, Get, INestApplication, InternalServerErrorException, ServiceUnavailableException } from '@nestjs/common';
 import request from 'supertest';
-import { AppModule } from '../src/app.module';
 import { DomainError } from '../src/common/errors';
+import { createTestApp } from './app-harness';
 
 @Controller()
 class BoomController {
@@ -27,16 +26,15 @@ class BoomController {
   }
 }
 
+@Module({ controllers: [BoomController] })
+class BoomModule {}
+
 describe('health and error mapping (e2e)', () => {
   let app: INestApplication;
 
   beforeAll(async () => {
-    const mod = await Test.createTestingModule({
-      imports: [AppModule],
-      controllers: [BoomController],
-    }).compile();
-    app = mod.createNestApplication();
-    await app.init();
+    // AppModule now includes the database, so build it against the test DB.
+    ({ app } = await createTestApp([BoomModule]));
   });
 
   afterAll(async () => {

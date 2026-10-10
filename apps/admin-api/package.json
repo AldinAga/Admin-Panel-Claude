@@ -5,6 +5,7 @@
   "scripts": {
     "build": "nest build",
     "start": "node dist/main.js",
+    "bootstrap-owner": "node dist/operators/bootstrap-owner.js",
     "test": "jest"
   },
   "dependencies": {
