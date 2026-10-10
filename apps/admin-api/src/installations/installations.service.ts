@@ -166,6 +166,27 @@ export class InstallationsService {
       }
       const installationId = claimed[0].installationId;
 
+      // A subscription that stopped being trial|active while the code waited
+      // (past_due, suspended, cancelled) must not bring a new installation to
+      // life, the same allow-list creation applies. FOR SHARE holds the status
+      // steady until we commit: a parallel suspension queues behind us instead
+      // of slipping between this check and the licence below. The throw rolls
+      // the claim back, so the code is not burned and works once the
+      // subscription is live again.
+      const [owner] = await tx
+        .select({ status: schema.subscription.status })
+        .from(schema.installation)
+        .innerJoin(schema.subscription, eq(schema.subscription.id, schema.installation.subscriptionId))
+        .where(eq(schema.installation.id, installationId))
+        .for('share', { of: schema.subscription });
+      if (!owner || !LIVE_STATUSES.includes(owner.status)) {
+        throw new DomainError(
+          'subscription_not_live',
+          'Pretplata nije aktivna (probna ili aktivna) i instalacija se ne može aktivirati.',
+          409,
+        );
+      }
+
       // Allow-list on `pending`: an installation revoked while it waited must
       // not come back to life by presenting its code.
       const activated = await tx

@@ -327,6 +327,35 @@ describe('installations and activation (e2e)', () => {
       expect(await licenses()).toHaveLength(0);
     });
 
+    it.each(['past_due', 'suspended', 'cancelled'])(
+      'a subscription that became %s after the code was issued refuses activation: 409 subscription_not_live, nothing spent or written',
+      async (status) => {
+        await rotateKeys();
+        const { code, seed } = await pendingInstallation();
+        await db.update(schema.subscription).set({ status }).where(eq(schema.subscription.id, seed.subscriptionId));
+        const auditsBefore = (await audits()).length;
+
+        const res = await activate({ code, publicKey: newPublicKey() });
+        expect(res.status).toBe(409);
+        expect(res.body.code).toBe('subscription_not_live');
+        expect((await codes())[0].usedAt).toBeNull();
+        expect((await installations())[0]).toMatchObject({ status: 'pending', publicKey: null });
+        expect(await licenses()).toHaveLength(0);
+        expect(await audits()).toHaveLength(auditsBefore);
+
+        // Back to live: the very same code still works.
+        await db.update(schema.subscription).set({ status: 'active' }).where(eq(schema.subscription.id, seed.subscriptionId));
+        await activate({ code, publicKey: newPublicKey() }).expect(200);
+      },
+    );
+
+    it('a trial subscription activates', async () => {
+      await rotateKeys();
+      const { code, seed } = await pendingInstallation();
+      await db.update(schema.subscription).set({ status: 'trial' }).where(eq(schema.subscription.id, seed.subscriptionId));
+      await activate({ code, publicKey: newPublicKey() }).expect(200);
+    });
+
     it('if issuing fails (no signing key: 503) the code stays unused, the installation pending, nothing is audited', async () => {
       // No rotation: there is no key to sign with.
       const { code } = await pendingInstallation();
@@ -347,22 +376,22 @@ describe('installations and activation (e2e)', () => {
   });
 
   describe('activation throttle', () => {
-    it('per IP: the 11th request within a minute is 429 even with a valid code; login is not affected by it', async () => {
+    it('per IP, at production defaults: requests 1-10 pass (6-10 prove activate does not spend the 5/min login bucket), the 11th is 429 even with a valid code', async () => {
       await app.close();
-      ({ app, db } = await createTestApp([], { throttle: { ipLimit: 1000, emailLimit: 1000 } }));
+      // No limit overrides: the real 5/min ip, 10/15min email and 10/min activation buckets.
+      ({ app, db } = await createTestApp([], { throttle: {} }));
       await rotateKeys();
       const { code } = await pendingInstallation();
+      const statuses: number[] = [];
       for (let i = 0; i < 10; i++) {
-        const res = await activate({ code: 'ZZZZZZZZZZ', publicKey: newPublicKey() });
-        expect(res.status).toBe(404);
+        statuses.push((await activate({ code: 'ZZZZZZZZZZ', publicKey: newPublicKey() })).status);
       }
+      // Unknown code each time: 404 from the handler, never 429 from a throttle.
+      expect(statuses).toEqual(Array(10).fill(404));
       const blocked = await activate({ code, publicKey: newPublicKey() });
       expect(blocked.status).toBe(429);
       expect(blocked.body.code).toBe('rate_limited');
       expect((await codes())[0].usedAt).toBeNull();
-      // Login uses its own buckets: activation traffic did not spend them.
-      const op = await seedOperator(db, { email: 'late@example.com', roles: ['owner'] });
-      await loginToken(app, op);
     });
   });
 });

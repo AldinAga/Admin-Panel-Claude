@@ -40,7 +40,7 @@ export async function createTestApp(
         .overrideGuard(ActivationThrottlerGuard)
         .useValue({ canActivate: () => true });
   const mod = await builder.compile();
-  const app = mod.createNestApplication();
+  const app = mod.createNestApplication({ rawBody: true });
   await app.init();
   await resetDb(db);
   harnessDb = db;

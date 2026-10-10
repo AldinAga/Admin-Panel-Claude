@@ -1,0 +1,441 @@
+import { INestApplication } from '@nestjs/common';
+import { and, eq } from 'drizzle-orm';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import request from 'supertest';
+import { EMPTY_MEMORY, evaluateLicense, generateSigningKeyPair, type KeySet, type SignedKeySet } from '@platform/licensing';
+import { Db } from '../src/db/database.module';
+import * as schema from '../src/db/schema';
+import { KeysService } from '../src/keys/keys.service';
+import { createTestApp, loginToken, seedOperator } from './app-harness';
+import { resetDb, testDatabaseUrl } from './db-harness';
+import { activatedInstallation, newNonce, signedRequest, SignedOptions, unknownInstallationId, ActivatedInstallation } from './installation-fixtures';
+import { DAY } from './license-fixtures';
+
+const SYSTEM_ACTOR = { id: '00000000-0000-4000-8000-000000000001', ip: '10.0.0.1' };
+const MINUTE = 60_000;
+
+describe('installation API (e2e)', () => {
+  let app: INestApplication;
+  let db: Db;
+  let dir: string;
+  let keys: KeysService;
+  const saved = { dir: process.env.SIGNING_KEYS_DIR, url: process.env.DATABASE_URL };
+  const http = () => request(app.getHttpServer());
+
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'installation-api-keys-e2e-'));
+    process.env.SIGNING_KEYS_DIR = dir;
+    process.env.DATABASE_URL = testDatabaseUrl();
+    ({ app, db } = await createTestApp());
+    keys = app.get(KeysService);
+  });
+  afterAll(async () => {
+    await app.close();
+    await rm(dir, { recursive: true, force: true });
+    for (const [name, v] of [['SIGNING_KEYS_DIR', saved.dir], ['DATABASE_URL', saved.url]] as const) {
+      if (v === undefined) delete process.env[name];
+      else process.env[name] = v;
+    }
+  });
+  beforeEach(async () => {
+    await resetDb(db);
+    await keys.rotate(SYSTEM_ACTOR);
+  });
+
+  const inst = (opts: Parameters<typeof activatedInstallation>[2] = {}) => activatedInstallation(db, keys, opts);
+  // Sends one signed request; `o` shapes the signature, `tweak` can still
+  // change what goes over the wire after signing.
+  function call(i: ActivatedInstallation, o: SignedOptions, headers: Record<string, string | undefined> = {}) {
+    const r = signedRequest(i, o);
+    let t = http()[r.method.toLowerCase() as 'get' | 'post'](r.path).set({ ...r.headers, ...headers } as Record<string, string>);
+    for (const [k, v] of Object.entries(headers)) if (v === undefined) t = t.unset(k);
+    if (r.body !== '') t = t.set('Content-Type', 'application/json').send(r.body);
+    return t;
+  }
+  const getLicense = (i: ActivatedInstallation, o: Partial<SignedOptions> = {}, h: Record<string, string | undefined> = {}) =>
+    call(i, { path: '/v1/license', ...o }, h);
+  const heartbeat = (i: ActivatedInstallation, body: unknown, o: Partial<SignedOptions> = {}) =>
+    call(i, { method: 'POST', path: '/v1/heartbeat', body: JSON.stringify(body), ...o });
+  const licensesOf = (id: string) => db.select().from(schema.license).where(eq(schema.license.installationId, id)).orderBy(schema.license.revision);
+  const nonces = () => db.select().from(schema.requestNonce);
+  const unauthenticated = (res: request.Response) => {
+    expect(res.status).toBe(401);
+    expect(res.body.code).toBe('request_unauthenticated');
+  };
+
+  describe('authentication', () => {
+    it('a correctly signed GET /v1/license is 200 with that installation\'s licence and an ETag', async () => {
+      const i = await inst();
+      const res = await getLicense(i).expect(200);
+      expect(res.body.payload).toMatchObject({ installation_id: i.installationId, revision: 1 });
+      expect(res.headers.etag).toBe('"1"');
+      expect(res.headers['cache-control']).toBe('private, no-cache');
+      expect(await nonces()).toHaveLength(1);
+    });
+
+    it('interop: an installation activated through the real endpoint can fetch its licence with the key it activated with', async () => {
+      const seed = await (await import('./license-fixtures')).seedSubscription(db, { now: new Date() });
+      const owner = await seedOperator(db, { email: 'o@example.com', roles: ['owner'] });
+      const token = await loginToken(app, owner);
+      const created = await http()
+        .post(`/admin/v1/subscriptions/${seed.subscriptionId}/installations`)
+        .set({ Authorization: `Bearer ${token}` })
+        .send({ kind: 'on_prem', name: 'Lokal' })
+        .expect(201);
+      const pair = generateSigningKeyPair();
+      const activated = await http().post('/v1/installations/activate').send({ code: created.body.activationCode, publicKey: pair.publicKey }).expect(200);
+
+      const mine: ActivatedInstallation = { installationId: activated.body.installationId, subscriptionId: seed.subscriptionId, seed, privateKeyPem: pair.privateKeyPem, publicKey: pair.publicKey };
+      const res = await getLicense(mine).expect(200);
+      const keySet = activated.body.keySet as SignedKeySet;
+      const trusted: KeySet = { issued_at: keySet.payload.issued_at, keys: keySet.payload.keys };
+      expect(evaluateLicense({ envelope: res.body, installationId: mine.installationId, keySet: trusted, memory: EMPTY_MEMORY, now: new Date() }).state).toBe('VALID');
+    });
+
+    it('the same signed request replayed (same nonce) is 401; the first one had its effect', async () => {
+      const i = await inst();
+      const r = signedRequest(i, { path: '/v1/license' });
+      const send = () => http().get(r.path).set(r.headers).then((x) => x);
+      expect((await send()).status).toBe(200);
+      unauthenticated(await send());
+      expect(await nonces()).toHaveLength(1);
+    });
+
+    it('a replayed heartbeat has no second effect', async () => {
+      const i = await inst();
+      const r = signedRequest(i, { method: 'POST', path: '/v1/heartbeat', body: '{"version":"1.0.0"}' });
+      const send = () => http().post(r.path).set(r.headers).set('Content-Type', 'application/json').send(r.body);
+      expect((await send()).status).toBe(200);
+      await db.update(schema.installation).set({ version: 'changed-by-test' }).where(eq(schema.installation.id, i.installationId));
+      unauthenticated(await send());
+      const [row] = await db.select().from(schema.installation).where(eq(schema.installation.id, i.installationId));
+      expect(row.version).toBe('changed-by-test');
+    });
+
+    it('the same nonce from two different installations is not a replay', async () => {
+      const a = await inst();
+      const b = await inst({ seed: undefined });
+      const nonce = newNonce();
+      await getLicense(a, { nonce }).expect(200);
+      await getLicense(b, { nonce }).expect(200);
+    });
+
+    it('a timestamp 6 minutes in the past is 401 and stores no nonce', async () => {
+      const i = await inst();
+      unauthenticated(await getLicense(i, { timestamp: new Date(Date.now() - 6 * MINUTE).toISOString() }));
+      expect(await nonces()).toHaveLength(0);
+    });
+
+    it('a clock 6 minutes ahead is 401 too; 4 minutes either way is accepted', async () => {
+      const i = await inst();
+      unauthenticated(await getLicense(i, { timestamp: new Date(Date.now() + 6 * MINUTE).toISOString() }));
+      await getLicense(i, { timestamp: new Date(Date.now() - 4 * MINUTE).toISOString() }).expect(200);
+      await getLicense(i, { timestamp: new Date(Date.now() + 4 * MINUTE).toISOString() }).expect(200);
+    });
+
+    it("a request signed with another installation's key but claiming the first's id is 401; no nonce stored", async () => {
+      const victim = await inst();
+      const attacker = await inst();
+      unauthenticated(await getLicense(victim, { signWith: attacker.privateKeyPem }));
+      expect(await nonces()).toHaveLength(0);
+    });
+
+    it("a request claiming another installation's id (signed with own key) is 401", async () => {
+      const victim = await inst();
+      const attacker = await inst();
+      unauthenticated(await getLicense(attacker, { installationId: victim.installationId }));
+    });
+
+    it('the query string is part of the signature', async () => {
+      const i = await inst();
+      const r = signedRequest(i, { path: '/v1/license' });
+      unauthenticated(await http().get('/v1/license?x=1').set(r.headers));
+      await getLicense(i, { path: '/v1/license?x=1' }).expect(200);
+    });
+
+    it('the method is part of the signature', async () => {
+      const i = await inst();
+      const r = signedRequest(i, { method: 'GET', path: '/v1/heartbeat', body: '{"version":"1"}' });
+      unauthenticated(await http().post('/v1/heartbeat').set(r.headers).set('Content-Type', 'application/json').send(r.body));
+    });
+
+    it.each([
+      ['X-Installation-Id'],
+      ['X-Timestamp'],
+      ['X-Nonce'],
+      ['X-Signature'],
+    ])('a missing %s header is 401', async (header) => {
+      const i = await inst();
+      unauthenticated(await getLicense(i, {}, { [header]: undefined }));
+      expect(await nonces()).toHaveLength(0);
+    });
+
+    it.each([
+      ['installation id not a UUID', { 'X-Installation-Id': 'abc' }],
+      ['timestamp with an offset', { 'X-Timestamp': '2026-10-10T10:00:00+02:00' }],
+      ['timestamp not a date', { 'X-Timestamp': 'yesterday' }],
+      ['nonce too short', { 'X-Nonce': 'abc' }],
+      ['nonce with illegal characters', { 'X-Nonce': 'abcdefghijklmnop!!' }],
+      ['nonce too long', { 'X-Nonce': 'a'.repeat(65) }],
+      ['signature garbage', { 'X-Signature': '%%%' }],
+      ['signature too short', { 'X-Signature': 'AAAA' }],
+    ])('malformed header (%s) is 401', async (_label, headers) => {
+      const i = await inst();
+      unauthenticated(await getLicense(i, {}, headers));
+    });
+
+    it('all authentication failures return the same generic body (the response does not say which check failed)', async () => {
+      const i = await inst();
+      const other = await inst();
+      const bodies = [
+        (await getLicense(i, { timestamp: new Date(Date.now() - 6 * MINUTE).toISOString() })).body,
+        (await getLicense(i, { signWith: other.privateKeyPem })).body,
+        (await getLicense(i, {}, { 'X-Nonce': 'x' })).body,
+        (await getLicense({ ...i, installationId: unknownInstallationId() })).body,
+      ];
+      for (const b of bodies) expect(b).toEqual(bodies[0]);
+      expect(bodies[0].code).toBe('request_unauthenticated');
+    });
+
+    it('an unknown installation id is 401', async () => {
+      const i = await inst();
+      unauthenticated(await getLicense(i, { installationId: unknownInstallationId() }));
+    });
+
+    it('a pending installation is 401', async () => {
+      const i = await inst({ installationStatus: 'pending', withLicense: false });
+      unauthenticated(await getLicense(i));
+    });
+
+    it('a revoked installation with a valid signature is 403 installation_revoked', async () => {
+      const i = await inst({ installationStatus: 'revoked' });
+      const res = await getLicense(i);
+      expect(res.status).toBe(403);
+      expect(res.body.code).toBe('installation_revoked');
+      expect(res.headers['cache-control']).toBe('no-store');
+      expect(await nonces()).toHaveLength(0);
+    });
+
+    it('a revoked installation with a bad signature is 401, not 403 (status is not disclosed to a forger)', async () => {
+      const i = await inst({ installationStatus: 'revoked' });
+      const forger = generateSigningKeyPair();
+      unauthenticated(await getLicense(i, { signWith: forger.privateKeyPem }));
+    });
+
+    it('a revoked installation cannot send a heartbeat', async () => {
+      const i = await inst({ installationStatus: 'revoked' });
+      expect((await heartbeat(i, { version: '1.0.0' })).status).toBe(403);
+      const [row] = await db.select().from(schema.installation).where(eq(schema.installation.id, i.installationId));
+      expect(row.version).toBeNull();
+    });
+
+    it('error responses are not cacheable', async () => {
+      const i = await inst();
+      const res = await getLicense(i, { signWith: generateSigningKeyPair().privateKeyPem });
+      expect(res.headers['cache-control']).toBe('no-store');
+    });
+  });
+
+  describe('GET /v1/license', () => {
+    it('404 license_not_found when the installation has no licence yet', async () => {
+      const i = await inst({ withLicense: false });
+      const res = await getLicense(i);
+      expect(res.status).toBe(404);
+      expect(res.body.code).toBe('license_not_found');
+    });
+
+    it('with 20 of 30 lease days left the licence is returned as is (no new revision)', async () => {
+      const i = await inst({ remainingDays: 20 });
+      const res = await getLicense(i).expect(200);
+      expect(res.body.payload.revision).toBe(1);
+      expect(res.headers['x-license-refresh-error']).toBeUndefined();
+      expect(await licensesOf(i.installationId)).toHaveLength(1);
+    });
+
+    it('with 10 of 30 lease days left a new revision is issued first and returned (Review Focus 2)', async () => {
+      const i = await inst({ remainingDays: 10 });
+      const res = await getLicense(i).expect(200);
+      expect(res.body.payload.revision).toBe(2);
+      expect(res.headers.etag).toBe('"2"');
+      const rows = await licensesOf(i.installationId);
+      expect(rows.map((r) => r.revision)).toEqual([1, 2]);
+      expect(rows[1].validUntil.getTime()).toBeGreaterThan(Date.now() + 25 * DAY);
+      // The next call finds a fresh lease and issues nothing more.
+      const again = await getLicense(i).expect(200);
+      expect(again.body.payload.revision).toBe(2);
+      expect(await licensesOf(i.installationId)).toHaveLength(2);
+    });
+
+    it('an already expired lease is refreshed too', async () => {
+      const i = await inst({ remainingDays: -2 });
+      const res = await getLicense(i).expect(200);
+      expect(res.body.payload.revision).toBe(2);
+    });
+
+    it.each(['trial', 'active', 'past_due'])('a %s subscription is refreshed', async (status) => {
+      const i = await inst({ status, remainingDays: 10 });
+      expect((await getLicense(i).expect(200)).body.payload.revision).toBe(2);
+    });
+
+    it.each(['suspended', 'cancelled'])('a %s subscription is NOT refreshed: the last licence comes back, nothing issued', async (status) => {
+      const i = await inst({ status, remainingDays: 10 });
+      const res = await getLicense(i).expect(200);
+      expect(res.body.payload.revision).toBe(1);
+      expect(await licensesOf(i.installationId)).toHaveLength(1);
+    });
+
+    it('a licence already running to the end of the paid period is not re-issued on every call', async () => {
+      const seed = await (await import('./license-fixtures')).seedSubscription(db, { now: new Date(), periodEndInDays: 5 });
+      const i = await inst({ seed });
+      expect((await licensesOf(i.installationId))[0].validUntil.getTime()).toBeLessThan(Date.now() + 6 * DAY);
+      for (let n = 0; n < 3; n++) expect((await getLicense(i).expect(200)).body.payload.revision).toBe(1);
+      expect(await licensesOf(i.installationId)).toHaveLength(1);
+    });
+
+    it('if the refresh fails, the last licence is still returned with 200 and X-License-Refresh-Error', async () => {
+      const i = await inst({ remainingDays: 10 });
+      // No usable signing key: issuing throws a DomainError (503 no_signing_key).
+      await db.update(schema.signingKey).set({ status: 'retired' });
+      const res = await getLicense(i).expect(200);
+      expect(res.body.payload.revision).toBe(1);
+      expect(res.headers['x-license-refresh-error']).toBe('no_signing_key');
+      expect(await licensesOf(i.installationId)).toHaveLength(1);
+    });
+
+    it('if the stored rights no longer compute, the refresh error carries that code', async () => {
+      const i = await inst({ remainingDays: 10 });
+      await db.update(schema.plan).set({ modules: ['ghost_module'] }).where(eq(schema.plan.id, i.seed.planId));
+      const res = await getLicense(i).expect(200);
+      expect(res.body.payload.revision).toBe(1);
+      expect(res.headers['x-license-refresh-error']).toMatch(/^[a-z_]+$/);
+    });
+
+    it('two parallel requests at the refresh threshold produce exactly one new revision (repeated)', async () => {
+      for (let round = 0; round < 4; round++) {
+        await resetDb(db);
+        await keys.rotate(SYSTEM_ACTOR);
+        const i = await inst({ remainingDays: 10 });
+        const results = await Promise.all([getLicense(i), getLicense(i), getLicense(i)]);
+        expect(results.map((r) => r.status)).toEqual([200, 200, 200]);
+        expect(results.map((r) => r.body.payload.revision)).toEqual([2, 2, 2]);
+        expect((await licensesOf(i.installationId)).map((r) => r.revision)).toEqual([1, 2]);
+      }
+    });
+
+    it("never returns another installation's licence", async () => {
+      const a = await inst();
+      const b = await inst({ remainingDays: 3 });
+      const res = await getLicense(a).expect(200);
+      expect(res.body.payload.installation_id).toBe(a.installationId);
+    });
+
+    describe('If-None-Match', () => {
+      it('the current revision is 304 with no body and the ETag', async () => {
+        const i = await inst();
+        const res = await getLicense(i, {}, { 'If-None-Match': '"1"' });
+        expect(res.status).toBe(304);
+        expect(res.text).toBe('');
+        expect(res.headers.etag).toBe('"1"');
+      });
+
+      it('another revision is a full 200', async () => {
+        const i = await inst();
+        const res = await getLicense(i, {}, { 'If-None-Match': '"0"' });
+        expect(res.status).toBe(200);
+        expect(res.body.payload.revision).toBe(1);
+      });
+
+      it('the comparison happens AFTER a refresh: the old revision gets the new licence, not a 304', async () => {
+        const i = await inst({ remainingDays: 10 });
+        const res = await getLicense(i, {}, { 'If-None-Match': '"1"' });
+        expect(res.status).toBe(200);
+        expect(res.body.payload.revision).toBe(2);
+        expect((await getLicense(i, {}, { 'If-None-Match': '"2"' })).status).toBe(304);
+      });
+
+      it('accepts a weak validator and a list containing the current one', async () => {
+        const i = await inst();
+        expect((await getLicense(i, {}, { 'If-None-Match': 'W/"1"' })).status).toBe(304);
+        expect((await getLicense(i, {}, { 'If-None-Match': '"7", "1"' })).status).toBe(304);
+      });
+
+      it('a 304 still needs a valid signature', async () => {
+        const i = await inst();
+        const res = await getLicense(i, { signWith: generateSigningKeyPair().privateKeyPem }, { 'If-None-Match': '"1"' });
+        expect(res.status).toBe(401);
+      });
+    });
+  });
+
+  describe('POST /v1/heartbeat', () => {
+    it('records the version and time, and answers with serverTime and the latest revision', async () => {
+      const i = await inst();
+      const before = Date.now();
+      const res = await heartbeat(i, { version: '2.4.1' }).expect(200);
+      expect(res.body.latestRevision).toBe(1);
+      expect(Math.abs(Date.parse(res.body.serverTime) - Date.now())).toBeLessThan(10_000);
+      expect(res.body.serverTime).toMatch(/Z$/);
+      const [row] = await db.select().from(schema.installation).where(eq(schema.installation.id, i.installationId));
+      expect(row.version).toBe('2.4.1');
+      expect(row.lastHeartbeatAt!.getTime()).toBeGreaterThanOrEqual(before - 2000);
+    });
+
+    it('latestRevision is null when there is no licence', async () => {
+      const i = await inst({ withLicense: false });
+      const res = await heartbeat(i, { version: '1' }).expect(200);
+      expect(res.body.latestRevision).toBeNull();
+    });
+
+    it('a heartbeat touches only its own installation', async () => {
+      const a = await inst();
+      const b = await inst();
+      await heartbeat(a, { version: '9.9.9' }).expect(200);
+      const [rowB] = await db.select().from(schema.installation).where(eq(schema.installation.id, b.installationId));
+      expect(rowB.version).toBeNull();
+      expect(rowB.lastHeartbeatAt).toBeNull();
+    });
+
+    it('the signature covers the raw body: a body different from the signed one is 401 and writes nothing', async () => {
+      const i = await inst();
+      unauthenticated(await heartbeat(i, { version: 'evil' }, { signedBody: JSON.stringify({ version: 'good' }) }));
+      const [row] = await db.select().from(schema.installation).where(eq(schema.installation.id, i.installationId));
+      expect(row.version).toBeNull();
+    });
+
+    it('the body is hashed as sent: extra whitespace is part of what is signed', async () => {
+      const i = await inst();
+      await call(i, { method: 'POST', path: '/v1/heartbeat', body: '{ "version" :  "1.0" }' }).expect(200);
+    });
+
+    it.each([
+      ['unknown field', { version: '1', extra: 1 }, 'unknown_field'],
+      ['missing version', {}, undefined],
+      ['version not a string', { version: 3 }, undefined],
+      ['empty version', { version: '  ' }, undefined],
+      ['version over 64 chars', { version: 'v'.repeat(65) }, undefined],
+    ])('validation: %s is 422 and nothing is written', async (_label, body, code) => {
+      const i = await inst();
+      const res = await heartbeat(i, body);
+      expect(res.status).toBe(422);
+      if (code) expect(res.body.code).toBe(code);
+      const [row] = await db.select().from(schema.installation).where(eq(schema.installation.id, i.installationId));
+      expect(row.version).toBeNull();
+    });
+
+    it('a version of exactly 64 characters is accepted', async () => {
+      const i = await inst();
+      await heartbeat(i, { version: 'v'.repeat(64) }).expect(200);
+    });
+  });
+
+  it('only revoked/pending installations are refused while an active one on the same subscription still works', async () => {
+    const seed = await (await import('./license-fixtures')).seedSubscription(db, { now: new Date() });
+    const live = await inst({ seed });
+    const revoked = await inst({ seed, installationStatus: 'revoked' });
+    await getLicense(live).expect(200);
+    expect((await getLicense(revoked)).status).toBe(403);
+    expect(await db.select().from(schema.installation).where(and(eq(schema.installation.subscriptionId, seed.subscriptionId)))).toHaveLength(2);
+  });
+});
