@@ -247,8 +247,8 @@ describe('operator management (e2e)', () => {
           ids.push(op.id);
         }
         const results = await Promise.allSettled([
-          service.patch(ids[1], { roles: ['readonly'] }),
-          service.patch(ids[0], { roles: ['readonly'] }),
+          service.patch(ids[1], { roles: ['readonly'] }, { id: ids[0] }),
+          service.patch(ids[0], { roles: ['readonly'] }, { id: ids[1] }),
         ]);
         expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
         const rejected = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;

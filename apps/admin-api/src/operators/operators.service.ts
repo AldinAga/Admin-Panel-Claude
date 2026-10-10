@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { AuditService } from '../audit/audit.service';
 import { DomainError } from '../common/errors';
 import { DB, Db, Tx, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
@@ -18,6 +19,20 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const MIN_PASSWORD_LENGTH = 12;
 
+// Who is making the change and from where; passed explicitly by the controller
+// so the service never reaches for request state of its own.
+export interface Actor {
+  id: string;
+  ip?: string;
+}
+
+// Audit snapshots are built from this allow-list of fields on purpose: copying
+// the operator row would put password_hash and totp_secret into a table that
+// is append-only and can never be scrubbed afterwards.
+function auditView(v: { email: string; name: string; status: string; roles: string[] }) {
+  return { email: v.email, name: v.name, status: v.status, roles: [...v.roles].sort() };
+}
+
 const invalid = (message: string) => new DomainError('validation_error', message, 400);
 
 function isUniqueViolation(err: unknown): boolean {
@@ -35,9 +50,12 @@ function parseRoles(value: unknown): string[] {
 
 @Injectable()
 export class OperatorsService {
-  constructor(@Inject(DB) private readonly db: Db) {}
+  constructor(
+    @Inject(DB) private readonly db: Db,
+    private readonly audit: AuditService,
+  ) {}
 
-  async create(body: unknown): Promise<OperatorView & { otpauthUri: string }> {
+  async create(body: unknown, actor: Actor): Promise<OperatorView & { otpauthUri: string }> {
     const b = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
     const email = typeof b.email === 'string' ? b.email.trim() : '';
     const name = typeof b.name === 'string' ? b.name.trim() : '';
@@ -59,7 +77,16 @@ export class OperatorsService {
           .values({ email, displayName: name, passwordHash, totpSecret })
           .returning({ id: schema.operator.id, status: schema.operator.status });
         await tx.insert(schema.operatorRole).values(roleRows.map((r) => ({ operatorId: op.id, roleId: r.id })));
-        // audit: Task 4
+        await this.audit.record(tx, {
+          actorType: 'operator',
+          actorId: actor.id,
+          action: 'operator.create',
+          entityType: 'operator',
+          entityId: op.id,
+          before: null,
+          after: auditView({ email, name, status: op.status, roles }),
+          ip: actor.ip,
+        });
         return op;
       });
       return { id: created.id, email, name, status: created.status, roles, otpauthUri: otpauthUri(totpSecret, email) };
@@ -71,7 +98,7 @@ export class OperatorsService {
     }
   }
 
-  async patch(id: string, body: unknown): Promise<OperatorView> {
+  async patch(id: string, body: unknown, actor: Actor): Promise<OperatorView> {
     const b = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
     const wantsRoles = b.roles !== undefined;
     const wantsStatus = b.status !== undefined;
@@ -128,7 +155,26 @@ export class OperatorsService {
             .where(and(eq(schema.operatorSession.operatorId, id), isNull(schema.operatorSession.revokedAt)));
         }
       }
-      // audit: Task 4
+      const before = auditView({
+        email: target.email,
+        name: target.displayName,
+        status: target.status,
+        roles: currentRoles,
+      });
+      const after = auditView({ email: target.email, name: target.displayName, status: newStatus, roles: newRoles });
+      // A request that changes nothing is not a state change and leaves no event.
+      if (JSON.stringify(before) !== JSON.stringify(after)) {
+        await this.audit.record(tx, {
+          actorType: 'operator',
+          actorId: actor.id,
+          action: 'operator.update',
+          entityType: 'operator',
+          entityId: id,
+          before,
+          after,
+          ip: actor.ip,
+        });
+      }
       return { id, email: target.email, name: target.displayName, status: newStatus, roles: newRoles };
     });
   }
