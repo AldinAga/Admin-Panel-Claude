@@ -76,6 +76,29 @@ describe('signing keys (e2e)', () => {
     const res = await http().get('/v1/keys');
     expect(res.status).toBe(503);
     expect(res.body.code).toBe('no_key_set');
+    // An error must not inherit the success cache header.
+    expect(res.headers['cache-control']).toBe('no-store');
+  });
+
+  it('GET /v1/keys?since walks the chain; a bad since is a 400 that is not cacheable', async () => {
+    const owner = await login(['owner']);
+    for (let i = 0; i < 3; i++) expect((await rotate(owner)).status).toBe(201);
+    const sets = (await db.select().from(schema.keySet).orderBy(schema.keySet.issuedAt)).map((r) => r.envelope as SignedKeySet);
+    const res = await http().get('/v1/keys').query({ since: sets[0].payload.issued_at }).expect(200);
+    expect(res.headers['cache-control']).toBe('public, max-age=300');
+    expect(res.body.keySets).toEqual([sets[1], sets[2]]);
+    let trusted = acceptKeySet(sets[0], { issued_at: '2000-01-01T00:00:00.000Z', keys: sets[0].payload.keys });
+    for (const s of res.body.keySets as SignedKeySet[]) {
+      if (!trusted.ok) throw new Error('chain broke');
+      trusted = acceptKeySet(s, trusted.keySet);
+    }
+    expect(trusted.ok).toBe(true);
+    for (const bad of ['yesterday', '2030-02-31T00:00:00Z', '2030-01-01T00:00:00+02:00', '']) {
+      const r = await http().get('/v1/keys').query({ since: bad });
+      expect(r.status).toBe(400);
+      expect(r.body.code).toBe('invalid_since');
+      expect(r.headers['cache-control']).toBe('no-store');
+    }
   });
 
   it('owner rotates; the public endpoint serves the latest set, unauthenticated and cacheable, and a verifier accepts the chain', async () => {

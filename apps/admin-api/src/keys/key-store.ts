@@ -34,7 +34,7 @@ export class KeyStore {
   // POSIX and ignored on Windows, where the directory ACL is the protection.
   async save(keyId: string, pem: string): Promise<void> {
     const path = this.pathFor(keyId);
-    await mkdir(this.dir(), { recursive: true });
+    await mkdir(this.dir(), { recursive: true, mode: 0o700 });
     await writeFile(path, pem, { flag: 'wx', mode: 0o600 });
   }
 

@@ -254,6 +254,8 @@ export const signingKey = pgTable('signing_key', {
   publicKey: text('public_key').notNull(),
   activeFrom: ts('active_from').notNull(),
   activeUntil: ts('active_until'),
+  // When the key leaves the published set; see 0005_signing_key_retire_after.sql.
+  retireAfter: ts('retire_after'),
   status: text('status').notNull().default('active'),
 });
 

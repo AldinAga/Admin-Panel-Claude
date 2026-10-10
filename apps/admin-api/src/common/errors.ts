@@ -26,6 +26,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
   catch(error: unknown, host: ArgumentsHost): void {
     const res = host.switchToHttp().getResponse<Response>();
+    // A route may set a cache header before failing; an error must never be cached.
+    res.setHeader('Cache-Control', 'no-store');
 
     if (error instanceof DomainError) {
       res.status(error.status).json({ code: error.code, message: error.message });

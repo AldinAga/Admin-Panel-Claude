@@ -1,7 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { desc, eq, inArray, sql } from 'drizzle-orm';
+import { asc, desc, eq, gt, inArray, sql } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
 import {
+  derivePublicKey,
   generateSigningKeyPair,
   signKeySet,
   type PublicKeyEntry,
@@ -19,6 +20,7 @@ import { KeyStore } from './key-store';
 const ROTATION_LOCK = 8_100_001;
 // Used when there are no products to take lease+grace from (30 + 7 days).
 const DEFAULT_RETIRING_DAYS = 37;
+const MAX_SETS_PER_PAGE = 50;
 const DAY_MS = 86_400_000;
 const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
@@ -44,7 +46,7 @@ export class KeysService {
 
   async currentSigner(): Promise<{ keyId: string; privateKeyPem: string }> {
     const rows = await this.db
-      .select({ keyId: schema.signingKey.keyId })
+      .select({ keyId: schema.signingKey.keyId, publicKey: schema.signingKey.publicKey })
       .from(schema.signingKey)
       .where(eq(schema.signingKey.status, 'active'));
     if (rows.length === 0) {
@@ -53,12 +55,16 @@ export class KeysService {
     if (rows.length > 1) {
       throw new Error('Integrity error: more than one active signing key');
     }
-    return { keyId: rows[0].keyId, privateKeyPem: await this.loadPem(rows[0].keyId) };
+    return { keyId: rows[0].keyId, privateKeyPem: await this.loadPem(rows[0].keyId, rows[0].publicKey) };
   }
 
-  private async loadPem(keyId: string): Promise<string> {
+  // The file must belong to the row: a swapped or stale PEM would sign
+  // licences that no published public key verifies, which is worse than refusing.
+  private async loadPem(keyId: string, expectedPublicKey: string): Promise<string> {
     try {
-      return await this.store.load(keyId);
+      const pem = await this.store.load(keyId);
+      if (derivePublicKey(pem) !== expectedPublicKey) throw new Error('PEM does not match the stored public key');
+      return pem;
     } catch {
       // The row says this key exists but its file does not: signing with
       // anything else would be a fake, so fail loudly. The path stays out of the body.
@@ -76,6 +82,35 @@ export class KeysService {
       throw new DomainError('no_key_set', 'Skup ključeva još nije objavljen.', 503);
     }
     return row.envelope as SignedKeySet;
+  }
+
+  // Every set published after `since`, oldest first, so an installation that
+  // missed several rotations can walk the chain one accepted set at a time.
+  async keySetsSince(since: Date): Promise<{ keySets: SignedKeySet[] }> {
+    const rows = await this.db
+      .select({ envelope: schema.keySet.envelope })
+      .from(schema.keySet)
+      .where(gt(schema.keySet.issuedAt, since))
+      .orderBy(asc(schema.keySet.issuedAt))
+      .limit(MAX_SETS_PER_PAGE);
+    return { keySets: rows.map((r) => r.envelope as SignedKeySet) };
+  }
+
+  // A failure at COMMIT is ambiguous: the server may have committed before the
+  // connection dropped. Deleting the PEM of a key that is in fact committed
+  // would make it unable to sign anything ever, so the file is removed only on
+  // a positive answer that no row exists; if the question itself fails, keep it
+  // (an orphan file is harmless, a missing one is not).
+  private async certainlyNotCommitted(keyId: string): Promise<boolean> {
+    try {
+      const rows = await this.db
+        .select({ id: schema.signingKey.id })
+        .from(schema.signingKey)
+        .where(eq(schema.signingKey.keyId, keyId));
+      return rows.length === 0;
+    } catch {
+      return false;
+    }
   }
 
   async rotate(actor: Actor): Promise<{ newKeyId: string }> {
@@ -104,16 +139,19 @@ export class KeysService {
 
         // Keys whose window has closed leave the set (that is the revocation).
         const expired = live.filter(
-          (k) => k.status === 'retiring' && k.activeUntil !== null && k.activeUntil.getTime() <= issuedAt.getTime(),
+          (k) => k.status === 'retiring' && k.retireAfter !== null && k.retireAfter.getTime() <= issuedAt.getTime(),
         );
         const stillTrusted = live.filter((k) => k.status === 'retiring' && !expired.includes(k));
 
-        let retiringUntil: Date | null = null;
+        // Two dates (SPEC 5): active_until is the last instant the key may have
+        // signed, i.e. now; retire_after is when the key leaves the set, once
+        // every licence it issued has run through lease and grace.
+        let retireAfter: Date | null = null;
         if (previous) {
           const [{ days }] = await tx
             .select({ days: sql<number | null>`max(${schema.product.leaseDays} + ${schema.product.graceDays})` })
             .from(schema.product);
-          retiringUntil = new Date(issuedAt.getTime() + (days ?? DEFAULT_RETIRING_DAYS) * DAY_MS);
+          retireAfter = new Date(issuedAt.getTime() + (days ?? DEFAULT_RETIRING_DAYS) * DAY_MS);
         }
 
         const pair = generateSigningKeyPair();
@@ -132,7 +170,7 @@ export class KeysService {
         if (previous) {
           const [moved] = await tx
             .update(schema.signingKey)
-            .set({ status: 'retiring', activeUntil: retiringUntil })
+            .set({ status: 'retiring', activeUntil: issuedAt, retireAfter })
             .where(sql`${schema.signingKey.id} = ${previous.id} AND ${schema.signingKey.status} = 'active'`)
             .returning({ id: schema.signingKey.id });
           if (!moved) throw new Error('Integrity error: previous signing key changed during rotation');
@@ -153,7 +191,7 @@ export class KeysService {
         });
         const keys: PublicKeyEntry[] = [
           ...stillTrusted.map((k) => entry(k, k.activeUntil)),
-          ...(previous ? [entry(previous, retiringUntil)] : []),
+          ...(previous ? [entry(previous, issuedAt)] : []),
           entry({ keyId, publicKey: pair.publicKey, activeFrom: issuedAt }, null),
         ].sort((a, b) => a.active_from.localeCompare(b.active_from));
 
@@ -162,7 +200,7 @@ export class KeysService {
         // set verifiers trust is still open-ended; the very first key has no
         // predecessor and signs itself (the root a product pins).
         const signer = previous
-          ? { keyId: previous.keyId, privateKeyPem: await this.loadPem(previous.keyId) }
+          ? { keyId: previous.keyId, privateKeyPem: await this.loadPem(previous.keyId, previous.publicKey) }
           : { keyId, privateKeyPem: pair.privateKeyPem };
         const envelope = signKeySet({ type: 'keyset', issued_at: issuedAt.toISOString(), keys }, signer);
 
@@ -173,7 +211,7 @@ export class KeysService {
           action: 'key.rotate',
           entityType: 'signing_key',
           entityId: keyId,
-          before: null,
+          before: previous ? { keyId: previous.keyId, status: 'active' } : null,
           // Identifiers only, never key material.
           after: { newKeyId: keyId, retiringKeyId: previous ? previous.keyId : null },
           ip: actor.ip,
@@ -181,7 +219,7 @@ export class KeysService {
         return { newKeyId: keyId };
       });
     } catch (err) {
-      if (writtenKeyId) await this.store.discard(writtenKeyId);
+      if (writtenKeyId && (await this.certainlyNotCommitted(writtenKeyId))) await this.store.discard(writtenKeyId);
       throw err;
     }
   }

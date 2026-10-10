@@ -7,6 +7,8 @@ import { Pool } from 'pg';
 import {
   acceptKeySet,
   derivePublicKey,
+  findKey,
+  generateSigningKeyPair,
   signKeySet,
   type KeySet,
   type SignedKeySet,
@@ -123,7 +125,9 @@ describe('KeysService', () => {
 
     const ra = await keyRow(a);
     expect(ra.status).toBe('retiring');
-    expect(ra.activeUntil).not.toBeNull();
+    // active_until is the last instant the key may sign = the new set's issued_at.
+    expect(ra.activeUntil!.toISOString()).toBe(e2.payload.issued_at);
+    expect(ra.retireAfter!.getTime()).toBeGreaterThan(ra.activeUntil!.getTime());
     expect((await keyRow(b)).status).toBe('retiring');
     expect(await keyRow(c)).toMatchObject({ status: 'active', activeUntil: null });
     // The published entry carries the same end date as the row.
@@ -147,7 +151,7 @@ describe('KeysService', () => {
     expect(acceptKeySet(forged, t2)).toEqual({ ok: false, reason: 'unknown_key' });
   });
 
-  it('retiring end date = now + max(lease_days + grace_days) over products, 37 days with no products', async () => {
+  it('retire_after = now + max(lease_days + grace_days) over products, 37 days with no products', async () => {
     const now = new Date('2030-01-01T00:00:00.000Z');
     service.clock = () => now;
     const a = (await service.rotate(actor)).newKeyId;
@@ -156,14 +160,14 @@ describe('KeysService', () => {
       { key: 'p2', name: 'P2', leaseDays: 60, graceDays: 10 },
     ]);
     await service.rotate(actor);
-    expect((await keyRow(a)).activeUntil!.getTime()).toBe(now.getTime() + 1 + 70 * DAY);
+    expect((await keyRow(a)).retireAfter!.getTime()).toBe(now.getTime() + 1 + 70 * DAY);
 
     // Separate database state: no products at all.
     await resetDb(db);
     await rm(dir, { recursive: true, force: true });
     const x = (await service.rotate(actor)).newKeyId;
     await service.rotate(actor);
-    expect((await keyRow(x)).activeUntil!.getTime()).toBe(now.getTime() + 1 + 37 * DAY);
+    expect((await keyRow(x)).retireAfter!.getTime()).toBe(now.getTime() + 1 + 37 * DAY);
   });
 
   it('a retiring key whose end has passed is dropped from the next set and marked retired', async () => {
@@ -244,6 +248,8 @@ describe('KeysService', () => {
     const rows = await db.select().from(schema.auditEvent).orderBy(schema.auditEvent.seq);
     expect(rows.map((r) => r.action)).toEqual(['key.rotate', 'key.rotate']);
     expect(rows[0]).toMatchObject({ entityId: a, actorId: actor.id, ip: '10.0.0.1', after: { newKeyId: a, retiringKeyId: null } });
+    expect(rows[0].before).toBeNull();
+    expect(rows[1].before).toEqual({ keyId: a, status: 'active' });
     expect(rows[1].after).toEqual({ newKeyId: b, retiringKeyId: a });
     expect(JSON.stringify(rows)).not.toMatch(/BEGIN|PRIVATE/);
   });
@@ -280,5 +286,95 @@ describe('KeysService', () => {
     expect(discard).not.toHaveBeenCalled();
     expect(await readdir(dir)).toHaveLength(1);
   });
-});
 
+  it('a licence stamped by the old key before rotation still verifies; one stamped after its active_until does not (findKey)', async () => {
+    const t0 = new Date('2030-01-01T00:00:00.000Z');
+    service.clock = () => t0;
+    const a = (await service.rotate(actor)).newKeyId;
+    service.clock = () => new Date(t0.getTime() + 10 * DAY);
+    await service.rotate(actor);
+    const [e1, e2] = await envelopes();
+    const t2 = accept(e2, accept(e1, rootOf(e1)));
+    const end = Date.parse(t2.keys.find((k) => k.key_id === a)!.active_until!);
+    expect(end).toBe(Date.parse(e2.payload.issued_at));
+    expect(findKey(t2, a, new Date(end - DAY))?.key_id).toBe(a);
+    expect(findKey(t2, a, new Date(end))?.key_id).toBe(a);
+    expect(findKey(t2, a, new Date(end + 1))).toBeNull();
+  });
+
+  it('the database allows only one active key', async () => {
+    await service.rotate(actor);
+    await expect(
+      db.insert(schema.signingKey).values({ keyId: 'dup', publicKey: 'x', activeFrom: new Date(), status: 'active' }),
+    ).rejects.toThrow();
+  });
+
+  it('keeps the PEM when the commit is ambiguous (transaction committed, then the call rejected)', async () => {
+    const flaky = Object.create(db) as Db;
+    (flaky as unknown as { transaction: Db['transaction'] }).transaction = (async (fn: never) => {
+      await db.transaction(fn);
+      throw new Error('connection lost after commit');
+    }) as Db['transaction'];
+    await expect(new KeysService(flaky, new AuditService(), store).rotate(actor)).rejects.toThrow('connection lost');
+    const [row] = await db.select().from(schema.signingKey);
+    expect(row.status).toBe('active');
+    expect(await readdir(dir)).toEqual([row.keyId + ".pem"]);
+    expect((await service.currentSigner()).keyId).toBe(row.keyId);
+  });
+
+  it('keeps the PEM when it cannot be determined whether the commit happened', async () => {
+    const broken = Object.create(db) as Db;
+    (broken as unknown as { transaction: Db['transaction'] }).transaction = (async () => {
+      throw new Error('boom');
+    }) as Db['transaction'];
+    (broken as unknown as { select: Db['select'] }).select = (() => {
+      throw new Error('db unreachable');
+    }) as Db['select'];
+    // The transaction never ran, so no PEM was written; drive the check directly.
+    await store.save('sig-orphan', 'pem');
+    const svc = new KeysService(broken, new AuditService(), store) as unknown as {
+      certainlyNotCommitted(id: string): Promise<boolean>;
+    };
+    expect(await svc.certainlyNotCommitted('sig-orphan')).toBe(false);
+  });
+
+  it('refuses to sign with a PEM that does not match the stored public key (swapped file)', async () => {
+    const a = (await service.rotate(actor)).newKeyId;
+    const other = generateSigningKeyPair();
+    await writeFile(join(dir, a + ".pem"), other.privateKeyPem);
+    await expect(service.currentSigner()).rejects.toMatchObject({ status: 503, code: 'signing_key_unavailable' });
+    // Rotation signs with the previous key too, so it refuses as well, and leaves no trace.
+    await expect(service.rotate(actor)).rejects.toMatchObject({ status: 503, code: 'signing_key_unavailable' });
+    expect(await readdir(dir)).toEqual([a + ".pem"]);
+    expect(await keySets()).toHaveLength(1);
+    expect(await keyRow(a)).toMatchObject({ status: 'active' });
+  });
+
+  it('keySetsSince returns later sets ascending and the chain walks from the first', async () => {
+    for (let i = 0; i < 3; i++) await service.rotate(actor);
+    const sets = await envelopes();
+    const since = new Date(sets[0].payload.issued_at);
+    const { keySets: later } = await service.keySetsSince(since);
+    expect(later).toEqual([sets[1], sets[2]]);
+    let trusted = accept(sets[0], rootOf(sets[0]));
+    for (const s of later) trusted = accept(s, trusted);
+    expect((await service.keySetsSince(new Date(sets[2].payload.issued_at))).keySets).toEqual([]);
+  });
+
+  it('keySetsSince returns at most 50 sets', async () => {
+    const base = new Date('2030-01-01T00:00:00.000Z').getTime();
+    await db.insert(schema.keySet).values(
+      Array.from({ length: 55 }, (_, i) => ({ issuedAt: new Date(base + i * 1000), envelope: { i } })),
+    );
+    const { keySets } = await service.keySetsSince(new Date(0));
+    expect(keySets).toHaveLength(50);
+    expect((keySets[0] as unknown as { i: number }).i).toBe(0);
+  });
+
+  it('creates the keys directory owner-only', async () => {
+    if (process.platform === 'win32') return;
+    const nested = join(dir, 'private');
+    await new KeyStore(() => nested).save('sig-m', 'pem');
+    expect((await stat(nested)).mode & 0o777).toBe(0o700);
+  });
+});
