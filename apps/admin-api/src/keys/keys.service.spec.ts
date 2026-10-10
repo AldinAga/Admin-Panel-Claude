@@ -204,12 +204,12 @@ describe('KeysService', () => {
     for (const s of sets) trusted = accept(s, trusted);
   });
 
-  it('two simultaneous rotations serialise: both succeed with distinct keys and the chain verifies', async () => {
+  it('simultaneous rotations serialise: all succeed with distinct keys and the chain verifies', async () => {
     await service.rotate(actor);
-    const [x, y] = await Promise.all([service.rotate(actor), service.rotate(actor)]);
-    expect(x.newKeyId).not.toBe(y.newKeyId);
+    const results = await Promise.all(Array.from({ length: 5 }, () => service.rotate(actor)));
+    expect(new Set(results.map((r) => r.newKeyId)).size).toBe(5);
     const sets = await envelopes();
-    expect(sets).toHaveLength(3);
+    expect(sets).toHaveLength(6);
     let trusted = rootOf(sets[0]);
     for (const s of sets) trusted = accept(s, trusted);
     const rows = await db.select().from(schema.signingKey);
