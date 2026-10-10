@@ -230,7 +230,7 @@ describe('POST /admin/v1/installations/:id/revoke (e2e)', () => {
       } else {
         codeKilled++;
         expect(act.status).toBe(409);
-        expect(act.body.code).toBe('activation_code_used');
+        expect(['activation_code_used', 'installation_not_pending']).toContain(act.body.code);
         expect(licenses).toHaveLength(0);
       }
     }

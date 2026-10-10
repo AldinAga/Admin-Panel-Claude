@@ -6,7 +6,7 @@ export const DEFAULT_MIGRATIONS_DIR = join(__dirname, 'migrations');
 
 // Arbitrary constant: serialises concurrent migrators (two API instances
 // booting together) so neither tries to apply the same file twice.
-const MIGRATION_LOCK_KEY = 7_201_001;
+export const MIGRATION_LOCK_KEY = 7_201_001;
 
 // Applies every not-yet-recorded .sql file in name order, each file in its own
 // transaction together with its schema_migrations row. A file is therefore

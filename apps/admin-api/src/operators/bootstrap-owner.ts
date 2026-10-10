@@ -10,7 +10,7 @@ import { MIN_PASSWORD_LENGTH } from './operators.service';
 import { newTotpSecret, otpauthUri } from './totp';
 
 // Arbitrary constant; serialises concurrent bootstraps on one advisory lock.
-const BOOTSTRAP_LOCK_KEY = 7_301_001;
+export const BOOTSTRAP_LOCK_KEY = 7_301_001;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export interface BootstrapDeps {

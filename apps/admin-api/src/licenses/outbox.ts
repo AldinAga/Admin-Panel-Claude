@@ -26,7 +26,7 @@ export async function enqueueOutbox(
 // visible at COMMIT, so without this a poller can read seq 11, move its cursor
 // past 10, and never see 10 once that transaction commits. Holding the lock
 // from the insert to the commit makes seq order equal commit order.
-export const FEED_LOCK = 7_301_001;
+export const FEED_LOCK = 7_401_001;
 
 export interface SubscriptionChangeRow {
   productId: string;
