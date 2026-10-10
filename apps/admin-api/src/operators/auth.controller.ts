@@ -2,6 +2,7 @@ import { Body, Controller, Get, HttpCode, Inject, Post, Req, UseGuards } from '@
 import { eq } from 'drizzle-orm';
 import { DB, Db } from '../db/database.module';
 import * as schema from '../db/schema';
+import { LoginThrottlerGuard } from './login-throttle';
 import { OperatorAuthGuard, OperatorRequest } from './operator-auth.guard';
 import { AnySession } from './permissions';
 import { SessionsService } from './sessions.service';
@@ -15,6 +16,7 @@ export class AuthController {
 
   @Post('login')
   @HttpCode(200)
+  @UseGuards(LoginThrottlerGuard)
   async login(@Body() body: unknown): Promise<{ token: string; expiresAt: string }> {
     const b = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
     const { token, expiresAt } = await this.sessions.login(b.email, b.password, b.totp);

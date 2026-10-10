@@ -118,7 +118,7 @@ describe('permissions (e2e)', () => {
       const res = await http()
         .post('/admin/v1/operators')
         .set('Authorization', `Bearer ${token}`)
-        .set('X-TOTP', totpFor(op.totpSecret))
+        .set('X-TOTP', await totpFor(op.totpSecret))
         .send(body);
       const rows = await db.select().from(schema.operator).where(eq(schema.operator.email, body.email));
       if (role === 'owner') {

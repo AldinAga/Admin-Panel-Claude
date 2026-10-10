@@ -50,9 +50,9 @@ describe('migrate (real Postgres)', () => {
     await pool.end();
   });
 
-  it('applies 0001_init.sql on a fresh schema, then reports nothing to do', async () => {
+  it('applies every migration on a fresh schema, then reports nothing to do', async () => {
     await rebuildSchema(pool);
-    expect(await migrate(pool)).toEqual(['0001_init.sql']);
+    expect(await migrate(pool)).toEqual(['0001_init.sql', '0002_totp_last_step.sql']);
     expect(await migrate(pool)).toEqual([]);
   });
 

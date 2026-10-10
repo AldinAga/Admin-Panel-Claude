@@ -57,29 +57,30 @@ export function generateTotp(secret: string, now: Date = new Date()): string {
   return codeForCounter(base32Decode(secret), Math.floor(now.getTime() / 1000 / STEP_SECONDS));
 }
 
-// Accepts the current step and one either side (clock drift, typing time).
-// All three candidates are always compared so timing does not reveal which
-// step matched. There is no replay store in phase 1a: a code that was accepted
-// can be accepted again until its window passes (up to ~90 s).
-export function verifyTotp(secret: string, code: string, now: Date = new Date()): boolean {
-  if (!/^\d{6}$/.test(code)) return false;
+// Accepts the current step and one either side (clock drift, typing time) and
+// returns the step that matched, or null. All three candidates are always
+// compared so timing does not reveal which step matched. This function is
+// stateless: callers must record the returned step (operator.totp_last_step)
+// and refuse a step that is not newer, or a code can be replayed for ~90 s.
+export function verifyTotp(secret: string, code: string, now: Date = new Date()): number | null {
+  if (!/^\d{6}$/.test(code)) return null;
   let key: Buffer;
   try {
     key = base32Decode(secret);
   } catch {
-    return false;
+    return null;
   }
-  if (key.length === 0) return false;
+  if (key.length === 0) return null;
   const counter = Math.floor(now.getTime() / 1000 / STEP_SECONDS);
   const given = Buffer.from(code);
-  let ok = false;
+  let matched: number | null = null;
   for (const delta of [-1, 0, 1]) {
     // Steps before the epoch do not exist; compute anyway (constant work) but never match.
     const step = counter + delta;
     const match = timingSafeEqual(given, Buffer.from(codeForCounter(key, Math.max(step, 0))));
-    if (match && step >= 0) ok = true;
+    if (match && step >= 0) matched = step;
   }
-  return ok;
+  return matched;
 }
 
 export function otpauthUri(secret: string, email: string): string {

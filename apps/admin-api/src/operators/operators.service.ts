@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { DomainError } from '../common/errors';
 import { DB, Db, Tx, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
@@ -119,6 +119,14 @@ export class OperatorsService {
       }
       if (status !== undefined && status !== target.status) {
         await tx.update(schema.operator).set({ status }).where(eq(schema.operator.id, id));
+        // Disabling must end every live session in the same transaction; the
+        // guard's status check alone would let re-enabling revive old tokens.
+        if (status === 'disabled') {
+          await tx
+            .update(schema.operatorSession)
+            .set({ revokedAt: sql`now()` })
+            .where(and(eq(schema.operatorSession.operatorId, id), isNull(schema.operatorSession.revokedAt)));
+        }
       }
       // audit: Task 4
       return { id, email: target.email, name: target.displayName, status: newStatus, roles: newRoles };

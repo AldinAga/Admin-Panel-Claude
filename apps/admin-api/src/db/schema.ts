@@ -31,7 +31,10 @@ export const operator = pgTable('operator', {
   email: citext('email').notNull().unique(),
   displayName: text('display_name').notNull(),
   passwordHash: text('password_hash').notNull(),
+  // phase 1a: plaintext - encryption at rest planned
   totpSecret: text('totp_secret'),
+  // Newest TOTP time step already used (replay guard, see 0002_totp_last_step.sql).
+  totpLastStep: bigint('totp_last_step', { mode: 'number' }),
   status: text('status').notNull().default('active'),
 });
 

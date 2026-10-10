@@ -4,6 +4,7 @@ import { eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { Db } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
+import { generateTotp } from '../src/operators/totp';
 import * as passwordModule from '../src/operators/password';
 import { createTestApp, loginToken, seedOperator, totpFor } from './app-harness';
 import { resetDb } from './db-harness';
@@ -28,7 +29,7 @@ describe('operator auth (e2e)', () => {
     const op = await seedOperator(db, { email: 'ana@example.com', roles: ['sales'], name: 'Ana' });
     const res = await http()
       .post('/admin/v1/auth/login')
-      .send({ email: 'ana@example.com', password: op.password, totp: totpFor(op.totpSecret) })
+      .send({ email: 'ana@example.com', password: op.password, totp: await totpFor(op.totpSecret) })
       .expect(200);
     expect(res.body.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
     const ttl = new Date(res.body.expiresAt).getTime() - Date.now();
@@ -52,7 +53,7 @@ describe('operator auth (e2e)', () => {
 
   it('answers every wrong combination with the same 401 invalid_credentials', async () => {
     const op = await seedOperator(db, { email: 'ana@example.com', roles: ['owner'] });
-    const good = { email: op.email, password: op.password, totp: totpFor(op.totpSecret) };
+    const good = { email: op.email, password: op.password, totp: await totpFor(op.totpSecret) };
     const bodies = [];
     for (const bad of [
       { ...good, totp: good.totp === '000000' ? '111111' : '000000' },
@@ -74,7 +75,7 @@ describe('operator auth (e2e)', () => {
     const op = await seedOperator(db, { email: 'ana@example.com', roles: ['owner'], status: 'disabled' });
     const res = await http()
       .post('/admin/v1/auth/login')
-      .send({ email: op.email, password: op.password, totp: totpFor(op.totpSecret) })
+      .send({ email: op.email, password: op.password, totp: await totpFor(op.totpSecret) })
       .expect(401);
     expect(res.body.code).toBe('invalid_credentials');
   });
@@ -97,6 +98,35 @@ describe('operator auth (e2e)', () => {
     expect(res.body.code).toBe('session_invalid');
     const [row] = await db.select().from(schema.operatorSession);
     expect(row.revokedAt).not.toBeNull();
+  });
+
+  describe('TOTP replay', () => {
+    it('the same code used for a second login -> 401 invalid_credentials', async () => {
+      const op = await seedOperator(db, { email: 'ana@example.com', roles: ['owner'] });
+      const body = { email: op.email, password: op.password, totp: generateTotp(op.totpSecret, new Date()) };
+      await http().post('/admin/v1/auth/login').send(body).expect(200);
+      const res = await http().post('/admin/v1/auth/login').send(body).expect(401);
+      expect(res.body.code).toBe('invalid_credentials');
+      expect(await db.select().from(schema.operatorSession)).toHaveLength(1);
+    });
+
+    it('a wrong password does not burn the current code', async () => {
+      const op = await seedOperator(db, { email: 'ana@example.com', roles: ['owner'] });
+      const totp = generateTotp(op.totpSecret, new Date());
+      await http().post('/admin/v1/auth/login').send({ email: op.email, password: 'pogresna-lozinka-1', totp }).expect(401);
+      await http().post('/admin/v1/auth/login').send({ email: op.email, password: op.password, totp }).expect(200);
+    });
+
+    it('two simultaneous logins with one code: exactly one wins', async () => {
+      const op = await seedOperator(db, { email: 'ana@example.com', roles: ['owner'] });
+      const body = { email: op.email, password: op.password, totp: generateTotp(op.totpSecret, new Date()) };
+      const results = await Promise.all([
+        http().post('/admin/v1/auth/login').send(body),
+        http().post('/admin/v1/auth/login').send(body),
+      ]);
+      expect(results.map((r) => r.status).sort()).toEqual([200, 401]);
+      expect(await db.select().from(schema.operatorSession)).toHaveLength(1);
+    });
   });
 
   describe('session_invalid', () => {

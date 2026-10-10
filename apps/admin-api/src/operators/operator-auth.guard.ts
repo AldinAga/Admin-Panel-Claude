@@ -51,11 +51,11 @@ export class OperatorAuthGuard implements CanActivate {
     }
 
     if (this.reflector.get<boolean | undefined>(FRESH_TOTP_METADATA, handler) === true) {
-      // No replay store in phase 1a: a code accepted here can be accepted
-      // again until its ~90 s window closes. Acceptable because the session
-      // token and the password are still required alongside it.
+      // A code is single-use: its step is claimed in the database, so the
+      // same code (also one already used to log in) is refused the second time.
       const code = req.headers['x-totp'];
-      if (typeof code !== 'string' || !session.totpSecret || !verifyTotp(session.totpSecret, code)) {
+      const step = typeof code === 'string' && session.totpSecret ? verifyTotp(session.totpSecret, code) : null;
+      if (step === null || !(await this.sessions.consumeTotpStep(session.operatorId, step))) {
         throw new DomainError('totp_required', 'Potreban je važeći TOTP kod (zaglavlje X-TOTP).', 401);
       }
     }

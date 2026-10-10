@@ -3,7 +3,6 @@ import type { Readable, Writable } from 'node:stream';
 import { eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
-import { loadConfig } from '../config';
 import { Db, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
 import { hashPassword } from './password';
@@ -121,7 +120,11 @@ export async function runBootstrapOwner(deps: BootstrapDeps): Promise<number> {
 }
 
 async function main(): Promise<void> {
-  const pool = new Pool({ connectionString: loadConfig(process.env).databaseUrl });
+  // Only DATABASE_URL: loadConfig would also demand unrelated settings
+  // (signing keys dir) that a one-off bootstrap has no use for.
+  const databaseUrl = process.env.DATABASE_URL;
+  if (!databaseUrl) throw new Error('DATABASE_URL nije podešen.');
+  const pool = new Pool({ connectionString: databaseUrl });
   try {
     const code = await runBootstrapOwner({
       argv: process.argv.slice(2),

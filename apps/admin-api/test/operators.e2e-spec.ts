@@ -51,7 +51,7 @@ describe('operator management (e2e)', () => {
 
     it('POST with a wrong code -> 401 totp_required', async () => {
       const { op, token } = await owner();
-      const good = totpFor(op.totpSecret);
+      const good = await totpFor(op.totpSecret);
       // A code from far in the past is wrong whatever the clock does.
       const stale = generateTotp(op.totpSecret, new Date(Date.now() - 10 * 60_000));
       expect(stale).not.toBe(good);
@@ -69,7 +69,7 @@ describe('operator management (e2e)', () => {
 
     it('POST with the right code -> 201', async () => {
       const { op, token } = await owner();
-      await create(token, totpFor(op.totpSecret), newOp).expect(201);
+      await create(token, await totpFor(op.totpSecret), newOp).expect(201);
     });
 
     it('PATCH also needs a fresh code', async () => {
@@ -82,10 +82,42 @@ describe('operator management (e2e)', () => {
     });
   });
 
+  describe('fresh TOTP is single-use', () => {
+    it('the same code twice on POST -> second is 401 totp_required, nothing created', async () => {
+      const { op, token } = await owner();
+      const code = await totpFor(op.totpSecret);
+      await create(token, code, newOp).expect(201);
+      const res = await create(token, code, { ...newOp, email: 'druga@example.com' }).expect(401);
+      expect(res.body.code).toBe('totp_required');
+      expect(await db.select().from(schema.operator).where(eq(schema.operator.email, 'druga@example.com'))).toHaveLength(0);
+    });
+
+    it('the code that just logged the operator in cannot also authorise a change', async () => {
+      const op = await seedOperator(db, { email: 'owner@example.com', roles: ['owner'] });
+      const code = generateTotp(op.totpSecret, new Date());
+      const login = await request(app.getHttpServer())
+        .post('/admin/v1/auth/login')
+        .send({ email: op.email, password: op.password, totp: code })
+        .expect(200);
+      const res = await create(login.body.token, code, newOp).expect(401);
+      expect(res.body.code).toBe('totp_required');
+    });
+
+    it('a code from an older step is refused once a newer step was used', async () => {
+      const { op, token } = await owner();
+      const older = generateTotp(op.totpSecret, new Date(Date.now() - 30_000));
+      const newer = generateTotp(op.totpSecret, new Date());
+      expect(older).not.toBe(newer);
+      await db.update(schema.operator).set({ totpLastStep: null }).where(eq(schema.operator.id, op.id));
+      await create(token, newer, newOp).expect(201);
+      await create(token, older, { ...newOp, email: 'druga@example.com' }).expect(401);
+    });
+  });
+
   describe('create', () => {
     it('returns the otpauth URI once, hashes the password, assigns roles', async () => {
       const { op, token } = await owner();
-      const res = await create(token, totpFor(op.totpSecret), newOp).expect(201);
+      const res = await create(token, await totpFor(op.totpSecret), newOp).expect(201);
       expect(res.body).toMatchObject({ email: newOp.email, name: 'Nova', status: 'active', roles: ['finance'] });
       expect(res.body.otpauthUri).toMatch(
         /^otpauth:\/\/totp\/Admin%20Panel:nova%40example\.com\?secret=[A-Z2-7]{32}&issuer=Admin%20Panel/,
@@ -107,8 +139,8 @@ describe('operator management (e2e)', () => {
 
     it('409 email_taken for a duplicate email (case-insensitive)', async () => {
       const { op, token } = await owner();
-      await create(token, totpFor(op.totpSecret), newOp).expect(201);
-      const res = await create(token, totpFor(op.totpSecret), { ...newOp, email: 'NOVA@example.com' }).expect(409);
+      await create(token, await totpFor(op.totpSecret), newOp).expect(201);
+      const res = await create(token, await totpFor(op.totpSecret), { ...newOp, email: 'NOVA@example.com' }).expect(409);
       expect(res.body.code).toBe('email_taken');
     });
 
@@ -122,7 +154,7 @@ describe('operator management (e2e)', () => {
       ['roles not array', { email: 'a@b.rs', name: 'N', password: 'privremena-lozinka-2', roles: 'sales' }],
     ])('400 validation_error: %s, nothing written', async (_n, body) => {
       const { op, token } = await owner();
-      const res = await create(token, totpFor(op.totpSecret), body).expect(400);
+      const res = await create(token, await totpFor(op.totpSecret), body).expect(400);
       expect(res.body.code).toBe('validation_error');
       expect(await db.select().from(schema.operator)).toHaveLength(1);
     });
@@ -132,7 +164,7 @@ describe('operator management (e2e)', () => {
     it('replaces roles and sets status', async () => {
       const { op, token } = await owner();
       const target = await seedOperator(db, { email: 'sales@example.com', roles: ['sales'] });
-      const res = await patch(token, totpFor(op.totpSecret), target.id, { roles: ['support', 'finance'], status: 'disabled' }).expect(200);
+      const res = await patch(token, await totpFor(op.totpSecret), target.id, { roles: ['support', 'finance'], status: 'disabled' }).expect(200);
       expect(res.body).toMatchObject({ id: target.id, status: 'disabled' });
       expect([...res.body.roles].sort()).toEqual(['finance', 'support']);
       const links = await db.select().from(schema.operatorRole).where(eq(schema.operatorRole.operatorId, target.id));
@@ -141,18 +173,35 @@ describe('operator management (e2e)', () => {
 
     it('404 for an unknown operator, 400 for an empty or invalid patch', async () => {
       const { op, token } = await owner();
-      const code = totpFor(op.totpSecret);
       const missing = '00000000-0000-4000-8000-000000000000';
-      expect((await patch(token, code, missing, { status: 'disabled' }).expect(404)).body.code).toBe('operator_not_found');
-      expect((await patch(token, code, 'not-a-uuid', { status: 'disabled' }).expect(404)).body.code).toBe('operator_not_found');
-      await patch(token, code, op.id, {}).expect(400);
-      await patch(token, code, op.id, { status: 'banned' }).expect(400);
-      await patch(token, code, op.id, { roles: ['god'] }).expect(400);
+      expect((await patch(token, await totpFor(op.totpSecret), missing, { status: 'disabled' }).expect(404)).body.code).toBe('operator_not_found');
+      expect((await patch(token, await totpFor(op.totpSecret), 'not-a-uuid', { status: 'disabled' }).expect(404)).body.code).toBe('operator_not_found');
+      await patch(token, await totpFor(op.totpSecret), op.id, {}).expect(400);
+      await patch(token, await totpFor(op.totpSecret), op.id, { status: 'banned' }).expect(400);
+      await patch(token, await totpFor(op.totpSecret), op.id, { roles: ['god'] }).expect(400);
+    });
+
+    it('disabling revokes every session: re-enabling does not revive an old token', async () => {
+      const { op, token } = await owner();
+      const target = await seedOperator(db, { email: 'sales@example.com', roles: ['sales'] });
+      const old = await loginToken(app, target);
+      await request(app.getHttpServer()).get('/admin/v1/auth/me').set('Authorization', `Bearer ${old}`).expect(200);
+
+      await patch(token, await totpFor(op.totpSecret), target.id, { status: 'disabled' }).expect(200);
+      await request(app.getHttpServer()).get('/admin/v1/auth/me').set('Authorization', `Bearer ${old}`).expect(401);
+      await patch(token, await totpFor(op.totpSecret), target.id, { status: 'active' }).expect(200);
+
+      const res = await request(app.getHttpServer()).get('/admin/v1/auth/me').set('Authorization', `Bearer ${old}`).expect(401);
+      expect(res.body.code).toBe('session_invalid');
+      const sessions = await db.select().from(schema.operatorSession).where(eq(schema.operatorSession.operatorId, target.id));
+      expect(sessions.every((s) => s.revokedAt !== null)).toBe(true);
+      // A fresh login after re-enabling works.
+      await loginToken(app, target);
     });
 
     it('409 last_owner when the only owner drops their own owner role; roles unchanged', async () => {
       const { op, token } = await owner();
-      const res = await patch(token, totpFor(op.totpSecret), op.id, { roles: ['sales'] }).expect(409);
+      const res = await patch(token, await totpFor(op.totpSecret), op.id, { roles: ['sales'] }).expect(409);
       expect(res.body.code).toBe('last_owner');
       const links = await db.select().from(schema.operatorRole).where(eq(schema.operatorRole.operatorId, op.id));
       expect(links).toHaveLength(1);
@@ -160,7 +209,7 @@ describe('operator management (e2e)', () => {
 
     it('409 last_owner when the only owner is disabled', async () => {
       const { op, token } = await owner();
-      const res = await patch(token, totpFor(op.totpSecret), op.id, { status: 'disabled' }).expect(409);
+      const res = await patch(token, await totpFor(op.totpSecret), op.id, { status: 'disabled' }).expect(409);
       expect(res.body.code).toBe('last_owner');
       const [row] = await db.select().from(schema.operator).where(eq(schema.operator.id, op.id));
       expect(row.status).toBe('active');
@@ -169,13 +218,13 @@ describe('operator management (e2e)', () => {
     it('a disabled owner does not count: the last ACTIVE owner is protected', async () => {
       const { op, token } = await owner();
       await seedOperator(db, { email: 'old@example.com', roles: ['owner'], status: 'disabled' });
-      await patch(token, totpFor(op.totpSecret), op.id, { roles: ['sales'] }).expect(409);
+      await patch(token, await totpFor(op.totpSecret), op.id, { roles: ['sales'] }).expect(409);
     });
 
     it('allows an owner to step down when another active owner exists', async () => {
       const { op, token } = await owner();
       await seedOperator(db, { email: 'second@example.com', roles: ['owner'] });
-      await patch(token, totpFor(op.totpSecret), op.id, { roles: ['sales'] }).expect(200);
+      await patch(token, await totpFor(op.totpSecret), op.id, { roles: ['sales'] }).expect(200);
     });
 
     it('two owners demoting each other concurrently cannot leave zero owners', async () => {

@@ -5,6 +5,8 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { DB, Db, PG_POOL } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
+import { getOptionsToken } from '@nestjs/throttler';
+import { LoginThrottlerGuard, loginThrottlers } from '../src/operators/login-throttle';
 import { hashPassword } from '../src/operators/password';
 import { generateTotp, newTotpSecret } from '../src/operators/totp';
 import { resetDb, setupTestDb } from './db-harness';
@@ -17,17 +19,27 @@ export interface TestApp {
 // Builds the real AppModule against the test database by swapping the two DB
 // providers for the harness pool. The module's PoolCloser then ends that pool
 // on app.close(), so callers must not end it themselves.
-export async function createTestApp(extra: ModuleMetadata['imports'] = []): Promise<TestApp> {
+// By default the login throttle is switched off: most specs log in dozens of
+// times from one IP. A spec that tests the throttle passes `throttle` to run
+// the real guard with these limits against a fresh in-memory counter.
+export async function createTestApp(
+  extra: ModuleMetadata['imports'] = [],
+  opts: { throttle?: { ipLimit?: number; emailLimit?: number } } = {},
+): Promise<TestApp> {
   const { pool, db } = await setupTestDb();
-  const mod = await Test.createTestingModule({ imports: [AppModule, ...(extra ?? [])] })
+  let builder = Test.createTestingModule({ imports: [AppModule, ...(extra ?? [])] })
     .overrideProvider(PG_POOL)
     .useValue(pool)
     .overrideProvider(DB)
-    .useValue(db)
-    .compile();
+    .useValue(db);
+  builder = opts.throttle
+    ? builder.overrideProvider(getOptionsToken()).useValue(loginThrottlers(opts.throttle))
+    : builder.overrideGuard(LoginThrottlerGuard).useValue({ canActivate: () => true });
+  const mod = await builder.compile();
   const app = mod.createNestApplication();
   await app.init();
   await resetDb(db);
+  harnessDb = db;
   return { app, db };
 }
 
@@ -58,7 +70,14 @@ export async function seedOperator(
   return { id: row.id, email: opts.email, totpSecret, password };
 }
 
-export function totpFor(secret: string): string {
+let harnessDb: Db | undefined;
+
+// Returns the current code AND clears the operator's replay marker first.
+// Codes are single-use now, but a spec routinely logs in and then makes a
+// fresh-TOTP call inside the same 30 s step; specs that test replay itself
+// call generateTotp directly instead.
+export async function totpFor(secret: string): Promise<string> {
+  await harnessDb!.update(schema.operator).set({ totpLastStep: null }).where(eq(schema.operator.totpSecret, secret));
   return generateTotp(secret, new Date());
 }
 
@@ -68,7 +87,7 @@ export async function loginToken(
 ): Promise<string> {
   const res = await request(app.getHttpServer())
     .post('/admin/v1/auth/login')
-    .send({ email: op.email, password: op.password, totp: totpFor(op.totpSecret) })
+    .send({ email: op.email, password: op.password, totp: await totpFor(op.totpSecret) })
     .expect(200);
   return res.body.token as string;
 }

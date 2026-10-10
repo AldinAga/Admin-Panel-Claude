@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, eq, gt, isNull, lt, or, sql } from 'drizzle-orm';
 import { DomainError } from '../common/errors';
 import { DB, Db } from '../db/database.module';
 import * as schema from '../db/schema';
@@ -45,10 +45,13 @@ export class SessionsService {
     // does not reveal which emails exist. The three checks are all evaluated
     // before any is looked at, for the same reason.
     const passwordOk = await verifyPassword(passwordText, op?.passwordHash ?? DUMMY_PASSWORD_HASH);
-    const totpOk = verifyTotp(op?.totpSecret ?? DUMMY_TOTP_SECRET, totpText);
-    if (!op || !op.totpSecret || op.status !== 'active' || !passwordOk || !totpOk) {
+    const totpStep = verifyTotp(op?.totpSecret ?? DUMMY_TOTP_SECRET, totpText);
+    if (!op || !op.totpSecret || op.status !== 'active' || !passwordOk || totpStep === null) {
       throw invalidCredentials();
     }
+    // Claimed only after every other factor passed, so a wrong password cannot
+    // burn the real owner's current code.
+    if (!(await this.consumeTotpStep(op.id, totpStep))) throw invalidCredentials();
 
     const token = randomBytes(32).toString('base64url');
     const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
@@ -90,6 +93,23 @@ export class SessionsService {
       .innerJoin(schema.permission, eq(schema.permission.id, schema.rolePermission.permissionId))
       .where(eq(schema.operatorRole.operatorId, row.operatorId));
     return { ...row, permissions: new Set(perms.map((p) => p.key)) };
+  }
+
+  // Replay guard: the UPDATE itself is the check. It succeeds only if this
+  // step is newer than the last one used, so a repeated code, an older code,
+  // or two simultaneous uses of one code yield no row for all but one caller.
+  async consumeTotpStep(operatorId: string, step: number): Promise<boolean> {
+    const rows = await this.db
+      .update(schema.operator)
+      .set({ totpLastStep: step })
+      .where(
+        and(
+          eq(schema.operator.id, operatorId),
+          or(isNull(schema.operator.totpLastStep), lt(schema.operator.totpLastStep, step)),
+        ),
+      )
+      .returning({ id: schema.operator.id });
+    return rows.length === 1;
   }
 
   // Conditional on the session still being live; a second logout is a no-op.
