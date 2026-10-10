@@ -52,3 +52,24 @@ export function rejectUnknownFields(body: Record<string, unknown>, allowed: read
   const bad = Object.keys(body).find((k) => !allowed.includes(k));
   if (bad !== undefined) throw unprocessable(`Nepoznato polje: ${bad}.`, 'unknown_field');
 }
+
+const sqlState = (err: unknown): string | undefined => {
+  // Drizzle wraps driver errors; the SQLSTATE lives on the error or its cause.
+  const e = err as { code?: string; cause?: { code?: string } };
+  return e?.code ?? e?.cause?.code;
+};
+
+// A foreign-key (23503) or CHECK (23514) violation means a value the service
+// did not foresee (usually a row that vanished or changed between its read and
+// its write). It is the caller's bad input, not a server fault, so it must
+// never surface as a 500.
+export function rethrowConstraintViolation(err: unknown): never {
+  const state = sqlState(err);
+  if (state === '23503') {
+    throw unprocessable('Povezani zapis ne postoji ili je u međuvremenu promenjen. Osvežite prikaz i pokušajte ponovo.', 'invalid_reference');
+  }
+  if (state === '23514') {
+    throw unprocessable('Neka od vrednosti nije u dozvoljenom opsegu.', 'constraint_violation');
+  }
+  throw err;
+}
