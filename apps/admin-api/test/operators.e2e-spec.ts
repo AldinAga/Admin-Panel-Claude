@@ -181,22 +181,34 @@ describe('operator management (e2e)', () => {
     it('two owners demoting each other concurrently cannot leave zero owners', async () => {
       // Calls the service directly: through HTTP the loser is usually stopped
       // earlier by the guard (its role was already removed), which would hide
-      // the race this test exists for.
-      const a = await seedOperator(db, { email: 'a@example.com', roles: ['owner'] });
-      const b = await seedOperator(db, { email: 'b@example.com', roles: ['owner'] });
+      // the race this test exists for. Repeated because a single attempt can
+      // serialise by luck; without the owner-role lock a few rounds are enough
+      // to leave zero owners.
       const service = app.get(OperatorsService, { strict: false });
-      const results = await Promise.allSettled([
-        service.patch(b.id, { roles: ['readonly'] }),
-        service.patch(a.id, { roles: ['readonly'] }),
-      ]);
-      expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
-      const rejected = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
-      expect(rejected.reason).toMatchObject({ code: 'last_owner', status: 409 });
-      const { rows } = await db.execute<{ n: number }>(
-        sql`SELECT count(*)::int AS n FROM operator_role orl JOIN role r ON r.id = orl.role_id
-          JOIN operator o ON o.id = orl.operator_id WHERE r.key = 'owner' AND o.status = 'active'`,
-      );
-      expect(rows[0].n).toBe(1);
-    });
+      const [ownerRole] = await db.select().from(schema.role).where(eq(schema.role.key, 'owner'));
+      for (let round = 0; round < 25; round++) {
+        await resetDb(db);
+        const ids: string[] = [];
+        for (const email of ['a@example.com', 'b@example.com']) {
+          const [op] = await db
+            .insert(schema.operator)
+            .values({ email, displayName: email, passwordHash: 'x', totpSecret: 'AAAAAAAAAAAAAAAA' })
+            .returning({ id: schema.operator.id });
+          await db.insert(schema.operatorRole).values({ operatorId: op.id, roleId: ownerRole.id });
+          ids.push(op.id);
+        }
+        const results = await Promise.allSettled([
+          service.patch(ids[1], { roles: ['readonly'] }),
+          service.patch(ids[0], { roles: ['readonly'] }),
+        ]);
+        expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+        const rejected = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
+        expect(rejected.reason).toMatchObject({ code: 'last_owner', status: 409 });
+        const { rows } = await db.execute<{ n: number }>(
+          sql`SELECT count(*)::int AS n FROM operator_role WHERE role_id = ${ownerRole.id}`,
+        );
+        expect(rows[0].n).toBe(1);
+      }
+    }, 60_000);
   });
 });
