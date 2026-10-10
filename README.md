@@ -170,6 +170,9 @@ klasifikaciju izolacije (instalacija A ne vidi B, token proizvoda X ne vidi proi
   pokrenite servise pod posebnim nalogom, i redovno pravite rezervnu kopiju (šifrovanu, van
   servera). Izgubljen ključ znači da postojeće licence moraju da se ponovo izdaju posle nove
   rotacije.
+- **Pooler baze.** Svaka konekcija se otvara sa `-c DateStyle=ISO` (kursori listi porede
+  tekst vremena). Pooler koji odbija startne parametre (npr. pgbouncer) treba podesiti sa
+  `ignore_startup_parameters = options`.
 - **Nikad ne commitujte** `.keys*` direktorijume ni `.env` fajlove; oboje je u `.gitignore`
   (pored `.env.example` i `.env.test.example`, koji su jedini dozvoljeni).
 - Migracije primenite pre pokretanja nove verzije servisa.

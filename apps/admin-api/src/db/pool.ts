@@ -6,16 +6,13 @@ import { Pool } from 'pg';
 // strings: with the server, database or role defaulting to another style the
 // textual form changes (day/month order, no "T"/offset), and a cursor produced
 // by one connection would no longer order or compare like the rows of another.
-// A SET on connect (rather than the `options` startup parameter) also works
-// behind poolers that reject unknown startup parameters. The SET is queued
-// before the pool hands the connection out, so no query can run without it.
+//
+// Sent as a startup parameter, so it is in force before the first query on
+// every connection. (A SET issued from pool.on('connect') cannot be awaited:
+// the first real query then runs while it is still in flight, which pg
+// already warns is deprecated.) A pooler in front of the database that rejects
+// startup options must be told to ignore this one (pgbouncer:
+// ignore_startup_parameters = options).
 export function createPool(connectionString: string): Pool {
-  const pool = new Pool({ connectionString });
-  pool.on('connect', (client) => {
-    client.query("SET DateStyle = 'ISO'").catch((err: unknown) => {
-      // A connection that cannot be pinned must not be used silently.
-      client.emit('error', err instanceof Error ? err : new Error(String(err)));
-    });
-  });
-  return pool;
+  return new Pool({ connectionString, options: '-c DateStyle=ISO' });
 }
