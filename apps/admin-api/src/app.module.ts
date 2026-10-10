@@ -4,10 +4,12 @@ import { AuditModule } from './audit/audit.module';
 import { AllExceptionsFilter } from './common/errors';
 import { DatabaseModule } from './db/database.module';
 import { HealthController } from './health.controller';
+import { ClientsModule } from './clients/clients.module';
 import { OperatorsModule } from './operators/operators.module';
+import { ProductsModule } from './products/products.module';
 
 @Module({
-  imports: [DatabaseModule, OperatorsModule, AuditModule],
+  imports: [DatabaseModule, OperatorsModule, AuditModule, ClientsModule, ProductsModule],
   controllers: [HealthController],
   // Registered via APP_FILTER so every app built from AppModule (main and
   // tests) maps errors the same way without remembering to wire it.

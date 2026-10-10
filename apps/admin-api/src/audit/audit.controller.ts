@@ -49,8 +49,8 @@ export class AuditController {
       .select()
       .from(schema.auditEvent)
       .where(filters.length ? and(...filters) : undefined)
-      // id as tiebreaker: events of one transaction share created_at.
-      .orderBy(desc(schema.auditEvent.createdAt), desc(schema.auditEvent.id))
+      // seq, not created_at: events of one transaction share created_at.
+      .orderBy(desc(schema.auditEvent.seq))
       .limit(limit);
 
     return {

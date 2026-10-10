@@ -14,6 +14,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
@@ -96,8 +97,11 @@ export const auditEvent = pgTable(
     before: jsonb('before'),
     after: jsonb('after'),
     ip: text('ip'),
+    // Insert order, see 0003_audit_seq.sql; the audit list sorts on it.
+    seq: bigint('seq', { mode: 'number' }).generatedAlwaysAsIdentity().notNull(),
   },
   (t) => [
+    unique('audit_event_seq_key').on(t.seq),
     index('audit_event_entity_idx').on(t.entityType, t.entityId),
     index('audit_event_created_idx').on(t.createdAt),
   ],

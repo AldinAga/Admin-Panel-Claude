@@ -171,6 +171,16 @@ describe('operator management (e2e)', () => {
       expect(links).toHaveLength(2);
     });
 
+    it('a patch that changes nothing writes no audit row', async () => {
+      const { op, token } = await owner();
+      const target = await seedOperator(db, { email: 'same@example.com', roles: ['finance'] });
+      await patch(token, await totpFor(op.totpSecret), target.id, { roles: ['finance'], status: 'active' }).expect(200);
+      expect(await db.select().from(schema.auditEvent)).toHaveLength(0);
+      // Control: a real change does write one, so the zero above is not vacuous.
+      await patch(token, await totpFor(op.totpSecret), target.id, { roles: ['support'] }).expect(200);
+      expect(await db.select().from(schema.auditEvent)).toHaveLength(1);
+    });
+
     it('404 for an unknown operator, 400 for an empty or invalid patch', async () => {
       const { op, token } = await owner();
       const missing = '00000000-0000-4000-8000-000000000000';

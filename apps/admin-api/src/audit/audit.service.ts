@@ -14,11 +14,17 @@ export interface AuditEventInput {
   ip?: string;
 }
 
-// Keys that must never reach the audit trail, compared case-insensitively with
-// underscores ignored so password_hash and passwordHash are both caught. Callers
-// are expected to build before/after from an explicit allow-list of fields; this
-// is the backstop for the day someone passes a whole row.
-const SECRET_KEYS = new Set(['passwordhash', 'totpsecret', 'totplaststep']);
+// Keys that must never reach the audit trail. A key is dropped when its name,
+// lower-cased with underscores removed, contains one of these fragments, so
+// password_hash, passwordHash, client_secret, apiToken and privateKey are all
+// caught. totplaststep is a replay marker, not a secret word, so it is listed
+// separately. Callers are expected to build before/after from an explicit
+// allow-list of fields; this is the backstop for the day someone passes a whole row.
+const SECRET_FRAGMENTS = ['secret', 'token', 'password', 'private', 'totplaststep'];
+const isSecretKey = (k: string) => {
+  const n = k.replace(/_/g, '').toLowerCase();
+  return SECRET_FRAGMENTS.some((f) => n.includes(f));
+};
 
 function scrub(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(scrub);
@@ -26,7 +32,7 @@ function scrub(value: unknown): unknown {
   if (value !== null && typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
-      if (SECRET_KEYS.has(k.replace(/_/g, '').toLowerCase())) continue;
+      if (isSecretKey(k)) continue;
       out[k] = scrub(v);
     }
     return out;

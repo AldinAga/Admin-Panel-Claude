@@ -74,6 +74,25 @@ describe('GET /admin/v1/audit (e2e)', () => {
     expect(res.body.items[49].after).toEqual({ n: 10 });
   });
 
+  it('events written in one transaction come back in reverse insert order', async () => {
+    await db.transaction(async (tx) => {
+      // Same transaction => identical created_at; only seq can order them.
+      // Many rows so a uuid-order fallback would not pass by luck.
+      for (let i = 0; i < 12; i++) {
+        await tx.insert(schema.auditEvent).values({
+          actorType: 'system',
+          action: 'client.update',
+          entityType: 'client',
+          entityId: 'c-1',
+          after: { n: i },
+        });
+      }
+    });
+    const { token } = await login(['readonly']);
+    const res = await get(token).expect(200);
+    expect(res.body.items.map((i: { after: { n: number } }) => i.after.n)).toEqual([11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]);
+  });
+
   it('limit=500 returns at most 200 rows', async () => {
     await seedEvents(230);
     const { token } = await login(['readonly']);

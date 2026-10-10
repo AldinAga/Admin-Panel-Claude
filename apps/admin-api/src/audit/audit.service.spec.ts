@@ -89,6 +89,32 @@ describe('AuditService.record', () => {
     expect(row.after).toEqual({ list: [{ ok: true }] });
   });
 
+  it('drops any key whose normalised name contains secret, token, password or private', async () => {
+    await withTransaction(db, (tx) =>
+      audit.record(
+        tx,
+        event({
+          before: { client_secret: 'x', apiToken: 'x', refresh_token_hash: 'x', newPassword: 'x', private_key: 'x', PrivateKeyPem: 'x', name: 'Kafe' },
+          after: { nested: [{ serviceTokenId: 'x', Secret: 'x', keep: 1 }] },
+        }),
+      ),
+    );
+    const [row] = await db.select().from(schema.auditEvent);
+    expect(row.before).toEqual({ name: 'Kafe' });
+    expect(row.after).toEqual({ nested: [{ keep: 1 }] });
+  });
+
+  it('two events written in one transaction get increasing seq, in insert order', async () => {
+    await withTransaction(db, async (tx) => {
+      await audit.record(tx, event({ action: 'first' }));
+      await audit.record(tx, event({ action: 'second' }));
+    });
+    const rows = await db.select().from(schema.auditEvent).orderBy(schema.auditEvent.seq);
+    expect(rows.map((r) => r.action)).toEqual(['first', 'second']);
+    expect(rows[0].createdAt.getTime()).toBe(rows[1].createdAt.getTime());
+    expect(rows[1].seq).toBeGreaterThan(rows[0].seq);
+  });
+
   it('the table itself refuses UPDATE and DELETE', async () => {
     await withTransaction(db, (tx) => audit.record(tx, event()));
     await expect(pool.query("UPDATE audit_event SET action = 'x'")).rejects.toThrow(/append-only/);

@@ -104,6 +104,29 @@ describe('permissions (e2e)', () => {
     await http().get('/probe/key.rotate').set('Authorization', `Bearer ${token}`).expect(403);
   });
 
+  describe.each([
+    ['client.write', '/admin/v1/clients', { name: 'Kafe Centar' }, schema.client],
+    ['product.write', '/admin/v1/products', { key: 'hotel', name: 'Hotelski sistem' }, schema.product],
+  ] as const)('POST %s route %s', (perm, path, body, table) => {
+    it.each(ROLES)('role %s: allowed only when the matrix grants it, nothing written otherwise', async (role) => {
+      const op = await seedOperator(db, { email: `${role}@example.com`, roles: [role] });
+      const token = await loginToken(app, op);
+      const res = await http().post(path).set('Authorization', `Bearer ${token}`).send(body);
+      const rows = await db.select().from(table);
+      const audits = await db.select().from(schema.auditEvent);
+      if (TABLE[role].includes(perm)) {
+        expect(res.status).toBe(201);
+        expect(rows).toHaveLength(1);
+        expect(audits).toHaveLength(1);
+      } else {
+        expect(res.status).toBe(403);
+        expect(res.body.code).toBe('forbidden');
+        expect(rows).toHaveLength(0);
+        expect(audits).toHaveLength(0);
+      }
+    });
+  });
+
   describe('POST /admin/v1/operators', () => {
     const body = {
       email: 'nova@example.com',
