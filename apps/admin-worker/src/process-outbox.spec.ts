@@ -1,4 +1,5 @@
-import { eq } from 'drizzle-orm';
+import { Logger } from '@nestjs/common';
+import { eq, sql } from 'drizzle-orm';
 import { Pool } from 'pg';
 import { EMPTY_MEMORY, evaluateLicense } from '@platform/licensing';
 import type { Db, Tx } from '../../admin-api/src/db/database.module';
@@ -9,6 +10,7 @@ import type { KeysService } from '../../admin-api/src/keys/keys.service';
 import { resetDb, setupTestDb } from '../../admin-api/test/db-harness';
 import { makeKeys, publishedKeySet, seedInstallation, seedSubscription } from '../../admin-api/test/license-fixtures';
 import { IssueFn, processOutboxBatch } from './process-outbox';
+import { tick } from './tick';
 
 const actor = { id: '00000000-0000-4000-8000-000000000001', ip: '10.0.0.1' };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -20,6 +22,8 @@ describe('processOutboxBatch', () => {
   let cleanup: () => Promise<void>;
 
   beforeAll(async () => {
+    // The worker logs every failure on purpose; keep the test output readable.
+    Logger.overrideLogger(false);
     ({ pool, db } = await setupTestDb());
   });
   afterAll(async () => {
@@ -202,5 +206,65 @@ describe('processOutboxBatch', () => {
 
     const rows = await licenses();
     expect(rows.map((r) => r.installationId)).toEqual(one.ids);
+  });
+
+  describe('backoff', () => {
+    const failing: IssueFn = async () => {
+      throw new Error('still broken');
+    };
+    const setAge = (seconds: number) =>
+      db.execute(sql`UPDATE outbox_event SET last_attempt_at = now() - ${seconds} * interval '1 second'`);
+
+    it('60 failing events polled back to back keep attempts <= 2 and none gives up', async () => {
+      const { seed } = await subscriptionWith(['active']);
+      for (let i = 0; i < 60; i++) await changed(seed.subscriptionId);
+
+      // What the loop does with no sleeping at all between iterations.
+      for (let i = 0; i < 5; i++) {
+        const r = await tick(db, failing);
+        expect(r.again).toBe(false);
+      }
+
+      const rows = await events();
+      expect(rows).toHaveLength(60);
+      expect(Math.max(...rows.map((r) => r.attempts))).toBeLessThanOrEqual(2);
+      expect(rows.every((r) => r.attempts >= 1 && !(r.lastError ?? '').startsWith('gave_up:'))).toBe(true);
+      expect(rows.every((r) => r.lastAttemptAt !== null)).toBe(true);
+    });
+
+    it('becomes eligible again only after min(2^attempts, 3600) seconds', async () => {
+      const { seed } = await subscriptionWith(['active']);
+      await changed(seed.subscriptionId);
+      await processOutboxBatch(db, failing); // attempts = 1 -> backoff 2 s
+
+      await setAge(1);
+      expect(await processOutboxBatch(db, failing)).toEqual({ processed: 0, failed: 0 });
+      await setAge(3);
+      expect(await processOutboxBatch(db, failing)).toEqual({ processed: 0, failed: 1 });
+      expect((await events())[0].attempts).toBe(2); // backoff now 4 s
+      await setAge(3);
+      expect(await processOutboxBatch(db, failing)).toEqual({ processed: 0, failed: 0 });
+      await setAge(5);
+      expect(await processOutboxBatch(db, realIssue)).toEqual({ processed: 1, failed: 0 });
+    });
+
+    it('waits 512 s after the ninth failure', async () => {
+      const { seed } = await subscriptionWith(['active']);
+      await changed(seed.subscriptionId);
+      await db.update(schema.outboxEvent).set({ attempts: 9 });
+      await setAge(500);
+      expect(await processOutboxBatch(db, realIssue)).toEqual({ processed: 0, failed: 0 });
+      await setAge(600);
+      expect(await processOutboxBatch(db, realIssue)).toEqual({ processed: 1, failed: 0 });
+    });
+
+    it('tick asks for an immediate re-poll only for a full batch with no failures', async () => {
+      const a = await subscriptionWith(['active']);
+      await changed(a.seed.subscriptionId);
+      await changed(a.seed.subscriptionId);
+      await changed(a.seed.subscriptionId);
+      expect((await tick(db, realIssue, 2)).again).toBe(true);
+      expect((await tick(db, realIssue, 2)).again).toBe(false); // one left: not full
+    });
   });
 });

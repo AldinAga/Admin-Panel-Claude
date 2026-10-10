@@ -68,7 +68,7 @@ export async function seedSubscription(
       productId: product.id,
       planId: plan.id,
       status: opts.status ?? 'active',
-      currentPeriodStart: new Date(opts.now.getTime() - DAY),
+      currentPeriodStart: new Date(opts.now.getTime() + Math.min(-1, (opts.periodEndInDays ?? 365) - 1) * DAY),
       currentPeriodEnd: new Date(opts.now.getTime() + (opts.periodEndInDays ?? 365) * DAY),
     })
     .returning();

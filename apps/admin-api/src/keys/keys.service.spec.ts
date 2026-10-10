@@ -223,7 +223,7 @@ describe('KeysService', () => {
   it('currentSigner: 503 no_signing_key before any rotation, then the active key with its PEM', async () => {
     await expect(service.currentSigner()).rejects.toMatchObject({ status: 503, code: 'no_signing_key' });
     const a = (await service.rotate(actor)).newKeyId;
-    expect(await service.currentSigner()).toEqual({ keyId: a, privateKeyPem: await store.load(a) });
+    expect(await service.currentSigner()).toEqual({ keyId: a, privateKeyPem: await store.load(a), activeFrom: expect.any(Date) });
     const b = (await service.rotate(actor)).newKeyId;
     expect((await service.currentSigner()).keyId).toBe(b);
   });

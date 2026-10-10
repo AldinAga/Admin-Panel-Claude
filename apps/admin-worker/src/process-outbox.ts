@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import { and, asc, eq, lt, sql } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import type { LicenseEnvelope } from '@platform/licensing';
 import { Db, Tx, withTransaction } from '../../admin-api/src/db/database.module';
 import * as schema from '../../admin-api/src/db/schema';
@@ -9,7 +9,7 @@ const MAX_ERROR_LENGTH = 1000;
 
 const logger = new Logger('OutboxWorker');
 
-// Issues one licence inside the batch transaction. The worker binds the signer
+// Issues one licence inside the event's transaction. The worker binds the signer
 // source; tests substitute failing or counting doubles.
 export type IssueFn = (tx: Tx, installationId: string) => Promise<{ revision: number; envelope: LicenseEnvelope }>;
 
@@ -41,59 +41,72 @@ async function handle(tx: Tx, event: EventRow, issue: IssueFn): Promise<void> {
   if (event.kind !== 'installation.revoked') throw new Error(`Unknown outbox event kind: ${event.kind}`);
 }
 
-// One batch in one transaction. SKIP LOCKED makes a second worker (or a second
-// call) pass over events another one is holding, so an event is handled by
-// exactly one of them. Each event runs in its own savepoint: a failure rolls
-// back only that event's licences, then records the attempt and leaves the
-// event unprocessed - it is never marked done to make the queue look healthy.
+// Each event gets its OWN transaction, so the shared key-rotation lock that
+// issueLicense takes is held only for that one event, not for a whole batch.
+// SKIP LOCKED on the single row makes a second worker (or a second call) pass
+// over an event another one is holding, so an event is handled by exactly one
+// of them. The event runs in a savepoint: a failure rolls back only its own
+// licences, then records the attempt and leaves the event unprocessed - it is
+// never marked done to make the queue look healthy.
+//
+// Eligibility: unprocessed, under the attempt budget, and past its backoff
+// (min(2^attempts, 3600) s after the last failed attempt; migration 0006).
+// Without the backoff a persistent failure would spend all attempts in seconds.
+async function processOne(db: Db, issue: IssueFn): Promise<'none' | 'processed' | 'failed'> {
+  return withTransaction(db, async (tx) => {
+    const { rows } = await tx.execute<{ id: string }>(sql`
+      SELECT id FROM outbox_event
+      WHERE processed_at IS NULL
+        AND attempts < ${MAX_ATTEMPTS}
+        AND (last_attempt_at IS NULL
+             OR last_attempt_at < now() - least(power(2, attempts), 3600) * interval '1 second')
+      ORDER BY seq
+      FOR UPDATE SKIP LOCKED
+      LIMIT 1`);
+    if (rows.length === 0) return 'none';
+    const [event] = (await tx
+      .select()
+      .from(schema.outboxEvent)
+      .where(eq(schema.outboxEvent.id, rows[0].id))) as EventRow[];
+
+    try {
+      await tx.transaction((sp) => handle(sp, event, issue));
+      // Conditional on still being unprocessed; the row lock makes it a
+      // formality, but a zero-row result must not count as success.
+      const done = await tx
+        .update(schema.outboxEvent)
+        .set({ processedAt: sql`now()`, lastError: null })
+        .where(and(eq(schema.outboxEvent.id, event.id), sql`${schema.outboxEvent.processedAt} IS NULL`))
+        .returning({ id: schema.outboxEvent.id });
+      if (done.length !== 1) throw new Error('Outbox event vanished while being processed');
+      return 'processed';
+    } catch (err) {
+      const attempts = event.attempts + 1;
+      const message = describe(err);
+      const gaveUp = attempts >= MAX_ATTEMPTS;
+      if (gaveUp) logger.error(`Outbox event ${event.id} (${event.kind}) gave up after ${attempts} attempts: ${message}`);
+      else logger.warn(`Outbox event ${event.id} (${event.kind}) failed, attempt ${attempts}: ${message}`);
+      await tx
+        .update(schema.outboxEvent)
+        .set({ attempts, lastError: gaveUp ? `gave_up: ${message}` : message, lastAttemptAt: sql`now()` })
+        .where(eq(schema.outboxEvent.id, event.id));
+      return 'failed';
+    }
+  });
+}
+
 export async function processOutboxBatch(
   db: Db,
   issue: IssueFn,
   limit = 50,
 ): Promise<{ processed: number; failed: number }> {
-  return withTransaction(db, async (tx) => {
-    const { rows } = await tx.execute<{ id: string }>(sql`
-      SELECT id FROM outbox_event
-      WHERE processed_at IS NULL AND attempts < ${MAX_ATTEMPTS}
-      ORDER BY seq
-      FOR UPDATE SKIP LOCKED
-      LIMIT ${limit}`);
-    if (rows.length === 0) return { processed: 0, failed: 0 };
-    const events = (
-      await tx
-        .select()
-        .from(schema.outboxEvent)
-        .where(sql`${schema.outboxEvent.id} IN (${sql.join(rows.map((r) => sql`${r.id}::uuid`), sql`, `)})`)
-        .orderBy(asc(schema.outboxEvent.seq))
-    ) as EventRow[];
-
-    let processed = 0;
-    let failed = 0;
-    for (const event of events) {
-      try {
-        await tx.transaction((sp) => handle(sp, event, issue));
-        // Conditional on still being unprocessed; the row lock makes it a
-        // formality, but a zero-row result must not count as success.
-        const done = await tx
-          .update(schema.outboxEvent)
-          .set({ processedAt: sql`now()`, lastError: null })
-          .where(and(eq(schema.outboxEvent.id, event.id), sql`${schema.outboxEvent.processedAt} IS NULL`))
-          .returning({ id: schema.outboxEvent.id });
-        if (done.length !== 1) throw new Error('Outbox event vanished while being processed');
-        processed++;
-      } catch (err) {
-        failed++;
-        const attempts = event.attempts + 1;
-        const message = describe(err);
-        const gaveUp = attempts >= MAX_ATTEMPTS;
-        if (gaveUp) logger.error(`Outbox event ${event.id} (${event.kind}) gave up after ${attempts} attempts: ${message}`);
-        else logger.warn(`Outbox event ${event.id} (${event.kind}) failed, attempt ${attempts}: ${message}`);
-        await tx
-          .update(schema.outboxEvent)
-          .set({ attempts, lastError: gaveUp ? `gave_up: ${message}` : message })
-          .where(eq(schema.outboxEvent.id, event.id));
-      }
-    }
-    return { processed, failed };
-  });
+  let processed = 0;
+  let failed = 0;
+  while (processed + failed < limit) {
+    const outcome = await processOne(db, issue);
+    if (outcome === 'none') break;
+    if (outcome === 'processed') processed++;
+    else failed++;
+  }
+  return { processed, failed };
 }

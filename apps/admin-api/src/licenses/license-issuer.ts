@@ -13,6 +13,7 @@ const DAY_MS = 86_400_000;
 // SDK default for evaluateLicense's maxLicenseSpanMs. Installations verify with
 // this unless the product configures more, so we never issue beyond it.
 export const MAX_LICENSE_SPAN_MS = 90 * DAY_MS;
+const MAX_REVISION_ATTEMPTS = 3;
 const REVISION_CONSTRAINT = 'license_installation_id_revision_key';
 
 const logger = new Logger('LicenseIssuer');
@@ -20,7 +21,7 @@ const logger = new Logger('LicenseIssuer');
 // The only thing the issuer needs from KeysService; keeps it testable and lets
 // the worker build it without the HTTP layer.
 export interface SignerSource {
-  currentSigner(exec?: Pick<Db, 'select'>): Promise<Signer>;
+  currentSigner(exec?: Pick<Db, 'select'>): Promise<Signer & { activeFrom: Date }>;
 }
 
 // Builds, signs and stores the next revision of an installation's licence in
@@ -38,16 +39,15 @@ export async function issueLicense(
   now?: Date,
 ): Promise<{ revision: number; envelope: LicenseEnvelope }> {
   await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(${KEY_ROTATION_LOCK})`);
-  const at = now ?? new Date();
-
-  // SHARE: a concurrent revoke (UPDATE) waits for this issuance instead of
-  // being overtaken by it; two issuances for one installation do not block each
-  // other and are separated by the unique (installation_id, revision) index.
+  // NO KEY UPDATE: issuances for one installation queue behind each other (so
+  // the revision read below is not racing), and a concurrent revoke waits for
+  // this issuance instead of being overtaken. It does not block the KEY SHARE
+  // that foreign keys on the installation take, unlike FOR UPDATE.
   const [inst] = await tx
     .select()
     .from(schema.installation)
     .where(eq(schema.installation.id, installationId))
-    .for('share');
+    .for('no key update');
   if (!inst) throw new DomainError('installation_not_found', 'Instalacija nije pronađena.', 404);
   if (inst.status !== 'active') {
     throw new DomainError('installation_not_active', 'Instalacija nije aktivna i ne može dobiti licencu.', 409);
@@ -59,6 +59,16 @@ export async function issueLicense(
   if (!prod) throw new Error('Integrity error: subscription without product');
   const rights = await storedSubscriptionRights(tx, sub);
 
+  const signer = await keys.currentSigner(tx);
+  // Never earlier than the signer's own start: under clock skew (or a pinned
+  // clock) an issued_at before active_from would make the key unknown to every
+  // verifier, permanently.
+  const requested = now ?? new Date();
+  const at = requested.getTime() < signer.activeFrom.getTime() ? signer.activeFrom : requested;
+
+  if (sub.currentPeriodEnd.getTime() <= at.getTime()) {
+    logger.warn(`Subscription ${sub.id}: period already ended at ${sub.currentPeriodEnd.toISOString()}; licence for installation ${installationId} is issued already expired`);
+  }
   const lease = new Date(at.getTime() + prod.leaseDays * DAY_MS);
   let validUntil = sub.currentPeriodEnd.getTime() < lease.getTime() ? sub.currentPeriodEnd : lease;
   const graceMs = prod.graceDays * DAY_MS;
@@ -72,8 +82,6 @@ export async function issueLicense(
     validUntil = clamped;
   }
   const graceUntil = new Date(validUntil.getTime() + graceMs);
-
-  const signer = await keys.currentSigner(tx);
 
   for (let attempt = 1; ; attempt++) {
     const [{ next }] = (
@@ -120,8 +128,10 @@ export async function issueLicense(
     } catch (err) {
       // Another issuance for this installation took the number first; sign
       // again with the next one (the number is inside the signed bytes).
-      if (attempt < 2 && isUniqueViolationOn(err, REVISION_CONSTRAINT)) continue;
-      throw err;
+      if (!isUniqueViolationOn(err, REVISION_CONSTRAINT)) throw err;
+      if (attempt >= MAX_REVISION_ATTEMPTS) {
+        throw new DomainError('license_revision_conflict', 'Licenca se trenutno ne može izdati zbog istovremene izmene. Pokušajte ponovo.', 409);
+      }
     }
   }
 }

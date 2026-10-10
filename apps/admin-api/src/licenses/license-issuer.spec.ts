@@ -3,7 +3,7 @@ import { eq, sql } from 'drizzle-orm';
 import { Pool } from 'pg';
 import { EMPTY_MEMORY, evaluateLicense, type KeySet } from '@platform/licensing';
 import { DomainError } from '../common/errors';
-import { Db, withTransaction } from '../db/database.module';
+import { Db, Tx, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
 import { KeyStore } from '../keys/key-store';
 import { KeysService } from '../keys/keys.service';
@@ -247,7 +247,7 @@ describe('issueLicense', () => {
     expect((await verify(envelope, inst, new Date(), after)).state).toBe('VALID');
   });
 
-  it('two issuances for one installation racing for a revision both commit, as 1 and 2 (retry on conflict)', async () => {
+  it('two concurrent issuances for one installation queue on the installation row and commit as 1 and 2', async () => {
     const now = new Date();
     const seed = await seedSubscription(db, { now });
     const inst = await seedInstallation(db, seed.subscriptionId);
@@ -278,5 +278,65 @@ describe('issueLicense', () => {
     expect(results.map((r) => r.revision).sort()).toEqual([1, 2]);
     expect(await db.select().from(schema.license)).toHaveLength(2);
     for (const r of results) expect((await verify(r.envelope, inst, now)).state).toBe('VALID');
+  });
+
+  // A tx whose revision query returns a stale number, as a reader that did not
+  // see a concurrent commit would; everything else passes through.
+  const staleRevision = (tx: Tx, stale: () => boolean): Tx => {
+    let calls = 0;
+    return new Proxy(tx, {
+      get(target, prop) {
+        if (prop === 'execute') {
+          return (q: unknown) => (++calls >= 2 && stale() ? Promise.resolve({ rows: [{ next: 1 }] }) : (target.execute as (x: unknown) => unknown)(q));
+        }
+        const v = (target as unknown as Record<string | symbol, unknown>)[prop];
+        return typeof v === 'function' ? v.bind(target) : v;
+      },
+    });
+  };
+
+  it('retries once when the revision it read is already taken, and signs again with the next number', async () => {
+    const now = new Date();
+    const inst = await seedInstallation(db, (await seedSubscription(db, { now })).subscriptionId);
+    await issue(inst, now);
+    let used = false;
+
+    const r = await withTransaction(db, (tx) =>
+      issueLicense(staleRevision(tx, () => !used && (used = true)), inst, keys, now),
+    );
+
+    expect(r.revision).toBe(2);
+    expect(r.envelope.payload.revision).toBe(2);
+    expect((await verify(r.envelope, inst, now)).state).toBe('VALID');
+  });
+
+  it('gives up after three conflicting attempts with 409 license_revision_conflict and keeps the transaction usable', async () => {
+    const now = new Date();
+    const inst = await seedInstallation(db, (await seedSubscription(db, { now })).subscriptionId);
+    await issue(inst, now);
+
+    const err = await failure(withTransaction(db, (tx) => issueLicense(staleRevision(tx, () => true), inst, keys, now)));
+
+    expect(err).toMatchObject({ code: 'license_revision_conflict', status: 409 });
+    expect(await db.select().from(schema.license)).toHaveLength(1);
+  });
+
+  it('never stamps issued_at before the signing key active_from, even when the given clock is behind it', async () => {
+    const seed = await seedSubscription(db, { now: new Date() });
+    const inst = await seedInstallation(db, seed.subscriptionId);
+    const [key] = await db.select().from(schema.signingKey).where(eq(schema.signingKey.status, 'active'));
+
+    const { envelope } = await issue(inst, new Date(key.activeFrom.getTime() - 1000));
+
+    expect(envelope.payload.issued_at).toBe(key.activeFrom.toISOString());
+    expect((await verify(envelope, inst, new Date())).state).toBe('VALID');
+  });
+
+  it('warns when the subscription period has already ended', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const now = new Date();
+    const seed = await seedSubscription(db, { now, periodEndInDays: -2 });
+    await issue(await seedInstallation(db, seed.subscriptionId), now);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('already ended'));
   });
 });

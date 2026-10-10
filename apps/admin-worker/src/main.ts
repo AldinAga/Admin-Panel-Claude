@@ -13,9 +13,8 @@ import * as schema from '../../admin-api/src/db/schema';
 import { KeyStore } from '../../admin-api/src/keys/key-store';
 import { KeysService } from '../../admin-api/src/keys/keys.service';
 import { issueLicense } from '../../admin-api/src/licenses/license-issuer';
-import { processOutboxBatch } from './process-outbox';
+import { tick } from './tick';
 
-const BATCH_SIZE = 50;
 const logger = new Logger('AdminWorker');
 
 export function pollMs(env: NodeJS.ProcessEnv): number {
@@ -51,9 +50,9 @@ async function main(): Promise<void> {
   while (!stopping) {
     let full = false;
     try {
-      const { processed, failed } = await processOutboxBatch(db, (tx, id) => issueLicense(tx, id, keys), BATCH_SIZE);
+      const { processed, failed, again } = await tick(db, (tx, id) => issueLicense(tx, id, keys));
       if (processed + failed > 0) logger.log(`Batch: ${processed} processed, ${failed} failed`);
-      full = processed + failed >= BATCH_SIZE;
+      full = again;
     } catch (err) {
       // A database outage must not kill the loop; the next tick retries.
       logger.error(err instanceof Error ? (err.stack ?? err.message) : String(err));

@@ -295,6 +295,7 @@ export const outboxEvent = pgTable('outbox_event', {
   processedAt: ts('processed_at'),
   attempts: integer('attempts').notNull().default(0),
   lastError: text('last_error'),
+  lastAttemptAt: ts('last_attempt_at'),
 });
 
 export const subscriptionChange = pgTable('subscription_change', {

@@ -48,9 +48,16 @@ export class KeysService {
 
   // `exec` lets an issuer read the active key inside its own transaction, after
   // it has taken the shared rotation lock.
-  async currentSigner(exec: Pick<Db, 'select'> = this.db): Promise<{ keyId: string; privateKeyPem: string }> {
+  // activeFrom lets an issuer refuse to stamp a licence before the key existed.
+  async currentSigner(
+    exec: Pick<Db, 'select'> = this.db,
+  ): Promise<{ keyId: string; privateKeyPem: string; activeFrom: Date }> {
     const rows = await exec
-      .select({ keyId: schema.signingKey.keyId, publicKey: schema.signingKey.publicKey })
+      .select({
+        keyId: schema.signingKey.keyId,
+        publicKey: schema.signingKey.publicKey,
+        activeFrom: schema.signingKey.activeFrom,
+      })
       .from(schema.signingKey)
       .where(eq(schema.signingKey.status, 'active'));
     if (rows.length === 0) {
@@ -59,7 +66,11 @@ export class KeysService {
     if (rows.length > 1) {
       throw new Error('Integrity error: more than one active signing key');
     }
-    return { keyId: rows[0].keyId, privateKeyPem: await this.loadPem(rows[0].keyId, rows[0].publicKey) };
+    return {
+      keyId: rows[0].keyId,
+      privateKeyPem: await this.loadPem(rows[0].keyId, rows[0].publicKey),
+      activeFrom: rows[0].activeFrom,
+    };
   }
 
   // The file must belong to the row: a swapped or stale PEM would sign
