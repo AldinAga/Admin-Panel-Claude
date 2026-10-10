@@ -5,6 +5,7 @@
   "scripts": {
     "build": "nest build",
     "start": "node dist/main.js",
+    "migrate": "nest build && node dist/db/migrate-cli.js",
     "bootstrap-owner": "nest build && node dist/operators/bootstrap-owner.js",
     "test": "jest"
   },
