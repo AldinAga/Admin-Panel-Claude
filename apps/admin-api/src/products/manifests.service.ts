@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, notInArray, sql } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service';
-import { DomainError } from '../common/errors';
+import { DomainError, productArchived } from '../common/errors';
 import { unprocessable } from '../common/validation';
 import { DB, Db, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
@@ -42,13 +42,17 @@ export class ManifestsService {
 
     return withTransaction(this.db, async (tx) => {
       // Serialises publishes for one product so two different versions cannot
-      // interleave their module syncs.
+      // interleave their module syncs. NO KEY UPDATE rather than UPDATE: it
+      // still excludes every other writer of this row, but does not block the
+      // KEY SHARE that foreign keys to the product (plans, subscriptions,
+      // installations being created) take, so a publish does not stall them.
       const [product] = await tx
-        .select({ id: schema.product.id, defaultExpiryMode: schema.product.defaultExpiryMode })
+        .select({ id: schema.product.id, status: schema.product.status, defaultExpiryMode: schema.product.defaultExpiryMode })
         .from(schema.product)
         .where(eq(schema.product.id, token.productId))
-        .for('update');
+        .for('no key update');
       if (!product) throw new DomainError('product_not_found', 'Proizvod nije pronađen.', 404);
+      if (product.status !== 'active') throw productArchived();
 
       const result = validateManifest(body, { defaultExpiryMode: product.defaultExpiryMode });
       if (!result.ok) {

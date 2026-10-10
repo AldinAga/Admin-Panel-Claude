@@ -68,3 +68,20 @@ zeros); anything else is `422 manifest_invalid`. The version must be strictly gr
 product: the same version again is `409 manifest_version_exists`, an older one is
 `409 manifest_version_not_newer`. Nothing is written in either case, so re-running an
 old CI job cannot deprecate modules a newer manifest introduced.
+
+## Archived products and clients; delivery kinds
+
+An `archived` product takes no new plans, subscriptions, installations or manifests
+(`409 product_archived`); an `archived` client takes no new subscriptions
+(`409 client_archived`). Everything already there stays readable and editable.
+An installation's `kind` must be one of the product's `deliveryKinds`, else
+`422 delivery_kind_not_allowed`.
+
+Changing a product's `leaseDays`, `graceDays` or `defaultExpiryMode` queues a
+`subscription.changed` outbox event and an `updated` change-feed row for every
+non-cancelled subscription of the product, in the same transaction, so their
+installations get re-issued licences. The audit trail still has one
+`product.update` event.
+
+`DELETE /admin/v1/products/:productId/service-tokens/:tokenId` needs a fresh
+`X-TOTP` code, like minting a token (`401 totp_required` otherwise).

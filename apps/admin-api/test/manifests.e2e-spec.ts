@@ -122,23 +122,37 @@ describe('service tokens and manifests (e2e)', () => {
       const p = await newProduct('hotel');
       const t = await mint(p.id);
       await publish('hotel', t.token, manifest('1.0.0')).expect(201);
-      const { token: login } = await owner();
-      await http().delete(`/admin/v1/products/${p.id}/service-tokens/${t.id}`).set(bearer(login)).expect(200);
+      const { op, token: login } = await owner();
+      const revoke = async (status: number) => http().delete(`/admin/v1/products/${p.id}/service-tokens/${t.id}`).set(bearer(login)).set('X-TOTP', await totpFor(op.totpSecret)).expect(status);
+      await revoke(200);
       const [row] = await db.select().from(schema.serviceToken);
       expect(row.revokedAt).not.toBeNull();
       expect((await audits()).map((a) => a.action)).toContain('service_token.revoke');
       const res = await publish('hotel', t.token, manifest('1.0.1')).expect(401);
       expect(res.body.code).toBe('token_invalid');
-      const again = await http().delete(`/admin/v1/products/${p.id}/service-tokens/${t.id}`).set(bearer(login)).expect(409);
+      const again = await revoke(409);
       expect(again.body.code).toBe('token_already_revoked');
+    });
+
+    it('revoking needs a fresh TOTP like minting does: without X-TOTP -> 401 totp_required and the token stays active', async () => {
+      const p = await newProduct('hotel');
+      const t = await mint(p.id);
+      const { op, token: login } = await owner();
+      const url = `/admin/v1/products/${p.id}/service-tokens/${t.id}`;
+      const none = await http().delete(url).set(bearer(login)).expect(401);
+      expect(none.body.code).toBe('totp_required');
+      await http().delete(url).set(bearer(login)).set('X-TOTP', '000000').expect(401);
+      expect((await db.select().from(schema.serviceToken))[0].revokedAt).toBeNull();
+      expect((await audits()).map((a) => a.action)).not.toContain('service_token.revoke');
+      await http().delete(url).set(bearer(login)).set('X-TOTP', await totpFor(op.totpSecret)).expect(200);
     });
 
     it('cannot revoke a token through another product\'s path (404, token stays active)', async () => {
       const a = await newProduct('hotel');
       const b = await newProduct('pos');
       const t = await mint(a.id);
-      const { token: login } = await owner();
-      await http().delete(`/admin/v1/products/${b.id}/service-tokens/${t.id}`).set(bearer(login)).expect(404);
+      const { op, token: login } = await owner();
+      await http().delete(`/admin/v1/products/${b.id}/service-tokens/${t.id}`).set(bearer(login)).set('X-TOTP', await totpFor(op.totpSecret)).expect(404);
       const [row] = await db.select().from(schema.serviceToken);
       expect(row.revokedAt).toBeNull();
     });

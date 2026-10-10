@@ -170,6 +170,27 @@ describe('KeysService', () => {
     expect((await keyRow(x)).retireAfter!.getTime()).toBe(now.getTime() + 1 + 37 * DAY);
   });
 
+  // The issuer never signs a licence that lives longer than 90 days from its
+  // issued_at, so a legacy product with lease 365 must not keep a retired key
+  // trusted for a year.
+  it('retire_after is capped at 90 days even when a (legacy) product has lease + grace of 372 days', async () => {
+    const now = new Date('2030-01-01T00:00:00.000Z');
+    service.clock = () => now;
+    const a = (await service.rotate(actor)).newKeyId;
+    await db.insert(schema.product).values({ key: 'legacy', name: 'Legacy', leaseDays: 365, graceDays: 7 });
+    await service.rotate(actor);
+    expect((await keyRow(a)).retireAfter!.getTime()).toBe(now.getTime() + 1 + 90 * DAY);
+  });
+
+  it('exactly 90 days of lease + grace is not shortened', async () => {
+    const now = new Date('2030-01-01T00:00:00.000Z');
+    service.clock = () => now;
+    const a = (await service.rotate(actor)).newKeyId;
+    await db.insert(schema.product).values({ key: 'edge', name: 'Edge', leaseDays: 80, graceDays: 10 });
+    await service.rotate(actor);
+    expect((await keyRow(a)).retireAfter!.getTime()).toBe(now.getTime() + 1 + 90 * DAY);
+  });
+
   it('a retiring key whose end has passed is dropped from the next set and marked retired', async () => {
     const t0 = new Date('2030-01-01T00:00:00.000Z');
     service.clock = () => t0;

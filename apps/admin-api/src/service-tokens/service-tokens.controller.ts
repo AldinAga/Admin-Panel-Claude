@@ -20,9 +20,12 @@ export class ServiceTokensController {
     return this.tokens.create(productId, body, actorOf(req));
   }
 
-  // Revoking is deliberately not behind a fresh TOTP: it must stay fast when a token leaks.
+  // Revoking is a security-relevant change to a credential's lifecycle and needs
+  // the second factor re-proved like minting does: a stolen session alone must
+  // not be able to lock the legitimate publisher out.
   @Delete(':tokenId')
   @RequirePermission('service_token.manage')
+  @RequireFreshTotp()
   revoke(@Param('productId') productId: string, @Param('tokenId') tokenId: string, @Req() req: OperatorRequest) {
     return this.tokens.revoke(productId, tokenId, actorOf(req));
   }

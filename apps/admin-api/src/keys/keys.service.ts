@@ -22,6 +22,9 @@ import { KeyStore } from './key-store';
 export const KEY_ROTATION_LOCK = 8_100_001;
 // Used when there are no products to take lease+grace from (30 + 7 days).
 const DEFAULT_RETIRING_DAYS = 37;
+// Mirrors MAX_LICENSE_SPAN_MS in license-issuer (which imports this file, so the
+// constant cannot be imported back without a cycle).
+const MAX_RETIRING_DAYS = 90;
 const MAX_SETS_PER_PAGE = 50;
 const DAY_MS = 86_400_000;
 const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -175,7 +178,10 @@ export class KeysService {
           const [{ days }] = await tx
             .select({ days: sql<number | null>`max(${schema.product.leaseDays} + ${schema.product.graceDays})` })
             .from(schema.product);
-          retireAfter = new Date(issuedAt.getTime() + (days ?? DEFAULT_RETIRING_DAYS) * DAY_MS);
+          // Capped at the licence span: no licence outlives 90 days from its
+          // issued_at (the issuer clamps), so a legacy product with a longer
+          // lease + grace must not keep a retired key in the trusted set longer.
+          retireAfter = new Date(issuedAt.getTime() + Math.min(days ?? DEFAULT_RETIRING_DAYS, MAX_RETIRING_DAYS) * DAY_MS);
         }
 
         const pair = generateSigningKeyPair();

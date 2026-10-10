@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service';
-import { DomainError } from '../common/errors';
+import { clientArchived, DomainError, productArchived } from '../common/errors';
 import { afterCursor, parseCursor, parseLimit, toPage } from '../common/pagination';
 import {
   asRecord,
@@ -132,12 +132,18 @@ export class SubscriptionsService {
 
     try {
       return await withTransaction(this.db, async (tx) => {
-        await this.requireClient(tx, clientId);
+        const client = await this.requireClient(tx, clientId);
+        if (client.status !== 'active') throw clientArchived();
         // SHARE: a concurrent plan edit (which re-validates live subscriptions)
         // waits for this insert instead of missing it.
         const [plan] = await tx.select().from(schema.plan).where(eq(schema.plan.id, values.planId)).for('share');
         if (!plan) throw unprocessable('Plan nije pronađen.', 'plan_not_found');
         if (!plan.active) throw unprocessable('Plan nije aktivan i ne može se dodeliti.', 'plan_inactive');
+        // A plain read: the product is only archived by an explicit operator
+        // action, and locking it here would invert the product-edit lock order.
+        const [product] = await tx.select({ status: schema.product.status }).from(schema.product).where(eq(schema.product.id, plan.productId));
+        if (!product) throw new Error('Integrity error: plan without product');
+        if (product.status !== 'active') throw productArchived();
 
         const catalog = await loadCatalog(tx, plan.productId);
         this.refuseRetiredPlan(catalog.modules, plan.modules, values.removedModules);
@@ -336,9 +342,13 @@ export class SubscriptionsService {
     }
   }
 
-  private async requireClient(db: Pick<Db, 'select'>, clientId: string): Promise<void> {
-    const [c] = await db.select({ id: schema.client.id }).from(schema.client).where(eq(schema.client.id, clientId));
+  private async requireClient(db: Pick<Db, 'select'>, clientId: string): Promise<{ status: string }> {
+    const [c] = await db
+      .select({ id: schema.client.id, status: schema.client.status })
+      .from(schema.client)
+      .where(eq(schema.client.id, clientId));
     if (!c) throw this.clientNotFound();
+    return c;
   }
 
   private notFound(): DomainError {

@@ -50,3 +50,11 @@ export class AllExceptionsFilter implements ExceptionFilter {
     res.status(500).json({ code: 'internal_error', message: INTERNAL_ERROR_MESSAGE });
   }
 }
+
+// An archived product or client keeps its history and stays readable but takes
+// no new grants: plans, subscriptions, installations and manifests would
+// otherwise keep accumulating against something the operator retired.
+export const productArchived = () =>
+  new DomainError('product_archived', 'Proizvod je arhiviran i ne prihvata nove planove, pretplate, instalacije ni manifeste.', 409);
+export const clientArchived = () =>
+  new DomainError('client_archived', 'Klijent je arhiviran i ne prihvata nove pretplate.', 409);

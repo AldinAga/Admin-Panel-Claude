@@ -2,11 +2,11 @@ import { Inject, Injectable } from '@nestjs/common';
 import { and, count, eq, gt, isNull, ne, sql } from 'drizzle-orm';
 import type { LicenseEnvelope, SignedKeySet } from '@platform/licensing';
 import { AuditService } from '../audit/audit.service';
-import { DomainError } from '../common/errors';
+import { DomainError, productArchived } from '../common/errors';
 import { asRecord, rejectUnknownFields, requiredText, rethrowConstraintViolation, rethrowLockConflict, unprocessable, UUID } from '../common/validation';
 import { DB, Db, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
-import { KeysService } from '../keys/keys.service';
+import { KEY_ROTATION_LOCK, KeysService } from '../keys/keys.service';
 import { issueLicense } from '../licenses/license-issuer';
 import { Actor } from '../operators/operators.service';
 import { INSTALLATIONS_LIMIT } from '../plans/entitlements';
@@ -81,6 +81,22 @@ export class InstallationsService {
           );
         }
 
+        // A plain read, not a lock: locking the product while holding the
+        // subscription row would invert the order a product edit uses (product,
+        // then the change-feed rows that reference subscriptions) and could deadlock.
+        const [prod] = await tx
+          .select({ status: schema.product.status, deliveryKinds: schema.product.deliveryKinds })
+          .from(schema.product)
+          .where(eq(schema.product.id, sub.productId));
+        if (!prod) throw new Error('Integrity error: subscription without product');
+        if (prod.status !== 'active') throw productArchived();
+        if (!prod.deliveryKinds.includes(kind)) {
+          throw unprocessable(
+            `Proizvod se ne isporučuje kao "${kind}" (dozvoljeno: ${[...prod.deliveryKinds].sort().join(', ')}).`,
+            'delivery_kind_not_allowed',
+          );
+        }
+
         const rights = await storedSubscriptionRights(tx, sub);
         const limit = rights.limits[INSTALLATIONS_LIMIT];
         // A revoked installation frees its slot; pending and active ones hold it.
@@ -144,6 +160,12 @@ export class InstallationsService {
 
     try {
     return await withTransaction(this.db, async (tx) => {
+      // Shared rotation lock FIRST, before any row lock. issueLicense takes it
+      // anyway, but only after the code and installation rows are locked here;
+      // a rotation holding it exclusively would then stall every activation
+      // WITH its row locks held, blocking a revoke of the same installation
+      // behind a key rotation. Taking it up front makes the wait row-lock-free.
+      await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(${KEY_ROTATION_LOCK})`);
       // The claim: the UPDATE is the guard. A parallel request with the same
       // code waits on this row's lock, re-evaluates `used_at IS NULL` after we
       // commit and gets no row.

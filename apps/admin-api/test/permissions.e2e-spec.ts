@@ -197,7 +197,8 @@ describe('permissions (e2e)', () => {
       const token = await loginToken(app, op);
       const res = await http()
         .delete(`/admin/v1/products/${product.id}/service-tokens/${tok.id}`)
-        .set('Authorization', `Bearer ${token}`);
+        .set('Authorization', `Bearer ${token}`)
+        .set('X-TOTP', await totpFor(op.totpSecret));
       const [after] = await db.select().from(schema.serviceToken);
       if (TABLE[role].includes('service_token.manage')) {
         expect(res.status).toBe(200);

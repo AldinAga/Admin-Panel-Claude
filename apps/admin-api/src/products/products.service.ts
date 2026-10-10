@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, ne, sql } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service';
 import { DomainError } from '../common/errors';
 import { afterCursor, parseCursor, parseLimit, toPage } from '../common/pagination';
@@ -15,6 +15,7 @@ import {
 } from '../common/validation';
 import { DB, Db, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
+import { enqueueOutbox, recordSubscriptionChange } from '../licenses/outbox';
 import { Actor } from '../operators/operators.service';
 
 export interface ProductView {
@@ -196,7 +197,10 @@ export class ProductsService {
     if (!UUID.test(id)) throw this.notFound();
 
     return withTransaction(this.db, async (tx) => {
-      const [current] = await tx.select().from(schema.product).where(eq(schema.product.id, id)).for('update');
+      // NO KEY UPDATE: excludes other editors of this row without blocking the
+      // KEY SHARE locks that plans, subscriptions and installations take on it
+      // through their foreign keys.
+      const [current] = await tx.select().from(schema.product).where(eq(schema.product.id, id)).for('no key update');
       if (!current) throw this.notFound();
       const before = auditView(current);
       const after = { ...before, ...changes };
@@ -216,6 +220,27 @@ export class ProductsService {
         after: auditView(row),
         ip: actor.ip,
       });
+
+      // Lease, grace and expiry mode are baked into every licence the product's
+      // subscriptions get (valid_until, grace_until, expiry_mode) and into the
+      // hosted check's graceUntil, so every live subscription must be re-issued
+      // and announced on the change feed - in this same transaction, or a crash
+      // between the edit and the announcement would leave licences stale for good.
+      const affectsLicences =
+        row.leaseDays !== current.leaseDays ||
+        row.graceDays !== current.graceDays ||
+        row.defaultExpiryMode !== current.defaultExpiryMode;
+      if (affectsLicences) {
+        const live = await tx
+          .select({ id: schema.subscription.id, clientId: schema.subscription.clientId })
+          .from(schema.subscription)
+          .where(and(eq(schema.subscription.productId, id), ne(schema.subscription.status, 'cancelled')))
+          .orderBy(schema.subscription.id);
+        for (const sub of live) {
+          await recordSubscriptionChange(tx, { productId: id, clientId: sub.clientId, subscriptionId: sub.id, kind: 'updated' });
+          await enqueueOutbox(tx, 'subscription.changed', { subscriptionId: sub.id });
+        }
+      }
       return view(row);
     });
   }

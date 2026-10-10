@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, desc, eq, ne, sql } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service';
-import { DomainError } from '../common/errors';
+import { DomainError, productArchived } from '../common/errors';
 import { afterCursor, parseCursor, parseLimit, toPage } from '../common/pagination';
 import {
   asRecord,
@@ -109,8 +109,12 @@ export class PlansService {
 
     try {
       return await withTransaction(this.db, async (tx) => {
-        const [product] = await tx.select({ id: schema.product.id }).from(schema.product).where(eq(schema.product.id, productId));
+        const [product] = await tx
+          .select({ id: schema.product.id, status: schema.product.status })
+          .from(schema.product)
+          .where(eq(schema.product.id, productId));
         if (!product) throw this.productNotFound();
+        if (product.status !== 'active') throw productArchived();
         // A plan must be a valid grant on its own: with no overrides and no
         // removals it has to compute, or no subscription on it ever could.
         const catalog = await loadCatalog(tx, productId);
