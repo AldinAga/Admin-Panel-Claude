@@ -5,8 +5,10 @@ import { eq } from 'drizzle-orm';
 import request from 'supertest';
 import { Db } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
+import { Controller, Get, Module, UseGuards } from '@nestjs/common';
+import { recordSubscriptionChange } from '../src/licenses/outbox';
 import { routeHandlers } from '../src/operators/permissions';
-import { hashServiceToken, newServiceToken, ServiceTokenRole } from '../src/service-tokens/service-token.guard';
+import { hashServiceToken, newServiceToken, PRODUCT_FROM_TOKEN_METADATA, ServiceTokenGuard, ServiceTokenRole } from '../src/service-tokens/service-token.guard';
 import { createTestApp } from './app-harness';
 import { resetDb } from './db-harness';
 import { seedSubscription, Seed } from './license-fixtures';
@@ -102,7 +104,7 @@ describe('hosted-service API (e2e)', () => {
       const t = await tokenFor(a.productId);
       for (const since of ['-1', '1.5', 'abc', '9007199254740993', '1e3', '']) {
         const res = await http().get(`/v1/products/${a.productKey}/changes?since=${since}`).set(bearer(t));
-        expect([400, 422]).toContain(res.status);
+        expect(res.status).toBe(400);
         expect(res.body.code).toBe('validation_error');
       }
       await http().get(`/v1/products/${a.productKey}/changes?limit=0`).set(bearer(t)).expect(400);
@@ -209,33 +211,112 @@ describe('hosted-service API (e2e)', () => {
     });
   });
 
-  it('every /v1/products/:productKey/... route (except manifests) and /v1/licenses/check use ServiceTokenGuard with the right role', () => {
-    const found = new Map<string, string | undefined>();
+  it('every route guarded by a ServiceTokenGuard has :productKey in its path or is marked @ProductFromToken, with the right role', () => {
+    const found = new Map<string, string>();
+    const bad: string[] = [];
     for (const m of app.get(ModulesContainer).values()) {
       for (const w of m.controllers.values()) {
         const ctor = w.metatype as Function | null;
         if (!ctor) continue;
-        const path = String(Reflect.getMetadata(PATH_METADATA, ctor) ?? '');
-        if (!path.startsWith('v1/products/:productKey/') && !path.startsWith('v1/licenses')) continue;
+        const classPath = String(Reflect.getMetadata(PATH_METADATA, ctor) ?? '');
         const onClass: unknown[] = Reflect.getMetadata(GUARDS_METADATA, ctor) ?? [];
         for (const [name, fn] of routeHandlers(ctor)) {
           const guards = [...onClass, ...((Reflect.getMetadata(GUARDS_METADATA, fn) as unknown[]) ?? [])];
-          const role = guards
-            .map((g) => (g as { serviceTokenRole?: string }).serviceTokenRole)
-            .find((r) => r !== undefined);
-          found.set(`${path}#${ctor.name}.${name}`, role);
+          const role = guards.map((g) => (g as { serviceTokenRole?: string }).serviceTokenRole).find((r) => r !== undefined);
+          if (role === undefined) continue;
+          const id = `${ctor.name}.${name}`;
+          const fullPath = `${classPath}/${String(Reflect.getMetadata(PATH_METADATA, fn) ?? '')}`;
+          const marked = Reflect.getMetadata(PRODUCT_FROM_TOKEN_METADATA, fn) === true;
+          if (!fullPath.includes(':productKey') && !marked) bad.push(id);
+          found.set(id, role);
         }
       }
     }
-    expect([...found.keys()].sort()).toEqual([
-      'v1/licenses#HostedLicenseCheckController.check',
-      'v1/products/:productKey/changes#HostedChangesController.changes',
-      'v1/products/:productKey/manifests#ManifestsController.publish',
-    ]);
+    expect(bad).toEqual([]);
     expect(Object.fromEntries(found)).toEqual({
-      'v1/licenses#HostedLicenseCheckController.check': 'hosted_service',
-      'v1/products/:productKey/changes#HostedChangesController.changes': 'hosted_service',
-      'v1/products/:productKey/manifests#ManifestsController.publish': 'product_publisher',
+      'HostedLicenseCheckController.check': 'hosted_service',
+      'HostedChangesController.changes': 'hosted_service',
+      'ManifestsController.publish': 'product_publisher',
+    });
+  });
+
+  it('the licence-check route is the one marked product-from-token', () => {
+    const marked: string[] = [];
+    for (const m of app.get(ModulesContainer).values()) {
+      for (const w of m.controllers.values()) {
+        const ctor = w.metatype as Function | null;
+        if (!ctor) continue;
+        for (const [name, fn] of routeHandlers(ctor)) {
+          if (Reflect.getMetadata(PRODUCT_FROM_TOKEN_METADATA, fn) === true) marked.push(`${ctor.name}.${name}`);
+        }
+      }
+    }
+    expect(marked).toEqual(['HostedLicenseCheckController.check']);
+  });
+
+  describe('feed ordering', () => {
+    // seq is assigned at INSERT but visible at COMMIT. Transaction A inserts
+    // first (lower seq) and is slow to commit; B inserts after. Without the
+    // advisory lock B would commit first and a poller could read B, advance past
+    // A's seq and never see A.
+    it('a second writer waits for the first to commit, so the feed delivers both in seq order', async () => {
+      const s = await seedSubscription(db, { now: new Date() });
+      const t = await tokenFor(s.productId);
+      const row = (kind: 'created' | 'updated') => ({ productId: s.productId, clientId: s.clientId, subscriptionId: s.subscriptionId, kind });
+
+      let releaseA!: () => void;
+      const aMayCommit = new Promise<void>((r) => (releaseA = r));
+      let aInserted!: () => void;
+      const aHasInserted = new Promise<void>((r) => (aInserted = r));
+      const txA = db.transaction(async (tx) => {
+        await recordSubscriptionChange(tx, row('created'));
+        aInserted();
+        await aMayCommit;
+      });
+      await aHasInserted;
+
+      let bCommitted = false;
+      const txB = db
+        .transaction((tx) => recordSubscriptionChange(tx, row('updated')))
+        .then(() => {
+          bCommitted = true;
+        });
+      await new Promise((r) => setTimeout(r, 400));
+      const bWaited = !bCommitted;
+      // Nothing is visible yet, and nothing can be read out of order.
+      const early = await http().get(`/v1/products/${s.productKey}/changes`).set(bearer(t));
+      // Always let A finish, or a failing assertion would leave its transaction open.
+      releaseA();
+      expect(bWaited).toBe(true);
+      expect(early.body.changes).toEqual([]);
+      await Promise.all([txA, txB]);
+      const res = await http().get(`/v1/products/${s.productKey}/changes`).set(bearer(t)).expect(200);
+      expect(res.body.changes.map((c: { kind: string }) => c.kind)).toEqual(['created', 'updated']);
+    });
+  });
+
+  describe('guard without :productKey', () => {
+    @Controller('probe-token')
+    @UseGuards(ServiceTokenGuard('hosted_service'))
+    class UnmarkedProbe {
+      @Get()
+      get() {
+        return { ok: true };
+      }
+    }
+    @Module({ controllers: [UnmarkedProbe] })
+    class ProbeModule {}
+
+    it('fails closed (403 forbidden_product) when the route neither has :productKey nor is marked', async () => {
+      const probe = await createTestApp([ProbeModule]);
+      try {
+        const s = await seedSubscription(probe.db, { now: new Date() });
+        const t = await tokenFor(s.productId);
+        const res = await request(probe.app.getHttpServer()).get('/probe-token').set(bearer(t)).expect(403);
+        expect(res.body.code).toBe('forbidden_product');
+      } finally {
+        await probe.app.close();
+      }
     });
   });
 });

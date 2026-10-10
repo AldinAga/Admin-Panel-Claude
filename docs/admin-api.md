@@ -1,0 +1,46 @@
+# Admin API: operator endpoints (installations)
+
+All `/admin/v1` routes need an operator session (`Authorization: Bearer <token>`).
+Errors are JSON `{ "code": "...", "message": "..." }` (message in Serbian).
+
+## POST /admin/v1/installations/:id/revoke
+
+Revokes an installation (from `pending` or `active`). Needs the
+`installation.revoke` permission (owner, support) and a fresh TOTP code in the
+`X-TOTP` header.
+
+Body: `{ "reason": "<1-500 characters>" }`. Unknown fields are rejected.
+
+Response `200`:
+
+```json
+{ "id": "<installation uuid>", "status": "revoked" }
+```
+
+Effects, all in one transaction: the installation becomes `revoked`; its unused
+activation codes expire immediately; an `installation.revoke` audit event
+(before/after status and reason) is written; an `installation.revoked` outbox
+event is queued. From then on a validly signed request from the installation
+gets `403 installation_revoked`.
+
+| Status | `code`                   | Meaning                                              |
+| ------ | ------------------------ | ---------------------------------------------------- |
+| 401    | `totp_required`          | Missing, wrong or already used `X-TOTP`.             |
+| 403    | `forbidden`              | The operator's roles lack `installation.revoke`.     |
+| 404    | `installation_not_found` | Malformed or unknown id.                             |
+| 409    | `already_revoked`        | The installation was already revoked.                |
+| 409    | `installation_busy`      | Rare lock conflict with a parallel change; retry.    |
+| 422    | `validation_error` / `unknown_field` | Missing, empty or over-long `reason`, or an extra field. |
+
+## Hosted-service endpoints (service token, not an operator session)
+
+Authenticated by a `hosted_service` token (`Authorization: Bearer pk_...`).
+The product is always the token's own.
+
+- `GET /v1/products/:productKey/changes?since=<seq>&limit=<1-500>`: change feed,
+  `{ changes: [{ seq, kind, clientId, subscriptionId }], nextSince }`. `seq` is
+  increasing in commit order but not dense; resume from `nextSince`.
+  `since` must be a non-negative integer (else `400 validation_error`).
+- `POST /v1/licenses/check { clientId }`: `{ status: 'active', subscriptionStatus, modules, limits }`,
+  `{ status: 'suspended' | 'none', modules: [], limits: {} }`, or
+  `{ status: 'error', code }` when the stored rights no longer compute.

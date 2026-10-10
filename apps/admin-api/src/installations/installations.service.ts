@@ -3,7 +3,7 @@ import { and, count, eq, gt, isNull, ne, sql } from 'drizzle-orm';
 import type { LicenseEnvelope, SignedKeySet } from '@platform/licensing';
 import { AuditService } from '../audit/audit.service';
 import { DomainError } from '../common/errors';
-import { asRecord, rejectUnknownFields, requiredText, rethrowConstraintViolation, unprocessable, UUID } from '../common/validation';
+import { asRecord, rejectUnknownFields, requiredText, rethrowConstraintViolation, rethrowLockConflict, unprocessable, UUID } from '../common/validation';
 import { DB, Db, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
 import { KeysService } from '../keys/keys.service';
@@ -142,7 +142,8 @@ export class InstallationsService {
     const publicKey = parsePublicKey(b.publicKey);
     const hash = hashCode(b.code);
 
-    return withTransaction(this.db, async (tx) => {
+    try {
+    return await withTransaction(this.db, async (tx) => {
       // The claim: the UPDATE is the guard. A parallel request with the same
       // code waits on this row's lock, re-evaluates `used_at IS NULL` after we
       // commit and gets no row.
@@ -213,6 +214,9 @@ export class InstallationsService {
       });
       return { installationId, license: envelope, keySet };
     });
+    } catch (err) {
+      return rethrowLockConflict(err);
+    }
   }
 
   // Allowed from pending and from active. The UPDATE is the guard: of two
@@ -225,46 +229,53 @@ export class InstallationsService {
     const notFound = () => new DomainError('installation_not_found', 'Instalacija nije pronađena.', 404);
     if (!UUID.test(id)) throw notFound();
 
-    return withTransaction(this.db, async (tx) => {
-      // Locked only to report an honest "before" status; the claim below
-      // does not depend on this read.
-      const [current] = await tx
-        .select({ status: schema.installation.status })
-        .from(schema.installation)
-        .where(eq(schema.installation.id, id))
-        .for('update');
-      if (!current) throw notFound();
+    try {
+      return await withTransaction(this.db, async (tx) => {
+        // Lock order is activation_code -> installation, the same as
+        // activate(). The reverse order (installation first) deadlocks with a
+        // parallel activation that holds the code row and wants the installation.
+        // A pending installation still holds a usable activation code; expire it
+        // (an activation that claimed it first keeps it: used_at is then set).
+        // If the revoke ends in 404/409 this rolls back with the rest.
+        await tx
+          .update(schema.activationCode)
+          .set({ expiresAt: sql`now()` })
+          .where(and(eq(schema.activationCode.installationId, id), isNull(schema.activationCode.usedAt)));
 
-      const revoked = await tx
-        .update(schema.installation)
-        .set({ status: 'revoked' })
-        .where(and(eq(schema.installation.id, id), ne(schema.installation.status, 'revoked')))
-        .returning({ id: schema.installation.id });
-      if (revoked.length === 0) {
-        throw new DomainError('already_revoked', 'Instalacija je već opozvana.', 409);
-      }
+        // Locked only to report an honest "before" status; the claim below
+        // does not depend on this read.
+        const [current] = await tx
+          .select({ status: schema.installation.status })
+          .from(schema.installation)
+          .where(eq(schema.installation.id, id))
+          .for('update');
+        if (!current) throw notFound();
 
-      // A pending installation still holds a usable activation code; without
-      // this the code would stay valid until its 72 h expiry (activation also
-      // refuses a non-pending installation, this closes the door earlier).
-      await tx
-        .update(schema.activationCode)
-        .set({ expiresAt: sql`now()` })
-        .where(and(eq(schema.activationCode.installationId, id), isNull(schema.activationCode.usedAt)));
+        const revoked = await tx
+          .update(schema.installation)
+          .set({ status: 'revoked' })
+          .where(and(eq(schema.installation.id, id), ne(schema.installation.status, 'revoked')))
+          .returning({ id: schema.installation.id });
+        if (revoked.length === 0) {
+          throw new DomainError('already_revoked', 'Instalacija je već opozvana.', 409);
+        }
 
-      await this.audit.record(tx, {
-        actorType: 'operator',
-        actorId: actor.id,
-        action: 'installation.revoke',
-        entityType: 'installation',
-        entityId: id,
-        before: { status: current.status },
-        after: { status: 'revoked', reason },
-        ip: actor.ip,
+        await this.audit.record(tx, {
+          actorType: 'operator',
+          actorId: actor.id,
+          action: 'installation.revoke',
+          entityType: 'installation',
+          entityId: id,
+          before: { status: current.status },
+          after: { status: 'revoked', reason },
+          ip: actor.ip,
+        });
+        await enqueueOutbox(tx, 'installation.revoked', { installationId: id });
+        return { id, status: 'revoked' as const };
       });
-      await enqueueOutbox(tx, 'installation.revoked', { installationId: id });
-      return { id, status: 'revoked' as const };
-    });
+    } catch (err) {
+      return rethrowLockConflict(err);
+    }
   }
 
   private subscriptionNotFound() {

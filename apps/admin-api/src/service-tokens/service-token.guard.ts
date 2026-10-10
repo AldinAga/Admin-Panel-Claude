@@ -1,10 +1,18 @@
-import { CanActivate, ExecutionContext, Inject, Injectable, Type } from '@nestjs/common';
+import { CanActivate, ExecutionContext, Inject, Injectable, SetMetadata, Type } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
 import { createHash, randomBytes } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import type { Request } from 'express';
 import { DomainError } from '../common/errors';
 import { DB, Db } from '../db/database.module';
 import * as schema from '../db/schema';
+
+export const PRODUCT_FROM_TOKEN_METADATA = 'service-token:product-from-token';
+
+// Marks a route that has no :productKey in its path and takes the product from
+// request.serviceToken only. Without :productKey AND without this marker the
+// guard fails closed, so a new route cannot silently skip the product check.
+export const ProductFromToken = () => SetMetadata(PRODUCT_FROM_TOKEN_METADATA, true);
 
 export type ServiceTokenRole = 'product_publisher' | 'hosted_service';
 export const SERVICE_TOKEN_ROLES: readonly ServiceTokenRole[] = ['product_publisher', 'hosted_service'];
@@ -42,7 +50,10 @@ export function ServiceTokenGuard(role: ServiceTokenRole): Type<CanActivate> {
   @Injectable()
   class ServiceTokenRoleGuard implements CanActivate {
     static readonly serviceTokenRole = role;
-    constructor(@Inject(DB) private readonly db: Db) {}
+    constructor(
+      @Inject(DB) private readonly db: Db,
+      private readonly reflector: Reflector,
+    ) {}
 
     async canActivate(context: ExecutionContext): Promise<boolean> {
       const req = context.switchToHttp().getRequest<ServiceTokenRequest>();
@@ -66,10 +77,11 @@ export function ServiceTokenGuard(role: ServiceTokenRole): Type<CanActivate> {
         throw new DomainError('forbidden_role', 'Ovaj token nema ulogu potrebnu za ovu radnju.', 403);
       }
       // A token belongs to exactly one product; the URL must not widen that.
-      // A route without :productKey (/v1/licenses/check) has nothing to compare:
-      // there the handler takes the product from request.serviceToken only.
+      // A route without :productKey must say so with @ProductFromToken(); an
+      // unmarked one is refused rather than left without a product check.
       const requested = (req.params as Record<string, string | undefined> | undefined)?.productKey;
-      if (requested !== undefined && requested !== row.productKey) {
+      const fromToken = this.reflector.get<boolean | undefined>(PRODUCT_FROM_TOKEN_METADATA, context.getHandler()) === true;
+      if (requested === undefined ? !fromToken : requested !== row.productKey) {
         throw new DomainError('forbidden_product', 'Ovaj token ne važi za traženi proizvod.', 403);
       }
 

@@ -81,3 +81,15 @@ export function isUniqueViolationOn(err: unknown, constraint: string): boolean {
   const state = e?.code ?? e?.cause?.code;
   return state === '23505' && (e?.constraint ?? e?.cause?.constraint) === constraint;
 }
+
+// A deadlock (40P01) or serialization failure (40001) means two requests
+// touched the same rows in conflicting order and Postgres sacrificed one. The
+// callers lock in a fixed order so this should not happen; if it ever does,
+// the loser is told to retry instead of getting a 500, and nothing was written.
+export function rethrowLockConflict(err: unknown): never {
+  const state = sqlState(err);
+  if (state === '40P01' || state === '40001') {
+    throw new DomainError('installation_busy', 'Instalacija se trenutno menja drugom radnjom. Pokušajte ponovo.', 409);
+  }
+  throw err;
+}

@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Post, Query, Req, UseGuards } from '@nestjs/common';
-import { ServiceTokenGuard, ServiceTokenRequest } from '../service-tokens/service-token.guard';
+import { ProductFromToken, ServiceTokenGuard, ServiceTokenRequest } from '../service-tokens/service-token.guard';
 import { HostedApiService } from './hosted-api.service';
 
 // Hosted services (our own product backends) read the subscription change feed.
@@ -23,6 +23,7 @@ export class HostedLicenseCheckController {
   constructor(private readonly hosted: HostedApiService) {}
 
   @Post('check')
+  @ProductFromToken()
   @HttpCode(200)
   check(@Body() body: unknown, @Req() req: ServiceTokenRequest) {
     return this.hosted.check(req.serviceToken!.productId, body);

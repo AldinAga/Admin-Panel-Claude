@@ -193,6 +193,50 @@ describe('POST /admin/v1/installations/:id/revoke (e2e)', () => {
     expect((await revoke(who, '00000000-0000-4000-8000-000000000000').expect(404)).body.code).toBe('installation_not_found');
   });
 
+  // Lock-order regression: activation claims the code then the installation,
+  // revoke used to lock the installation then the code, so the two could
+  // deadlock. Real Postgres, requests built in the same tick, many rounds.
+  it('revoke racing activation on the same pending installation: no 500, consistent end state (20 rounds)', async () => {
+    let activatedThenRevoked = 0;
+    let codeKilled = 0;
+    for (let round = 0; round < 20; round++) {
+      await resetDb(db);
+      await keys.rotate(SYSTEM_ACTOR);
+      const inst = await activatedInstallation(db, keys, { installationStatus: 'pending', withLicense: false });
+      const code = newActivationCode();
+      await db.insert(schema.activationCode).values({
+        installationId: inst.installationId,
+        codeHash: hashCode(code),
+        expiresAt: new Date(Date.now() + 3_600_000),
+      });
+      const who = await operator('owner');
+      const totp = await totpFor(who.op.totpSecret);
+      const [rev, act] = await Promise.all([
+        http()
+          .post(`/admin/v1/installations/${inst.installationId}/revoke`)
+          .set('Authorization', `Bearer ${who.token}`)
+          .set('X-TOTP', totp)
+          .send({ reason: 'Trka' }),
+        http().post('/v1/installations/activate').send({ code, publicKey: inst.publicKey }),
+      ]);
+      expect([rev.status, act.status]).not.toContain(500);
+      expect(rev.status).toBe(200);
+      // Whoever won, the installation ends revoked.
+      expect(await statusOf(inst.installationId)).toBe('revoked');
+      const licenses = await db.select().from(schema.license).where(eq(schema.license.installationId, inst.installationId));
+      if (act.status === 200) {
+        activatedThenRevoked++;
+        expect(licenses).toHaveLength(1);
+      } else {
+        codeKilled++;
+        expect(act.status).toBe(409);
+        expect(act.body.code).toBe('activation_code_used');
+        expect(licenses).toHaveLength(0);
+      }
+    }
+    expect(activatedThenRevoked + codeKilled).toBe(20);
+  }, 120_000);
+
   it('revoking one installation leaves another of the same subscription active', async () => {
     const one = await activatedInstallation(db, keys);
     const two = await activatedInstallation(db, keys, { seed: one.seed });
