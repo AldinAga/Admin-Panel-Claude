@@ -2,6 +2,7 @@ import { Global, Inject, Injectable, Module, OnApplicationShutdown } from '@nest
 import { drizzle, NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import { loadConfig } from '../config';
+import { createPool } from './pool';
 import * as schema from './schema';
 
 export type Db = NodePgDatabase<typeof schema>;
@@ -29,7 +30,7 @@ class PoolCloser implements OnApplicationShutdown {
   providers: [
     {
       provide: PG_POOL,
-      useFactory: () => new Pool({ connectionString: loadConfig(process.env).databaseUrl }),
+      useFactory: () => createPool(loadConfig(process.env).databaseUrl),
     },
     { provide: DB, inject: [PG_POOL], useFactory: (pool: Pool): Db => drizzle(pool, { schema }) },
     PoolCloser,

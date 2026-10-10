@@ -4,6 +4,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { sql } from 'drizzle-orm';
 import { Pool } from 'pg';
 import { migrate } from '../src/db/migrate';
+import { createPool } from '../src/db/pool';
 import * as schema from '../src/db/schema';
 import type { Db } from '../src/db/database.module';
 
@@ -61,7 +62,7 @@ export async function setupTestDb(): Promise<TestDb> {
   } finally {
     await adminPool.end();
   }
-  const pool = new Pool({ connectionString: url.toString() });
+  const pool = createPool(url.toString());
   try {
     // The URL check above is bypassable (e.g. a ?database= override), so ask the server.
     await assertTestDatabase(pool);

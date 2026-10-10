@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { eq, sql } from 'drizzle-orm';
 import { Pool } from 'pg';
 import { EMPTY_MEMORY, evaluateLicense } from '@platform/licensing';
+import { DomainError } from '../../admin-api/src/common/errors';
 import type { Db, Tx } from '../../admin-api/src/db/database.module';
 import * as schema from '../../admin-api/src/db/schema';
 import { issueLicense } from '../../admin-api/src/licenses/license-issuer';
@@ -68,6 +69,46 @@ describe('processOutboxBatch', () => {
     expect(ev.lastError).toBeNull();
   });
 
+  // An installation can be revoked between the worker's SELECT of active ones
+  // and its lock in issueLicense. That is a normal race, not a failure of the
+  // event: failing it would roll back the licences of the OTHER installations.
+  it('skips an installation that stopped being active at lock time and still renews the others', async () => {
+    const { seed, ids } = await subscriptionWith(['active', 'active', 'active']);
+    const [first, second, third] = [...ids].sort();
+    await changed(seed.subscriptionId);
+    const issue: IssueFn = async (tx, id) => {
+      // Revoked by an operator after the worker listed it, before it is locked.
+      if (id === second) await db.update(schema.installation).set({ status: 'revoked' }).where(eq(schema.installation.id, second));
+      return realIssue(tx, id);
+    };
+
+    expect(await processOutboxBatch(db, issue)).toEqual({ processed: 1, failed: 0 });
+
+    const rows = await licenses();
+    expect(rows.map((r) => r.installationId).sort()).toEqual([first, third]);
+    const [ev] = await events();
+    expect(ev.processedAt).not.toBeNull();
+    expect(ev.attempts).toBe(0);
+    expect(ev.lastError).toBeNull();
+  });
+
+  it('only installation_not_active is skipped: any other error still fails the event and rolls back its licences', async () => {
+    const { seed, ids } = await subscriptionWith(['active', 'active']);
+    const sorted = [...ids].sort();
+    await changed(seed.subscriptionId);
+    const issue: IssueFn = async (tx, id) => {
+      if (id === sorted[1]) throw new DomainError('no_signing_key', 'Nema ključa.', 503);
+      return realIssue(tx, id);
+    };
+
+    expect(await processOutboxBatch(db, issue)).toEqual({ processed: 0, failed: 1 });
+
+    expect(await licenses()).toHaveLength(0);
+    const [ev] = await events();
+    expect(ev).toMatchObject({ attempts: 1, processedAt: null });
+    expect(ev.lastError).toContain('Nema ključa');
+  });
+
   it('issues a higher revision that verifies after rights changed', async () => {
     const { seed, ids } = await subscriptionWith(['active']);
     await changed(seed.subscriptionId);
@@ -116,6 +157,26 @@ describe('processOutboxBatch', () => {
     expect(ev).toMatchObject({ attempts: 1, processedAt: null });
     expect(ev.lastError).toContain('boom');
     expect(ev.lastError).not.toMatch(/^gave_up:/);
+  });
+
+  it('a database failure is recorded in last_error by SQLSTATE and constraint, never with the statement parameters', async () => {
+    const { seed } = await subscriptionWith(['active']);
+    await changed(seed.subscriptionId);
+    await db.insert(schema.client).values({ name: 'Poverljivo ime klijenta' });
+    // A real driver failure wrapped by drizzle: the licence number is already taken.
+    const issue: IssueFn = async (tx) => {
+      await tx.insert(schema.product).values({ key: 'dupli_kljuc', name: 'a' });
+      await tx.insert(schema.product).values({ key: 'dupli_kljuc', name: 'Poverljivo ime klijenta' });
+      throw new Error('unreachable');
+    };
+
+    expect(await processOutboxBatch(db, issue)).toEqual({ processed: 0, failed: 1 });
+
+    const [ev] = await events();
+    expect(ev.lastError).toContain('23505');
+    expect(ev.lastError).toContain('product_key_key');
+    expect(ev.lastError).not.toContain('Poverljivo');
+    expect(ev.lastError).not.toContain('params');
   });
 
   it('a failing event does not stop the others, and rolls back its own partial licences', async () => {

@@ -207,6 +207,37 @@ describe('final-review fixes (e2e)', () => {
     });
   });
 
+  describe('request bodies and the database session (R20.10, R20.12)', () => {
+    const login = () => http().post('/admin/v1/auth/login').set('Content-Type', 'application/json');
+
+    it('a 300 kB JSON body is read (the limit is an explicit 1 MB, not body-parser\'s 100 kB default)', async () => {
+      const res = await login().send(JSON.stringify({ email: 'x@example.com', password: 'y'.repeat(300_000), totp: '123456' }));
+      expect(res.status).not.toBe(413);
+      expect(res.body.code).toBeDefined();
+    });
+
+    it('a 2 MB JSON body -> 413 in the standard { code, message } shape', async () => {
+      const res = await login().send(JSON.stringify({ email: 'x@example.com', password: 'y'.repeat(2_000_000), totp: '1' }));
+      expect(res.status).toBe(413);
+      expect(Object.keys(res.body).sort()).toEqual(['code', 'message']);
+      expect(res.body.code).toBe('payload_too_large');
+      expect(res.headers['cache-control']).toBe('no-store');
+    });
+
+    it('malformed JSON -> 400 invalid_json in the standard shape, without echoing the body', async () => {
+      const res = await login().send('{"email": "tajna@example.com", ');
+      expect(res.status).toBe(400);
+      expect(Object.keys(res.body).sort()).toEqual(['code', 'message']);
+      expect(res.body.code).toBe('invalid_json');
+      expect(JSON.stringify(res.body)).not.toContain('tajna');
+    });
+
+    it("the application's pool renders timestamps in ISO whatever the database default is", async () => {
+      const { rows } = await app.get<Pool>(PG_POOL).query<{ DateStyle: string }>('SHOW DateStyle');
+      expect(rows[0].DateStyle).toMatch(/^ISO/);
+    });
+  });
+
   describe('activation takes the shared key-rotation lock before any row lock (R20.5)', () => {
     it('while a rotation holds the lock, a waiting activation has not yet locked its code row', async () => {
       const seed = await seedSubscription(db, { now: new Date() });

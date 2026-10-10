@@ -1,8 +1,10 @@
 import { INestApplication, ModuleMetadata } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import { eq } from 'drizzle-orm';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
+import { configureApp } from '../src/app.setup';
 import { DB, Db, PG_POOL } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
 import { getOptionsToken } from '@nestjs/throttler';
@@ -40,7 +42,8 @@ export async function createTestApp(
         .overrideGuard(ActivationThrottlerGuard)
         .useValue({ canActivate: () => true });
   const mod = await builder.compile();
-  const app = mod.createNestApplication({ rawBody: true });
+  const app = mod.createNestApplication<NestExpressApplication>({ rawBody: true });
+  configureApp(app);
   await app.init();
   await resetDb(db);
   harnessDb = db;

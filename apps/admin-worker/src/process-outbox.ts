@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import type { LicenseEnvelope } from '@platform/licensing';
+import { DomainError, safeErrorMessage } from '../../admin-api/src/common/errors';
 import { Db, Tx, withTransaction } from '../../admin-api/src/db/database.module';
 import * as schema from '../../admin-api/src/db/schema';
 
@@ -14,10 +15,10 @@ export type IssueFn = (tx: Tx, installationId: string) => Promise<{ revision: nu
 
 type EventRow = typeof schema.outboxEvent.$inferSelect;
 
+// Via safeErrorMessage: a drizzle failure carries the statement parameters in
+// its text, and this string is stored in outbox_event.last_error and logged.
 function describe(err: unknown): string {
-  const code = (err as { code?: unknown })?.code;
-  const text = err instanceof Error ? err.message : String(err);
-  return (typeof code === 'string' ? `${code}: ${text}` : text).slice(0, MAX_ERROR_LENGTH);
+  return safeErrorMessage(err).slice(0, MAX_ERROR_LENGTH);
 }
 
 async function handle(tx: Tx, event: EventRow, issue: IssueFn): Promise<void> {
@@ -31,7 +32,17 @@ async function handle(tx: Tx, event: EventRow, issue: IssueFn): Promise<void> {
       .from(schema.installation)
       .where(and(eq(schema.installation.subscriptionId, subscriptionId), eq(schema.installation.status, 'active')))
       .orderBy(asc(schema.installation.id));
-    for (const { id } of installations) await issue(tx, id);
+    for (const { id } of installations) {
+      try {
+        await issue(tx, id);
+      } catch (err) {
+        // Revoked between the SELECT above and issueLicense's row lock: it needs
+        // no licence, and failing the event would roll back the renewals of the
+        // installations that do. Any other error still fails the whole event.
+        if (!(err instanceof DomainError && err.code === 'installation_not_active')) throw err;
+        logger.log(`Outbox event ${event.id}: installation ${id} is no longer active, skipped`);
+      }
+    }
     return;
   }
   // installation.revoked: the installation simply stops getting licences (its

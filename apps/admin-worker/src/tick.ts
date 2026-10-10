@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { safeErrorText } from '../../admin-api/src/common/errors';
 import type { Db } from '../../admin-api/src/db/database.module';
 import { pruneNonces } from './prune-nonces';
 import { IssueFn, processOutboxBatch } from './process-outbox';
@@ -26,7 +27,7 @@ export async function tick(
   try {
     pruned = await pruneNonces(db);
   } catch (err) {
-    logger.error(`Pruning request nonces failed: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
+    logger.error(`Pruning request nonces failed: ${safeErrorText(err)}`);
   }
   return { processed, failed, again: failed === 0 && processed >= batchSize, pruned };
 }

@@ -85,3 +85,10 @@ installations get re-issued licences. The audit trail still has one
 
 `DELETE /admin/v1/products/:productId/service-tokens/:tokenId` needs a fresh
 `X-TOTP` code, like minting a token (`401 totp_required` otherwise).
+
+## Request bodies and errors
+
+JSON bodies are limited to 1 MB. Too large is `413 payload_too_large`, a body that is
+not valid JSON is `400 invalid_json`; both use the usual `{ code, message }` shape and
+never echo the body. Database failures are logged by SQLSTATE, message and constraint
+only, never with the statement parameters.

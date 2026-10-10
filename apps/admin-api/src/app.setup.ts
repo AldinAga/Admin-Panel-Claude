@@ -1,0 +1,38 @@
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import type { NextFunction, Request, Response } from 'express';
+
+// 1 MB, stated explicitly rather than inherited from body-parser's 100 kB
+// default: a manifest of 500 modules and 200 limit types is well over 100 kB
+// and must still be accepted, while anything much larger is refused before it
+// is parsed. Installation requests are signed over their raw bytes, so the
+// raw-body capture (enabled by `rawBody: true` when the app is created) is kept
+// by registering the parser through Nest rather than with app.use().
+export const JSON_BODY_LIMIT = '1mb';
+
+// body-parser reports a too-large or unparseable body to the next error
+// handler as an error with a `type`. It has to be answered HERE, right behind
+// the parser: Nest's own external-exception mapping turns every SyntaxError
+// into a BadRequestException that carries the parser's message (which can
+// quote the start of the body, credentials included) and loses the `type`, so
+// the global filter could only answer with a generic http_400. Same
+// { code, message } shape as every other error, never echoing the body.
+export function bodyParserErrorHandler(err: unknown, _req: Request, res: Response, next: NextFunction): void {
+  const type = (err as { type?: unknown } | null)?.type;
+  if (type === 'entity.too.large') {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(413).json({ code: 'payload_too_large', message: 'Zahtev je prevelik.' });
+    return;
+  }
+  if (type === 'entity.parse.failed') {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(400).json({ code: 'invalid_json', message: 'Telo zahteva nije ispravan JSON.' });
+    return;
+  }
+  next(err);
+}
+
+// Shared by main.ts and the e2e harness so the two cannot drift apart.
+export function configureApp(app: NestExpressApplication): void {
+  app.useBodyParser('json', { limit: JSON_BODY_LIMIT });
+  app.use(bodyParserErrorHandler);
+}

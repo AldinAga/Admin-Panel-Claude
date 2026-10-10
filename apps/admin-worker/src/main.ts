@@ -6,9 +6,10 @@
 import 'reflect-metadata';
 import { Logger } from '@nestjs/common';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { Pool } from 'pg';
 import { AuditService } from '../../admin-api/src/audit/audit.service';
+import { safeErrorText } from '../../admin-api/src/common/errors';
 import { loadConfig } from '../../admin-api/src/config';
+import { createPool } from '../../admin-api/src/db/pool';
 import * as schema from '../../admin-api/src/db/schema';
 import { KeyStore } from '../../admin-api/src/keys/key-store';
 import { KeysService } from '../../admin-api/src/keys/keys.service';
@@ -18,7 +19,6 @@ import { tick } from './tick';
 
 const logger = new Logger('AdminWorker');
 const STUCK_WARN_EVERY_MS = 3_600_000;
-const describeError = (err: unknown): string => (err instanceof Error ? (err.stack ?? err.message) : String(err));
 
 export function pollMs(env: NodeJS.ProcessEnv): number {
   const raw = env.WORKER_POLL_MS;
@@ -33,7 +33,7 @@ export function pollMs(env: NodeJS.ProcessEnv): number {
 async function main(): Promise<void> {
   const config = loadConfig(process.env);
   const interval = pollMs(process.env);
-  const pool = new Pool({ connectionString: config.databaseUrl });
+  const pool = createPool(config.databaseUrl);
   const db = drizzle(pool, { schema });
   // Same signer code as the API; only currentSigner is used, so the audit
   // service is a placeholder the constructor requires.
@@ -59,7 +59,7 @@ async function main(): Promise<void> {
       try {
         await warnStuckEvents(db);
       } catch (err) {
-        logger.error(describeError(err));
+        logger.error(safeErrorText(err));
       }
     }
     let full = false;
@@ -69,7 +69,7 @@ async function main(): Promise<void> {
       full = again;
     } catch (err) {
       // A database outage must not kill the loop; the next tick retries.
-      logger.error(err instanceof Error ? (err.stack ?? err.message) : String(err));
+      logger.error(safeErrorText(err));
     }
     if (stopping || full) continue;
     await new Promise<void>((resolve) => {
@@ -87,7 +87,7 @@ async function main(): Promise<void> {
 
 if (require.main === module) {
   main().catch((err) => {
-    logger.error(err instanceof Error ? (err.stack ?? err.message) : String(err));
+    logger.error(safeErrorText(err));
     process.exit(1);
   });
 }
