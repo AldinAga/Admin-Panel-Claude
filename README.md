@@ -59,10 +59,8 @@ Kopirajte `.env.example` u `.env` (fajl je u `.gitignore`) i popunite:
 | Promenljiva | Obavezna | Podrazumevano | Šta radi |
 |---|---|---|---|
 | `DATABASE_URL` | da | — | Veza ka PostgreSQL bazi, npr. `postgres://korisnik:lozinka@localhost:5432/admin_panel`. |
-| `SIGNING_KEYS_DIR` | da | — | Direktorijum sa privatnim ključevima za potpisivanje licenci i skupova ključeva. Pravi se sam sa pravima `0700` (fajlovi `0600`). |
+| `SIGNING_KEYS_DIR` | da | — | **Apsolutna** putanja (npr. `D:/admin-panel/keys` ili `/var/lib/admin-panel/keys`) do direktorijuma sa privatnim ključevima za potpisivanje licenci i skupova ključeva. Relativna putanja se odbija pri pokretanju: API i worker se pokreću iz različitih direktorijuma i videli bi dva različita foldera. Pravi se sam sa pravima `0700` (fajlovi `0600`). |
 | `ADMIN_API_PORT` | ne | `4100` | Port `admin-api` servisa (1–65535). |
-| `LICENSE_LEASE_DAYS` | ne | `30` | Koliko dana važi izdata licenca pre obnove (1–3650). |
-| `GRACE_DAYS` | ne | `7` | Koliko dana posle isteka zakupa instalacija još radi (0–365). |
 | `WORKER_POLL_MS` | ne | `2000` | Na koliko milisekundi `admin-worker` proverava red za izdavanje licenci (50–3600000). |
 
 Aplikacija ne učitava `.env` sama, promenljive moraju biti u okruženju procesa. Najlakše je
@@ -148,11 +146,11 @@ Testovi koji diraju bazu rade protiv prave lokalne PostgreSQL baze `admin_panel_
 `.env.test.example` u `.env.test`.
 
 ```bash
-pnpm -r --workspace-concurrency=1 test   # svi paketi, jedan po jedan
-pnpm -r exec tsc --noEmit     # provera tipova
+pnpm test        # svi paketi, jedan po jedan (pnpm -r --workspace-concurrency=1 test)
+pnpm typecheck   # provera tipova (pnpm -r exec tsc --noEmit)
 ```
 
-Ne pokrećte dva jest procesa istovremeno: dele jednu test bazu. Zato je u komandi iznad
+Ne pokrećte dva jest procesa istovremeno: dele jednu test bazu. Zato `pnpm test` koristi
 `--workspace-concurrency=1`; običan `pnpm -r test` pokreće `admin-api` i `admin-worker` paralelno i
 oni se međusobno obaraju.
 `apps/admin-api/test/isolation.e2e-spec.ts` nabraja svaku `/v1` rutu i pada ako neka nema

@@ -1,15 +1,29 @@
+import { isAbsolute } from 'node:path';
+
 export interface AppConfig {
   port: number;
   databaseUrl: string;
   signingKeysDir: string;
-  licenseLeaseDays: number;
-  graceDays: number;
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
   const value = env[name];
   if (value === undefined || value.trim() === '') {
     throw new Error(`Missing required environment variable ${name}`);
+  }
+  return value;
+}
+
+// The API and the worker are launched from different working directories, so a
+// relative key directory would resolve to two different folders: the API would
+// write the private key where the worker never looks, and every licence issued
+// by the worker would fail with signing_key_unavailable (Ruling R15).
+function absolutePath(env: NodeJS.ProcessEnv, name: string): string {
+  const value = required(env, name);
+  if (!isAbsolute(value)) {
+    throw new Error(
+      `Promenljiva okruženja ${name} mora biti apsolutna putanja (npr. D:/admin-panel/keys ili /var/lib/admin-panel/keys), dobijeno "${value}"`,
+    );
   }
   return value;
 }
@@ -37,14 +51,10 @@ function intInRange(
   return value;
 }
 
-// Lease and grace are capped (10 years / 1 year): an absurd value from a typo
-// would mint licenses that effectively never expire or never lock.
 export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
   return {
     port: intInRange(env, 'ADMIN_API_PORT', 4100, 1, 65535),
     databaseUrl: required(env, 'DATABASE_URL'),
-    signingKeysDir: required(env, 'SIGNING_KEYS_DIR'),
-    licenseLeaseDays: intInRange(env, 'LICENSE_LEASE_DAYS', 30, 1, 3650),
-    graceDays: intInRange(env, 'GRACE_DAYS', 7, 0, 365),
+    signingKeysDir: absolutePath(env, 'SIGNING_KEYS_DIR'),
   };
 }
