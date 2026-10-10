@@ -88,6 +88,27 @@ describe('clients and products (e2e)', () => {
       }
     });
 
+    it.each([
+      ['month 13', '2026-13-05 10:00:00+00'],
+      ['30 February', '2026-02-30 10:00:00+00'],
+      ['hour 25', '2026-03-05 25:00:00+00'],
+      ['minute 99', '2026-03-05 10:99:00+00'],
+      ['offset hour 99', '2026-03-05 10:00:00+99'],
+    ])('a well-formed but impossible cursor timestamp (%s) -> 400, not 500', async (_label, ts) => {
+      const { token } = await login('readonly');
+      const cursor = Buffer.from(JSON.stringify({ ts, id: '00000000-0000-4000-8000-000000000000' })).toString('base64url');
+      const res = await http().get(`${url}?cursor=${cursor}`).set(auth(token)).expect(400);
+      expect(res.body.code).toBe('validation_error');
+    });
+
+    it('a real cursor timestamp with fractional seconds and offset is accepted', async () => {
+      const { token } = await login('readonly');
+      const cursor = Buffer.from(
+        JSON.stringify({ ts: '2026-02-28 10:00:00.123456+02', id: '00000000-0000-4000-8000-000000000000' }),
+      ).toString('base64url');
+      await http().get(`${url}?cursor=${cursor}`).set(auth(token)).expect(200);
+    });
+
     it('three pages return every row exactly once, then nextCursor is null', async () => {
       const { token } = await login('readonly');
       await seed(7);

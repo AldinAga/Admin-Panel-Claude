@@ -32,8 +32,26 @@ export interface Cursor {
   id: string;
 }
 
-const TS = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d{1,6})?[+-]\d{2}(:\d{2})?$/;
+const TS = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})(?:\.\d{1,6})?[+-](\d{2})(?::(\d{2}))?$/;
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// A shape match is not enough: Postgres rejects 2026-13-45 99:99:99 with a 500.
+// Rebuild the instant and require every calendar field to survive the round trip.
+function isRealTimestamp(ts: string): boolean {
+  const m = TS.exec(ts);
+  if (!m) return false;
+  const [y, mo, d, h, mi, sec] = m.slice(1, 7).map(Number);
+  const date = new Date(Date.UTC(y, mo - 1, d, h, mi, sec));
+  if (Number.isNaN(date.getTime())) return false;
+  const roundTrips =
+    date.getUTCFullYear() === y &&
+    date.getUTCMonth() === mo - 1 &&
+    date.getUTCDate() === d &&
+    date.getUTCHours() === h &&
+    date.getUTCMinutes() === mi &&
+    date.getUTCSeconds() === sec;
+  return roundTrips && Number(m[7]) <= 15 && Number(m[8] ?? 0) < 60;
+}
 
 export const encodeCursor = (c: Cursor): string => Buffer.from(JSON.stringify(c), 'utf8').toString('base64url');
 
@@ -42,7 +60,7 @@ export function parseCursor(raw: unknown): Cursor | undefined {
   if (s === undefined) return undefined;
   try {
     const c = JSON.parse(Buffer.from(s, 'base64url').toString('utf8')) as Partial<Cursor>;
-    if (typeof c.ts === 'string' && typeof c.id === 'string' && TS.test(c.ts) && ID.test(c.id)) {
+    if (typeof c.ts === 'string' && typeof c.id === 'string' && isRealTimestamp(c.ts) && ID.test(c.id)) {
       return { ts: c.ts, id: c.id };
     }
   } catch {
