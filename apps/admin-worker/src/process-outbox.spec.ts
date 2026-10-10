@@ -172,14 +172,21 @@ describe('processOutboxBatch', () => {
       return realIssue(tx, id);
     };
 
+    // Without SKIP LOCKED the second batch would WAIT for the first and only
+    // then find the event processed (the single call would still look right),
+    // so also require that it returned while the first was still working.
+    const finished: string[] = [];
     const [a, b] = await Promise.all([
-      processOutboxBatch(db, slow),
+      processOutboxBatch(db, slow).then((r) => (finished.push('first'), r)),
       (async () => {
         await sleep(100);
-        return processOutboxBatch(db, slow);
+        const r = await processOutboxBatch(db, slow);
+        finished.push('second');
+        return r;
       })(),
     ]);
 
+    expect(finished).toEqual(['second', 'first']);
     expect(calls).toBe(1);
     expect(a.processed + b.processed).toBe(1);
     expect(await licenses()).toHaveLength(1);
