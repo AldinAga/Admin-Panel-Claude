@@ -302,7 +302,7 @@ describe('clients and products (e2e)', () => {
 
     it.each([
       ['leaseDays', 0],
-      ['leaseDays', 366],
+      ['leaseDays', 91],
       ['leaseDays', 1.5],
       ['leaseDays', '30'],
       ['graceDays', -1],
@@ -323,16 +323,16 @@ describe('clients and products (e2e)', () => {
       expect(await audits()).toHaveLength(0);
     });
 
-    it('accepts the boundary values 1/365 lease and 0/60 grace', async () => {
+    it('accepts the boundary values 1/90 lease and 0/60 grace', async () => {
       const { token } = await login('owner');
       const a = await http().post('/admin/v1/products').set(auth(token)).send({ ...productBody, leaseDays: 1, graceDays: 0 }).expect(201);
       expect(a.body).toMatchObject({ leaseDays: 1, graceDays: 0 });
       const b = await http()
         .post('/admin/v1/products')
         .set(auth(token))
-        .send({ key: 'kasa', name: 'Kasa', leaseDays: 365, graceDays: 60, deliveryKinds: ['hosted'], defaultExpiryMode: 'safe_mode' })
+        .send({ key: 'kasa', name: 'Kasa', leaseDays: 30, graceDays: 60, deliveryKinds: ['hosted'], defaultExpiryMode: 'safe_mode' })
         .expect(201);
-      expect(b.body).toMatchObject({ leaseDays: 365, graceDays: 60, deliveryKinds: ['hosted'], defaultExpiryMode: 'safe_mode' });
+      expect(b.body).toMatchObject({ leaseDays: 30, graceDays: 60, deliveryKinds: ['hosted'], defaultExpiryMode: 'safe_mode' });
     });
 
     it('PATCH carrying key -> 422 product_key_immutable, even with the same value; nothing changes', async () => {
@@ -356,13 +356,54 @@ describe('clients and products (e2e)', () => {
       const res = await http()
         .patch(`/admin/v1/products/${body.id}`)
         .set(auth(token))
-        .send({ leaseDays: 90, status: 'archived' })
+        .send({ leaseDays: 80, status: 'archived' })
         .expect(200);
-      expect(res.body).toMatchObject({ leaseDays: 90, status: 'archived' });
+      expect(res.body).toMatchObject({ leaseDays: 80, status: 'archived' });
       const rows = await audits();
       expect(rows.map((r) => r.action)).toEqual(['product.create', 'product.update']);
       expect(rows[1].before).toMatchObject({ leaseDays: 30, status: 'active' });
-      expect(rows[1].after).toMatchObject({ leaseDays: 90, status: 'archived' });
+      expect(rows[1].after).toMatchObject({ leaseDays: 80, status: 'archived' });
+    });
+
+    // The SDK's licence span is 90 days and the issuer shortens a lease to fit
+    // it, so a product whose lease + grace exceeds 90 could never be honoured
+    // (Ruling R16). Rejected at the door instead of clamped silently later.
+    describe('lease + grace cap (Ruling R16)', () => {
+      const body = (extra: object) => ({ ...productBody, ...extra });
+
+      it('accepts lease 80 + grace 10 (exactly 90) and rejects 81 + 10 on create with lease_grace_too_long', async () => {
+        const { token } = await login('owner');
+        await http().post('/admin/v1/products').set(auth(token)).send(body({ leaseDays: 80, graceDays: 10 })).expect(201);
+        const res = await http().post('/admin/v1/products').set(auth(token)).send(body({ key: 'drugi', leaseDays: 81, graceDays: 10 })).expect(422);
+        expect(res.body.code).toBe('lease_grace_too_long');
+        expect(res.body.message).toMatch(/90/);
+        expect(await db.select().from(schema.product)).toHaveLength(1);
+        expect(await audits()).toHaveLength(1);
+      });
+
+      it('counts the default grace (7) when only leaseDays is sent: 84 is too long, 83 is fine', async () => {
+        const { token } = await login('owner');
+        await http().post('/admin/v1/products').set(auth(token)).send(body({ leaseDays: 84 })).expect(422);
+        await http().post('/admin/v1/products').set(auth(token)).send(body({ leaseDays: 83 })).expect(201);
+      });
+
+      it('PATCH is checked against the stored value of the field it does not send, in both directions', async () => {
+        const { token } = await login('owner');
+        const { body: p } = await http().post('/admin/v1/products').set(auth(token)).send(body({ leaseDays: 80, graceDays: 10 })).expect(201);
+        const patch = (b: object) => http().patch('/admin/v1/products/' + p.id).set(auth(token)).send(b);
+        expect((await patch({ leaseDays: 81 }).expect(422)).body.code).toBe('lease_grace_too_long');
+        expect((await patch({ graceDays: 11 }).expect(422)).body.code).toBe('lease_grace_too_long');
+        await patch({ leaseDays: 60, graceDays: 30 }).expect(200);
+        expect((await db.select().from(schema.product))[0]).toMatchObject({ leaseDays: 60, graceDays: 30 });
+      });
+
+      it('a legacy product above the cap can still be renamed (only lease/grace edits are checked)', async () => {
+        const { token } = await login('owner');
+        const { body: p } = await http().post('/admin/v1/products').set(auth(token)).send(productBody).expect(201);
+        await db.update(schema.product).set({ leaseDays: 365 });
+        await http().patch('/admin/v1/products/' + p.id).set(auth(token)).send({ name: 'Novo ime' }).expect(200);
+        await http().patch('/admin/v1/products/' + p.id).set(auth(token)).send({ graceDays: 8 }).expect(422);
+      });
     });
 
     it('lists newest first and filters by status; archived stays readable', async () => {

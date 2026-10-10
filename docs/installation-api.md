@@ -147,7 +147,7 @@ Returns the installation's latest licence envelope (`format`, `key_id`, `payload
 It never returns another installation's licence.
 
 - **On-demand renewal.** If the subscription is `trial`, `active` or `past_due`,
-  the licence has less than half a lease left (`valid_until - now < lease_days / 2`,
+  the licence has less than half of its own span left (`valid_until - now < (valid_until - issued_at) / 2`,
   or it has already run out) and a new licence would actually run longer (the paid
   period does not end at or before the current `valid_until`), the server first
   issues a new revision and returns that one. Parallel requests produce one new

@@ -294,6 +294,39 @@ describe('installation API (e2e)', () => {
       expect(await licensesOf(i.installationId)).toHaveLength(1);
     });
 
+    // The threshold is half of the issued licence's OWN span (valid_until -
+    // issued_at), not half of the product's lease: when the issuer shortens a
+    // lease to fit the 90-day span, lease_days/2 can exceed the whole licence and
+    // every GET would mint a new revision (Ruling R16).
+    describe('refresh threshold (Ruling R16)', () => {
+      const { seedSubscription } = require('./license-fixtures') as typeof import('./license-fixtures');
+
+      it('a product with lease 80 / grace 10 keeps its licence: repeated GETs mint no new revision', async () => {
+        const seed = await seedSubscription(db, { now: new Date(), leaseDays: 80, graceDays: 10 });
+        const i = await inst({ seed, leaseDays: 80 });
+        for (let n = 0; n < 4; n++) expect((await getLicense(i).expect(200)).body.payload.revision).toBe(1);
+        expect(await licensesOf(i.installationId)).toHaveLength(1);
+      });
+
+      it('a legacy product whose lease (365) exceeds the 90-day span is not re-issued on every call', async () => {
+        const seed = await seedSubscription(db, { now: new Date(), leaseDays: 365, graceDays: 7 });
+        const i = await inst({ seed, leaseDays: 365 });
+        const [first] = await licensesOf(i.installationId);
+        // The issuer clamped valid_until: the licence is shorter than the lease.
+        expect(first.validUntil.getTime() - first.issuedAt.getTime()).toBeLessThan(90 * DAY);
+        for (let n = 0; n < 4; n++) expect((await getLicense(i).expect(200)).body.payload.revision).toBe(1);
+        expect(await licensesOf(i.installationId)).toHaveLength(1);
+      });
+
+      it('once less than half of the licence span is left (30 of 80 days) a new revision is issued', async () => {
+        const seed = await seedSubscription(db, { now: new Date(), leaseDays: 80, graceDays: 10 });
+        const i = await inst({ seed, leaseDays: 80, remainingDays: 30 });
+        expect((await getLicense(i).expect(200)).body.payload.revision).toBe(2);
+        expect((await getLicense(i).expect(200)).body.payload.revision).toBe(2);
+        expect(await licensesOf(i.installationId)).toHaveLength(2);
+      });
+    });
+
     it('if the refresh fails, the last licence is still returned with 200 and X-License-Refresh-Error', async () => {
       const i = await inst({ remainingDays: 10 });
       // No usable signing key: issuing throws a DomainError (503 no_signing_key).

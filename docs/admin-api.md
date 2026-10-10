@@ -44,3 +44,11 @@ The product is always the token's own.
 - `POST /v1/licenses/check { clientId }`: `{ status: 'active', subscriptionStatus, modules, limits }`,
   `{ status: 'suspended' | 'none', modules: [], limits: {} }`, or
   `{ status: 'error', code }` when the stored rights no longer compute.
+
+## Products: lease and grace
+
+`POST /admin/v1/products` and `PATCH /admin/v1/products/:id` take `leaseDays`
+(1-90, default 30) and `graceDays` (0-60, default 7). Their sum may not exceed
+90 days, the licence span the installation SDK accepts: a larger sum is refused
+with `422 lease_grace_too_long`. A PATCH is checked against the stored value of
+whichever of the two it does not send, and only when it touches one of them.

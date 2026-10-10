@@ -82,6 +82,20 @@ function deliveryKindsOf(v: unknown): string[] {
   return [...new Set(v as string[])].sort();
 }
 
+// The SDK's default licence span is 90 days and the issuer shortens a lease so
+// that lease + grace fits it. A product configured beyond that would promise
+// more than any installation will honour, so it is refused here (Ruling R16).
+export const MAX_LEASE_PLUS_GRACE_DAYS = 90;
+
+function checkSpan(leaseDays: number, graceDays: number): void {
+  if (leaseDays + graceDays > MAX_LEASE_PLUS_GRACE_DAYS) {
+    throw unprocessable(
+      `Zakup (${leaseDays} dana) i odlaganje (${graceDays} dana) zajedno ne smeju biti duži od ${MAX_LEASE_PLUS_GRACE_DAYS} dana.`,
+      'lease_grace_too_long',
+    );
+  }
+}
+
 function intOf(label: string, v: unknown, min: number, max: number): number {
   if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max) {
     throw unprocessable(`Polje "${label}" mora biti ceo broj od ${min} do ${max}.`);
@@ -107,8 +121,11 @@ export class ProductsService {
     if (b.status !== undefined) values.status = statusOf(b.status);
     if (b.defaultExpiryMode !== undefined) values.defaultExpiryMode = expiryModeOf(b.defaultExpiryMode);
     if (b.deliveryKinds !== undefined) values.deliveryKinds = deliveryKindsOf(b.deliveryKinds);
-    if (b.leaseDays !== undefined) values.leaseDays = intOf('leaseDays', b.leaseDays, 1, 365);
+    if (b.leaseDays !== undefined) values.leaseDays = intOf('leaseDays', b.leaseDays, 1, MAX_LEASE_PLUS_GRACE_DAYS);
     if (b.graceDays !== undefined) values.graceDays = intOf('graceDays', b.graceDays, 0, 60);
+
+    // Column defaults (30 / 7) count too when a field is omitted.
+    checkSpan(values.leaseDays ?? 30, values.graceDays ?? 7);
 
     try {
       return await withTransaction(this.db, async (tx) => {
@@ -173,7 +190,7 @@ export class ProductsService {
     if (b.status !== undefined) changes.status = statusOf(b.status);
     if (b.defaultExpiryMode !== undefined) changes.defaultExpiryMode = expiryModeOf(b.defaultExpiryMode);
     if (b.deliveryKinds !== undefined) changes.deliveryKinds = deliveryKindsOf(b.deliveryKinds);
-    if (b.leaseDays !== undefined) changes.leaseDays = intOf('leaseDays', b.leaseDays, 1, 365);
+    if (b.leaseDays !== undefined) changes.leaseDays = intOf('leaseDays', b.leaseDays, 1, MAX_LEASE_PLUS_GRACE_DAYS);
     if (b.graceDays !== undefined) changes.graceDays = intOf('graceDays', b.graceDays, 0, 60);
     if (Object.keys(changes).length === 0) throw unprocessable('Navedite bar jedno polje za izmenu.');
     if (!UUID.test(id)) throw this.notFound();
@@ -183,6 +200,9 @@ export class ProductsService {
       if (!current) throw this.notFound();
       const before = auditView(current);
       const after = { ...before, ...changes };
+      // Only an edit of lease or grace is checked: a legacy row above the cap
+      // must stay renamable, and fixing it must be possible field by field.
+      if (changes.leaseDays !== undefined || changes.graceDays !== undefined) checkSpan(after.leaseDays, after.graceDays);
       // A request that changes nothing is not a state change and leaves no event.
       if (JSON.stringify(before) === JSON.stringify(after)) return view(current);
       const [row] = await tx.update(schema.product).set(changes).where(eq(schema.product.id, id)).returning();

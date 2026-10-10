@@ -9,8 +9,6 @@ import { KEY_ROTATION_LOCK, KeysService } from '../keys/keys.service';
 import { issueLicense } from '../licenses/license-issuer';
 import type { InstallationRow } from './installation-auth.guard';
 
-const DAY_MS = 86_400_000;
-
 // Subscription states that still earn a fresh lease. suspended and cancelled
 // get their last licence back unchanged (their end is already in it).
 const REFRESHABLE_STATUSES = ['trial', 'active', 'past_due'];
@@ -35,34 +33,37 @@ export class InstallationApiService {
 
   private async latest(exec: Reader, installationId: string) {
     const [row] = await exec
-      .select({ revision: schema.license.revision, envelope: schema.license.envelope, validUntil: schema.license.validUntil })
+      .select({ revision: schema.license.revision, envelope: schema.license.envelope, issuedAt: schema.license.issuedAt, validUntil: schema.license.validUntil })
       .from(schema.license)
       .where(eq(schema.license.installationId, installationId))
       .orderBy(desc(schema.license.revision))
       .limit(1);
-    return row as { revision: number; envelope: LicenseEnvelope; validUntil: Date } | undefined;
+    return row as { revision: number; envelope: LicenseEnvelope; issuedAt: Date; validUntil: Date } | undefined;
   }
 
   // Is a fresh lease due? Yes when the subscription still earns one, the
-  // current licence has less than half a lease left (or has run out), AND a new
+  // current licence has less than half of ITS OWN span left (or has run out), AND a new
   // licence could actually run longer: a licence already stopping at the end of
   // the paid period would otherwise be re-issued, identical, on every call. A
   // period that is extended later reaches the installation through the
   // subscription.changed outbox event.
-  private async refreshDue(exec: Reader, installationId: string, validUntil: Date, now: Date): Promise<boolean> {
+  private async refreshDue(exec: Reader, installationId: string, current: { issuedAt: Date; validUntil: Date }, now: Date): Promise<boolean> {
     const [row] = await exec
       .select({
         status: schema.subscription.status,
         periodEnd: schema.subscription.currentPeriodEnd,
-        leaseDays: schema.product.leaseDays,
       })
       .from(schema.installation)
       .innerJoin(schema.subscription, eq(schema.subscription.id, schema.installation.subscriptionId))
       .innerJoin(schema.product, eq(schema.product.id, schema.subscription.productId))
       .where(eq(schema.installation.id, installationId));
     if (!row || !REFRESHABLE_STATUSES.includes(row.status)) return false;
+    const { issuedAt, validUntil } = current;
     if (validUntil.getTime() >= row.periodEnd.getTime()) return false;
-    return validUntil.getTime() - now.getTime() < (row.leaseDays * DAY_MS) / 2;
+    // The licence's own span, not the product's lease_days: the issuer shortens
+    // a lease to fit the 90-day span, and half of a lease longer than the licence
+    // itself would put every call below the threshold, minting a revision per GET.
+    return validUntil.getTime() - now.getTime() < (validUntil.getTime() - issuedAt.getTime()) / 2;
   }
 
   async currentLicense(installation: InstallationRow): Promise<CurrentLicense> {
@@ -71,7 +72,7 @@ export class InstallationApiService {
 
     let current = first;
     let refreshError: string | undefined;
-    if (await this.refreshDue(this.db, installation.id, first.validUntil, new Date())) {
+    if (await this.refreshDue(this.db, installation.id, first, new Date())) {
       try {
         current = await withTransaction(this.db, (tx) => this.refresh(tx, installation.id, first));
       } catch (err) {
@@ -89,7 +90,7 @@ export class InstallationApiService {
   // Claim, don't check-then-write: the installation row is locked (in the same
   // order issueLicense uses) and the need is re-checked under that lock, so
   // parallel requests at the threshold produce ONE new revision, not one each.
-  private async refresh(tx: Tx, installationId: string, seen: { revision: number; envelope: LicenseEnvelope; validUntil: Date }) {
+  private async refresh(tx: Tx, installationId: string, seen: { revision: number; envelope: LicenseEnvelope; issuedAt: Date; validUntil: Date }) {
     await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(${KEY_ROTATION_LOCK})`);
     await tx
       .select({ id: schema.installation.id })
@@ -97,9 +98,9 @@ export class InstallationApiService {
       .where(eq(schema.installation.id, installationId))
       .for('no key update');
     const latest = (await this.latest(tx, installationId)) ?? seen;
-    if (!(await this.refreshDue(tx, installationId, latest.validUntil, new Date()))) return latest;
+    if (!(await this.refreshDue(tx, installationId, latest, new Date()))) return latest;
     const issued = await issueLicense(tx, installationId, this.keys);
-    return { revision: issued.revision, envelope: issued.envelope, validUntil: new Date(issued.envelope.payload.valid_until) };
+    return { revision: issued.revision, envelope: issued.envelope, issuedAt: new Date(issued.envelope.payload.issued_at), validUntil: new Date(issued.envelope.payload.valid_until) };
   }
 
   async heartbeat(installation: InstallationRow, body: unknown): Promise<{ serverTime: string; latestRevision: number | null }> {
