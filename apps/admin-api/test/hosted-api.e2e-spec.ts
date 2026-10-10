@@ -144,7 +144,16 @@ describe('hosted-service API (e2e)', () => {
       const other = await secondProductFor(a);
       const t = await tokenFor(a.productId);
       const res = await check(t, { clientId: a.clientId }).expect(200);
-      expect(res.body).toEqual({ status: 'active', subscriptionStatus: 'active', modules: ['kds', 'pos'], limits: { sms: 100, installations: 1 } });
+      const [sub] = await db.select().from(schema.subscription).where(eq(schema.subscription.id, a.subscriptionId));
+      expect(res.body).toEqual({
+        status: 'active',
+        subscriptionStatus: 'active',
+        modules: ['kds', 'pos'],
+        limits: { sms: 100, installations: 1 },
+        // Ruling R18: the hosted service sees the same end dates an on-prem licence carries.
+        currentPeriodEnd: sub.currentPeriodEnd.toISOString(),
+        graceUntil: new Date(sub.currentPeriodEnd.getTime() + 7 * 86_400_000).toISOString(),
+      });
       // The same client, asked through the other product's token, gets that product's rights.
       const t2 = await tokenFor(other.productId);
       const res2 = await check(t2, { clientId: a.clientId }).expect(200);
@@ -176,6 +185,62 @@ describe('hosted-service API (e2e)', () => {
         if (expected === 'active') expect(res.body).toMatchObject({ subscriptionStatus: status, modules: ['kds', 'pos'] });
         else expect(res.body).toEqual({ status: expected, modules: [], limits: {} });
       }
+    });
+
+    // Ruling R18: an on-prem licence stops granting anything after grace_until;
+    // a hosted product must see the same expiry, not "active forever".
+    describe('expiry after the grace period', () => {
+      const MIN = 60_000;
+      const DAYS = 86_400_000;
+      const setEnd = (id: string, end: Date, status?: string) =>
+        db.update(schema.subscription).set({ currentPeriodStart: new Date(end.getTime() - 30 * DAYS), currentPeriodEnd: end, ...(status ? { status } : {}) }).where(eq(schema.subscription.id, id));
+
+      it('period ended but still inside grace (7 d, product default): still active, dates reported', async () => {
+        const a = await seedSubscription(db, { now: new Date() });
+        const end = new Date(Date.now() - 7 * DAYS + 5 * MIN);
+        await setEnd(a.subscriptionId, end);
+        const res = await check(await tokenFor(a.productId), { clientId: a.clientId }).expect(200);
+        expect(res.body).toMatchObject({
+          status: 'active',
+          modules: ['kds', 'pos'],
+          currentPeriodEnd: end.toISOString(),
+          graceUntil: new Date(end.getTime() + 7 * DAYS).toISOString(),
+        });
+      });
+
+      it.each(['trial', 'active', 'past_due'])(
+        'a %s subscription past period end + grace is expired with no modules or limits, and the dates',
+        async (status) => {
+          const a = await seedSubscription(db, { now: new Date() });
+          const end = new Date(Date.now() - 7 * DAYS - 5 * MIN);
+          await setEnd(a.subscriptionId, end, status);
+          const res = await check(await tokenFor(a.productId), { clientId: a.clientId }).expect(200);
+          expect(res.body).toEqual({
+            status: 'expired',
+            modules: [],
+            limits: {},
+            currentPeriodEnd: end.toISOString(),
+            graceUntil: new Date(end.getTime() + 7 * DAYS).toISOString(),
+          });
+        },
+      );
+
+      it("uses the product's own grace_days, not a global one", async () => {
+        const a = await seedSubscription(db, { now: new Date(), graceDays: 30 });
+        const end = new Date(Date.now() - 20 * DAYS);
+        await setEnd(a.subscriptionId, end);
+        const t = await tokenFor(a.productId);
+        expect((await check(t, { clientId: a.clientId }).expect(200)).body.status).toBe('active');
+        await db.update(schema.product).set({ graceDays: 10 }).where(eq(schema.product.id, a.productId));
+        expect((await check(t, { clientId: a.clientId }).expect(200)).body.status).toBe('expired');
+      });
+
+      it('an expired period does not hide behind suspended: suspended still answers suspended', async () => {
+        const a = await seedSubscription(db, { now: new Date() });
+        await setEnd(a.subscriptionId, new Date(Date.now() - 30 * DAYS), 'suspended');
+        const res = await check(await tokenFor(a.productId), { clientId: a.clientId }).expect(200);
+        expect(res.body).toEqual({ status: 'suspended', modules: [], limits: {} });
+      });
     });
 
     it('takes the product from the token only: a productId in the body is refused', async () => {

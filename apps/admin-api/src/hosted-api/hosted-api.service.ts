@@ -5,13 +5,23 @@ import { parseLimit, single } from '../common/pagination';
 import { asRecord, rejectUnknownFields, unprocessable, UUID } from '../common/validation';
 import { DB, Db, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
+
+const DAY_MS = 86_400_000;
 import { LimitValue } from '../plans/entitlements';
 import { storedSubscriptionRights } from '../plans/subscription-rights';
 
 export const MAX_CHANGES_PAGE = 500;
 
 export type LicenseCheck =
-  | { status: 'active'; subscriptionStatus: string; modules: string[]; limits: Record<string, LimitValue> }
+  | {
+      status: 'active';
+      subscriptionStatus: string;
+      modules: string[];
+      limits: Record<string, LimitValue>;
+      currentPeriodEnd: string;
+      graceUntil: string;
+    }
+  | { status: 'expired'; modules: []; limits: Record<string, never>; currentPeriodEnd: string; graceUntil: string }
   | { status: 'suspended' | 'none'; modules: []; limits: Record<string, never> }
   | { status: 'error'; code: string };
 
@@ -67,9 +77,33 @@ export class HostedApiService {
       if (sub.status === 'suspended') return { status: 'suspended', modules: [], limits: {} };
       if (!LIVE_STATUSES.includes(sub.status)) return { status: 'none', modules: [], limits: {} };
 
+      // The same end an on-prem licence carries: the paid period plus the
+      // product's grace. Past it the answer is "expired", exactly as an
+      // installation's evaluateLicense would say (Ruling R18); without this a
+      // hosted product whose subscription nobody cancelled would keep granting
+      // its modules forever.
+      const [prod] = await tx
+        .select({ graceDays: schema.product.graceDays })
+        .from(schema.product)
+        .where(eq(schema.product.id, productId));
+      if (!prod) throw new Error('Integrity error: subscription without product');
+      const currentPeriodEnd = sub.currentPeriodEnd.toISOString();
+      const graceUntilDate = new Date(sub.currentPeriodEnd.getTime() + prod.graceDays * DAY_MS);
+      const graceUntil = graceUntilDate.toISOString();
+      if (Date.now() > graceUntilDate.getTime()) {
+        return { status: 'expired', modules: [], limits: {}, currentPeriodEnd, graceUntil };
+      }
+
       try {
         const rights = await storedSubscriptionRights(tx, sub);
-        return { status: 'active', subscriptionStatus: sub.status, modules: rights.modules, limits: rights.limits };
+        return {
+          status: 'active',
+          subscriptionStatus: sub.status,
+          modules: rights.modules,
+          limits: rights.limits,
+          currentPeriodEnd,
+          graceUntil,
+        };
       } catch (err) {
         // Catalogue drift: say so rather than invent modules the stored grant
         // can no longer justify. Anything else is a real fault and stays a 500.

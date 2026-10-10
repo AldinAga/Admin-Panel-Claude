@@ -41,9 +41,15 @@ The product is always the token's own.
   `{ changes: [{ seq, kind, clientId, subscriptionId }], nextSince }`. `seq` is
   increasing in commit order but not dense; resume from `nextSince`.
   `since` must be a non-negative integer (else `400 validation_error`).
-- `POST /v1/licenses/check { clientId }`: `{ status: 'active', subscriptionStatus, modules, limits }`,
-  `{ status: 'suspended' | 'none', modules: [], limits: {} }`, or
-  `{ status: 'error', code }` when the stored rights no longer compute.
+- `POST /v1/licenses/check { clientId }`:
+  - `{ status: 'active', subscriptionStatus, modules, limits, currentPeriodEnd, graceUntil }`
+    while the subscription is trial/active/past_due and now <= `graceUntil`.
+    `graceUntil` is `currentPeriodEnd` plus the product's `graceDays` (ISO 8601 UTC):
+    the same end an on-prem licence carries.
+  - `{ status: 'expired', modules: [], limits: {}, currentPeriodEnd, graceUntil }` once
+    now > `graceUntil`: a hosted product sees expiry exactly like an installation.
+  - `{ status: 'suspended' | 'none', modules: [], limits: {} }` otherwise.
+  - `{ status: 'error', code }` when the stored rights no longer compute.
 
 ## Products: lease and grace
 
