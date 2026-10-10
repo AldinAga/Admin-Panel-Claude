@@ -56,6 +56,19 @@ describe('loadConfig', () => {
   });
 });
 
+describe('loadConfig upper bounds (Ruling R5)', () => {
+  it('accepts the maxima 3650 and 365', () => {
+    const cfg = loadConfig({ ...base, LICENSE_LEASE_DAYS: '3650', GRACE_DAYS: '365' });
+    expect(cfg.licenseLeaseDays).toBe(3650);
+    expect(cfg.graceDays).toBe(365);
+  });
+
+  it('rejects LICENSE_LEASE_DAYS=3651 and GRACE_DAYS=366', () => {
+    expect(() => loadConfig({ ...base, LICENSE_LEASE_DAYS: '3651' })).toThrow(/LICENSE_LEASE_DAYS/);
+    expect(() => loadConfig({ ...base, GRACE_DAYS: '366' })).toThrow(/GRACE_DAYS/);
+  });
+});
+
 describe('@platform/licensing', () => {
   it('resolves from the registry and generates a 43-char base64url public key', () => {
     const pair = generateSigningKeyPair();

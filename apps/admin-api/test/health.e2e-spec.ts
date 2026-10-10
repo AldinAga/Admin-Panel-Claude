@@ -1,4 +1,4 @@
-import { Controller, Get, INestApplication } from '@nestjs/common';
+import { Controller, Get, INestApplication, InternalServerErrorException, ServiceUnavailableException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
@@ -9,6 +9,16 @@ class BoomController {
   @Get('boom')
   boom(): never {
     throw new DomainError('x_code', 'Poruka', 409);
+  }
+
+  @Get('http500')
+  http500(): never {
+    throw new InternalServerErrorException('detail');
+  }
+
+  @Get('http503')
+  http503(): never {
+    throw new ServiceUnavailableException('db host 10.0.0.5 down');
   }
 
   @Get('crash')
@@ -48,6 +58,18 @@ describe('health and error mapping (e2e)', () => {
     expect(res.body.code).toBe('internal_error');
     expect(res.body.message).toBe('Došlo je do neočekivane greške. Pokušajte ponovo.');
     expect(res.text).not.toContain('secret internal detail');
+  });
+
+  it.each([
+    ['http500', 500, 'detail'],
+    ['http503', 503, '10.0.0.5'],
+  ])('hides the text of a 5xx HttpException on /%s', async (path, status, secret) => {
+    const res = await request(app.getHttpServer()).get('/' + path).expect(status);
+    expect(res.body).toEqual({
+      code: 'internal_error',
+      message: 'Došlo je do neočekivane greške. Pokušajte ponovo.',
+    });
+    expect(res.text).not.toContain(secret);
   });
 
   it('maps an unknown route to { code: http_404, message }', async () => {

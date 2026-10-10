@@ -6,5 +6,8 @@ module.exports = {
   moduleFileExtensions: ['js', 'json', 'ts'],
   transform: { '^.+\\.ts$': 'ts-jest' },
   testEnvironment: 'node',
+  // DB specs share one Postgres database; parallel workers would truncate
+  // each other's rows.
+  maxWorkers: 1,
   coverageDirectory: '../../coverage',
 };

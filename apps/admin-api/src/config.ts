@@ -37,12 +37,14 @@ function intInRange(
   return value;
 }
 
+// Lease and grace are capped (10 years / 1 year): an absurd value from a typo
+// would mint licenses that effectively never expire or never lock.
 export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
   return {
     port: intInRange(env, 'ADMIN_API_PORT', 4100, 1, 65535),
     databaseUrl: required(env, 'DATABASE_URL'),
     signingKeysDir: required(env, 'SIGNING_KEYS_DIR'),
-    licenseLeaseDays: intInRange(env, 'LICENSE_LEASE_DAYS', 30, 1, Number.MAX_SAFE_INTEGER),
-    graceDays: intInRange(env, 'GRACE_DAYS', 7, 0, Number.MAX_SAFE_INTEGER),
+    licenseLeaseDays: intInRange(env, 'LICENSE_LEASE_DAYS', 30, 1, 3650),
+    graceDays: intInRange(env, 'GRACE_DAYS', 7, 0, 365),
   };
 }

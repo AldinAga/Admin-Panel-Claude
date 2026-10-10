@@ -33,6 +33,12 @@ export class AllExceptionsFilter implements ExceptionFilter {
     }
     if (error instanceof HttpException) {
       const status = error.getStatus();
+      if (status >= 500) {
+        // A 5xx HttpException's message is as unvetted as a raw Error's.
+        this.logger.error(error.stack ?? error.message);
+        res.status(status).json({ code: 'internal_error', message: INTERNAL_ERROR_MESSAGE });
+        return;
+      }
       res.status(status).json({ code: `http_${status}`, message: error.message });
       return;
     }
