@@ -42,7 +42,7 @@ describe('every /admin/v1 route is protected (central scan of the running app)',
 
   it('finds the controllers (an empty walk would pass vacuously)', () => {
     const names = adminControllers().map((c) => c.ctor.name);
-    expect(names).toEqual(expect.arrayContaining(['ClientsController', 'ProductsController', 'PlansController', 'SubscriptionsController', 'OperatorsController', 'AuditController', 'AuthController']));
+    expect(names).toEqual(expect.arrayContaining(['ClientsController', 'ProductsController', 'PlansController', 'SubscriptionsController', 'OperatorsController', 'AuditController', 'AuthController', 'KeysAdminController']));
   });
 
   it('no route lacks @RequirePermission / @AnySession, and every protected one has the operator guard', () => {
