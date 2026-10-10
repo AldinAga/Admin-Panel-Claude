@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS operator_role (
   created_at  timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (operator_id, role_id)
 );
+CREATE INDEX IF NOT EXISTS operator_role_role_idx ON operator_role (role_id);
 
 CREATE TABLE IF NOT EXISTS operator_session (
   id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -78,7 +79,9 @@ CREATE TABLE IF NOT EXISTS audit_event (
   entity_id   text,
   before      jsonb,
   after       jsonb,
-  ip          text
+  ip          text,
+  -- Only the system actor may be anonymous; an operator/service event must say who.
+  CONSTRAINT audit_event_actor_check CHECK (actor_type = 'system' OR actor_id IS NOT NULL)
 );
 CREATE INDEX IF NOT EXISTS audit_event_entity_idx ON audit_event (entity_type, entity_id);
 CREATE INDEX IF NOT EXISTS audit_event_created_idx ON audit_event (created_at);
@@ -121,7 +124,9 @@ CREATE TABLE IF NOT EXISTS product (
   name                text NOT NULL,
   status              text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived')),
   default_expiry_mode text NOT NULL DEFAULT 'hard_lock' CHECK (default_expiry_mode IN ('hard_lock', 'safe_mode')),
-  delivery_kinds      text[] NOT NULL DEFAULT '{}',
+  delivery_kinds      text[] NOT NULL DEFAULT ARRAY['on_prem', 'hosted']::text[]
+                      CONSTRAINT product_delivery_kinds_check
+                      CHECK (cardinality(delivery_kinds) > 0 AND delivery_kinds <@ ARRAY['on_prem', 'hosted']::text[]),
   lease_days          integer NOT NULL DEFAULT 30 CHECK (lease_days > 0),
   grace_days          integer NOT NULL DEFAULT 7 CHECK (grace_days >= 0)
 );
@@ -171,7 +176,10 @@ CREATE TABLE IF NOT EXISTS plan (
   currency    text NOT NULL CHECK (currency IN ('RSD', 'EUR')),
   period      text NOT NULL CHECK (period IN ('month', 'year')),
   trial_days  integer NOT NULL DEFAULT 0 CHECK (trial_days >= 0),
-  active      boolean NOT NULL DEFAULT true
+  active      boolean NOT NULL DEFAULT true,
+  -- Target of the composite FK from subscription, so a subscription can never
+  -- point at a plan that belongs to another product.
+  UNIQUE (id, product_id)
 );
 CREATE INDEX IF NOT EXISTS plan_product_idx ON plan (product_id);
 
@@ -182,14 +190,22 @@ CREATE TABLE IF NOT EXISTS subscription (
   created_at           timestamptz NOT NULL DEFAULT now(),
   client_id            uuid NOT NULL REFERENCES client (id),
   product_id           uuid NOT NULL REFERENCES product (id),
-  plan_id              uuid NOT NULL REFERENCES plan (id),
+  plan_id              uuid NOT NULL,
   extra_modules        text[] NOT NULL DEFAULT '{}',
   removed_modules      text[] NOT NULL DEFAULT '{}',
   limit_overrides      jsonb NOT NULL DEFAULT '{}',
   status               text NOT NULL CHECK (status IN ('trial', 'active', 'past_due', 'suspended', 'cancelled')),
   current_period_start timestamptz NOT NULL,
-  current_period_end   timestamptz NOT NULL
+  current_period_end   timestamptz NOT NULL,
+  -- Scheduled cancellation (spec 5); NULL = none.
+  cancel_at            timestamptz,
+  CONSTRAINT subscription_period_check CHECK (current_period_end > current_period_start),
+  CONSTRAINT subscription_plan_product_fk FOREIGN KEY (plan_id, product_id) REFERENCES plan (id, product_id),
+  -- Target of the composite FK from subscription_change.
+  UNIQUE (id, client_id, product_id)
 );
+CREATE INDEX IF NOT EXISTS subscription_product_idx ON subscription (product_id);
+CREATE INDEX IF NOT EXISTS subscription_plan_idx ON subscription (plan_id);
 -- One live subscription per client and product, enforced by the database so two
 -- concurrent creates cannot both win; a cancelled one frees the slot.
 CREATE UNIQUE INDEX IF NOT EXISTS subscription_one_live_per_client_product
@@ -205,7 +221,8 @@ CREATE TABLE IF NOT EXISTS installation (
   public_key        text,
   status            text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'active', 'revoked')),
   version           text,
-  last_heartbeat_at timestamptz
+  last_heartbeat_at timestamptz,
+  release_channel   text NOT NULL DEFAULT 'stable' CHECK (release_channel IN ('stable', 'beta'))
 );
 CREATE INDEX IF NOT EXISTS installation_subscription_idx ON installation (subscription_id);
 
@@ -221,21 +238,6 @@ CREATE TABLE IF NOT EXISTS activation_code (
 );
 CREATE INDEX IF NOT EXISTS activation_code_installation_idx ON activation_code (installation_id);
 
-CREATE TABLE IF NOT EXISTS license (
-  id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  created_at      timestamptz NOT NULL DEFAULT now(),
-  installation_id uuid NOT NULL REFERENCES installation (id),
-  revision        integer NOT NULL,
-  payload         jsonb NOT NULL,
-  envelope        jsonb NOT NULL,
-  key_id          text NOT NULL,
-  issued_at       timestamptz NOT NULL,
-  valid_until     timestamptz NOT NULL,
-  UNIQUE (installation_id, revision)
-);
-
--- ----------------------------------------------------------------- key mgmt
-
 CREATE TABLE IF NOT EXISTS signing_key (
   id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   created_at   timestamptz NOT NULL DEFAULT now(),
@@ -245,6 +247,28 @@ CREATE TABLE IF NOT EXISTS signing_key (
   active_until timestamptz,
   status       text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'retiring', 'retired'))
 );
+
+CREATE TABLE IF NOT EXISTS license (
+  id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  installation_id uuid NOT NULL REFERENCES installation (id),
+  revision        integer NOT NULL,
+  payload         jsonb NOT NULL,
+  envelope        jsonb NOT NULL,
+  key_id          text NOT NULL REFERENCES signing_key (key_id),
+  issued_at       timestamptz NOT NULL,
+  valid_until     timestamptz NOT NULL,
+  CONSTRAINT license_revision_check CHECK (revision >= 1),
+  UNIQUE (installation_id, revision)
+);
+
+-- Issued licenses are history (spec 5): a new revision is a new row.
+DROP TRIGGER IF EXISTS license_append_only ON license;
+CREATE TRIGGER license_append_only
+  BEFORE UPDATE OR DELETE ON license
+  FOR EACH ROW EXECUTE FUNCTION forbid_mutation();
+
+-- ----------------------------------------------------------------- key mgmt
 
 -- Every signed key set ever published; only ever appended to.
 CREATE TABLE IF NOT EXISTS key_set (
@@ -268,6 +292,7 @@ CREATE TABLE IF NOT EXISTS service_token (
   token_hash bytea NOT NULL UNIQUE,
   revoked_at timestamptz
 );
+CREATE INDEX IF NOT EXISTS service_token_product_idx ON service_token (product_id);
 
 -- ------------------------------------------------------- replay and feeds
 
@@ -284,12 +309,13 @@ CREATE TABLE IF NOT EXISTS outbox_event (
   id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   created_at   timestamptz NOT NULL DEFAULT now(),
   seq          bigserial NOT NULL UNIQUE,
-  kind         text NOT NULL,
+  kind         text NOT NULL CHECK (kind IN ('subscription.changed', 'installation.revoked')),
   payload      jsonb NOT NULL,
   processed_at timestamptz,
-  attempts     integer NOT NULL DEFAULT 0,
+  attempts     integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
   last_error   text
 );
+CREATE INDEX IF NOT EXISTS outbox_event_pending_idx ON outbox_event (seq) WHERE processed_at IS NULL;
 
 -- Ordered change feed that hosted services poll by seq.
 CREATE TABLE IF NOT EXISTS subscription_change (
@@ -298,9 +324,12 @@ CREATE TABLE IF NOT EXISTS subscription_change (
   seq             bigserial NOT NULL UNIQUE,
   product_id      uuid NOT NULL REFERENCES product (id),
   client_id       uuid NOT NULL REFERENCES client (id),
-  subscription_id uuid NOT NULL REFERENCES subscription (id),
-  kind            text NOT NULL
+  subscription_id uuid NOT NULL,
+  kind            text NOT NULL CHECK (kind IN ('created', 'updated', 'cancelled')),
+  -- The change must name the subscription's real client and product.
+  FOREIGN KEY (subscription_id, client_id, product_id) REFERENCES subscription (id, client_id, product_id)
 );
+CREATE INDEX IF NOT EXISTS subscription_change_subscription_idx ON subscription_change (subscription_id);
 CREATE INDEX IF NOT EXISTS subscription_change_product_idx ON subscription_change (product_id, seq);
 
 -- --------------------------------------------------------------------- seed

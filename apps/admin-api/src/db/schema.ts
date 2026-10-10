@@ -1,6 +1,6 @@
-// Drizzle mirror of src/db/migrations/*.sql. The SQL is the source of truth
-// (hand-written, applied by migrate.ts); this file only gives typed queries and
-// schema.spec.ts fails when the two drift in column names, types or nullability.
+// Drizzle mirror of src/db/migrations/*.sql. SQL is the source of truth for
+// constraints; this file mirrors columns only (names, types, nullability) to
+// give typed queries, and schema.spec.ts fails when those drift.
 import { sql } from 'drizzle-orm';
 import {
   bigint,
@@ -121,7 +121,7 @@ export const product = pgTable('product', {
   name: text('name').notNull(),
   status: text('status').notNull().default('active'),
   defaultExpiryMode: text('default_expiry_mode').notNull().default('hard_lock'),
-  deliveryKinds: text('delivery_kinds').array().notNull().default(sql`'{}'`),
+  deliveryKinds: text('delivery_kinds').array().notNull().default(sql`ARRAY['on_prem', 'hosted']::text[]`),
   leaseDays: integer('lease_days').notNull().default(30),
   graceDays: integer('grace_days').notNull().default(7),
 });
@@ -181,13 +181,14 @@ export const subscription = pgTable(
     createdAt: createdAt(),
     clientId: uuid('client_id').notNull().references(() => client.id),
     productId: uuid('product_id').notNull().references(() => product.id),
-    planId: uuid('plan_id').notNull().references(() => plan.id),
+    planId: uuid('plan_id').notNull(),
     extraModules: text('extra_modules').array().notNull().default(sql`'{}'`),
     removedModules: text('removed_modules').array().notNull().default(sql`'{}'`),
     limitOverrides: jsonb('limit_overrides').notNull().default(sql`'{}'`),
     status: text('status').notNull(),
     currentPeriodStart: ts('current_period_start').notNull(),
     currentPeriodEnd: ts('current_period_end').notNull(),
+    cancelAt: ts('cancel_at'),
   },
   (t) => [
     uniqueIndex('subscription_one_live_per_client_product')
@@ -208,6 +209,7 @@ export const installation = pgTable(
     status: text('status').notNull().default('pending'),
     version: text('version'),
     lastHeartbeatAt: ts('last_heartbeat_at'),
+    releaseChannel: text('release_channel').notNull().default('stable'),
   },
   (t) => [index('installation_subscription_idx').on(t.subscriptionId)],
 );
@@ -232,7 +234,7 @@ export const license = pgTable('license', {
   revision: integer('revision').notNull(),
   payload: jsonb('payload').notNull(),
   envelope: jsonb('envelope').notNull(),
-  keyId: text('key_id').notNull(),
+  keyId: text('key_id').notNull().references(() => signingKey.keyId),
   issuedAt: ts('issued_at').notNull(),
   validUntil: ts('valid_until').notNull(),
 });
@@ -291,6 +293,6 @@ export const subscriptionChange = pgTable('subscription_change', {
   seq: bigserial('seq', { mode: 'number' }).notNull().unique(),
   productId: uuid('product_id').notNull().references(() => product.id),
   clientId: uuid('client_id').notNull().references(() => client.id),
-  subscriptionId: uuid('subscription_id').notNull().references(() => subscription.id),
+  subscriptionId: uuid('subscription_id').notNull(),
   kind: text('kind').notNull(),
 });

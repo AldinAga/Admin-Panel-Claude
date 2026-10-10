@@ -12,6 +12,8 @@ const MIGRATION_LOCK_KEY = 7_201_001;
 // transaction together with its schema_migrations row. A file is therefore
 // either fully applied and recorded or not applied at all; a failure leaves
 // earlier files in place and stops. Returns the names applied by this call.
+// Migration files must not contain BEGIN/COMMIT (the migrator owns the
+// transaction) nor CREATE INDEX CONCURRENTLY (illegal inside one).
 // The file is sent as one multi-statement simple query, so no statement
 // splitting is needed and dollar-quoted function bodies stay intact.
 export async function migrate(pool: Pool, dir: string = DEFAULT_MIGRATIONS_DIR): Promise<string[]> {
@@ -41,13 +43,22 @@ export async function migrate(pool: Pool, dir: string = DEFAULT_MIGRATIONS_DIR):
           await client.query('INSERT INTO schema_migrations (name) VALUES ($1)', [file]);
           await client.query('COMMIT');
         } catch (err) {
-          await client.query('ROLLBACK');
+          // A failing ROLLBACK (dead connection) must not mask the real error.
+          try {
+            await client.query('ROLLBACK');
+          } catch {
+            /* original error is what matters */
+          }
           throw err;
         }
         applied.push(file);
       }
     } finally {
-      await client.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK_KEY]);
+      try {
+        await client.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK_KEY]);
+      } catch {
+        // Session-level lock dies with the connection; never mask the original error.
+      }
     }
   } finally {
     client.release();

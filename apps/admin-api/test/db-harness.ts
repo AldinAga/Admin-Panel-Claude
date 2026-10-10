@@ -20,13 +20,23 @@ function readEnvTestUrl(): string | undefined {
     const line = readFileSync(file, 'utf8')
       .split(/\r?\n/)
       .find((l) => l.startsWith('DATABASE_URL='));
-    if (line) return line.slice('DATABASE_URL='.length).trim();
+    if (line) return line.slice('DATABASE_URL='.length).trim().replace(/^(["'])(.*)\1$/, '$2');
   }
   return undefined;
 }
 
 export function testDatabaseUrl(): string {
-  return readEnvTestUrl() ?? process.env.DATABASE_URL ?? DEFAULT_URL;
+  // An explicit environment variable wins over the file, as with every other tool.
+  return process.env.DATABASE_URL ?? readEnvTestUrl() ?? DEFAULT_URL;
+}
+
+// Destructive helpers call this first: the server's own answer to which
+// database this connection is on, not anything parsed from a URL.
+export async function assertTestDatabase(pool: Pool): Promise<void> {
+  const { rows } = await pool.query('SELECT current_database() AS name');
+  if (!String(rows[0].name).endsWith('_test')) {
+    throw new Error(`Refusing destructive test helper on database "${rows[0].name}": name must end in _test`);
+  }
 }
 
 // Creates the test database if missing (CREATE DATABASE needs a connection to
@@ -52,13 +62,21 @@ export async function setupTestDb(): Promise<TestDb> {
     await adminPool.end();
   }
   const pool = new Pool({ connectionString: url.toString() });
-  await migrate(pool);
+  try {
+    // The URL check above is bypassable (e.g. a ?database= override), so ask the server.
+    await assertTestDatabase(pool);
+    await migrate(pool);
+  } catch (err) {
+    await pool.end();
+    throw err;
+  }
   return { pool, db: drizzle(pool, { schema }) };
 }
 
 // Drops and recreates the public schema so a test can watch a migration run
 // from nothing. Only ever aimed at the _test database (see setupTestDb).
 export async function rebuildSchema(pool: Pool): Promise<void> {
+  await assertTestDatabase(pool);
   await pool.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
 }
 
@@ -68,6 +86,10 @@ export async function rebuildSchema(pool: Pool): Promise<void> {
 // surface as a confusing authorization failure. Nothing references those three
 // from a table we truncate in the other direction, so CASCADE never reaches them.
 export async function resetDb(db: Db): Promise<void> {
+  const name = (await db.execute<{ name: string }>(sql`SELECT current_database() AS name`)).rows[0].name;
+  if (!name.endsWith('_test')) {
+    throw new Error(`Refusing resetDb on database "${name}": name must end in _test`);
+  }
   const keep = ['schema_migrations', 'role', 'permission', 'role_permission'];
   const { rows } = await db.execute<{ tablename: string }>(
     sql`SELECT tablename FROM pg_tables WHERE schemaname = 'public'`,

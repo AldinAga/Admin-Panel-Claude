@@ -1,7 +1,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Pool } from 'pg';
+import { Pool } from 'pg';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { sql } from 'drizzle-orm';
 import { migrate } from './migrate';
 import { setupTestDb, resetDb, rebuildSchema, TestDb } from '../../test/db-harness';
@@ -17,6 +18,24 @@ const EXPECTED: Record<string, string[]> = {
   finance: [...READ],
   readonly: [...READ],
 };
+
+describe('destructive harness helpers', () => {
+  it('refuse to run on a database whose name does not end in _test', async () => {
+    const { testDatabaseUrl } = await import('../../test/db-harness');
+    const url = new URL(testDatabaseUrl());
+    url.pathname = '/postgres';
+    const pool = new Pool({ connectionString: url.toString() });
+    try {
+      await expect(resetDb(drizzle(pool))).rejects.toThrow(/_test/);
+      await expect(rebuildSchema(pool)).rejects.toThrow(/_test/);
+      // Nothing happened: the maintenance database still has its catalogue.
+      const { rows } = await pool.query('select count(*)::int as n from pg_database');
+      expect(rows[0].n).toBeGreaterThan(0);
+    } finally {
+      await pool.end();
+    }
+  });
+});
 
 describe('migrate (real Postgres)', () => {
   let t: TestDb;
@@ -115,6 +134,100 @@ describe('migrate (real Postgres)', () => {
       await expect(insertSub(p, 'active')).resolves.toBeDefined();
     });
 
+    it('rejects a subscription whose plan belongs to another product', async () => {
+      const p = await seedSubscriptionParts();
+      const other = (await pool.query(`insert into product (key, name) values ('other', 'O') returning id`)).rows[0].id;
+      const otherPlan = (
+        await pool.query(
+          `insert into plan (product_id, name, price_minor, currency, period) values ($1, 'P2', 1, 'EUR', 'year') returning id`,
+          [other],
+        )
+      ).rows[0].id;
+      await expect(insertSub({ ...p, plan: otherPlan }, 'active')).rejects.toMatchObject({ code: '23503' });
+    });
+
+    it('rejects a subscription_change naming a different client than its subscription', async () => {
+      const p = await seedSubscriptionParts();
+      const sub = (await insertSub(p, 'active')).rows[0].id;
+      const stranger = (await pool.query(`insert into client (name) values ('Stranger') returning id`)).rows[0].id;
+      const ins = (clientId: string) =>
+        pool.query(
+          `insert into subscription_change (product_id, client_id, subscription_id, kind) values ($1, $2, $3, 'created')`,
+          [p.product, clientId, sub],
+        );
+      await expect(ins(stranger)).rejects.toMatchObject({ code: '23503' });
+      await expect(ins(p.client)).resolves.toBeDefined();
+    });
+
+    async function seedLicenseParts() {
+      const p = await seedSubscriptionParts();
+      const sub = (await insertSub(p, 'active')).rows[0].id;
+      const inst = (
+        await pool.query(
+          `insert into installation (subscription_id, kind, name) values ($1, 'hosted', 'I') returning id`,
+          [sub],
+        )
+      ).rows[0].id;
+      await pool.query(`insert into signing_key (key_id, public_key, active_from) values ('k1', 'pk', now())`);
+      return { inst, p, sub };
+    }
+    const insertLicense = (inst: string, revision: number, keyId = 'k1') =>
+      pool.query(
+        `insert into license (installation_id, revision, payload, envelope, key_id, issued_at, valid_until)
+         values ($1, $2, '{}', '{}', $3, now(), now() + interval '1 day')`,
+        [inst, revision, keyId],
+      );
+
+    it('rejects UPDATE and DELETE on license as append-only', async () => {
+      const { inst } = await seedLicenseParts();
+      await insertLicense(inst, 1);
+      await expect(pool.query(`update license set valid_until = now()`)).rejects.toThrow(/append-only/);
+      await expect(pool.query(`delete from license`)).rejects.toThrow(/append-only/);
+    });
+
+    it('rejects a license signed by an unknown key id', async () => {
+      const { inst } = await seedLicenseParts();
+      await expect(insertLicense(inst, 1, 'nope')).rejects.toMatchObject({ code: '23503' });
+    });
+
+    it('rejects license revision 0 (and only that violates a CHECK)', async () => {
+      const { inst } = await seedLicenseParts();
+      await expect(insertLicense(inst, 0)).rejects.toMatchObject({ code: '23514', constraint: 'license_revision_check' });
+      await expect(insertLicense(inst, 1)).resolves.toBeDefined();
+    });
+
+    it('rejects a subscription period that does not end after it starts', async () => {
+      const p = await seedSubscriptionParts();
+      const ins = (end: string) =>
+        pool.query(
+          `insert into subscription (client_id, product_id, plan_id, status, current_period_start, current_period_end)
+           values ($1, $2, $3, 'active', now(), ${end})`,
+          [p.client, p.product, p.plan],
+        );
+      await expect(ins('now()')).rejects.toMatchObject({ code: '23514', constraint: 'subscription_period_check' });
+      await expect(ins(`now() + interval '1 day'`)).resolves.toBeDefined();
+    });
+
+    it('requires an actor id unless the actor is the system', async () => {
+      const ins = (type: string, actorId: string | null) =>
+        pool.query(`insert into audit_event (actor_type, actor_id, action, entity_type) values ($1, $2, 'a', 'e')`, [
+          type,
+          actorId,
+        ]);
+      await expect(ins('operator', null)).rejects.toMatchObject({ code: '23514', constraint: 'audit_event_actor_check' });
+      await expect(ins('system', null)).resolves.toBeDefined();
+      await expect(ins('operator', '00000000-0000-0000-0000-000000000001')).resolves.toBeDefined();
+    });
+
+    it('limits product delivery kinds to a non-empty subset of on_prem/hosted', async () => {
+      const ins = (kinds: string) =>
+        pool.query(`insert into product (key, name, delivery_kinds) values ('dk', 'x', ${kinds})`);
+      await expect(ins(`'{}'`)).rejects.toMatchObject({ code: '23514' });
+      await expect(ins(`'{saas}'`)).rejects.toMatchObject({ code: '23514' });
+      await expect(ins(`'{hosted}'`)).resolves.toBeDefined();
+    });
+
+
     it('enforces the product key format', async () => {
       await expect(pool.query(`insert into product (key, name) values ('Bad Key', 'x')`)).rejects.toMatchObject({
         code: '23514',
@@ -129,9 +242,9 @@ describe('migrate (real Postgres)', () => {
     });
 
     it('resetDb restarts identity columns', async () => {
-      await t.db.execute(sql`insert into outbox_event (kind, payload) values ('a', '{}')`);
+      await t.db.execute(sql`insert into outbox_event (kind, payload) values ('subscription.changed', '{}')`);
       await resetDb(t.db);
-      await t.db.execute(sql`insert into outbox_event (kind, payload) values ('b', '{}')`);
+      await t.db.execute(sql`insert into outbox_event (kind, payload) values ('installation.revoked', '{}')`);
       const { rows } = await pool.query(`select seq::int as seq from outbox_event`);
       expect(rows).toEqual([{ seq: 1 }]);
     });
