@@ -6,7 +6,7 @@ import { unprocessable } from '../common/validation';
 import { DB, Db, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
 import { AuthenticatedServiceToken } from '../service-tokens/service-token.guard';
-import { validateManifest } from './manifest';
+import { compareVersions, isSemver, validateManifest } from './manifest';
 
 export const MAX_MODULES = 500;
 export const MAX_LIMIT_TYPES = 200;
@@ -55,6 +55,32 @@ export class ManifestsService {
         throw new DomainError('manifest_invalid', `Manifest nije ispravan: ${result.problems.join(' ')}`, 422);
       }
       const { manifest } = result;
+
+      // Strictly newer than everything published for this product (Ruling R19):
+      // an old CI job re-run must not apply an old manifest and deprecate the
+      // modules a newer one introduced. Compared against the HIGHEST version,
+      // numerically, under the product lock taken above. Rows whose version is
+      // not x.y.z predate the rule and are ignored. The exact repeat keeps its
+      // own, more specific answer.
+      const published = await tx
+        .select({ version: schema.productManifest.version })
+        .from(schema.productManifest)
+        .where(eq(schema.productManifest.productId, product.id));
+      if (published.some((p) => p.version === manifest.version)) {
+        throw new DomainError(
+          'manifest_version_exists',
+          `Manifest verzije "${manifest.version}" je već objavljen. Povećajte verziju.`,
+          409,
+        );
+      }
+      const newest = published.map((p) => p.version).filter(isSemver).sort(compareVersions).pop();
+      if (newest !== undefined && compareVersions(manifest.version, newest) <= 0) {
+        throw new DomainError(
+          'manifest_version_not_newer',
+          `Verzija manifesta "${manifest.version}" nije novija od poslednje objavljene "${newest}". Povećajte verziju.`,
+          409,
+        );
+      }
 
       // The insert is the claim on the version: a repeat inserts nothing and is
       // refused, rather than being checked first and written second.

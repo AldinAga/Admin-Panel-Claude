@@ -1,4 +1,4 @@
-import { validateManifest } from './manifest';
+import { compareVersions, validateManifest } from './manifest';
 
 const product = { defaultExpiryMode: 'hard_lock' };
 const mod = (key: string, extra: Record<string, unknown> = {}) => ({
@@ -36,7 +36,7 @@ describe('validateManifest', () => {
 
   it('fills the optional list fields with defaults', () => {
     const r = validateManifest(
-      { version: '2', modules: [{ key: 'hotel.core', name: 'Jezgro' }], expiry_modes: ['hard_lock'] },
+      { version: '2.0.0', modules: [{ key: 'hotel.core', name: 'Jezgro' }], expiry_modes: ['hard_lock'] },
       product,
     );
     expect(r.ok).toBe(true);
@@ -55,6 +55,29 @@ describe('validateManifest', () => {
   it('rejects a module depending on itself', () => {
     const p = problemsOf(valid({ modules: [mod('mod.a', { depends_on: ['mod.a'] })] }));
     expect(p.some((x) => x.includes('mod.a'))).toBe(true);
+  });
+
+  // Ruling R19: versions are ordered, so they must be comparable.
+  it.each(['0.0.1', '1.0.0', '10.20.30', '999999999.0.0'])('accepts the semver version %p', (version) => {
+    expect(validateManifest(valid({ version }), product).ok).toBe(true);
+  });
+
+  it.each(['1', '1.0', '1.0.0.0', '1.0.0-beta', '1.0.0+build', 'v1.0.0', '01.0.0', '1.00.0', '-1.0.0', '1.a.0', ' 1.0.0', ''])(
+    'rejects the non-semver version %p with a problem naming "version"',
+    (version) => {
+      const p = problemsOf(valid({ version }));
+      expect(p).toHaveLength(1);
+      expect(p[0]).toContain('version');
+      expect(p[0]).toContain('x.y.z');
+    },
+  );
+
+  it('compares versions numerically, not as text', () => {
+    expect(compareVersions('1.10.0', '1.9.0')).toBeGreaterThan(0);
+    expect(compareVersions('1.9.0', '1.10.0')).toBeLessThan(0);
+    expect(compareVersions('2.0.0', '1.99.99')).toBeGreaterThan(0);
+    expect(compareVersions('1.2.3', '1.2.3')).toBe(0);
+    expect(compareVersions('1.0.10', '1.0.9')).toBeGreaterThan(0);
   });
 
   it('rejects a dependency that does not exist in the manifest, naming both keys', () => {

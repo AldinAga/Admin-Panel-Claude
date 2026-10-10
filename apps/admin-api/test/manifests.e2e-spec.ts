@@ -231,10 +231,10 @@ describe('service tokens and manifests (e2e)', () => {
     it('a module deprecated by v2 and present again in v3 is un-deprecated', async () => {
       const hotel = await newProduct('hotel');
       const t = await mint(hotel.id);
-      await publish('hotel', t.token, manifest('1')).expect(201);
-      await publish('hotel', t.token, manifest('2', { modules: [mod('hotel.core', { core: true })] })).expect(201);
+      await publish('hotel', t.token, manifest('1.0.0')).expect(201);
+      await publish('hotel', t.token, manifest('2.0.0', { modules: [mod('hotel.core', { core: true })] })).expect(201);
       expect((await db.select().from(schema.productModule).where(eq(schema.productModule.key, 'hotel.website')))[0].deprecated).toBe(true);
-      await publish('hotel', t.token, manifest('3')).expect(201);
+      await publish('hotel', t.token, manifest('3.0.0')).expect(201);
       expect((await db.select().from(schema.productModule).where(eq(schema.productModule.key, 'hotel.website')))[0].deprecated).toBe(false);
     });
 
@@ -243,7 +243,7 @@ describe('service tokens and manifests (e2e)', () => {
       const pos = await newProduct('pos');
       await db.insert(schema.productModule).values({ productId: pos.id, key: 'pos.core', name: 'POS' });
       const t = await mint(hotel.id);
-      await publish('hotel', t.token, manifest('1')).expect(201);
+      await publish('hotel', t.token, manifest('1.0.0')).expect(201);
       const [row] = await db.select().from(schema.productModule).where(and(eq(schema.productModule.productId, pos.id)));
       expect(row.deprecated).toBe(false);
     });
@@ -258,10 +258,71 @@ describe('service tokens and manifests (e2e)', () => {
       expect((await audits()).filter((a) => a.action === 'product_manifest.publish')).toHaveLength(1);
     });
 
+    // Ruling R19: an old CI job re-run must not deprecate modules that a newer
+    // manifest introduced.
+    describe('version ordering', () => {
+      const published = async () => (await db.select().from(schema.productManifest)).map((m) => m.version).sort();
+
+      it('an older version after a newer one -> 409 manifest_version_not_newer and the catalogue is untouched', async () => {
+        const hotel = await newProduct('hotel');
+        const t = await mint(hotel.id);
+        await publish('hotel', t.token, manifest('1.2.0')).expect(201);
+        const before = await db.select().from(schema.productModule).orderBy(schema.productModule.key);
+        const auditsBefore = (await audits()).length;
+
+        // 1.1.9 drops hotel.website, which would deprecate it if it were applied.
+        const res = await publish('hotel', t.token, manifest('1.1.9', { modules: [mod('hotel.core', { core: true })] })).expect(409);
+        expect(res.body.code).toBe('manifest_version_not_newer');
+        expect(res.body.message).toContain('1.2.0');
+
+        expect(await published()).toEqual(['1.2.0']);
+        expect(await db.select().from(schema.productModule).orderBy(schema.productModule.key)).toEqual(before);
+        expect((await audits()).length).toBe(auditsBefore);
+      });
+
+      it('compares numerically: 1.10.0 follows 1.9.0, and 1.9.1 does not follow 1.10.0', async () => {
+        const hotel = await newProduct('hotel');
+        const t = await mint(hotel.id);
+        await publish('hotel', t.token, manifest('1.9.0')).expect(201);
+        await publish('hotel', t.token, manifest('1.10.0')).expect(201);
+        const res = await publish('hotel', t.token, manifest('1.9.1')).expect(409);
+        expect(res.body.code).toBe('manifest_version_not_newer');
+        expect(await published()).toEqual(['1.10.0', '1.9.0']);
+      });
+
+      it('is measured against the HIGHEST published version, not the most recent one', async () => {
+        const hotel = await newProduct('hotel');
+        const t = await mint(hotel.id);
+        await publish('hotel', t.token, manifest('3.0.0')).expect(201);
+        // A row inserted out of order (older than 3.0.0 but published later).
+        await db.insert(schema.productManifest).values({ productId: hotel.id, version: '2.0.0', content: manifest('2.0.0') });
+        expect((await publish('hotel', t.token, manifest('2.5.0')).expect(409)).body.code).toBe('manifest_version_not_newer');
+        await publish('hotel', t.token, manifest('3.0.1')).expect(201);
+      });
+
+      it("only the product's own versions count", async () => {
+        const hotel = await newProduct('hotel');
+        const pos = await newProduct('pos');
+        const th = await mint(hotel.id);
+        const tp = await mint(pos.id);
+        await publish('hotel', th.token, manifest('5.0.0')).expect(201);
+        await publish('pos', tp.token, manifest('1.0.0', { modules: [mod('pos.core', { core: true })], limit_types: [] })).expect(201);
+      });
+
+      it.each(['1', '1.0', '1.0.0-rc1', 'v1.0.0', '01.0.0'])('a non-semver version %p -> 422 manifest_invalid, nothing written', async (version) => {
+        const hotel = await newProduct('hotel');
+        const t = await mint(hotel.id);
+        const res = await publish('hotel', t.token, manifest(version)).expect(422);
+        expect(res.body.code).toBe('manifest_invalid');
+        expect(res.body.message).toContain('version');
+        expect(await published()).toEqual([]);
+      });
+    });
+
     it('two simultaneous publishes of the same version: exactly one wins', async () => {
       const hotel = await newProduct('hotel');
       const t = await mint(hotel.id);
-      const rs = await Promise.all([publish('hotel', t.token, manifest('9')), publish('hotel', t.token, manifest('9'))]);
+      const rs = await Promise.all([publish('hotel', t.token, manifest('9.0.0')), publish('hotel', t.token, manifest('9.0.0'))]);
       expect(rs.map((r) => r.status).sort()).toEqual([201, 409]);
       expect(await db.select().from(schema.productManifest)).toHaveLength(1);
     });
@@ -270,7 +331,7 @@ describe('service tokens and manifests (e2e)', () => {
       const hotel = await newProduct('hotel');
       const t = await mint(hotel.id);
       const res = await publish('hotel', t.token, {
-        version: '1',
+        version: '1.0.0',
         modules: [mod('mod.a', { depends_on: ['mod.b'] }), mod('mod.b', { depends_on: ['mod.a'] }), mod('mod.c', { depends_on: ['mod.zzz'] })],
         expiry_modes: ['safe_mode'],
       }).expect(422);
@@ -285,9 +346,9 @@ describe('service tokens and manifests (e2e)', () => {
       const hotel = await newProduct('hotel');
       const t = await mint(hotel.id);
       const modules = Array.from({ length: 501 }, (_, i) => mod(`m.${i}`));
-      expect((await publish('hotel', t.token, manifest('1', { modules })).expect(422)).body.code).toBe('manifest_too_large');
+      expect((await publish('hotel', t.token, manifest('1.0.0', { modules })).expect(422)).body.code).toBe('manifest_too_large');
       const limit_types = Array.from({ length: 201 }, (_, i) => ({ key: `l.${i}`, name: 'L', unit: 'u' }));
-      expect((await publish('hotel', t.token, manifest('1', { limit_types })).expect(422)).body.code).toBe('manifest_too_large');
+      expect((await publish('hotel', t.token, manifest('1.0.0', { limit_types })).expect(422)).body.code).toBe('manifest_too_large');
       expect(await db.select().from(schema.productManifest)).toHaveLength(0);
     });
 
@@ -296,7 +357,7 @@ describe('service tokens and manifests (e2e)', () => {
       const t = await mint(hotel.id);
       const modules = Array.from({ length: 500 }, (_, i) => mod(`m.${i}`));
       const limit_types = Array.from({ length: 200 }, (_, i) => ({ key: `l.${i}`, name: 'L', unit: 'u' }));
-      await publish('hotel', t.token, manifest('1', { modules, limit_types })).expect(201);
+      await publish('hotel', t.token, manifest('1.0.0', { modules, limit_types })).expect(201);
       expect(await db.select().from(schema.productModule)).toHaveLength(500);
     });
   });

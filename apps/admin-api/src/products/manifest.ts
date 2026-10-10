@@ -27,7 +27,21 @@ export type ManifestResult = { ok: true; manifest: Manifest } | { ok: false; pro
 // Same shape the catalogue tables are keyed by; a key outside it could never be
 // referenced safely from a license or a plan.
 const KEY = /^[a-z][a-z0-9_.]{1,63}$/;
-const VERSION = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/;
+// x.y.z with non-negative integers and no pre-release or build suffix: versions
+// are ordered (a publish must be newer than the last one, Ruling R19), and only
+// plain numeric triples have an unambiguous order. Leading zeros are refused as
+// in semver, so '1.01.0' and '1.1.0' cannot both exist.
+const SEMVER = /^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$/;
+
+export const isSemver = (v: string): boolean => SEMVER.test(v);
+
+// Numeric, field by field; both arguments must satisfy isSemver.
+export function compareVersions(a: string, b: string): number {
+  const pa = a.split('.').map(Number);
+  const pb = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return pa[i] - pb[i];
+  return 0;
+}
 const EXPIRY_MODES: readonly string[] = ['hard_lock', 'safe_mode'];
 
 const MODULE_FIELDS = ['key', 'name', 'description', 'depends_on', 'core', 'remote_toggle', 'required_by_profile'];
@@ -53,8 +67,8 @@ export function validateManifest(input: unknown, product: { defaultExpiryMode: s
   }
 
   let version = '';
-  if (typeof input.version !== 'string' || !VERSION.test(input.version)) {
-    problems.push('Polje "version" je obavezno (slova, cifre, tačka, plus, crta; najviše 64 karaktera).');
+  if (typeof input.version !== 'string' || !isSemver(input.version)) {
+    problems.push('Polje "version" je obavezno i mora biti oblika x.y.z (nenegativni celi brojevi, bez sufiksa kao što je -beta).');
   } else {
     version = input.version;
   }

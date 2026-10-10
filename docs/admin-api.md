@@ -58,3 +58,13 @@ The product is always the token's own.
 90 days, the licence span the installation SDK accepts: a larger sum is refused
 with `422 lease_grace_too_long`. A PATCH is checked against the stored value of
 whichever of the two it does not send, and only when it touches one of them.
+
+## Product manifests: versions
+
+`POST /v1/products/:productKey/manifests` (publisher token) requires `version` in the
+form `x.y.z` (non-negative integers, no pre-release or build suffix, no leading
+zeros); anything else is `422 manifest_invalid`. The version must be strictly greater
+(numerically, `1.10.0` > `1.9.0`) than the highest version already published for the
+product: the same version again is `409 manifest_version_exists`, an older one is
+`409 manifest_version_not_newer`. Nothing is written in either case, so re-running an
+old CI job cannot deprecate modules a newer manifest introduced.
