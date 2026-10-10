@@ -8,6 +8,7 @@ import { OperatorsModule } from '../src/operators/operators.module';
 import { PermissionKey, RequirePermission } from '../src/operators/permissions';
 import { createTestApp, loginToken, seedOperator, totpFor } from './app-harness';
 import { resetDb } from './db-harness';
+import { seedInstallation, seedSubscription } from './license-fixtures';
 
 // Transcribed from permissions-table.md, deliberately not imported from the
 // code under test: if the seed or the guard drifts this table still says what
@@ -205,6 +206,35 @@ describe('permissions (e2e)', () => {
         expect(res.status).toBe(403);
         expect(after.revokedAt).toBeNull();
         expect(await db.select().from(schema.auditEvent)).toHaveLength(0);
+      }
+    });
+  });
+
+  describe('installation revoke (installation.revoke)', () => {
+    it.each(ROLES)('POST role %s: only owner and support may revoke; otherwise nothing changes', async (role) => {
+      const seed = await seedSubscription(db, { now: new Date() });
+      const installationId = await seedInstallation(db, seed.subscriptionId);
+      const op = await seedOperator(db, { email: `${role}@example.com`, roles: [role] });
+      const token = await loginToken(app, op);
+      const res = await http()
+        .post(`/admin/v1/installations/${installationId}/revoke`)
+        .set('Authorization', `Bearer ${token}`)
+        .set('X-TOTP', await totpFor(op.totpSecret))
+        .send({ reason: 'Test' });
+      const [after] = await db.select().from(schema.installation);
+      const audits = await db.select().from(schema.auditEvent);
+      const outbox = await db.select().from(schema.outboxEvent);
+      if (TABLE[role].includes('installation.revoke')) {
+        expect(res.status).toBe(200);
+        expect(after.status).toBe('revoked');
+        expect(audits).toHaveLength(1);
+        expect(outbox).toHaveLength(1);
+      } else {
+        expect(res.status).toBe(403);
+        expect(res.body.code).toBe('forbidden');
+        expect(after.status).toBe('active');
+        expect(audits).toHaveLength(0);
+        expect(outbox).toHaveLength(0);
       }
     });
   });

@@ -15,13 +15,14 @@ export function single(name: string, v: unknown): string | undefined {
 }
 
 // Shared by every list endpoint, the audit feed included.
-export function parseLimit(raw: unknown): number {
+// `max` lets a machine-facing feed allow bigger pages than the operator lists.
+export function parseLimit(raw: unknown, max = MAX_LIMIT): number {
   const s = single('limit', raw);
   if (s === undefined) return DEFAULT_LIMIT;
   if (!/^\d+$/.test(s) || Number(s) < 1) throw invalid('Limit mora biti ceo broj veći od nule.');
   // Over-large requests are clamped, not rejected: asking for more than
   // the cap is a harmless request for "as much as you will give me".
-  return Math.min(Number(s), MAX_LIMIT);
+  return Math.min(Number(s), max);
 }
 
 // Keyset position of the last row of a page. `ts` is the database's own text

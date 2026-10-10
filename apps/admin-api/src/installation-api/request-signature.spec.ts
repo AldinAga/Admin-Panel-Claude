@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { generateSigningKeyPair } from '@platform/licensing';
-import { canonicalRequest, RequestParts, signRequest, verifyRequest } from './request-signature';
+import { canonicalRequest, MAX_CLOCK_SKEW_MS, NONCE_RETENTION_MS, RequestParts, signRequest, verifyRequest } from './request-signature';
 
 const parts = (over: Partial<RequestParts> = {}): RequestParts => ({
   method: 'POST',
@@ -9,6 +9,14 @@ const parts = (over: Partial<RequestParts> = {}): RequestParts => ({
   nonce: 'AAAAAAAAAAAAAAAAAAAAAA',
   body: Buffer.from('{"version":"1.2.3"}'),
   ...over,
+});
+
+describe('nonce retention', () => {
+  // A request is valid from timestamp-skew to timestamp+skew, so it can be
+  // replayed for 2 * skew; a nonce pruned earlier would let that replay through.
+  it('outlives the whole replay span of a captured request', () => {
+    expect(NONCE_RETENTION_MS).toBeGreaterThan(2 * MAX_CLOCK_SKEW_MS);
+  });
 });
 
 describe('request signature', () => {

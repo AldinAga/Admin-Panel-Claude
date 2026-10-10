@@ -10,6 +10,7 @@ import { KeysService } from '../keys/keys.service';
 import { issueLicense } from '../licenses/license-issuer';
 import { Actor } from '../operators/operators.service';
 import { INSTALLATIONS_LIMIT } from '../plans/entitlements';
+import { enqueueOutbox } from '../licenses/outbox';
 import { storedSubscriptionRights } from '../plans/subscription-rights';
 import { CODE_TTL_MS, hashCode, newActivationCode, parsePublicKey } from './activation-code';
 
@@ -211,6 +212,58 @@ export class InstallationsService {
         ip,
       });
       return { installationId, license: envelope, keySet };
+    });
+  }
+
+  // Allowed from pending and from active. The UPDATE is the guard: of two
+  // parallel revokes exactly one gets a row back, the other is a 409, and
+  // only the winner writes the audit event and the outbox event.
+  async revoke(id: string, body: unknown, actor: Actor): Promise<{ id: string; status: 'revoked' }> {
+    const b = asRecord(body);
+    rejectUnknownFields(b, ['reason']);
+    const reason = requiredText('reason', b.reason, 500);
+    const notFound = () => new DomainError('installation_not_found', 'Instalacija nije pronađena.', 404);
+    if (!UUID.test(id)) throw notFound();
+
+    return withTransaction(this.db, async (tx) => {
+      // Locked only to report an honest "before" status; the claim below
+      // does not depend on this read.
+      const [current] = await tx
+        .select({ status: schema.installation.status })
+        .from(schema.installation)
+        .where(eq(schema.installation.id, id))
+        .for('update');
+      if (!current) throw notFound();
+
+      const revoked = await tx
+        .update(schema.installation)
+        .set({ status: 'revoked' })
+        .where(and(eq(schema.installation.id, id), ne(schema.installation.status, 'revoked')))
+        .returning({ id: schema.installation.id });
+      if (revoked.length === 0) {
+        throw new DomainError('already_revoked', 'Instalacija je već opozvana.', 409);
+      }
+
+      // A pending installation still holds a usable activation code; without
+      // this the code would stay valid until its 72 h expiry (activation also
+      // refuses a non-pending installation, this closes the door earlier).
+      await tx
+        .update(schema.activationCode)
+        .set({ expiresAt: sql`now()` })
+        .where(and(eq(schema.activationCode.installationId, id), isNull(schema.activationCode.usedAt)));
+
+      await this.audit.record(tx, {
+        actorType: 'operator',
+        actorId: actor.id,
+        action: 'installation.revoke',
+        entityType: 'installation',
+        entityId: id,
+        before: { status: current.status },
+        after: { status: 'revoked', reason },
+        ip: actor.ip,
+      });
+      await enqueueOutbox(tx, 'installation.revoked', { installationId: id });
+      return { id, status: 'revoked' as const };
     });
   }
 

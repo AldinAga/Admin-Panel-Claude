@@ -2,7 +2,7 @@ import { Body, Controller, HttpCode, Param, Post, Req, UseGuards } from '@nestjs
 import { SkipThrottle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { OperatorAuthGuard, OperatorRequest } from '../operators/operator-auth.guard';
-import { RequirePermission } from '../operators/permissions';
+import { RequireFreshTotp, RequirePermission } from '../operators/permissions';
 import { ActivationThrottlerGuard } from './activation-throttle';
 import { InstallationsService } from './installations.service';
 
@@ -16,6 +16,21 @@ export class InstallationsAdminController {
   @RequirePermission('installation.create')
   create(@Param('subscriptionId') subscriptionId: string, @Body() body: unknown, @Req() req: OperatorRequest) {
     return this.installations.create(subscriptionId, body, { id: req.operator!.id, ip: req.ip });
+  }
+}
+
+@Controller('admin/v1/installations')
+@UseGuards(OperatorAuthGuard)
+export class InstallationsRevokeController {
+  constructor(private readonly installations: InstallationsService) {}
+
+  // Irreversible and it cuts a customer off, so it re-proves the second factor.
+  @Post(':id/revoke')
+  @HttpCode(200)
+  @RequirePermission('installation.revoke')
+  @RequireFreshTotp()
+  revoke(@Param('id') id: string, @Body() body: unknown, @Req() req: OperatorRequest) {
+    return this.installations.revoke(id, body, { id: req.operator!.id, ip: req.ip });
   }
 }
 

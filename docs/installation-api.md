@@ -74,7 +74,11 @@ sha256HexOfBody
 - `sha256HexOfBody`: lower-case hex SHA-256 of the raw body bytes exactly as sent.
   A request without a body hashes the empty string:
   `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`. Sign the
-  bytes you put on the wire, not a re-serialisation of an object.
+  bytes you put on the wire, not a re-serialisation of an object. Only bodies
+  with content type `application/json` or `application/x-www-form-urlencoded`
+  are hashed, and they are hashed after `Content-Encoding` decoding (the
+  decoded bytes, not the compressed ones); any other body is not captured, so
+  it hashes as empty.
 
 Reference implementation (Node):
 
@@ -96,8 +100,9 @@ function signRequest(method, pathWithQuery, timestamp, nonce, body /* Buffer */,
    is more than five minutes off cannot call the API: fix the clock.
 4. The signature verifies against the installation's public key.
 5. Only then is the nonce recorded (`INSERT ... ON CONFLICT DO NOTHING`). A nonce
-   already seen for this installation is a replay. Nonces are kept 10 minutes,
-   comfortably longer than the five-minute window, then deleted by the worker.
+   already seen for this installation is a replay. Nonces are kept 15 minutes,
+   longer than the 10 minutes (twice the skew) a captured request stays replayable,
+   then deleted by the worker.
 
 Because the nonce is stored only after the signature verifies, a request that was
 rejected earlier (for example for a stale timestamp) did not consume its nonce.

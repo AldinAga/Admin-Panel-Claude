@@ -12,11 +12,13 @@ export const HEADER_NONCE = 'x-nonce';
 export const HEADER_SIGNATURE = 'x-signature';
 
 // A request is accepted only within this distance of the server's clock, in
-// either direction. The nonce table is pruned after NONCE_RETENTION_MS, which
-// must stay comfortably above this window or a replay of an old (but still
-// in-window) request would find its nonce already gone.
+// either direction, so a captured request stays replayable for up to twice
+// this long (it is valid from timestamp-skew to timestamp+skew). The nonce
+// table is pruned after NONCE_RETENTION_MS, which must therefore exceed
+// 2 * MAX_CLOCK_SKEW_MS (unit-tested) or a replay near the end of that span
+// would find its nonce already gone. 15 min leaves 5 min of margin over the 10.
 export const MAX_CLOCK_SKEW_MS = 300_000;
-export const NONCE_RETENTION_MS = 600_000;
+export const NONCE_RETENTION_MS = 900_000;
 
 // ISO 8601 UTC with a literal Z; fractional seconds optional. Anything else
 // (offsets, local times, date-only) is refused rather than guessed at, since

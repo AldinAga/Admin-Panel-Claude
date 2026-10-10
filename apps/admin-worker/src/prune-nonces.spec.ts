@@ -31,21 +31,21 @@ describe('pruneNonces', () => {
     db.execute(sql`INSERT INTO request_nonce (installation_id, nonce, seen_at) VALUES (${installationId}, ${nonce}, now() - ${minutes} * interval '1 minute')`);
   const remaining = async () => (await db.select().from(schema.requestNonce)).map((r) => r.nonce).sort();
 
-  it('deletes nonces older than 10 minutes and keeps younger ones', async () => {
-    await nonceAged('old-11-min', 11);
+  it('deletes nonces older than 15 minutes and keeps younger ones', async () => {
+    await nonceAged('old-16-min', 16);
     await nonceAged('old-30-min', 30);
-    await nonceAged('young-9-min', 9);
+    await nonceAged('young-14-min', 14);
     await nonceAged('fresh', 0);
 
     expect(await pruneNonces(db)).toBe(2);
-    expect(await remaining()).toEqual(['fresh', 'young-9-min']);
+    expect(await remaining()).toEqual(['fresh', 'young-14-min']);
   });
 
-  it('keeps a nonce for the whole 5-minute acceptance window and beyond (a replay inside it must still hit)', async () => {
-    await nonceAged('five-min', 5);
-    await nonceAged('six-min', 6);
+  it('keeps a nonce for the whole 10-minute replay span (twice the skew) and beyond (a replay inside it must still hit)', async () => {
+    await nonceAged('ten-min', 10);
+    await nonceAged('twelve-min', 12);
     expect(await pruneNonces(db)).toBe(0);
-    expect(await remaining()).toEqual(['five-min', 'six-min']);
+    expect(await remaining()).toEqual(['ten-min', 'twelve-min']);
   });
 
   it('on an empty table it prunes nothing and does not fail', async () => {
