@@ -29,6 +29,101 @@ describe('clients and products (e2e)', () => {
   const clientBody = { name: 'Kafe Centar', pib: '123456789', contactEmail: 'kafe@example.rs' };
   const productBody = { key: 'hotel', name: 'Hotelski sistem' };
 
+  describe('unknown fields', () => {
+    it('client PATCH { id, name } -> 422 unknown_field naming id; nothing changes, no audit', async () => {
+      const { token } = await login('sales');
+      const { body } = await http().post('/admin/v1/clients').set(auth(token)).send(clientBody).expect(201);
+      const res = await http()
+        .patch(`/admin/v1/clients/${body.id}`)
+        .set(auth(token))
+        .send({ id: '00000000-0000-4000-8000-000000000000', name: 'Preimenovan' })
+        .expect(422);
+      expect(res.body).toEqual({ code: 'unknown_field', message: 'Nepoznato polje: id.' });
+      expect((await http().get(`/admin/v1/clients/${body.id}`).set(auth(token))).body.name).toBe('Kafe Centar');
+      expect(await audits()).toHaveLength(1);
+    });
+
+    it('client POST with createdAt -> 422 unknown_field and nothing created', async () => {
+      const { token } = await login('sales');
+      const res = await http().post('/admin/v1/clients').set(auth(token)).send({ name: 'X', createdAt: '2020-01-01' }).expect(422);
+      expect(res.body.code).toBe('unknown_field');
+      expect(await db.select().from(schema.client)).toHaveLength(0);
+    });
+
+    it('product POST with createdAt and PATCH with id -> 422 unknown_field', async () => {
+      const { token } = await login('owner');
+      const res = await http().post('/admin/v1/products').set(auth(token)).send({ ...productBody, createdAt: '2020-01-01' }).expect(422);
+      expect(res.body).toEqual({ code: 'unknown_field', message: 'Nepoznato polje: createdAt.' });
+      expect(await db.select().from(schema.product)).toHaveLength(0);
+      const { body } = await http().post('/admin/v1/products').set(auth(token)).send(productBody).expect(201);
+      const p = await http().patch(`/admin/v1/products/${body.id}`).set(auth(token)).send({ id: 'x', name: 'Novo' }).expect(422);
+      expect(p.body.code).toBe('unknown_field');
+      expect(await audits()).toHaveLength(1);
+    });
+  });
+
+  describe.each([
+    ['clients', 'name', (n: number) => ({ name: `k${n}` }), schema.client],
+    ['products', 'key', (n: number) => ({ key: `p${n}`, name: `P${n}` }), schema.product],
+  ] as const)('pagination of %s', (resource, _label, make, table) => {
+    const url = `/admin/v1/${resource}`;
+    const seed = async (n: number) => {
+      // One statement => one transaction => identical created_at for every row,
+      // so only the id tiebreaker keeps the keyset order total.
+      await db.insert(table as never).values(Array.from({ length: n }, (_, i) => make(i)) as never);
+    };
+
+    it('limit defaults to 50, clamps at 200, and a bad limit or cursor -> 400', async () => {
+      const { token } = await login('readonly');
+      await seed(205);
+      expect((await http().get(url).set(auth(token)).expect(200)).body.items).toHaveLength(50);
+      const big = (await http().get(`${url}?limit=500`).set(auth(token)).expect(200)).body;
+      expect(big.items).toHaveLength(200);
+      expect(big.nextCursor).toEqual(expect.any(String));
+      for (const bad of ['0', 'abc', '1.5', '-2']) {
+        expect((await http().get(`${url}?limit=${bad}`).set(auth(token)).expect(400)).body.code).toBe('validation_error');
+      }
+      for (const bad of ['!!!', Buffer.from('{}').toString('base64url'), Buffer.from('{"ts":"x","id":"y"}').toString('base64url')]) {
+        expect((await http().get(`${url}?cursor=${bad}`).set(auth(token)).expect(400)).body.code).toBe('validation_error');
+      }
+    });
+
+    it('three pages return every row exactly once, then nextCursor is null', async () => {
+      const { token } = await login('readonly');
+      await seed(7);
+      const seen: string[] = [];
+      let cursor: string | null = null;
+      const sizes: number[] = [];
+      for (let page = 0; page < 3; page++) {
+        const qs: string = `?limit=3${cursor ? `&cursor=${cursor}` : ''}`;
+        const body: { items: Array<{ id: string }>; nextCursor: string | null } = (
+          await http().get(url + qs).set(auth(token)).expect(200)
+        ).body;
+        sizes.push(body.items.length);
+        seen.push(...body.items.map((i) => i.id));
+        cursor = body.nextCursor;
+      }
+      expect(sizes).toEqual([3, 3, 1]);
+      expect(cursor).toBeNull();
+      const all = await db.select({ id: (table as typeof schema.client).id }).from(table as typeof schema.client);
+      expect(new Set(seen).size).toBe(7);
+      expect([...seen].sort()).toEqual(all.map((r) => r.id).sort());
+    });
+
+    it('paging keeps the status filter', async () => {
+      const { token } = await login('readonly');
+      await seed(4);
+      await db.update(table as typeof schema.client).set({ status: 'archived' });
+      const first = (await http().get(`${url}?status=archived&limit=2`).set(auth(token)).expect(200)).body;
+      expect(first.items).toHaveLength(2);
+      const next = `${url}?status=archived&limit=2&cursor=${first.nextCursor}`;
+      const second = (await http().get(next).set(auth(token)).expect(200)).body;
+      expect(second.items).toHaveLength(2);
+      expect(second.nextCursor).toBeNull();
+      expect((await http().get(`${url}?status=active`).set(auth(token)).expect(200)).body.items).toEqual([]);
+    });
+  });
+
   describe('clients', () => {
     it('create returns the client and writes one client.create audit with the actor and after-state', async () => {
       const { op, token } = await login('sales');

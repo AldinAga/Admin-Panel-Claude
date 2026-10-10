@@ -1,11 +1,13 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service';
 import { DomainError } from '../common/errors';
+import { afterCursor, parseCursor, parseLimit, toPage } from '../common/pagination';
 import {
   asRecord,
   listStatusFilter,
   optionalText,
+  rejectUnknownFields,
   requiredText,
   statusOf,
   unprocessable,
@@ -32,6 +34,17 @@ export interface ClientView {
 type Row = typeof schema.client.$inferSelect;
 type Fields = Omit<ClientView, 'id' | 'createdAt'>;
 
+const FIELDS = [
+  'name',
+  'legalName',
+  'pib',
+  'registrationNumber',
+  'address',
+  'contactEmail',
+  'sefId',
+  'notes',
+  'status',
+] as const;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PIB = /^[0-9]{9}$/;
 
@@ -81,6 +94,7 @@ export class ClientsService {
 
   async create(body: unknown, actor: Actor): Promise<ClientView> {
     const b = asRecord(body);
+    rejectUnknownFields(b, FIELDS);
     const values = {
       name: requiredText('name', b.name, 200),
       legalName: optionalText('legalName', b.legalName, 300),
@@ -108,14 +122,25 @@ export class ClientsService {
     });
   }
 
-  async list(query: Record<string, unknown>): Promise<{ items: ClientView[] }> {
+  async list(query: Record<string, unknown>): Promise<{ items: ClientView[]; nextCursor: string | null }> {
     const status = listStatusFilter(query);
+    const limit = parseLimit(query.limit);
+    const cursor = parseCursor(query.cursor);
     const rows = await this.db
-      .select()
+      .select({ row: schema.client, ts: sql<string>`${schema.client.createdAt}::text` })
       .from(schema.client)
-      .where(status ? eq(schema.client.status, status) : undefined)
-      .orderBy(desc(schema.client.createdAt), desc(schema.client.id));
-    return { items: rows.map(view) };
+      .where(
+        and(
+          status ? eq(schema.client.status, status) : undefined,
+          afterCursor(schema.client.createdAt, schema.client.id, cursor),
+        ),
+      )
+      .orderBy(desc(schema.client.createdAt), desc(schema.client.id))
+      .limit(limit + 1);
+    return toPage(
+      rows.map((r) => ({ item: view(r.row), ts: r.ts, id: r.row.id })),
+      limit,
+    );
   }
 
   // Archived clients stay readable: archiving hides a client from work lists,
@@ -129,6 +154,7 @@ export class ClientsService {
 
   async patch(id: string, body: unknown, actor: Actor): Promise<ClientView> {
     const b = asRecord(body);
+    rejectUnknownFields(b, FIELDS);
     const changes: Partial<Fields> = {};
     if (b.name !== undefined) changes.name = requiredText('name', b.name, 200);
     if (b.legalName !== undefined) changes.legalName = optionalText('legalName', b.legalName, 300);

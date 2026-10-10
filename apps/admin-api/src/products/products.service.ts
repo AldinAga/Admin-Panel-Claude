@@ -1,11 +1,13 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service';
 import { DomainError } from '../common/errors';
+import { afterCursor, parseCursor, parseLimit, toPage } from '../common/pagination';
 import {
   asRecord,
   isUniqueViolation,
   listStatusFilter,
+  rejectUnknownFields,
   requiredText,
   statusOf,
   unprocessable,
@@ -33,6 +35,7 @@ type Fields = Omit<ProductView, 'id' | 'createdAt'>;
 // Same pattern as the CHECK on product.key; validated here first so the caller
 // gets a Serbian 422 instead of a constraint-violation 500.
 const KEY = /^[a-z][a-z0-9_]{1,31}$/;
+const FIELDS = ['name', 'status', 'defaultExpiryMode', 'deliveryKinds', 'leaseDays', 'graceDays'] as const;
 const EXPIRY_MODES = ['hard_lock', 'safe_mode'];
 const DELIVERY_KINDS = ['on_prem', 'hosted'];
 
@@ -95,6 +98,7 @@ export class ProductsService {
 
   async create(body: unknown, actor: Actor): Promise<ProductView> {
     const b = asRecord(body);
+    rejectUnknownFields(b, ['key', ...FIELDS]);
     const values: typeof schema.product.$inferInsert = {
       key: keyOf(b.key),
       name: requiredText('name', b.name, 200),
@@ -129,14 +133,25 @@ export class ProductsService {
     }
   }
 
-  async list(query: Record<string, unknown>): Promise<{ items: ProductView[] }> {
+  async list(query: Record<string, unknown>): Promise<{ items: ProductView[]; nextCursor: string | null }> {
     const status = listStatusFilter(query);
+    const limit = parseLimit(query.limit);
+    const cursor = parseCursor(query.cursor);
     const rows = await this.db
-      .select()
+      .select({ row: schema.product, ts: sql<string>`${schema.product.createdAt}::text` })
       .from(schema.product)
-      .where(status ? eq(schema.product.status, status) : undefined)
-      .orderBy(desc(schema.product.createdAt), desc(schema.product.id));
-    return { items: rows.map(view) };
+      .where(
+        and(
+          status ? eq(schema.product.status, status) : undefined,
+          afterCursor(schema.product.createdAt, schema.product.id, cursor),
+        ),
+      )
+      .orderBy(desc(schema.product.createdAt), desc(schema.product.id))
+      .limit(limit + 1);
+    return toPage(
+      rows.map((r) => ({ item: view(r.row), ts: r.ts, id: r.row.id })),
+      limit,
+    );
   }
 
   async get(id: string): Promise<ProductView> {
@@ -152,6 +167,7 @@ export class ProductsService {
     if (b.key !== undefined) {
       throw unprocessable('Ključ proizvoda se ne može menjati nakon kreiranja.', 'product_key_immutable');
     }
+    rejectUnknownFields(b, FIELDS);
     const changes: Partial<Fields> = {};
     if (b.name !== undefined) changes.name = requiredText('name', b.name, 200);
     if (b.status !== undefined) changes.status = statusOf(b.status);

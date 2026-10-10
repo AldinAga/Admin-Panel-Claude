@@ -39,7 +39,7 @@ export const RequireFreshTotp = () => SetMetadata(FRESH_TOTP_METADATA, true);
 
 type Ctor = { prototype: object };
 
-function routeHandlers(controller: Ctor): Array<[string, Function]> {
+export function routeHandlers(controller: Ctor): Array<[string, Function]> {
   const proto = controller.prototype as Record<string, unknown>;
   return Object.getOwnPropertyNames(proto)
     .filter((name) => name !== 'constructor')

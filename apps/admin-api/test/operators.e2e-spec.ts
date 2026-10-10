@@ -171,6 +171,20 @@ describe('operator management (e2e)', () => {
       expect(links).toHaveLength(2);
     });
 
+    it('PATCH with passwordHash and POST with an unknown field -> 422 unknown_field; nothing changes', async () => {
+      const { op, token } = await owner();
+      const target = await seedOperator(db, { email: 'victim@example.com', roles: ['finance'] });
+      const [before] = await db.select().from(schema.operator).where(eq(schema.operator.id, target.id));
+      const res = await patch(token, await totpFor(op.totpSecret), target.id, { passwordHash: 'x', roles: ['support'] }).expect(422);
+      expect(res.body).toEqual({ code: 'unknown_field', message: 'Nepoznato polje: passwordHash.' });
+      const [after] = await db.select().from(schema.operator).where(eq(schema.operator.id, target.id));
+      expect(after.passwordHash).toBe(before.passwordHash);
+      expect(await db.select().from(schema.auditEvent)).toHaveLength(0);
+      const created = await create(token, await totpFor(op.totpSecret), { ...newOp, status: 'disabled' }).expect(422);
+      expect(created.body.code).toBe('unknown_field');
+      expect(await db.select().from(schema.operator).where(eq(schema.operator.email, newOp.email))).toHaveLength(0);
+    });
+
     it('a patch that changes nothing writes no audit row', async () => {
       const { op, token } = await owner();
       const target = await seedOperator(db, { email: 'same@example.com', roles: ['finance'] });

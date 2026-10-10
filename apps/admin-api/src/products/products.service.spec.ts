@@ -1,22 +1,10 @@
-import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { AuditService } from '../audit/audit.service';
 import { Db } from '../db/database.module';
 import * as schema from '../db/schema';
 import { resetDb, setupTestDb } from '../../test/db-harness';
-import { OperatorAuthGuard } from '../operators/operator-auth.guard';
-import { routesMissingPermission, routesWithoutGuard } from '../operators/permissions';
-import { ProductsController } from './products.controller';
 import { ProductsService } from './products.service';
-
-describe('ProductsController metadata', () => {
-  it('has the operator guard and a permission on every route', () => {
-    expect(routesWithoutGuard(ProductsController, OperatorAuthGuard)).toEqual([]);
-    expect(routesMissingPermission(ProductsController)).toEqual([]);
-    expect(Object.getOwnPropertyNames(ProductsController.prototype).filter((n) => n !== 'constructor')).toHaveLength(4);
-  });
-});
 
 describe('ProductsService', () => {
   let pool: Pool;

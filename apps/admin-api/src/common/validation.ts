@@ -44,3 +44,11 @@ export function statusOf(v: unknown): 'active' | 'archived' {
   if (v !== 'active' && v !== 'archived') throw unprocessable('Status mora biti "active" ili "archived".');
   return v;
 }
+
+// Rejects any body key outside the allow-list, naming the first offender.
+// Silently ignoring extras would let `{ id, name }` look accepted while only
+// `name` was applied, hiding client mistakes and mass-assignment attempts.
+export function rejectUnknownFields(body: Record<string, unknown>, allowed: readonly string[]): void {
+  const bad = Object.keys(body).find((k) => !allowed.includes(k));
+  if (bad !== undefined) throw unprocessable(`Nepoznato polje: ${bad}.`, 'unknown_field');
+}

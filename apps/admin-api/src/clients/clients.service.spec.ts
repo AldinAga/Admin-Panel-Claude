@@ -1,23 +1,10 @@
-import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { AuditService } from '../audit/audit.service';
 import { Db } from '../db/database.module';
 import * as schema from '../db/schema';
 import { resetDb, setupTestDb } from '../../test/db-harness';
-import { OperatorAuthGuard } from '../operators/operator-auth.guard';
-import { routesMissingPermission, routesWithoutGuard } from '../operators/permissions';
-import { ClientsController } from './clients.controller';
 import { ClientsService } from './clients.service';
-
-describe('ClientsController metadata', () => {
-  it('has the operator guard and a permission on every route', () => {
-    expect(routesWithoutGuard(ClientsController, OperatorAuthGuard)).toEqual([]);
-    expect(routesMissingPermission(ClientsController)).toEqual([]);
-    // A controller with no routes would pass the two checks above vacuously.
-    expect(Object.getOwnPropertyNames(ClientsController.prototype).filter((n) => n !== 'constructor')).toHaveLength(4);
-  });
-});
 
 describe('ClientsService', () => {
   let pool: Pool;

@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service';
 import { DomainError } from '../common/errors';
+import { rejectUnknownFields } from '../common/validation';
 import { DB, Db, Tx, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
 import { hashPassword } from './password';
@@ -57,6 +58,7 @@ export class OperatorsService {
 
   async create(body: unknown, actor: Actor): Promise<OperatorView & { otpauthUri: string }> {
     const b = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
+    rejectUnknownFields(b, ['email', 'name', 'password', 'roles']);
     const email = typeof b.email === 'string' ? b.email.trim() : '';
     const name = typeof b.name === 'string' ? b.name.trim() : '';
     const password = typeof b.password === 'string' ? b.password : '';
@@ -100,6 +102,7 @@ export class OperatorsService {
 
   async patch(id: string, body: unknown, actor: Actor): Promise<OperatorView> {
     const b = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
+    rejectUnknownFields(b, ['roles', 'status']);
     const wantsRoles = b.roles !== undefined;
     const wantsStatus = b.status !== undefined;
     if (!wantsRoles && !wantsStatus) throw invalid('Navedite uloge ili status.');
