@@ -34,8 +34,25 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ DATABASE_URL: 'postgres://x' })).toThrow(/SIGNING_KEYS_DIR/);
   });
 
-  it('throws when ADMIN_API_PORT is not a number', () => {
-    expect(() => loadConfig({ ...base, ADMIN_API_PORT: 'abc' })).toThrow(/ADMIN_API_PORT/);
+  it.each(['abc', '0', '65536', '-1', '1.5', '12abc', ''])(
+    'throws naming ADMIN_API_PORT for %p',
+    (bad) => {
+      expect(() => loadConfig({ ...base, ADMIN_API_PORT: bad })).toThrow(/ADMIN_API_PORT/);
+    },
+  );
+
+  it('accepts the port bounds 1 and 65535', () => {
+    expect(loadConfig({ ...base, ADMIN_API_PORT: '1' }).port).toBe(1);
+    expect(loadConfig({ ...base, ADMIN_API_PORT: '65535' }).port).toBe(65535);
+  });
+
+  it('rejects LICENSE_LEASE_DAYS=0 and accepts GRACE_DAYS=0', () => {
+    expect(() => loadConfig({ ...base, LICENSE_LEASE_DAYS: '0' })).toThrow(/LICENSE_LEASE_DAYS/);
+    expect(loadConfig({ ...base, GRACE_DAYS: '0' }).graceDays).toBe(0);
+  });
+
+  it('rejects values beyond the safe integer range', () => {
+    expect(() => loadConfig({ ...base, GRACE_DAYS: '99999999999999999999' })).toThrow(/GRACE_DAYS/);
   });
 });
 

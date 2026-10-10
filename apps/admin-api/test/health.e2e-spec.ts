@@ -4,11 +4,16 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { DomainError } from '../src/common/errors';
 
-@Controller('boom')
+@Controller()
 class BoomController {
-  @Get()
+  @Get('boom')
   boom(): never {
     throw new DomainError('x_code', 'Poruka', 409);
+  }
+
+  @Get('crash')
+  crash(): never {
+    throw new Error('secret internal detail');
   }
 }
 
@@ -36,5 +41,18 @@ describe('health and error mapping (e2e)', () => {
   it('maps a DomainError to its status with { code, message }', async () => {
     const res = await request(app.getHttpServer()).get('/boom').expect(409);
     expect(res.body).toEqual({ code: 'x_code', message: 'Poruka' });
+  });
+
+  it('turns an unexpected Error into a generic 500 without leaking its text', async () => {
+    const res = await request(app.getHttpServer()).get('/crash').expect(500);
+    expect(res.body.code).toBe('internal_error');
+    expect(res.body.message).toBe('Došlo je do neočekivane greške. Pokušajte ponovo.');
+    expect(res.text).not.toContain('secret internal detail');
+  });
+
+  it('maps an unknown route to { code: http_404, message }', async () => {
+    const res = await request(app.getHttpServer()).get('/nope').expect(404);
+    expect(res.body.code).toBe('http_404');
+    expect(typeof res.body.message).toBe('string');
   });
 });

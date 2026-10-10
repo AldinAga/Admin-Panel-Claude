@@ -14,23 +14,35 @@ function required(env: NodeJS.ProcessEnv, name: string): string {
   return value;
 }
 
-// Strict integer parsing: Number('') is 0 and parseInt('12abc') is 12, either
-// of which would silently turn a typo into a plausible-looking setting.
-function intOrDefault(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+// Strict integer parsing with explicit bounds: Number('') is 0 and
+// parseInt('12abc') is 12, either of which would silently turn a typo into a
+// plausible-looking setting. A variable that is set but empty is an error, not
+// "unset", so a blank line in .env cannot quietly fall back to the default.
+function intInRange(
+  env: NodeJS.ProcessEnv,
+  name: string,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
   const raw = env[name];
-  if (raw === undefined || raw.trim() === '') return fallback;
-  if (!/^\d+$/.test(raw.trim())) {
-    throw new Error(`Environment variable ${name} must be a non-negative integer, got "${raw}"`);
+  if (raw === undefined) return fallback;
+  const text = raw.trim();
+  const value = Number(text);
+  if (!/^\d+$/.test(text) || !Number.isSafeInteger(value) || value < min || value > max) {
+    throw new Error(
+      `Environment variable ${name} must be an integer between ${min} and ${max}, got "${raw}"`,
+    );
   }
-  return Number(raw.trim());
+  return value;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
   return {
-    port: intOrDefault(env, 'ADMIN_API_PORT', 4100),
+    port: intInRange(env, 'ADMIN_API_PORT', 4100, 1, 65535),
     databaseUrl: required(env, 'DATABASE_URL'),
     signingKeysDir: required(env, 'SIGNING_KEYS_DIR'),
-    licenseLeaseDays: intOrDefault(env, 'LICENSE_LEASE_DAYS', 30),
-    graceDays: intOrDefault(env, 'GRACE_DAYS', 7),
+    licenseLeaseDays: intInRange(env, 'LICENSE_LEASE_DAYS', 30, 1, Number.MAX_SAFE_INTEGER),
+    graceDays: intInRange(env, 'GRACE_DAYS', 7, 0, Number.MAX_SAFE_INTEGER),
   };
 }
