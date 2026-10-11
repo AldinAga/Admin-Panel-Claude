@@ -1,4 +1,4 @@
-import { Body, Controller, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { OperatorAuthGuard, OperatorRequest } from './operator-auth.guard';
 import { Actor, OperatorsService } from './operators.service';
 import { RequireFreshTotp, RequirePermission } from './permissions';
@@ -12,6 +12,18 @@ const actorOf = (req: OperatorRequest): Actor => ({ id: req.operator!.id, ip: re
 @UseGuards(OperatorAuthGuard)
 export class OperatorsController {
   constructor(private readonly operators: OperatorsService) {}
+
+  @Get()
+  @RequirePermission('operator.manage')
+  list(@Query() query: Record<string, unknown>) {
+    return this.operators.list(query);
+  }
+
+  @Get(':id')
+  @RequirePermission('operator.manage')
+  get(@Param('id') id: string) {
+    return this.operators.get(id);
+  }
 
   @Post()
   @RequirePermission('operator.manage')

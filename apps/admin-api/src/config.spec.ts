@@ -12,6 +12,8 @@ describe('loadConfig', () => {
       port: 4100,
       databaseUrl: 'postgres://x',
       signingKeysDir: KEYS,
+      trustProxy: false,
+      throttleMultiplier: 1,
     });
   });
 
@@ -23,6 +25,20 @@ describe('loadConfig', () => {
     const cfg = loadConfig({ ...base, LICENSE_LEASE_DAYS: '14', GRACE_DAYS: '3' });
     expect(cfg).not.toHaveProperty('licenseLeaseDays');
     expect(cfg).not.toHaveProperty('graceDays');
+  });
+
+  it('reads TRUST_PROXY, off by default, and refuses an invalid value naming it', () => {
+    expect(loadConfig({ ...base, TRUST_PROXY: '1' }).trustProxy).toBe(1);
+    expect(loadConfig({ ...base, TRUST_PROXY: '10.0.0.0/8' }).trustProxy).toEqual(['10.0.0.0/8']);
+    expect(() => loadConfig({ ...base, TRUST_PROXY: 'yes' })).toThrow(/TRUST_PROXY/);
+  });
+
+  it('reads THROTTLE_MULTIPLIER (1 to 1000, default 1) and refuses anything else naming it', () => {
+    expect(loadConfig({ ...base, THROTTLE_MULTIPLIER: '2' }).throttleMultiplier).toBe(2);
+    expect(loadConfig({ ...base, THROTTLE_MULTIPLIER: '1000' }).throttleMultiplier).toBe(1000);
+    for (const bad of ['0', '1001', '-1', '1.5', 'abc', '', '2x']) {
+      expect(() => loadConfig({ ...base, THROTTLE_MULTIPLIER: bad })).toThrow(/THROTTLE_MULTIPLIER/);
+    }
   });
 
   it('throws naming DATABASE_URL when it is missing', () => {

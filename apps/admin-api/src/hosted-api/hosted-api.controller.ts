@@ -1,4 +1,5 @@
 import { Body, Controller, Get, HttpCode, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { HostedThrottlerGuard } from '../common/rate-limit';
 import { ProductFromToken, ServiceTokenGuard, ServiceTokenRequest } from '../service-tokens/service-token.guard';
 import { HostedApiService } from './hosted-api.service';
 
@@ -6,7 +7,7 @@ import { HostedApiService } from './hosted-api.service';
 // Authenticated by a hosted_service token, never an operator session; a test
 // scans that every route here carries the guard with that role.
 @Controller('v1/products/:productKey/changes')
-@UseGuards(ServiceTokenGuard('hosted_service'))
+@UseGuards(HostedThrottlerGuard, ServiceTokenGuard('hosted_service'))
 export class HostedChangesController {
   constructor(private readonly hosted: HostedApiService) {}
 
@@ -18,7 +19,7 @@ export class HostedChangesController {
 
 // No :productKey in the path on purpose: the product comes only from the token.
 @Controller('v1/licenses')
-@UseGuards(ServiceTokenGuard('hosted_service'))
+@UseGuards(HostedThrottlerGuard, ServiceTokenGuard('hosted_service'))
 export class HostedLicenseCheckController {
   constructor(private readonly hosted: HostedApiService) {}
 

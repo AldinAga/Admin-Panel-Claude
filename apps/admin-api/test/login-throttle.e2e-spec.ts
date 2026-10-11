@@ -14,6 +14,8 @@ const RATE_LIMITED = {
 // of faking other client IPs through X-Forwarded-For: "trust proxy" is not
 // enabled (a spoofable header must not choose the bucket), so every supertest
 // request comes from one IP and the two buckets are exercised independently.
+import { loginThrottlers } from '../src/operators/login-throttle';
+
 describe('login throttle (e2e)', () => {
   let app: INestApplication;
   let db: Db;
@@ -34,6 +36,12 @@ describe('login throttle (e2e)', () => {
     }
     const res = await login(op.email, op.password, generateTotp(op.totpSecret)).expect(429);
     expect(res.body).toEqual(RATE_LIMITED);
+  });
+
+  it('THROTTLE_MULTIPLIER=2 doubles the per-IP login limit: the 11th attempt is the first refused', async () => {
+    ({ app, db } = await createTestApp([], { throttle: { multiplier: 2 } }));
+    for (let i = 1; i <= 10; i++) await login(`nepoznat${i}@example.com`, 'pogresna-lozinka-1').expect(401);
+    expect((await login('nepoznat11@example.com', 'pogresna-lozinka-1').expect(429)).body).toEqual(RATE_LIMITED);
   });
 
   it('per email: the 11th attempt is 429, case-insensitively, other emails unaffected', async () => {
@@ -69,5 +77,19 @@ describe('login throttle (e2e)', () => {
       const ops = await request(app.getHttpServer()).post('/admin/v1/operators').send({}).expect(401);
       expect(ops.body.code).toBe('session_invalid');
     }
+  });
+});
+
+describe('loginThrottlers multiplier', () => {
+  it('multiplies every named limit, defaults and explicit overrides alike, and leaves ttl alone', () => {
+    const base = loginThrottlers();
+    const doubled = loginThrottlers({ multiplier: 2 });
+    expect(doubled.map((t) => t.name)).toEqual(base.map((t) => t.name));
+    expect(base.length).toBeGreaterThanOrEqual(10);
+    base.forEach((t, i) => {
+      expect(doubled[i].limit).toBe((t.limit as number) * 2);
+      expect(doubled[i].ttl).toBe(t.ttl);
+    });
+    expect(loginThrottlers({ multiplier: 3, keysLimit: 4 }).find((t) => t.name === 'keys')?.limit).toBe(12);
   });
 });

@@ -1,8 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, ne, SQL, sql } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service';
 import { DomainError } from '../common/errors';
-import { rejectUnknownFields } from '../common/validation';
+import { afterCursor, parseCursor, parseLimit, toPage } from '../common/pagination';
+import { rejectUnknownFields, UUID } from '../common/validation';
 import { DB, Db, Tx, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
 import { hashPassword } from './password';
@@ -16,8 +17,19 @@ export interface OperatorView {
   roles: string[];
 }
 
+// Read shape for the operator list: explicit fields only, so password_hash and
+// totp_secret can never leak by spreading a row.
+export interface OperatorReadView {
+  id: string;
+  email: string;
+  displayName: string;
+  status: string;
+  roles: string[];
+  createdAt: string;
+  lastLoginAt: string | null;
+}
+
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const MIN_PASSWORD_LENGTH = 12;
 
 // Who is making the change and from where; passed explicitly by the controller
@@ -40,6 +52,21 @@ function isUniqueViolation(err: unknown): boolean {
   // Drizzle wraps driver errors; the SQLSTATE lives on the error or its cause.
   const e = err as { code?: string; cause?: { code?: string } };
   return e?.code === '23505' || e?.cause?.code === '23505';
+}
+
+function readView(
+  r: { id: string; email: string; displayName: string; status: string; createdAt: Date; lastLoginAt: Date | null },
+  roles: string[],
+): OperatorReadView {
+  return {
+    id: r.id,
+    email: r.email,
+    displayName: r.displayName,
+    status: r.status,
+    roles,
+    createdAt: r.createdAt.toISOString(),
+    lastLoginAt: r.lastLoginAt ? r.lastLoginAt.toISOString() : null,
+  };
 }
 
 function parseRoles(value: unknown): string[] {
@@ -180,6 +207,65 @@ export class OperatorsService {
       }
       return { id, email: target.email, name: target.displayName, status: newStatus, roles: newRoles };
     });
+  }
+
+  // Keyset-paginated like the other lists. lastLoginAt is a correlated subquery
+  // (the newest login: a refresh copies absolute_expires_at to its new row, so
+  // that deadline minus the 24 h lifetime is the login moment, whereas
+  // created_at would move on every renewal) and roles come from one extra
+  // query for the whole page, so the cost does not grow per row.
+  async list(query: Record<string, unknown>): Promise<{ items: OperatorReadView[]; nextCursor: string | null }> {
+    const limit = parseLimit(query.limit);
+    const cursor = parseCursor(query.cursor);
+    const rows = await this.readRows(afterCursor(schema.operator.createdAt, schema.operator.id, cursor), limit + 1);
+    const page = rows.slice(0, limit);
+    const roles = await this.rolesFor(page.map((r) => r.id));
+    return toPage(
+      rows.map((r) => ({ item: readView(r, roles.get(r.id) ?? []), ts: r.ts, id: r.id })),
+      limit,
+    );
+  }
+
+  async get(id: string): Promise<OperatorReadView> {
+    if (!UUID.test(id)) throw this.notFound();
+    const [row] = await this.readRows(eq(schema.operator.id, id), 1);
+    if (!row) throw this.notFound();
+    const roles = await this.rolesFor([id]);
+    return readView(row, roles.get(id) ?? []);
+  }
+
+  private readRows(where: SQL | undefined, take: number) {
+    return this.db
+      .select({
+        id: schema.operator.id,
+        email: schema.operator.email,
+        displayName: schema.operator.displayName,
+        status: schema.operator.status,
+        createdAt: schema.operator.createdAt,
+        ts: sql<string>`${schema.operator.createdAt}::text`,
+        // The whole subquery is hand-written: drizzle renders a bare "id" inside a
+        // subquery, which would resolve to the session table's own id, not the operator's.
+        lastLoginAt: sql<Date | null>`(select max(s.absolute_expires_at) - interval '24 hours' from operator_session s where s.operator_id = operator.id)`.mapWith(
+          schema.operatorSession.createdAt,
+        ),
+      })
+      .from(schema.operator)
+      .where(where)
+      .orderBy(desc(schema.operator.createdAt), desc(schema.operator.id))
+      .limit(take);
+  }
+
+  private async rolesFor(ids: string[]): Promise<Map<string, string[]>> {
+    const out = new Map<string, string[]>();
+    if (ids.length === 0) return out;
+    const rows = await this.db
+      .select({ operatorId: schema.operatorRole.operatorId, key: schema.role.key })
+      .from(schema.operatorRole)
+      .innerJoin(schema.role, eq(schema.role.id, schema.operatorRole.roleId))
+      .where(inArray(schema.operatorRole.operatorId, ids))
+      .orderBy(schema.role.key);
+    for (const r of rows) out.set(r.operatorId, [...(out.get(r.operatorId) ?? []), r.key]);
+    return out;
   }
 
   private notFound(): DomainError {

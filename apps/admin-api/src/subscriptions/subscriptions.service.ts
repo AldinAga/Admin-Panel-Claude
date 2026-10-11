@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, ne, sql } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service';
 import { clientArchived, DomainError, productArchived } from '../common/errors';
 import { afterCursor, parseCursor, parseLimit, toPage } from '../common/pagination';
@@ -11,7 +11,7 @@ import {
   unprocessable,
   UUID,
 } from '../common/validation';
-import { DB, Db, withTransaction } from '../db/database.module';
+import { DB, Db, Tx, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
 import { enqueueOutbox, recordSubscriptionChange } from '../licenses/outbox';
 import { Actor } from '../operators/operators.service';
@@ -91,19 +91,201 @@ const view = (r: Row): SubscriptionView => ({
   cancelAt: r.cancelAt ? r.cancelAt.toISOString() : null,
 });
 
-function statusOf(v: unknown): Status {
+export function statusOf(v: unknown): Status {
   if (typeof v !== 'string' || !(STATUSES as readonly string[]).includes(v)) {
     throw unprocessable(`Status mora biti jedna od vrednosti: ${STATUSES.join(', ')}.`, 'invalid_status');
   }
   return v as Status;
 }
 
-function planIdOf(v: unknown): string {
+export function planIdOf(v: unknown): string {
   if (typeof v !== 'string' || !UUID.test(v)) throw unprocessable('Polje "planId" mora biti ispravan identifikator plana.');
   return v;
 }
 
 const invalidPeriod = () => unprocessable('Kraj perioda mora biti posle početka perioda.', 'invalid_period');
+
+type PlanRow = typeof schema.plan.$inferSelect;
+export type Rights = { modules: string[]; limits: Record<string, LimitValue> };
+
+// A refusal carries exactly what DomainError needs, so the real write path
+// throws it and the preview reports it - one source for code, text and status.
+export interface Refusal {
+  ok: false;
+  code: string;
+  detail: string;
+  status: number;
+}
+const refuse = (code: string, detail: string, status = 422): Refusal => ({ ok: false, code, detail, status });
+const refusalOf = (e: DomainError): Refusal => refuse(e.code, e.message, e.status);
+export const throwRefusal = (r: Refusal): never => {
+  throw new DomainError(r.code, r.detail, r.status);
+};
+
+export type SubscriptionChange =
+  | {
+      kind: 'create';
+      clientId: string;
+      values: Pick<Fields, 'planId' | 'extraModules' | 'removedModules' | 'limitOverrides' | 'status'>;
+    }
+  // `current` must already be the (locked, for a write) stored row.
+  | { kind: 'patch'; current: Row; changes: Partial<Fields> };
+
+export type SubscriptionEvaluation =
+  | Refusal
+  | { ok: true; kind: 'create'; plan: PlanRow; rights: Rights }
+  | { ok: true; kind: 'patch'; noop: true }
+  // `rights` is null for a status/period-only change: nothing about the grant is
+  // recomputed, so a drifted catalogue cannot block a cancel or suspend.
+  | { ok: true; kind: 'patch'; noop: false; after: Fields; plan: PlanRow; oldPlan: PlanRow; rights: Rights | null };
+
+// A plan that still carries a retired module is grandfathered for the
+// subscriptions already on it, but cannot be given to a new one. Say so by name
+// rather than with the generic "cannot add" text.
+function retiredPlanRefusal(catalog: ProductModuleRow[], planModules: string[], removed: string[]): Refusal | null {
+  const retired = catalog
+    .filter((m) => m.deprecated && !m.core && planModules.includes(m.key) && !removed.includes(m.key))
+    .map((m) => m.key)
+    .sort();
+  if (retired.length === 0) return null;
+  return refuse(
+    'unknown_module',
+    `Plan sadrži povučen modul (${retired.map((k) => `"${k}"`).join(', ')}) i ne može se dodeliti novoj pretplati.`,
+  );
+}
+
+const clientNotFound = () => new DomainError('client_not_found', 'Klijent nije pronađen.', 404);
+const subscriptionExists = () =>
+  new DomainError('subscription_exists', 'Klijent već ima aktivnu pretplatu za ovaj proizvod.', 409);
+
+// Every accept/refuse decision about creating or changing a subscription lives
+// here, and ONLY here: create() and patch() throw its refusal, and the rights
+// preview reports it. Keeping one function is what guarantees the preview says
+// "refused, code X" exactly when saving would. `lock` takes the SHARE lock on
+// the plan that serialises with a concurrent plan edit; a preview passes false
+// because it writes and waits for nothing.
+export async function evaluateSubscriptionChange(
+  tx: Tx,
+  change: SubscriptionChange,
+  opts: { lock: boolean },
+): Promise<SubscriptionEvaluation> {
+  const loadPlan = async (id: string): Promise<PlanRow | undefined> => {
+    const q = tx.select().from(schema.plan).where(eq(schema.plan.id, id));
+    const [plan] = await (opts.lock ? q.for('share') : q);
+    return plan;
+  };
+
+  if (change.kind === 'create') {
+    const { clientId, values } = change;
+    if (values.status === 'cancelled') return refuse('invalid_status', 'Pretplata se ne može napraviti kao otkazana.');
+    if (!UUID.test(clientId)) return refusalOf(clientNotFound());
+    const [client] = await tx.select({ status: schema.client.status }).from(schema.client).where(eq(schema.client.id, clientId));
+    if (!client) return refusalOf(clientNotFound());
+    if (client.status !== 'active') return refusalOf(clientArchived());
+    const plan = await loadPlan(values.planId);
+    if (!plan) return refuse('plan_not_found', 'Plan nije pronađen.');
+    if (!plan.active) return refuse('plan_inactive', 'Plan nije aktivan i ne može se dodeliti.');
+    // A plain read: the product is only archived by an explicit operator
+    // action, and locking it here would invert the product-edit lock order.
+    const [product] = await tx.select({ status: schema.product.status }).from(schema.product).where(eq(schema.product.id, plan.productId));
+    if (!product) throw new Error('Integrity error: plan without product');
+    if (product.status !== 'active') return refusalOf(productArchived());
+
+    const catalog = await loadCatalog(tx, plan.productId);
+    const retired = retiredPlanRefusal(catalog.modules, plan.modules, values.removedModules);
+    if (retired) return retired;
+    const rights = computeEntitlements({
+      ...catalog,
+      plan: { modules: plan.modules, limits: limitMapOf('limits', plan.limits) },
+      extraModules: values.extraModules,
+      removedModules: values.removedModules,
+      limitOverrides: values.limitOverrides,
+    });
+    if (!rights.ok) return refusalOf(entitlementError(rights));
+    // The unique index stays the claim for races; this read only lets the
+    // preview (and an obvious duplicate) refuse with the same code up front.
+    const [live] = await tx
+      .select({ id: schema.subscription.id })
+      .from(schema.subscription)
+      .where(
+        and(
+          eq(schema.subscription.clientId, clientId),
+          eq(schema.subscription.productId, plan.productId),
+          ne(schema.subscription.status, 'cancelled'),
+        ),
+      );
+    if (live) return refusalOf(subscriptionExists());
+
+    return { ok: true, kind: 'create', plan, rights: { modules: rights.modules, limits: rights.limits } };
+  }
+
+  const { current, changes } = change;
+  // Terminal: the caller checks this on the locked row, so two racing PATCHes
+  // cannot both pass it (the second sees 'cancelled' once the first commits).
+  if (current.status === 'cancelled') {
+    return refuse('subscription_cancelled', 'Otkazana pretplata se ne može menjati.', 409);
+  }
+  const before = fieldsOf(current);
+  const after: Fields = { ...before, ...changes };
+  if (after.currentPeriodEnd <= after.currentPeriodStart) return refusalOf(invalidPeriod());
+  if (JSON.stringify(auditView(current)) === JSON.stringify(auditFrom(current.clientId, current.productId, after))) {
+    return { ok: true, kind: 'patch', noop: true };
+  }
+
+  const [oldPlan] = await tx.select().from(schema.plan).where(eq(schema.plan.id, current.planId));
+  // SHARE even when the plan is unchanged: it serialises with a plan edit.
+  const plan = await loadPlan(after.planId);
+  if (!plan) return refuse('plan_not_found', 'Plan nije pronađen.');
+  if (plan.productId !== current.productId) {
+    return refuse('plan_product_mismatch', 'Plan pripada drugom proizvodu od pretplate.');
+  }
+  // An inactive plan blocks moving ONTO it, not editing a subscription
+  // that already sits on it.
+  if (after.planId !== current.planId && !plan.active) {
+    return refuse('plan_inactive', 'Plan nije aktivan i ne može se dodeliti.');
+  }
+
+  // Only a change to what the subscription is ENTITLED to is checked. A
+  // status-only change (cancel, suspend, mark past due) must still go
+  // through when a later manifest has changed the catalogue under a live
+  // subscription so that its stored grant no longer computes.
+  const rightsChanged =
+    after.planId !== before.planId ||
+    JSON.stringify(after.extraModules) !== JSON.stringify(before.extraModules) ||
+    JSON.stringify(after.removedModules) !== JSON.stringify(before.removedModules) ||
+    JSON.stringify(after.limitOverrides) !== JSON.stringify(before.limitOverrides);
+  if (!rightsChanged) return { ok: true, kind: 'patch', noop: false, after, plan, oldPlan, rights: null };
+
+  const catalog = await loadCatalog(tx, current.productId);
+  const oldLimits = limitMapOf('limits', oldPlan.limits);
+  if (after.planId !== current.planId) {
+    const retired = retiredPlanRefusal(catalog.modules, plan.modules, after.removedModules);
+    if (retired) return retired;
+  }
+  const rights = computeEntitlements({
+    ...catalog,
+    plan: { modules: plan.modules, limits: limitMapOf('limits', plan.limits) },
+    extraModules: after.extraModules,
+    removedModules: after.removedModules,
+    limitOverrides: after.limitOverrides,
+    previous: {
+      // What is actually granted today - a module this subscription
+      // removed is not "already present" and cannot be quietly re-added.
+      modules: storedEffectiveModules(catalog.modules, oldPlan.modules, before.extraModules, before.removedModules),
+      limitKeys: [...Object.keys(oldLimits), ...Object.keys(before.limitOverrides)],
+    },
+  });
+  if (!rights.ok) return refusalOf(entitlementError(rights));
+  return {
+    ok: true,
+    kind: 'patch',
+    noop: false,
+    after,
+    plan,
+    oldPlan,
+    rights: { modules: rights.modules, limits: rights.limits },
+  };
+}
 
 @Injectable()
 export class SubscriptionsService {
@@ -124,37 +306,13 @@ export class SubscriptionsService {
       currentPeriodStart: timestampOf('currentPeriodStart', b.currentPeriodStart),
       currentPeriodEnd: timestampOf('currentPeriodEnd', b.currentPeriodEnd),
     };
-    if (values.status === 'cancelled') {
-      throw unprocessable('Pretplata se ne može napraviti kao otkazana.', 'invalid_status');
-    }
     if (values.currentPeriodEnd <= values.currentPeriodStart) throw invalidPeriod();
-    if (!UUID.test(clientId)) throw this.clientNotFound();
-
     try {
       return await withTransaction(this.db, async (tx) => {
-        const client = await this.requireClient(tx, clientId);
-        if (client.status !== 'active') throw clientArchived();
-        // SHARE: a concurrent plan edit (which re-validates live subscriptions)
-        // waits for this insert instead of missing it.
-        const [plan] = await tx.select().from(schema.plan).where(eq(schema.plan.id, values.planId)).for('share');
-        if (!plan) throw unprocessable('Plan nije pronađen.', 'plan_not_found');
-        if (!plan.active) throw unprocessable('Plan nije aktivan i ne može se dodeliti.', 'plan_inactive');
-        // A plain read: the product is only archived by an explicit operator
-        // action, and locking it here would invert the product-edit lock order.
-        const [product] = await tx.select({ status: schema.product.status }).from(schema.product).where(eq(schema.product.id, plan.productId));
-        if (!product) throw new Error('Integrity error: plan without product');
-        if (product.status !== 'active') throw productArchived();
-
-        const catalog = await loadCatalog(tx, plan.productId);
-        this.refuseRetiredPlan(catalog.modules, plan.modules, values.removedModules);
-        const rights = computeEntitlements({
-          ...catalog,
-          plan: { modules: plan.modules, limits: limitMapOf('limits', plan.limits) },
-          extraModules: values.extraModules,
-          removedModules: values.removedModules,
-          limitOverrides: values.limitOverrides,
-        });
-        if (!rights.ok) throw entitlementError(rights);
+        const decision = await evaluateSubscriptionChange(tx, { kind: 'create', clientId, values }, { lock: true });
+        if (!decision.ok) return throwRefusal(decision);
+        if (decision.kind !== 'create') throw new Error('unreachable');
+        const plan = decision.plan;
 
         // The partial unique index is the claim on "one live subscription per
         // client and product"; a duplicate surfaces as 23505 below.
@@ -178,7 +336,7 @@ export class SubscriptionsService {
       });
     } catch (err) {
       if (isUniqueViolationOn(err, 'subscription_one_live_per_client_product')) {
-        throw new DomainError('subscription_exists', 'Klijent već ima aktivnu pretplatu za ovaj proizvod.', 409);
+        throw subscriptionExists();
       }
       return rethrowConstraintViolation(err);
     }
@@ -218,6 +376,15 @@ export class SubscriptionsService {
     return view(row);
   }
 
+  // The global detail route knows only the subscription id; the owning client
+  // is part of the answer instead of a precondition.
+  async getById(id: string): Promise<{ view: SubscriptionView; row: Row }> {
+    if (!UUID.test(id)) throw this.notFound();
+    const [row] = await this.db.select().from(schema.subscription).where(eq(schema.subscription.id, id));
+    if (!row) throw this.notFound();
+    return { view: view(row), row };
+  }
+
   async patch(clientId: string, id: string, body: unknown, actor: Actor): Promise<SubscriptionView> {
     const b = asRecord(body);
     rejectUnknownFields(b, FIELDS);
@@ -242,59 +409,11 @@ export class SubscriptionsService {
           .where(and(eq(schema.subscription.id, id), eq(schema.subscription.clientId, clientId)))
           .for('no key update');
         if (!current) throw this.notFound();
-        // Terminal: checked on the locked row, so two racing PATCHes cannot
-        // both pass it (the second sees 'cancelled' once the first commits).
-        if (current.status === 'cancelled') {
-          throw new DomainError('subscription_cancelled', 'Otkazana pretplata se ne može menjati.', 409);
-        }
-
-        const before = fieldsOf(current);
-        const after: Fields = { ...before, ...changes };
-        if (after.currentPeriodEnd <= after.currentPeriodStart) throw invalidPeriod();
-        if (JSON.stringify(auditView(current)) === JSON.stringify(auditFrom(current.clientId, current.productId, after))) return view(current);
-
-        const [oldPlan] = await tx.select().from(schema.plan).where(eq(schema.plan.id, current.planId));
-        // SHARE even when the plan is unchanged: it serialises with a plan edit.
-        const [plan] = await tx.select().from(schema.plan).where(eq(schema.plan.id, after.planId)).for('share');
-        if (!plan) throw unprocessable('Plan nije pronađen.', 'plan_not_found');
-        if (plan.productId !== current.productId) {
-          throw unprocessable('Plan pripada drugom proizvodu od pretplate.', 'plan_product_mismatch');
-        }
-        // An inactive plan blocks moving ONTO it, not editing a subscription
-        // that already sits on it.
-        if (after.planId !== current.planId && !plan.active) {
-          throw unprocessable('Plan nije aktivan i ne može se dodeliti.', 'plan_inactive');
-        }
-
-        // Only a change to what the subscription is ENTITLED to is checked. A
-        // status-only change (cancel, suspend, mark past due) must still go
-        // through when a later manifest has changed the catalogue under a live
-        // subscription so that its stored grant no longer computes.
-        const rightsChanged =
-          after.planId !== before.planId ||
-          JSON.stringify(after.extraModules) !== JSON.stringify(before.extraModules) ||
-          JSON.stringify(after.removedModules) !== JSON.stringify(before.removedModules) ||
-          JSON.stringify(after.limitOverrides) !== JSON.stringify(before.limitOverrides);
-        if (rightsChanged) {
-          const catalog = await loadCatalog(tx, current.productId);
-          const oldLimits = limitMapOf('limits', oldPlan.limits);
-          const planModules = plan.modules;
-          if (after.planId !== current.planId) this.refuseRetiredPlan(catalog.modules, planModules, after.removedModules);
-          const rights = computeEntitlements({
-            ...catalog,
-            plan: { modules: planModules, limits: limitMapOf('limits', plan.limits) },
-            extraModules: after.extraModules,
-            removedModules: after.removedModules,
-            limitOverrides: after.limitOverrides,
-            previous: {
-              // What is actually granted today - a module this subscription
-              // removed is not "already present" and cannot be quietly re-added.
-              modules: storedEffectiveModules(catalog.modules, oldPlan.modules, before.extraModules, before.removedModules),
-              limitKeys: [...Object.keys(oldLimits), ...Object.keys(before.limitOverrides)],
-            },
-          });
-          if (!rights.ok) throw entitlementError(rights);
-        }
+        const decision = await evaluateSubscriptionChange(tx, { kind: 'patch', current, changes }, { lock: true });
+        if (!decision.ok) return throwRefusal(decision);
+        if (decision.kind !== 'patch') throw new Error('unreachable');
+        if (decision.noop) return view(current);
+        const after = decision.after;
 
         const cancelling = after.status === 'cancelled';
         const [row] = await tx
@@ -326,22 +445,6 @@ export class SubscriptionsService {
     }
   }
 
-  // A plan that still carries a retired module is grandfathered for the
-  // subscriptions already on it, but cannot be given to a new one. Say so by name
-  // rather than with the generic "cannot add" text.
-  private refuseRetiredPlan(catalog: ProductModuleRow[], planModules: string[], removed: string[]): void {
-    const retired = catalog
-      .filter((m) => m.deprecated && !m.core && planModules.includes(m.key) && !removed.includes(m.key))
-      .map((m) => m.key)
-      .sort();
-    if (retired.length > 0) {
-      throw unprocessable(
-        `Plan sadrži povučen modul (${retired.map((k) => `"${k}"`).join(', ')}) i ne može se dodeliti novoj pretplati.`,
-        'unknown_module',
-      );
-    }
-  }
-
   private async requireClient(db: Pick<Db, 'select'>, clientId: string): Promise<{ status: string }> {
     const [c] = await db
       .select({ id: schema.client.id, status: schema.client.status })
@@ -356,6 +459,6 @@ export class SubscriptionsService {
   }
 
   private clientNotFound(): DomainError {
-    return new DomainError('client_not_found', 'Klijent nije pronađen.', 404);
+    return clientNotFound();
   }
 }

@@ -32,7 +32,10 @@ export function bodyParserErrorHandler(err: unknown, _req: Request, res: Respons
 }
 
 // Shared by main.ts and the e2e harness so the two cannot drift apart.
-export function configureApp(app: NestExpressApplication): void {
+// trust proxy is only touched when asked for: Express's default (off) is the
+// safe one, and enabling it lets the proxy's X-Forwarded-For choose req.ip.
+export function configureApp(app: NestExpressApplication, trustProxy: false | number | string[] = false): void {
+  if (trustProxy !== false) app.set('trust proxy', trustProxy);
   app.useBodyParser('json', { limit: JSON_BODY_LIMIT });
   app.use(bodyParserErrorHandler);
 }

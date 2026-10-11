@@ -9,7 +9,8 @@ import { DB, Db, PG_POOL } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
 import { getOptionsToken } from '@nestjs/throttler';
 import { ActivationThrottlerGuard } from '../src/installations/activation-throttle';
-import { LoginThrottlerGuard, loginThrottlers } from '../src/operators/login-throttle';
+import { HostedThrottlerGuard, InstallationThrottlerGuard, KeysThrottlerGuard, PublisherThrottlerGuard } from '../src/common/rate-limit';
+import { LoginThrottlerGuard, loginThrottlers, ThrottleLimits } from '../src/operators/login-throttle';
 import { hashPassword } from '../src/operators/password';
 import { generateTotp, newTotpSecret } from '../src/operators/totp';
 import { resetDb, setupTestDb } from './db-harness';
@@ -27,7 +28,7 @@ export interface TestApp {
 // the real guard with these limits against a fresh in-memory counter.
 export async function createTestApp(
   extra: ModuleMetadata['imports'] = [],
-  opts: { throttle?: { ipLimit?: number; emailLimit?: number; activationLimit?: number } } = {},
+  opts: { throttle?: ThrottleLimits; trustProxy?: number } = {},
 ): Promise<TestApp> {
   const { pool, db } = await setupTestDb();
   let builder = Test.createTestingModule({ imports: [AppModule, ...(extra ?? [])] })
@@ -40,10 +41,18 @@ export async function createTestApp(
     : builder.overrideGuard(LoginThrottlerGuard)
         .useValue({ canActivate: () => true })
         .overrideGuard(ActivationThrottlerGuard)
+        .useValue({ canActivate: () => true })
+        .overrideGuard(InstallationThrottlerGuard)
+        .useValue({ canActivate: () => true })
+        .overrideGuard(KeysThrottlerGuard)
+        .useValue({ canActivate: () => true })
+        .overrideGuard(HostedThrottlerGuard)
+        .useValue({ canActivate: () => true })
+        .overrideGuard(PublisherThrottlerGuard)
         .useValue({ canActivate: () => true });
   const mod = await builder.compile();
   const app = mod.createNestApplication<NestExpressApplication>({ rawBody: true });
-  configureApp(app);
+  configureApp(app, opts.trustProxy ?? false);
   await app.init();
   await resetDb(db);
   harnessDb = db;

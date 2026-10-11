@@ -105,6 +105,39 @@ export class KeysService {
     return row.envelope as SignedKeySet;
   }
 
+  // Public keys only: the private PEM lives in the key store and is never read
+  // here. Fields are listed explicitly so a new column cannot leak by accident.
+  async listKeys() {
+    const rows = await this.db
+      .select({
+        keyId: schema.signingKey.keyId,
+        status: schema.signingKey.status,
+        activeFrom: schema.signingKey.activeFrom,
+        activeUntil: schema.signingKey.activeUntil,
+        retireAfter: schema.signingKey.retireAfter,
+        publicKey: schema.signingKey.publicKey,
+      })
+      .from(schema.signingKey)
+      .orderBy(desc(schema.signingKey.activeFrom), desc(schema.signingKey.id));
+    const [latest] = await this.db
+      .select({ issuedAt: schema.keySet.issuedAt })
+      .from(schema.keySet)
+      .orderBy(desc(schema.keySet.issuedAt))
+      .limit(1);
+    const iso = (d: Date | null) => (d ? d.toISOString() : null);
+    return {
+      keys: rows.map((r) => ({
+        keyId: r.keyId,
+        status: r.status,
+        activeFrom: r.activeFrom.toISOString(),
+        activeUntil: iso(r.activeUntil),
+        retireAfter: iso(r.retireAfter),
+        publicKey: r.publicKey,
+      })),
+      latestKeySetIssuedAt: iso(latest?.issuedAt ?? null),
+    };
+  }
+
   // Every set published after `since`, oldest first, so an installation that
   // missed several rotations can walk the chain one accepted set at a time.
   async keySetsSince(since: Date): Promise<{ keySets: SignedKeySet[] }> {

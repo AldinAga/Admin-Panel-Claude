@@ -12,7 +12,7 @@ async function bootstrap(): Promise<void> {
     // InstallationAuthGuard); without this the guard cannot hash what was sent.
     rawBody: true,
   });
-  configureApp(app);
+  configureApp(app, config.trustProxy);
   // SIGTERM/SIGINT run the modules' shutdown hooks, so the PoolCloser ends the
   // database pool instead of the process dying with connections open.
   app.enableShutdownHooks();

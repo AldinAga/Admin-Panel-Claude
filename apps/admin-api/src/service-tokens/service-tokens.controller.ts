@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { OperatorAuthGuard, OperatorRequest } from '../operators/operator-auth.guard';
 import { Actor } from '../operators/operators.service';
 import { RequireFreshTotp, RequirePermission } from '../operators/permissions';
@@ -11,6 +11,12 @@ const actorOf = (req: OperatorRequest): Actor => ({ id: req.operator!.id, ip: re
 @UseGuards(OperatorAuthGuard)
 export class ServiceTokensController {
   constructor(private readonly tokens: ServiceTokensService) {}
+
+  @Get()
+  @RequirePermission('service_token.manage')
+  list(@Param('productId') productId: string, @Query() query: Record<string, unknown>) {
+    return this.tokens.list(productId, query);
+  }
 
   // Minting a credential: second factor re-proved for this request.
   @Post()

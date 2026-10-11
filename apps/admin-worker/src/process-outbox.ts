@@ -4,6 +4,7 @@ import type { LicenseEnvelope } from '@platform/licensing';
 import { DomainError, safeErrorMessage } from '../../admin-api/src/common/errors';
 import { Db, Tx, withTransaction } from '../../admin-api/src/db/database.module';
 import * as schema from '../../admin-api/src/db/schema';
+import { STUCK_AFTER_ATTEMPTS } from '../../admin-api/src/outbox/stuck';
 
 const MAX_ERROR_LENGTH = 1000;
 
@@ -125,8 +126,6 @@ export async function processOutboxBatch(
 // Events that have failed at least STUCK_AFTER_ATTEMPTS times. The outbox never
 // gives up (Ruling R17), so this is the signal that something needs a human: it
 // is logged at worker start and hourly. Returns the count it warned about.
-export const STUCK_AFTER_ATTEMPTS = 10;
-
 export async function warnStuckEvents(db: Db, log: Pick<Logger, 'warn'> = logger): Promise<number> {
   const { rows } = await db.execute<{ n: string }>(sql`
     SELECT count(*) AS n FROM outbox_event

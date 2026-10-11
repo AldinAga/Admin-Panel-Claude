@@ -1,9 +1,15 @@
 import { isAbsolute } from 'node:path';
+import { parseTrustProxy } from './common/trust-proxy';
 
 export interface AppConfig {
   port: number;
   databaseUrl: string;
   signingKeysDir: string;
+  // false (default) | hop count | trusted addresses; see parseTrustProxy.
+  trustProxy: false | number | string[];
+  // Multiplies every throttler limit. For E2E suites that hammer one address;
+  // 1 (the default) is the only production value.
+  throttleMultiplier: number;
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
@@ -51,10 +57,15 @@ function intInRange(
   return value;
 }
 
+// Also read by the throttler module factory, which runs outside loadConfig.
+export const parseThrottleMultiplier = (env: NodeJS.ProcessEnv): number => intInRange(env, 'THROTTLE_MULTIPLIER', 1, 1, 1000);
+
 export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
   return {
     port: intInRange(env, 'ADMIN_API_PORT', 4100, 1, 65535),
     databaseUrl: required(env, 'DATABASE_URL'),
     signingKeysDir: absolutePath(env, 'SIGNING_KEYS_DIR'),
+    trustProxy: parseTrustProxy(env.TRUST_PROXY),
+    throttleMultiplier: parseThrottleMultiplier(env),
   };
 }

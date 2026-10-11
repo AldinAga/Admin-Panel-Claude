@@ -1,6 +1,17 @@
-import { ExecutionContext, Injectable } from '@nestjs/common';
-import { ThrottlerGuard, ThrottlerOptions } from '@nestjs/throttler';
-import { DomainError } from '../common/errors';
+import { Injectable } from '@nestjs/common';
+import { ThrottlerOptions } from '@nestjs/throttler';
+import {
+  HOSTED_LIMIT,
+  INSTALLATION_LIMIT,
+  installationTracker,
+  KEYS_LIMIT,
+  NamedThrottlerGuard,
+  PUBLISHER_LIMIT,
+  V1_IP_BACKSTOP_LIMIT,
+  THROTTLER,
+  tokenTracker,
+  V1_TTL_MS,
+} from '../common/rate-limit';
 
 export const LOGIN_IP_LIMIT = 5;
 export const LOGIN_IP_TTL_MS = 60_000;
@@ -19,31 +30,53 @@ export function emailTracker(req: Record<string, any>): Promise<string> {
   return Promise.resolve(key);
 }
 
-export function loginThrottlers(
-  limits: { ipLimit?: number; emailLimit?: number; activationLimit?: number } = {},
-): ThrottlerOptions[] {
+export interface ThrottleLimits {
+  ipLimit?: number;
+  emailLimit?: number;
+  activationLimit?: number;
+  installationLimit?: number;
+  keysLimit?: number;
+  hostedLimit?: number;
+  publisherLimit?: number;
+  installationIpLimit?: number;
+  hostedIpLimit?: number;
+  publisherIpLimit?: number;
+  // Test-only (THROTTLE_MULTIPLIER): scales every limit below, defaults included.
+  multiplier?: number;
+}
+
+// Every named throttler of the API, in one list because ThrottlerModule is
+// configured once. Which routes count against which name is decided by the
+// guard on the route (NamedThrottlerGuard), not by @SkipThrottle.
+export function loginThrottlers(limits: ThrottleLimits = {}): ThrottlerOptions[] {
+  const m = limits.multiplier ?? 1;
   return [
     // Default tracker is req.ip. Behind a reverse proxy this is the proxy's
-    // address unless Express "trust proxy" is configured; that is deployment
-    // configuration and is deliberately not enabled here (it would let any
-    // client spoof X-Forwarded-For to dodge the limit).
-    { name: 'ip', ttl: LOGIN_IP_TTL_MS, limit: limits.ipLimit ?? LOGIN_IP_LIMIT },
-    { name: 'email', ttl: LOGIN_EMAIL_TTL_MS, limit: limits.emailLimit ?? LOGIN_EMAIL_LIMIT, getTracker: emailTracker },
-    // Named so the login guard and the activation guard can each skip the
-    // other's bucket (see @SkipThrottle on the two routes).
-    { name: 'activation', ttl: ACTIVATION_IP_TTL_MS, limit: limits.activationLimit ?? ACTIVATION_IP_LIMIT },
+    // address unless TRUST_PROXY is configured (see parseTrustProxy); it is off
+    // by default because turning it on lets any client choose its bucket with
+    // X-Forwarded-For when the API is reachable without the proxy.
+    { name: THROTTLER.loginIp, ttl: LOGIN_IP_TTL_MS, limit: (limits.ipLimit ?? LOGIN_IP_LIMIT) * m },
+    { name: THROTTLER.loginEmail, ttl: LOGIN_EMAIL_TTL_MS, limit: (limits.emailLimit ?? LOGIN_EMAIL_LIMIT) * m, getTracker: emailTracker },
+    { name: THROTTLER.activation, ttl: ACTIVATION_IP_TTL_MS, limit: (limits.activationLimit ?? ACTIVATION_IP_LIMIT) * m },
+    // /v1 surfaces. Limits are per minute and generous for legitimate use
+    // (an installation polls about once an hour; a hosted service a few times a
+    // minute) while still stopping a flood from filling the database.
+    { name: THROTTLER.installation, ttl: V1_TTL_MS, limit: (limits.installationLimit ?? INSTALLATION_LIMIT) * m, getTracker: installationTracker },
+    // Backstops keyed on the address (default tracker). Behind a proxy they too
+    // depend on TRUST_PROXY.
+    { name: THROTTLER.installationIp, ttl: V1_TTL_MS, limit: (limits.installationIpLimit ?? V1_IP_BACKSTOP_LIMIT) * m },
+    { name: THROTTLER.hostedIp, ttl: V1_TTL_MS, limit: (limits.hostedIpLimit ?? V1_IP_BACKSTOP_LIMIT) * m },
+    { name: THROTTLER.publisherIp, ttl: V1_TTL_MS, limit: (limits.publisherIpLimit ?? V1_IP_BACKSTOP_LIMIT) * m },
+    { name: THROTTLER.keys, ttl: V1_TTL_MS, limit: (limits.keysLimit ?? KEYS_LIMIT) * m },
+    { name: THROTTLER.hosted, ttl: V1_TTL_MS, limit: (limits.hostedLimit ?? HOSTED_LIMIT) * m, getTracker: tokenTracker },
+    { name: THROTTLER.publisher, ttl: V1_TTL_MS, limit: (limits.publisherLimit ?? PUBLISHER_LIMIT) * m, getTracker: tokenTracker },
   ];
 }
 
 // Used only on POST /admin/v1/auth/login (never as a global guard), so no
 // other route is throttled by it.
 @Injectable()
-export class LoginThrottlerGuard extends ThrottlerGuard {
-  protected async throwThrottlingException(_context: ExecutionContext): Promise<void> {
-    throw new DomainError(
-      'rate_limited',
-      'Previše pokušaja prijave. Pokušajte ponovo za nekoliko minuta.',
-      429,
-    );
-  }
+export class LoginThrottlerGuard extends NamedThrottlerGuard {
+  protected readonly throttlerNames = [THROTTLER.loginIp, THROTTLER.loginEmail];
+  protected readonly message = 'Previše pokušaja prijave. Pokušajte ponovo za nekoliko minuta.';
 }

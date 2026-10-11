@@ -20,6 +20,7 @@ export const PERMISSION_KEYS = [
   'service_token.manage',
   'key.rotate',
   'operator.manage',
+  'outbox.manage',
 ] as const;
 export type PermissionKey = (typeof PERMISSION_KEYS)[number];
 

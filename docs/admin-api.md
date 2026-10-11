@@ -92,3 +92,134 @@ JSON bodies are limited to 1 MB. Too large is `413 payload_too_large`, a body th
 not valid JSON is `400 invalid_json`; both use the usual `{ code, message }` shape and
 never echo the body. Database failures are logged by SQLSTATE, message and constraint
 only, never with the statement parameters.
+
+## Operator read endpoints (phase 1b-api)
+
+Every route below needs an operator session. Timestamps are ISO 8601 UTC. Lists
+return `{ items, nextCursor }`: `limit` is 1-200 (default 50, larger values are
+clamped, `0`/non-numbers are `400 validation_error`), `cursor` is the opaque
+`nextCursor` of the previous page (`null` on the last page; a cursor that is not
+one is `400 validation_error`). A repeated or empty query parameter is
+`400 validation_error`. A permission the role lacks is `403 forbidden`; no or an
+expired session is `401`. No response carries password hashes, TOTP secrets,
+token or activation-code hashes, or private keys.
+
+### POST /admin/v1/auth/refresh
+
+Any live session (no permission). Swaps it for a new one that keeps the same
+absolute deadline; the old token stops working at once. Response `200`:
+`{ token, expiresAt, absoluteExpiresAt }`. Errors: `401 session_invalid` (revoked,
+idle-expired, past the 24 h absolute deadline, already refreshed, or the operator
+is disabled). Not behind the login throttle.
+
+### GET /admin/v1/installations
+
+`installation.read`. Query: `clientId`, `subscriptionId`, `productId` (uuids),
+`status` (`pending` | `active` | `revoked`), `limit`, `cursor`. Newest first.
+Item: `{ id, subscriptionId, clientId, clientName, productKey, kind, name, status,
+version, releaseChannel, lastHeartbeatAt, createdAt, latestRevision,
+latestValidUntil }`. A client filter never returns another client's installation,
+even with a `subscriptionId` of someone else's (empty list). Errors:
+`400 validation_error` (malformed uuid, unknown status or cursor).
+
+### GET /admin/v1/installations/:id
+
+`installation.read`. The list item plus `publicKey`, `activationCodeActive`
+(an unused, unexpired activation code exists; the code itself is never returned)
+and `licenses` (newest 50: `{ revision, issuedAt, validUntil, keyId,
+subscriptionStatus, modules, limits, expiryMode }`). Error: `404 installation_not_found`
+(unknown or malformed id).
+
+### GET /admin/v1/products/:id/catalogue
+
+`product.read`. `{ modules, limitTypes, manifests }`: modules
+`{ key, name, description, dependsOn, core, remoteToggle, requiredByProfile,
+deprecated }` (description comes from the newest manifest, else `null`),
+limit types `{ key, name, unit, deprecated }`, and the newest 20 manifests
+`{ version, publishedAt }`. Error: `404 product_not_found`.
+
+### GET /admin/v1/subscriptions
+
+`subscription.read`, across all clients. Query: `productId`, `clientId` (uuids),
+`status` (`trial` | `active` | `past_due` | `suspended` | `cancelled`), `limit`,
+`cursor`. Item: `{ id, clientId, clientName, productId, productKey, planId,
+planName, status, currentPeriodStart, currentPeriodEnd, installationCount }`
+(`installationCount` counts active installations only). Errors:
+`400 validation_error` (malformed uuid or cursor), `422 invalid_status`.
+
+### GET /admin/v1/subscriptions/:id
+
+`subscription.read`. The same view as `GET /admin/v1/clients/:clientId/subscriptions/:id`
+(`id, createdAt, clientId, productId, planId, extraModules, removedModules,
+limitOverrides, status, currentPeriodStart, currentPeriodEnd, cancelAt`) plus
+`effective: { modules, limits, grantDrifted }`, what licence issuing grants today.
+When the catalogue has changed so that grant no longer computes, `grantDrifted` is
+`true` and `modules`/`limits` are the stored set. Error: `404 subscription_not_found`
+(unknown or malformed id).
+
+### POST /admin/v1/subscriptions/preview
+
+`subscription.read` (a read with a structured body; it writes nothing). Body:
+exactly one of `subscriptionId` (change an existing subscription) or `clientId`
+(a new one), plus `planId` and optionally `extraModules`, `removedModules`,
+`limitOverrides`, `status`. Response `200`, always:
+
+- `{ ok: true, modules, limits, added, removed, limitsChanged, affectedInstallations, grantDrifted }`
+- `{ ok: false, code, detail }` when the real create/PATCH would be refused, with
+  the same `code` it would return (e.g. `module_dependency`, `invalid_status`,
+  `subscription_exists`, `subscription_not_found`).
+
+Request-shape errors: `400 validation_error` (both or neither id, malformed id),
+`422 unknown_field`, `422 validation_error` (malformed `planId` or module list),
+`422 invalid_status` (unknown `status`).
+
+### GET /admin/v1/operators and GET /admin/v1/operators/:id
+
+`operator.manage`. Item: `{ id, email, displayName, status, roles, createdAt,
+lastLoginAt }`. `lastLoginAt` is the newest login (`null` if none); a session
+refresh does not move it. List is newest first, with `limit` and `cursor`.
+Detail error: `404 operator_not_found`.
+
+### GET /admin/v1/products/:productId/service-tokens
+
+`service_token.manage`. `{ items: [{ id, role, name, createdAt, revokedAt }] }`,
+newest first, `limit` only (no cursor). Error: `404 product_not_found`.
+
+### GET /admin/v1/keys
+
+`key.rotate`. `{ keys: [{ keyId, status, activeFrom, activeUntil, retireAfter,
+publicKey }], latestKeySetIssuedAt }`, newest first. Only public keys.
+
+### GET /admin/v1/outbox
+
+`outbox.manage`. Unprocessed events, newest `seq` first. Query: `stuck`
+(`true` | `false`; `true` = 10 or more failed attempts), `limit`, `cursor`. Item:
+`{ seq, kind, payload, attempts, lastError, lastAttemptAt, createdAt }`. Errors:
+`400 validation_error` (bad `stuck` or cursor).
+
+### POST /admin/v1/outbox/:seq/discard
+
+`outbox.manage` and a fresh `X-TOTP`. Body `{ "reason": "<1-500 characters>" }`
+(unknown fields rejected). Response `200`: `{ seq, discarded: true }`. Audited as
+`outbox.discard` in the same transaction. Errors: `401 totp_required`,
+`404 outbox_event_not_found` (unknown or malformed seq),
+`409 outbox_event_not_pending` (already processed or discarded; nothing audited),
+`422 validation_error` (missing or over-long reason) or `422 unknown_field`.
+
+### GET /admin/v1/dashboard
+
+`client.read`. `{ clients: { active, archived }, subscriptions: [{ productKey,
+trial, active, pastDue, suspended }], installations: { pending, active, revoked,
+silentOver24h }, outbox: { pending, stuck }, keys: { activeKeyId,
+lastRotationAt } }`. `silentOver24h` counts active installations with no
+heartbeat in 24 hours (or never).
+
+### GET /admin/v1/audit
+
+`audit.read`. Newest first. Query: `entityType`, `entityId` (needs `entityType`,
+since ids are only unique per type), `limit`, `cursor`. Response
+`{ items, nextCursor }`; item `{ id, createdAt, actorType, actorId, action,
+entityType, entityId, before, after, ip }`. The cursor is keyed on the event's
+sequence number, so events written in one transaction are neither skipped nor
+repeated across pages. Errors: `400 validation_error` (`entityId` alone, bad
+limit, bad cursor).

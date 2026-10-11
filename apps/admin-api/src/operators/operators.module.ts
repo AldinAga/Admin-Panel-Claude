@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ThrottlerModule } from '@nestjs/throttler';
+import { parseThrottleMultiplier } from '../config';
 import { AuthController } from './auth.controller';
 import { loginThrottlers } from './login-throttle';
 import { OperatorAuthGuard } from './operator-auth.guard';
@@ -10,7 +11,7 @@ import { SessionsService } from './sessions.service';
 // Exports the guard and its dependencies so later modules can protect their
 // own controllers with @UseGuards(OperatorAuthGuard) by importing this module.
 @Module({
-  imports: [ThrottlerModule.forRoot(loginThrottlers())],
+  imports: [ThrottlerModule.forRootAsync({ useFactory: () => loginThrottlers({ multiplier: parseThrottleMultiplier(process.env) }) })],
   controllers: [AuthController, OperatorsController],
   providers: [SessionsService, OperatorAuthGuard, OperatorsService],
   // ThrottlerModule is re-exported so the public activation route can use the

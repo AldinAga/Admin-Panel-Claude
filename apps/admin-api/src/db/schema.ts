@@ -79,6 +79,8 @@ export const operatorSession = pgTable(
     operatorId: uuid('operator_id').notNull().references(() => operator.id),
     tokenHash: bytea('token_hash').notNull().unique(),
     expiresAt: ts('expires_at').notNull(),
+    // Hard ceiling from login; renewal moves expires_at but never this.
+    absoluteExpiresAt: ts('absolute_expires_at').notNull(),
     revokedAt: ts('revoked_at'),
   },
   (t) => [index('operator_session_operator_idx').on(t.operatorId)],
