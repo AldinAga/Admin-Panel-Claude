@@ -167,11 +167,20 @@ describe('/v1 rate limits (e2e)', () => {
     expect((await http().get('/v1/products/x/changes').set(bearer(newServiceToken())).expect(429)).body.code).toBe('rate_limited');
   });
 
+  it('publisher route: random well-formed tokens from one IP hit the per-IP backstop', async () => {
+    await start({ publisherLimit: 3, publisherIpLimit: 5 });
+    const seed = await seedSubscription(db, { now: new Date() });
+    const publish = () => http().post(`/v1/products/${seed.productKey}/manifests`).set(bearer(newServiceToken())).send({});
+    for (let i = 0; i < 5; i++) expect((await publish()).status).not.toBe(429);
+    expect((await publish().expect(429)).body.code).toBe('rate_limited');
+  });
+
   it('the per-IP backstops default to 600 a minute and are separate from the keys bucket', async () => {
     const { loginThrottlers } = await import('../src/operators/login-throttle');
     const byName = Object.fromEntries(loginThrottlers().map((t) => [t.name, t.limit]));
     expect(byName['installation-ip']).toBe(600);
     expect(byName['hosted-ip']).toBe(600);
+    expect(byName['publisher-ip']).toBe(600);
   });
 
   it('the /v1 buckets do not touch operator login or activation, and login does not touch them', async () => {

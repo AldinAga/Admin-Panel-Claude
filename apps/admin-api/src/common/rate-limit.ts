@@ -18,13 +18,14 @@ export const THROTTLER = {
   hosted: 'hosted',
   hostedIp: 'hosted-ip',
   publisher: 'publisher',
+  publisherIp: 'publisher-ip',
 } as const;
 
 export const INSTALLATION_LIMIT = 120;
 export const KEYS_LIMIT = 60;
 export const HOSTED_LIMIT = 600;
 export const PUBLISHER_LIMIT = 60;
-// Per-address backstop on the two surfaces whose main bucket is keyed on a value
+// Per-address backstop on the three surfaces whose main bucket is keyed on a value
 // the caller chooses (an installation id, a bearer token): rotating those mints
 // a fresh bucket per request, so only the address bounds the total.
 export const V1_IP_BACKSTOP_LIMIT = 600;
@@ -105,6 +106,6 @@ export class HostedThrottlerGuard extends NamedThrottlerGuard {
 
 @Injectable()
 export class PublisherThrottlerGuard extends NamedThrottlerGuard {
-  protected readonly throttlerNames = [THROTTLER.publisher];
+  protected readonly throttlerNames = [THROTTLER.publisher, THROTTLER.publisherIp];
   protected readonly message = V1_MESSAGE;
 }
