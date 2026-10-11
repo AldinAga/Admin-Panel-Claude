@@ -1,0 +1,309 @@
+// Drizzle mirror of src/db/migrations/*.sql. SQL is the source of truth for
+// constraints; this file mirrors columns only (names, types, nullability) to
+// give typed queries, and schema.spec.ts fails when those drift.
+import { sql } from 'drizzle-orm';
+import {
+  bigint,
+  bigserial,
+  boolean,
+  customType,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  unique,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
+
+const citext = customType<{ data: string }>({ dataType: () => 'citext' });
+const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
+
+const id = () => uuid('id').primaryKey().defaultRandom();
+const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
+const ts = (name: string) => timestamp(name, { withTimezone: true });
+
+export const operator = pgTable('operator', {
+  id: id(),
+  createdAt: createdAt(),
+  email: citext('email').notNull().unique(),
+  displayName: text('display_name').notNull(),
+  passwordHash: text('password_hash').notNull(),
+  // phase 1a: plaintext - encryption at rest planned
+  totpSecret: text('totp_secret'),
+  // Newest TOTP time step already used (replay guard, see 0002_totp_last_step.sql).
+  totpLastStep: bigint('totp_last_step', { mode: 'number' }),
+  status: text('status').notNull().default('active'),
+});
+
+export const role = pgTable('role', {
+  id: id(),
+  createdAt: createdAt(),
+  key: text('key').notNull().unique(),
+});
+
+export const permission = pgTable('permission', {
+  id: id(),
+  createdAt: createdAt(),
+  key: text('key').notNull().unique(),
+});
+
+export const rolePermission = pgTable(
+  'role_permission',
+  {
+    roleId: uuid('role_id').notNull().references(() => role.id),
+    permissionId: uuid('permission_id').notNull().references(() => permission.id),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.roleId, t.permissionId] })],
+);
+
+export const operatorRole = pgTable(
+  'operator_role',
+  {
+    operatorId: uuid('operator_id').notNull().references(() => operator.id),
+    roleId: uuid('role_id').notNull().references(() => role.id),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.operatorId, t.roleId] })],
+);
+
+export const operatorSession = pgTable(
+  'operator_session',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    operatorId: uuid('operator_id').notNull().references(() => operator.id),
+    tokenHash: bytea('token_hash').notNull().unique(),
+    expiresAt: ts('expires_at').notNull(),
+    revokedAt: ts('revoked_at'),
+  },
+  (t) => [index('operator_session_operator_idx').on(t.operatorId)],
+);
+
+export const auditEvent = pgTable(
+  'audit_event',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    actorType: text('actor_type').notNull(),
+    actorId: uuid('actor_id'),
+    action: text('action').notNull(),
+    entityType: text('entity_type').notNull(),
+    entityId: text('entity_id'),
+    before: jsonb('before'),
+    after: jsonb('after'),
+    ip: text('ip'),
+    // Insert order, see 0003_audit_seq.sql; the audit list sorts on it.
+    seq: bigint('seq', { mode: 'number' }).generatedAlwaysAsIdentity().notNull(),
+  },
+  (t) => [
+    unique('audit_event_seq_key').on(t.seq),
+    index('audit_event_entity_idx').on(t.entityType, t.entityId),
+    index('audit_event_created_idx').on(t.createdAt),
+  ],
+);
+
+export const client = pgTable('client', {
+  id: id(),
+  createdAt: createdAt(),
+  name: text('name').notNull(),
+  legalName: text('legal_name'),
+  pib: text('pib'),
+  registrationNumber: text('registration_number'),
+  address: text('address'),
+  contactEmail: text('contact_email'),
+  sefId: text('sef_id'),
+  status: text('status').notNull().default('active'),
+  notes: text('notes'),
+});
+
+export const product = pgTable('product', {
+  id: id(),
+  createdAt: createdAt(),
+  key: text('key').notNull().unique(),
+  name: text('name').notNull(),
+  status: text('status').notNull().default('active'),
+  defaultExpiryMode: text('default_expiry_mode').notNull().default('hard_lock'),
+  deliveryKinds: text('delivery_kinds').array().notNull().default(sql`ARRAY['on_prem', 'hosted']::text[]`),
+  leaseDays: integer('lease_days').notNull().default(30),
+  graceDays: integer('grace_days').notNull().default(7),
+});
+
+export const productManifest = pgTable('product_manifest', {
+  id: id(),
+  createdAt: createdAt(),
+  productId: uuid('product_id').notNull().references(() => product.id),
+  version: text('version').notNull(),
+  content: jsonb('content').notNull(),
+});
+
+export const productModule = pgTable('product_module', {
+  id: id(),
+  createdAt: createdAt(),
+  productId: uuid('product_id').notNull().references(() => product.id),
+  key: text('key').notNull(),
+  name: text('name').notNull(),
+  dependsOn: text('depends_on').array().notNull().default(sql`'{}'`),
+  core: boolean('core').notNull().default(false),
+  remoteToggle: boolean('remote_toggle').notNull().default(false),
+  requiredByProfile: text('required_by_profile').array().notNull().default(sql`'{}'`),
+  deprecated: boolean('deprecated').notNull().default(false),
+});
+
+export const productLimitType = pgTable('product_limit_type', {
+  id: id(),
+  createdAt: createdAt(),
+  productId: uuid('product_id').notNull().references(() => product.id),
+  key: text('key').notNull(),
+  name: text('name').notNull(),
+  unit: text('unit').notNull(),
+  deprecated: boolean('deprecated').notNull().default(false),
+});
+
+export const plan = pgTable(
+  'plan',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    productId: uuid('product_id').notNull().references(() => product.id),
+    name: text('name').notNull(),
+    modules: text('modules').array().notNull().default(sql`'{}'`),
+    limits: jsonb('limits').notNull().default(sql`'{}'`),
+    priceMinor: bigint('price_minor', { mode: 'number' }).notNull(),
+    currency: text('currency').notNull(),
+    period: text('period').notNull(),
+    trialDays: integer('trial_days').notNull().default(0),
+    active: boolean('active').notNull().default(true),
+  },
+  (t) => [index('plan_product_idx').on(t.productId)],
+);
+
+export const subscription = pgTable(
+  'subscription',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    clientId: uuid('client_id').notNull().references(() => client.id),
+    productId: uuid('product_id').notNull().references(() => product.id),
+    planId: uuid('plan_id').notNull(),
+    extraModules: text('extra_modules').array().notNull().default(sql`'{}'`),
+    removedModules: text('removed_modules').array().notNull().default(sql`'{}'`),
+    limitOverrides: jsonb('limit_overrides').notNull().default(sql`'{}'`),
+    status: text('status').notNull(),
+    currentPeriodStart: ts('current_period_start').notNull(),
+    currentPeriodEnd: ts('current_period_end').notNull(),
+    cancelAt: ts('cancel_at'),
+  },
+  (t) => [
+    uniqueIndex('subscription_one_live_per_client_product')
+      .on(t.clientId, t.productId)
+      .where(sql`${t.status} <> 'cancelled'`),
+  ],
+);
+
+export const installation = pgTable(
+  'installation',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    subscriptionId: uuid('subscription_id').notNull().references(() => subscription.id),
+    kind: text('kind').notNull(),
+    name: text('name').notNull(),
+    publicKey: text('public_key'),
+    status: text('status').notNull().default('pending'),
+    version: text('version'),
+    lastHeartbeatAt: ts('last_heartbeat_at'),
+    releaseChannel: text('release_channel').notNull().default('stable'),
+  },
+  (t) => [index('installation_subscription_idx').on(t.subscriptionId)],
+);
+
+export const activationCode = pgTable(
+  'activation_code',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    installationId: uuid('installation_id').notNull().references(() => installation.id),
+    codeHash: bytea('code_hash').notNull().unique(),
+    expiresAt: ts('expires_at').notNull(),
+    usedAt: ts('used_at'),
+  },
+  (t) => [index('activation_code_installation_idx').on(t.installationId)],
+);
+
+export const license = pgTable('license', {
+  id: id(),
+  createdAt: createdAt(),
+  installationId: uuid('installation_id').notNull().references(() => installation.id),
+  revision: integer('revision').notNull(),
+  payload: jsonb('payload').notNull(),
+  envelope: jsonb('envelope').notNull(),
+  keyId: text('key_id').notNull().references(() => signingKey.keyId),
+  issuedAt: ts('issued_at').notNull(),
+  validUntil: ts('valid_until').notNull(),
+});
+
+export const signingKey = pgTable('signing_key', {
+  id: id(),
+  createdAt: createdAt(),
+  keyId: text('key_id').notNull().unique(),
+  publicKey: text('public_key').notNull(),
+  activeFrom: ts('active_from').notNull(),
+  activeUntil: ts('active_until'),
+  // When the key leaves the published set; see 0005_signing_key_retire_after.sql.
+  retireAfter: ts('retire_after'),
+  status: text('status').notNull().default('active'),
+});
+
+export const keySet = pgTable('key_set', {
+  id: id(),
+  createdAt: createdAt(),
+  issuedAt: ts('issued_at').notNull().unique(),
+  envelope: jsonb('envelope').notNull(),
+});
+
+export const serviceToken = pgTable('service_token', {
+  id: id(),
+  createdAt: createdAt(),
+  productId: uuid('product_id').notNull().references(() => product.id),
+  role: text('role').notNull(),
+  name: text('name').notNull(),
+  tokenHash: bytea('token_hash').notNull().unique(),
+  revokedAt: ts('revoked_at'),
+});
+
+export const requestNonce = pgTable(
+  'request_nonce',
+  {
+    installationId: uuid('installation_id').notNull().references(() => installation.id),
+    nonce: text('nonce').notNull(),
+    seenAt: ts('seen_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.installationId, t.nonce] })],
+);
+
+export const outboxEvent = pgTable('outbox_event', {
+  id: id(),
+  createdAt: createdAt(),
+  seq: bigserial('seq', { mode: 'number' }).notNull().unique(),
+  kind: text('kind').notNull(),
+  payload: jsonb('payload').notNull(),
+  processedAt: ts('processed_at'),
+  attempts: integer('attempts').notNull().default(0),
+  lastError: text('last_error'),
+  lastAttemptAt: ts('last_attempt_at'),
+});
+
+export const subscriptionChange = pgTable('subscription_change', {
+  id: id(),
+  createdAt: createdAt(),
+  seq: bigserial('seq', { mode: 'number' }).notNull().unique(),
+  productId: uuid('product_id').notNull().references(() => product.id),
+  clientId: uuid('client_id').notNull().references(() => client.id),
+  subscriptionId: uuid('subscription_id').notNull(),
+  kind: text('kind').notNull(),
+});

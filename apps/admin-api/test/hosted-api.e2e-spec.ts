@@ -1,0 +1,387 @@
+import { INestApplication } from '@nestjs/common';
+import { GUARDS_METADATA, PATH_METADATA } from '@nestjs/common/constants';
+import { ModulesContainer } from '@nestjs/core';
+import { eq } from 'drizzle-orm';
+import request from 'supertest';
+import { Db } from '../src/db/database.module';
+import * as schema from '../src/db/schema';
+import { Controller, Get, Module, UseGuards } from '@nestjs/common';
+import { recordSubscriptionChange } from '../src/licenses/outbox';
+import { routeHandlers } from '../src/operators/permissions';
+import { hashServiceToken, newServiceToken, PRODUCT_FROM_TOKEN_METADATA, ServiceTokenGuard, ServiceTokenRole } from '../src/service-tokens/service-token.guard';
+import { createTestApp } from './app-harness';
+import { resetDb } from './db-harness';
+import { seedSubscription, Seed } from './license-fixtures';
+
+describe('hosted-service API (e2e)', () => {
+  let app: INestApplication;
+  let db: Db;
+  const http = () => request(app.getHttpServer());
+  const bearer = (t: string) => ({ Authorization: `Bearer ${t}` });
+
+  beforeAll(async () => {
+    ({ app, db } = await createTestApp());
+  });
+  afterAll(async () => {
+    await app.close();
+  });
+  beforeEach(async () => {
+    await resetDb(db);
+  });
+
+  async function tokenFor(productId: string, role: ServiceTokenRole = 'hosted_service', revoked = false) {
+    const token = newServiceToken();
+    await db.insert(schema.serviceToken).values({
+      productId,
+      role,
+      name: 'test',
+      tokenHash: hashServiceToken(token),
+      revokedAt: revoked ? new Date() : null,
+    });
+    return token;
+  }
+  const change = (s: Seed, kind: 'created' | 'updated' | 'cancelled' = 'created') =>
+    db.insert(schema.subscriptionChange).values({ productId: s.productId, clientId: s.clientId, subscriptionId: s.subscriptionId, kind });
+
+  // A second product whose subscription belongs to the SAME client, with
+  // modules that differ from the first, so a query that ignores the product
+  // returns visibly wrong data.
+  async function secondProductFor(first: Seed, status = 'active') {
+    const key = `other_${Math.random().toString(36).slice(2, 8)}`;
+    const [product] = await db.insert(schema.product).values({ key, name: 'Drugi' }).returning();
+    await db.insert(schema.productModule).values([
+      { productId: product.id, key: 'other.core', name: 'Core', core: true },
+      { productId: product.id, key: 'other.extra', name: 'Extra' },
+    ]);
+    const [plan] = await db
+      .insert(schema.plan)
+      .values({ productId: product.id, name: 'P', modules: ['other.extra'], limits: {}, priceMinor: 1, currency: 'RSD', period: 'month' })
+      .returning();
+    const [sub] = await db
+      .insert(schema.subscription)
+      .values({
+        clientId: first.clientId,
+        productId: product.id,
+        planId: plan.id,
+        status,
+        currentPeriodStart: new Date(Date.now() - 86_400_000),
+        currentPeriodEnd: new Date(Date.now() + 86_400_000 * 30),
+      })
+      .returning();
+    return { productId: product.id, productKey: key, subscriptionId: sub.id, clientId: first.clientId };
+  }
+
+  describe('GET /v1/products/:productKey/changes', () => {
+    it('returns only that product\'s changes, ascending, honouring since and limit', async () => {
+      const a = await seedSubscription(db, { now: new Date() });
+      const b = await seedSubscription(db, { now: new Date() });
+      await change(a, 'created');
+      await change(b, 'created'); // another product, in the middle
+      await change(a, 'updated');
+      await change(a, 'cancelled');
+      const t = await tokenFor(a.productId);
+
+      const all = await http().get(`/v1/products/${a.productKey}/changes`).set(bearer(t)).expect(200);
+      expect(all.body.changes.map((c: { kind: string }) => c.kind)).toEqual(['created', 'updated', 'cancelled']);
+      expect(all.body.changes[0]).toMatchObject({ clientId: a.clientId, subscriptionId: a.subscriptionId });
+      const seqs: number[] = all.body.changes.map((c: { seq: number }) => c.seq);
+      expect(seqs).toEqual([...seqs].sort((x, y) => x - y));
+      expect(all.body.nextSince).toBe(seqs[2]);
+      expect(JSON.stringify(all.body)).not.toContain(b.clientId);
+
+      const page = await http().get(`/v1/products/${a.productKey}/changes?limit=2`).set(bearer(t)).expect(200);
+      expect(page.body.changes).toHaveLength(2);
+      expect(page.body.nextSince).toBe(seqs[1]);
+      const rest = await http().get(`/v1/products/${a.productKey}/changes?since=${page.body.nextSince}`).set(bearer(t)).expect(200);
+      expect(rest.body.changes.map((c: { seq: number }) => c.seq)).toEqual([seqs[2]]);
+
+      const none = await http().get(`/v1/products/${a.productKey}/changes?since=${seqs[2]}`).set(bearer(t)).expect(200);
+      expect(none.body).toEqual({ changes: [], nextSince: seqs[2] });
+    });
+
+    it('rejects a negative, fractional, non-numeric or unsafe since, and a bad limit', async () => {
+      const a = await seedSubscription(db, { now: new Date() });
+      const t = await tokenFor(a.productId);
+      for (const since of ['-1', '1.5', 'abc', '9007199254740993', '1e3', '']) {
+        const res = await http().get(`/v1/products/${a.productKey}/changes?since=${since}`).set(bearer(t));
+        expect(res.status).toBe(400);
+        expect(res.body.code).toBe('validation_error');
+      }
+      await http().get(`/v1/products/${a.productKey}/changes?limit=0`).set(bearer(t)).expect(400);
+      // Over the cap is clamped, not refused.
+      await http().get(`/v1/products/${a.productKey}/changes?limit=100000`).set(bearer(t)).expect(200);
+    });
+
+    it('a token of another product -> 403 forbidden_product', async () => {
+      const a = await seedSubscription(db, { now: new Date() });
+      const b = await seedSubscription(db, { now: new Date() });
+      await change(b);
+      const t = await tokenFor(a.productId);
+      const res = await http().get(`/v1/products/${b.productKey}/changes`).set(bearer(t)).expect(403);
+      expect(res.body.code).toBe('forbidden_product');
+    });
+
+    it('a product_publisher token -> 403 forbidden_role; no, unknown or revoked token -> 401', async () => {
+      const a = await seedSubscription(db, { now: new Date() });
+      const publisher = await tokenFor(a.productId, 'product_publisher');
+      const revoked = await tokenFor(a.productId, 'hosted_service', true);
+      expect((await http().get(`/v1/products/${a.productKey}/changes`).set(bearer(publisher)).expect(403)).body.code).toBe('forbidden_role');
+      expect((await http().get(`/v1/products/${a.productKey}/changes`).expect(401)).body.code).toBe('token_invalid');
+      expect((await http().get(`/v1/products/${a.productKey}/changes`).set(bearer(newServiceToken())).expect(401)).body.code).toBe('token_invalid');
+      expect((await http().get(`/v1/products/${a.productKey}/changes`).set(bearer(revoked)).expect(401)).body.code).toBe('token_invalid');
+    });
+  });
+
+  describe('POST /v1/licenses/check', () => {
+    const check = (token: string | undefined, body: unknown) => {
+      const r = http().post('/v1/licenses/check');
+      if (token) r.set(bearer(token));
+      return r.send(body as object);
+    };
+
+    it('a live subscription answers active with the effective modules and limits of the token\'s product', async () => {
+      const a = await seedSubscription(db, { now: new Date() });
+      const other = await secondProductFor(a);
+      const t = await tokenFor(a.productId);
+      const res = await check(t, { clientId: a.clientId }).expect(200);
+      const [sub] = await db.select().from(schema.subscription).where(eq(schema.subscription.id, a.subscriptionId));
+      expect(res.body).toEqual({
+        status: 'active',
+        subscriptionStatus: 'active',
+        modules: ['kds', 'pos'],
+        limits: { sms: 100, installations: 1 },
+        // Ruling R18: the hosted service sees the same end dates an on-prem licence carries.
+        currentPeriodEnd: sub.currentPeriodEnd.toISOString(),
+        graceUntil: new Date(sub.currentPeriodEnd.getTime() + 7 * 86_400_000).toISOString(),
+      });
+      // The same client, asked through the other product's token, gets that product's rights.
+      const t2 = await tokenFor(other.productId);
+      const res2 = await check(t2, { clientId: a.clientId }).expect(200);
+      expect(res2.body.modules).toEqual(['other.core', 'other.extra']);
+    });
+
+    it('a client with only another product\'s subscription -> none, never that product\'s data', async () => {
+      const hotelOnly = await seedSubscription(db, { now: new Date() });
+      const pos = await seedSubscription(db, { now: new Date() });
+      const t = await tokenFor(pos.productId);
+      const res = await check(t, { clientId: hotelOnly.clientId }).expect(200);
+      expect(res.body).toEqual({ status: 'none', modules: [], limits: {} });
+      // Unknown client: same answer, so existence is not revealed.
+      const unknown = await check(t, { clientId: '00000000-0000-4000-8000-000000000000' }).expect(200);
+      expect(unknown.body).toEqual({ status: 'none', modules: [], limits: {} });
+    });
+
+    it('trial and past_due are active, suspended is suspended, cancelled is none', async () => {
+      for (const [status, expected] of [
+        ['trial', 'active'],
+        ['past_due', 'active'],
+        ['suspended', 'suspended'],
+        ['cancelled', 'none'],
+      ] as const) {
+        await resetDb(db);
+        const s = await seedSubscription(db, { now: new Date(), status });
+        const res = await check(await tokenFor(s.productId), { clientId: s.clientId }).expect(200);
+        expect(res.body.status).toBe(expected);
+        if (expected === 'active') expect(res.body).toMatchObject({ subscriptionStatus: status, modules: ['kds', 'pos'] });
+        else expect(res.body).toEqual({ status: expected, modules: [], limits: {} });
+      }
+    });
+
+    // Ruling R18: an on-prem licence stops granting anything after grace_until;
+    // a hosted product must see the same expiry, not "active forever".
+    describe('expiry after the grace period', () => {
+      const MIN = 60_000;
+      const DAYS = 86_400_000;
+      const setEnd = (id: string, end: Date, status?: string) =>
+        db.update(schema.subscription).set({ currentPeriodStart: new Date(end.getTime() - 30 * DAYS), currentPeriodEnd: end, ...(status ? { status } : {}) }).where(eq(schema.subscription.id, id));
+
+      it('period ended but still inside grace (7 d, product default): still active, dates reported', async () => {
+        const a = await seedSubscription(db, { now: new Date() });
+        const end = new Date(Date.now() - 7 * DAYS + 5 * MIN);
+        await setEnd(a.subscriptionId, end);
+        const res = await check(await tokenFor(a.productId), { clientId: a.clientId }).expect(200);
+        expect(res.body).toMatchObject({
+          status: 'active',
+          modules: ['kds', 'pos'],
+          currentPeriodEnd: end.toISOString(),
+          graceUntil: new Date(end.getTime() + 7 * DAYS).toISOString(),
+        });
+      });
+
+      it.each(['trial', 'active', 'past_due'])(
+        'a %s subscription past period end + grace is expired with no modules or limits, and the dates',
+        async (status) => {
+          const a = await seedSubscription(db, { now: new Date() });
+          const end = new Date(Date.now() - 7 * DAYS - 5 * MIN);
+          await setEnd(a.subscriptionId, end, status);
+          const res = await check(await tokenFor(a.productId), { clientId: a.clientId }).expect(200);
+          expect(res.body).toEqual({
+            status: 'expired',
+            modules: [],
+            limits: {},
+            currentPeriodEnd: end.toISOString(),
+            graceUntil: new Date(end.getTime() + 7 * DAYS).toISOString(),
+          });
+        },
+      );
+
+      it("uses the product's own grace_days, not a global one", async () => {
+        const a = await seedSubscription(db, { now: new Date(), graceDays: 30 });
+        const end = new Date(Date.now() - 20 * DAYS);
+        await setEnd(a.subscriptionId, end);
+        const t = await tokenFor(a.productId);
+        expect((await check(t, { clientId: a.clientId }).expect(200)).body.status).toBe('active');
+        await db.update(schema.product).set({ graceDays: 10 }).where(eq(schema.product.id, a.productId));
+        expect((await check(t, { clientId: a.clientId }).expect(200)).body.status).toBe('expired');
+      });
+
+      it('an expired period does not hide behind suspended: suspended still answers suspended', async () => {
+        const a = await seedSubscription(db, { now: new Date() });
+        await setEnd(a.subscriptionId, new Date(Date.now() - 30 * DAYS), 'suspended');
+        const res = await check(await tokenFor(a.productId), { clientId: a.clientId }).expect(200);
+        expect(res.body).toEqual({ status: 'suspended', modules: [], limits: {} });
+      });
+    });
+
+    it('takes the product from the token only: a productId in the body is refused', async () => {
+      const a = await seedSubscription(db, { now: new Date() });
+      const b = await seedSubscription(db, { now: new Date() });
+      const res = await check(await tokenFor(b.productId), { clientId: a.clientId, productId: a.productId }).expect(422);
+      expect(res.body.code).toBe('unknown_field');
+    });
+
+    it('rejects a missing or malformed clientId', async () => {
+      const a = await seedSubscription(db, { now: new Date() });
+      const t = await tokenFor(a.productId);
+      await check(t, {}).expect(422);
+      await check(t, { clientId: 'nope' }).expect(422);
+      await check(t, { clientId: 5 }).expect(422);
+    });
+
+    it('stored rights that no longer compute -> 200 status error with a code, no invented modules', async () => {
+      const a = await seedSubscription(db, { now: new Date() });
+      // Catalogue drift: the plan now names a module the catalogue has never had.
+      await db.update(schema.plan).set({ modules: ['ghost'] }).where(eq(schema.plan.id, a.planId));
+      const res = await check(await tokenFor(a.productId), { clientId: a.clientId }).expect(200);
+      expect(res.body.status).toBe('error');
+      expect(typeof res.body.code).toBe('string');
+      expect(res.body.modules).toBeUndefined();
+    });
+
+    it('wrong role -> 403 forbidden_role, no token -> 401 (the role check applies without :productKey)', async () => {
+      const a = await seedSubscription(db, { now: new Date() });
+      const res = await check(await tokenFor(a.productId, 'product_publisher'), { clientId: a.clientId }).expect(403);
+      expect(res.body.code).toBe('forbidden_role');
+      await check(undefined, { clientId: a.clientId }).expect(401);
+    });
+  });
+
+  it('every route guarded by a ServiceTokenGuard has :productKey in its path or is marked @ProductFromToken, with the right role', () => {
+    const found = new Map<string, string>();
+    const bad: string[] = [];
+    for (const m of app.get(ModulesContainer).values()) {
+      for (const w of m.controllers.values()) {
+        const ctor = w.metatype as Function | null;
+        if (!ctor) continue;
+        const classPath = String(Reflect.getMetadata(PATH_METADATA, ctor) ?? '');
+        const onClass: unknown[] = Reflect.getMetadata(GUARDS_METADATA, ctor) ?? [];
+        for (const [name, fn] of routeHandlers(ctor)) {
+          const guards = [...onClass, ...((Reflect.getMetadata(GUARDS_METADATA, fn) as unknown[]) ?? [])];
+          const role = guards.map((g) => (g as { serviceTokenRole?: string }).serviceTokenRole).find((r) => r !== undefined);
+          if (role === undefined) continue;
+          const id = `${ctor.name}.${name}`;
+          const fullPath = `${classPath}/${String(Reflect.getMetadata(PATH_METADATA, fn) ?? '')}`;
+          const marked = Reflect.getMetadata(PRODUCT_FROM_TOKEN_METADATA, fn) === true;
+          if (!fullPath.includes(':productKey') && !marked) bad.push(id);
+          found.set(id, role);
+        }
+      }
+    }
+    expect(bad).toEqual([]);
+    expect(Object.fromEntries(found)).toEqual({
+      'HostedLicenseCheckController.check': 'hosted_service',
+      'HostedChangesController.changes': 'hosted_service',
+      'ManifestsController.publish': 'product_publisher',
+    });
+  });
+
+  it('the licence-check route is the one marked product-from-token', () => {
+    const marked: string[] = [];
+    for (const m of app.get(ModulesContainer).values()) {
+      for (const w of m.controllers.values()) {
+        const ctor = w.metatype as Function | null;
+        if (!ctor) continue;
+        for (const [name, fn] of routeHandlers(ctor)) {
+          if (Reflect.getMetadata(PRODUCT_FROM_TOKEN_METADATA, fn) === true) marked.push(`${ctor.name}.${name}`);
+        }
+      }
+    }
+    expect(marked).toEqual(['HostedLicenseCheckController.check']);
+  });
+
+  describe('feed ordering', () => {
+    // seq is assigned at INSERT but visible at COMMIT. Transaction A inserts
+    // first (lower seq) and is slow to commit; B inserts after. Without the
+    // advisory lock B would commit first and a poller could read B, advance past
+    // A's seq and never see A.
+    it('a second writer waits for the first to commit, so the feed delivers both in seq order', async () => {
+      const s = await seedSubscription(db, { now: new Date() });
+      const t = await tokenFor(s.productId);
+      const row = (kind: 'created' | 'updated') => ({ productId: s.productId, clientId: s.clientId, subscriptionId: s.subscriptionId, kind });
+
+      let releaseA!: () => void;
+      const aMayCommit = new Promise<void>((r) => (releaseA = r));
+      let aInserted!: () => void;
+      const aHasInserted = new Promise<void>((r) => (aInserted = r));
+      const txA = db.transaction(async (tx) => {
+        await recordSubscriptionChange(tx, row('created'));
+        aInserted();
+        await aMayCommit;
+      });
+      await aHasInserted;
+
+      let bCommitted = false;
+      const txB = db
+        .transaction((tx) => recordSubscriptionChange(tx, row('updated')))
+        .then(() => {
+          bCommitted = true;
+        });
+      await new Promise((r) => setTimeout(r, 400));
+      const bWaited = !bCommitted;
+      // Nothing is visible yet, and nothing can be read out of order.
+      const early = await http().get(`/v1/products/${s.productKey}/changes`).set(bearer(t));
+      // Always let A finish, or a failing assertion would leave its transaction open.
+      releaseA();
+      expect(bWaited).toBe(true);
+      expect(early.body.changes).toEqual([]);
+      await Promise.all([txA, txB]);
+      const res = await http().get(`/v1/products/${s.productKey}/changes`).set(bearer(t)).expect(200);
+      expect(res.body.changes.map((c: { kind: string }) => c.kind)).toEqual(['created', 'updated']);
+    });
+  });
+
+  describe('guard without :productKey', () => {
+    @Controller('probe-token')
+    @UseGuards(ServiceTokenGuard('hosted_service'))
+    class UnmarkedProbe {
+      @Get()
+      get() {
+        return { ok: true };
+      }
+    }
+    @Module({ controllers: [UnmarkedProbe] })
+    class ProbeModule {}
+
+    it('fails closed (403 forbidden_product) when the route neither has :productKey nor is marked', async () => {
+      const probe = await createTestApp([ProbeModule]);
+      try {
+        const s = await seedSubscription(probe.db, { now: new Date() });
+        const t = await tokenFor(s.productId);
+        const res = await request(probe.app.getHttpServer()).get('/probe-token').set(bearer(t)).expect(403);
+        expect(res.body.code).toBe('forbidden_product');
+      } finally {
+        await probe.app.close();
+      }
+    });
+  });
+});

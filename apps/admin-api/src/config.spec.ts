@@ -1,0 +1,68 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { loadConfig } from './config';
+import { generateSigningKeyPair } from '@platform/licensing';
+
+const KEYS = join(tmpdir(), 'admin-panel-keys');
+const base = { DATABASE_URL: 'postgres://x', SIGNING_KEYS_DIR: KEYS };
+
+describe('loadConfig', () => {
+  it('applies defaults for optional values', () => {
+    expect(loadConfig({ ...base })).toEqual({
+      port: 4100,
+      databaseUrl: 'postgres://x',
+      signingKeysDir: KEYS,
+    });
+  });
+
+  it('reads overrides from the environment', () => {
+    expect(loadConfig({ ...base, ADMIN_API_PORT: '5000' }).port).toBe(5000);
+  });
+
+  it('no longer reads lease or grace from the environment (they are per product)', () => {
+    const cfg = loadConfig({ ...base, LICENSE_LEASE_DAYS: '14', GRACE_DAYS: '3' });
+    expect(cfg).not.toHaveProperty('licenseLeaseDays');
+    expect(cfg).not.toHaveProperty('graceDays');
+  });
+
+  it('throws naming DATABASE_URL when it is missing', () => {
+    expect(() => loadConfig({ SIGNING_KEYS_DIR: KEYS })).toThrow(/DATABASE_URL/);
+  });
+
+  it('throws naming SIGNING_KEYS_DIR when it is missing', () => {
+    expect(() => loadConfig({ DATABASE_URL: 'postgres://x' })).toThrow(/SIGNING_KEYS_DIR/);
+  });
+
+  // The API and the worker are started from different working directories; a
+  // relative path would resolve to two different directories and the worker
+  // could never find the key the API generated (Ruling R15).
+  it.each(['./.keys', '.keys', '../keys', 'keys/dir'])(
+    'rejects the relative SIGNING_KEYS_DIR %p with a Serbian message naming the variable',
+    (bad) => {
+      expect(() => loadConfig({ ...base, SIGNING_KEYS_DIR: bad })).toThrow(/SIGNING_KEYS_DIR.*apsolutn/);
+    },
+  );
+
+  it('accepts an absolute SIGNING_KEYS_DIR', () => {
+    expect(loadConfig({ ...base, SIGNING_KEYS_DIR: KEYS }).signingKeysDir).toBe(KEYS);
+  });
+
+  it.each(['abc', '0', '65536', '-1', '1.5', '12abc', ''])(
+    'throws naming ADMIN_API_PORT for %p',
+    (bad) => {
+      expect(() => loadConfig({ ...base, ADMIN_API_PORT: bad })).toThrow(/ADMIN_API_PORT/);
+    },
+  );
+
+  it('accepts the port bounds 1 and 65535', () => {
+    expect(loadConfig({ ...base, ADMIN_API_PORT: '1' }).port).toBe(1);
+    expect(loadConfig({ ...base, ADMIN_API_PORT: '65535' }).port).toBe(65535);
+  });
+});
+
+describe('@platform/licensing', () => {
+  it('resolves from the registry and generates a 43-char base64url public key', () => {
+    const pair = generateSigningKeyPair();
+    expect(pair.publicKey).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  });
+});

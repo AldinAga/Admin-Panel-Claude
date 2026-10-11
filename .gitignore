@@ -1,7 +1,9 @@
 node_modules/
 dist/
+coverage/
 .env
 .env.*
 !.env.example
-.npmrc
+!.env.test.example
+.keys*/
 .superpowers/
