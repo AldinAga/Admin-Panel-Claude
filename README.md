@@ -168,19 +168,32 @@ klasifikaciju izolacije (instalacija A ne vidi B, token proizvoda X ne vidi proi
   (`TRUST_PROXY=1`, najviše 10) ili listu adresa/CIDR opsega proksija
   (`TRUST_PROXY=10.0.0.5,10.0.1.0/24`). Bilo šta drugo (`yes`, `0`, `11`, IPv6 adresa sa zonom poput `fe80::1%eth0`) zaustavlja pokretanje
   porukom koja imenuje promenljivu.
+  Web sloj (BFF, faza 1b-web) prosleđuje `X-Forwarded-For` sa adresom operatera: postavite
+  `TRUST_PROXY` na adresu tog BFF-a (ne na broj skokova, osim ako je to zaista jedini proksi), da
+  ograničenje prijave i IP u auditu vide operatera, a ne BFF.
 - **Ograničenja `/v1` ruta** (po minutu, u memoriji procesa, 429 `rate_limited`): `GET /v1/license` i
   `POST /v1/heartbeat` zajedno 120 po `X-Installation-Id` (ili po IP-u kad zaglavlje nije ispravan
   uuid); `GET /v1/keys` 60 po IP-u; rute hosted servisa 600 po tokenu; objava manifesta 60 po
-  tokenu (korpa je SHA-256 tokena, nikad sam token). Povrh toga, rute instalacija i hosted servisa imaju ograničenje po IP adresi od 600 u minutu (štiti
+  tokenu (korpa je SHA-256 tokena, nikad sam token). Povrh toga, rute instalacija, hosted servisa i objave manifesta imaju ograničenje po IP adresi od 600 u minutu (štiti
   od izmišljanja novih korpi menjanjem `X-Installation-Id` ili tokena); i ono zavisi od `TRUST_PROXY`
   iza proksija. Brojači se ne dele između više instanci API-ja.
+  Korpa po instalaciji se određuje iz `X-Installation-Id` koji pozivalac samo tvrdi, pre provere
+  potpisa: ko zna tuđi id, može da potroši njegovih 120 zahteva u minutu. To je poznato i
+  prihvaćeno, jer rok počeka (grace) licence upija takav prekid. Ograničenje po IP adresi i dalje
+  važi za sve ostalo.
+- **`THROTTLE_MULTIPLIER` (samo za E2E testove).** Ceo broj 1-1000 (podrazumevano 1) koji množi
+  svako imenovano ograničenje (prijava po IP-u i e-pošti, aktivacija, instalacije, ključevi, hosted,
+  objava manifesta i IP rezerve). Postoji samo zato da E2E testovi mogu da šalju mnogo zahteva sa
+  jedne adrese; **nikad ga ne postavljajte u produkciji**. Nevažeća vrednost zaustavlja pokretanje
+  porukom koja imenuje promenljivu.
 - **Zaglavljeni događaji (outbox).** Worker nikad ne odustaje od događaja. Vlasnik ih vidi sa
   `GET /admin/v1/outbox?stuck=true` (neobrađeni sa 10 ili više pokušaja) i može da odbaci događaj
   sa `POST /admin/v1/outbox/:seq/discard` (`{ "reason": "..." }`, traži svež TOTP); odbacivanje se
   upisuje u audit kao `outbox.discard`.
   Pažnja: ako odbacite događaj `subscription.changed`, instalacije te pretplate ne dobijaju ponovo
-  izdatu licencu dok neka kasnija promena ne stavi u red novi događaj. Za oporavak napravite još
-  jednu izmenu pretplate.
+  izdatu licencu dok neka kasnija promena ne stavi u red novi događaj. Za oporavak napravite
+  izmenu pretplate koja stvarno menja pretplatu (npr. modul, ograničenje ili status): čuvanje bez
+  promene ne stavlja u red nikakav događaj.
 - **Ključevi za potpisivanje.** `SIGNING_KEYS_DIR` čuva privatne ključeve; ko ih ima, može da
   izda bilo koju licencu. Ostavite prava `0700` na direktorijumu i `0600` na fajlovima,
   pokrenite servise pod posebnim nalogom, i redovno pravite rezervnu kopiju (šifrovanu, van
