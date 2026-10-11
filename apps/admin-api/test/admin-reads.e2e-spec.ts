@@ -2,7 +2,7 @@ import { INestApplication } from '@nestjs/common';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { eq } from 'drizzle-orm';
+import { desc, eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { Db } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
@@ -82,7 +82,10 @@ describe('operator, service token and signing key reads (e2e)', () => {
         ['createdAt', 'displayName', 'email', 'id', 'lastLoginAt', 'roles', 'status'],
       );
       const [session] = await db.select().from(schema.operatorSession);
-      expect(byEmail['owner@example.com'].lastLoginAt).toBe(session.createdAt.toISOString());
+      // Derived from absolute_expires_at (set from the app clock at login), so it
+      // equals created_at only to within the clock difference between the two.
+      const drift = Math.abs(new Date(byEmail['owner@example.com'].lastLoginAt).getTime() - session.createdAt.getTime());
+      expect(drift).toBeLessThan(5_000);
       expect(byEmail['owner@example.com'].displayName).toBe('Ime owner');
       expect(byEmail['owner@example.com'].roles).toEqual(['owner']);
       expect(byEmail['idle@example.com']).toMatchObject({ id: idle.id, lastLoginAt: null, roles: ['sales', 'support'], status: 'active' });
@@ -96,11 +99,28 @@ describe('operator, service token and signing key reads (e2e)', () => {
         operatorId: op.id,
         tokenHash: Buffer.from('later-session'),
         expiresAt: new Date(newest.getTime() + 3_600_000),
-        absoluteExpiresAt: new Date(newest.getTime() + 3_600_000),
+        absoluteExpiresAt: new Date(newest.getTime() + 24 * 3_600_000),
         createdAt: newest,
       });
       const res = await get(`/admin/v1/operators/${op.id}`, owner).expect(200);
       expect(res.body.lastLoginAt).toBe(newest.toISOString());
+    });
+
+    // A refresh swaps the session row for a new one that keeps the absolute
+    // deadline, so only the deadline (minus the 24 h lifetime) still names the
+    // moment of the actual login.
+    it('lastLoginAt counts logins only: a refresh does not move it', async () => {
+      const op = await seedOperator(db, { email: 'refresher@example.com', roles: ['owner'] });
+      const token = await loginToken(app, op);
+      const h = { Authorization: `Bearer ${token}` };
+      // Pretend the login happened an hour ago, so the renewal below is clearly later.
+      await db.execute(sql`UPDATE operator_session SET created_at = created_at - interval '1 hour', absolute_expires_at = absolute_expires_at - interval '1 hour' WHERE operator_id = ${op.id}`);
+      const before = (await get(`/admin/v1/operators/${op.id}`, h).expect(200)).body.lastLoginAt;
+      const renewal = await http().post('/admin/v1/auth/refresh').set(h).expect(200);
+      const [renewed] = await db.select().from(schema.operatorSession).where(eq(schema.operatorSession.operatorId, op.id)).orderBy(desc(schema.operatorSession.createdAt)).limit(1);
+      expect(renewed.createdAt.getTime()).toBeGreaterThan(new Date(before).getTime() + 30 * 60_000);
+      const after = (await get(`/admin/v1/operators/${op.id}`, { Authorization: `Bearer ${renewal.body.token}` }).expect(200)).body.lastLoginAt;
+      expect(after).toBe(before);
     });
 
     it('paginates with a keyset cursor, newest first, without repeats', async () => {

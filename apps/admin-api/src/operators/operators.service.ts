@@ -210,7 +210,9 @@ export class OperatorsService {
   }
 
   // Keyset-paginated like the other lists. lastLoginAt is a correlated subquery
-  // (newest session created for the operator) and roles come from one extra
+  // (the newest login: a refresh copies absolute_expires_at to its new row, so
+  // that deadline minus the 24 h lifetime is the login moment, whereas
+  // created_at would move on every renewal) and roles come from one extra
   // query for the whole page, so the cost does not grow per row.
   async list(query: Record<string, unknown>): Promise<{ items: OperatorReadView[]; nextCursor: string | null }> {
     const limit = parseLimit(query.limit);
@@ -243,7 +245,7 @@ export class OperatorsService {
         ts: sql<string>`${schema.operator.createdAt}::text`,
         // The whole subquery is hand-written: drizzle renders a bare "id" inside a
         // subquery, which would resolve to the session table's own id, not the operator's.
-        lastLoginAt: sql<Date | null>`(select max(s.created_at) from operator_session s where s.operator_id = operator.id)`.mapWith(
+        lastLoginAt: sql<Date | null>`(select max(s.absolute_expires_at) - interval '24 hours' from operator_session s where s.operator_id = operator.id)`.mapWith(
           schema.operatorSession.createdAt,
         ),
       })
