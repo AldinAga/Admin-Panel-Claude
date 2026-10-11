@@ -10,6 +10,12 @@ import { KeysService } from './keys.service';
 export class KeysAdminController {
   constructor(private readonly keys: KeysService) {}
 
+  @Get()
+  @RequirePermission('key.rotate')
+  list() {
+    return this.keys.listKeys();
+  }
+
   @Post('rotate')
   @RequirePermission('key.rotate')
   @RequireFreshTotp()

@@ -1,7 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, isNull } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service';
 import { DomainError } from '../common/errors';
+import { parseLimit } from '../common/pagination';
 import { asRecord, rejectUnknownFields, requiredText, unprocessable, UUID } from '../common/validation';
 import { DB, Db, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
@@ -73,6 +74,43 @@ export class ServiceTokensService {
       });
       return { ...view(row), token };
     });
+  }
+
+  // Newest first, bounded by the usual limit (no cursor: a product has a handful
+  // of tokens). Explicit fields: the row also carries token_hash, which must
+  // never leave the database.
+  async list(
+    productId: string,
+    query: Record<string, unknown>,
+  ): Promise<{ items: Array<{ id: string; role: string; name: string; createdAt: string; revokedAt: string | null }> }> {
+    const limit = parseLimit(query.limit);
+    if (!UUID.test(productId)) throw productNotFound();
+    const [product] = await this.db
+      .select({ id: schema.product.id })
+      .from(schema.product)
+      .where(eq(schema.product.id, productId));
+    if (!product) throw productNotFound();
+    const rows = await this.db
+      .select({
+        id: schema.serviceToken.id,
+        role: schema.serviceToken.role,
+        name: schema.serviceToken.name,
+        createdAt: schema.serviceToken.createdAt,
+        revokedAt: schema.serviceToken.revokedAt,
+      })
+      .from(schema.serviceToken)
+      .where(eq(schema.serviceToken.productId, productId))
+      .orderBy(desc(schema.serviceToken.createdAt), desc(schema.serviceToken.id))
+      .limit(limit);
+    return {
+      items: rows.map((r) => ({
+        id: r.id,
+        role: r.role,
+        name: r.name,
+        createdAt: r.createdAt.toISOString(),
+        revokedAt: r.revokedAt ? r.revokedAt.toISOString() : null,
+      })),
+    };
   }
 
   async revoke(productId: string, tokenId: string, actor: Actor): Promise<ServiceTokenView> {
