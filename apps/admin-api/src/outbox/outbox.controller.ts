@@ -16,6 +16,9 @@ export class OutboxController {
   }
 
   // Irreversible (the event is never delivered), so the second factor is re-proved.
+  // Discarding a subscription.changed event means its installations do not get the
+  // reissued licence until a later change enqueues a new event; to recover, make
+  // another change to the subscription.
   @Post(':seq/discard')
   @HttpCode(200)
   @RequirePermission('outbox.manage')

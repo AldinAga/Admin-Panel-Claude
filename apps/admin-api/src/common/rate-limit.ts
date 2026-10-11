@@ -13,8 +13,10 @@ export const THROTTLER = {
   loginEmail: 'email',
   activation: 'activation',
   installation: 'installation',
+  installationIp: 'installation-ip',
   keys: 'keys',
   hosted: 'hosted',
+  hostedIp: 'hosted-ip',
   publisher: 'publisher',
 } as const;
 
@@ -22,6 +24,10 @@ export const INSTALLATION_LIMIT = 120;
 export const KEYS_LIMIT = 60;
 export const HOSTED_LIMIT = 600;
 export const PUBLISHER_LIMIT = 60;
+// Per-address backstop on the two surfaces whose main bucket is keyed on a value
+// the caller chooses (an installation id, a bearer token): rotating those mints
+// a fresh bucket per request, so only the address bounds the total.
+export const V1_IP_BACKSTOP_LIMIT = 600;
 export const V1_TTL_MS = 60_000;
 
 const BEARER = /^Bearer (pk_[A-Za-z0-9_-]{43})$/;
@@ -81,7 +87,7 @@ const V1_MESSAGE = 'Previše zahteva. Pokušajte ponovo za minut.';
 
 @Injectable()
 export class InstallationThrottlerGuard extends NamedThrottlerGuard {
-  protected readonly throttlerNames = [THROTTLER.installation];
+  protected readonly throttlerNames = [THROTTLER.installation, THROTTLER.installationIp];
   protected readonly message = V1_MESSAGE;
 }
 
@@ -93,7 +99,7 @@ export class KeysThrottlerGuard extends NamedThrottlerGuard {
 
 @Injectable()
 export class HostedThrottlerGuard extends NamedThrottlerGuard {
-  protected readonly throttlerNames = [THROTTLER.hosted];
+  protected readonly throttlerNames = [THROTTLER.hosted, THROTTLER.hostedIp];
   protected readonly message = V1_MESSAGE;
 }
 

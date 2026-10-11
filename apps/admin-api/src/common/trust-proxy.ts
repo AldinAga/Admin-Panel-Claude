@@ -6,6 +6,10 @@ const fail = (raw: string, why: string) =>
   );
 
 function isAddressOrCidr(entry: string): boolean {
+  // node:net accepts IPv6 zone ids (fe80::1%eth0), which Express's proxy-addr
+  // cannot match against a request address, so the entry would silently trust
+  // nothing.
+  if (entry.includes('%')) return false;
   const [addr, prefix, ...rest] = entry.split('/');
   if (rest.length > 0) return false;
   const family = isIP(addr);

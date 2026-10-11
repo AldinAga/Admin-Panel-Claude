@@ -7,6 +7,7 @@ import {
   KEYS_LIMIT,
   NamedThrottlerGuard,
   PUBLISHER_LIMIT,
+  V1_IP_BACKSTOP_LIMIT,
   THROTTLER,
   tokenTracker,
   V1_TTL_MS,
@@ -37,6 +38,8 @@ export interface ThrottleLimits {
   keysLimit?: number;
   hostedLimit?: number;
   publisherLimit?: number;
+  installationIpLimit?: number;
+  hostedIpLimit?: number;
 }
 
 // Every named throttler of the API, in one list because ThrottlerModule is
@@ -55,6 +58,10 @@ export function loginThrottlers(limits: ThrottleLimits = {}): ThrottlerOptions[]
     // (an installation polls about once an hour; a hosted service a few times a
     // minute) while still stopping a flood from filling the database.
     { name: THROTTLER.installation, ttl: V1_TTL_MS, limit: limits.installationLimit ?? INSTALLATION_LIMIT, getTracker: installationTracker },
+    // Backstops keyed on the address (default tracker). Behind a proxy they too
+    // depend on TRUST_PROXY.
+    { name: THROTTLER.installationIp, ttl: V1_TTL_MS, limit: limits.installationIpLimit ?? V1_IP_BACKSTOP_LIMIT },
+    { name: THROTTLER.hostedIp, ttl: V1_TTL_MS, limit: limits.hostedIpLimit ?? V1_IP_BACKSTOP_LIMIT },
     { name: THROTTLER.keys, ttl: V1_TTL_MS, limit: limits.keysLimit ?? KEYS_LIMIT },
     { name: THROTTLER.hosted, ttl: V1_TTL_MS, limit: limits.hostedLimit ?? HOSTED_LIMIT, getTracker: tokenTracker },
     { name: THROTTLER.publisher, ttl: V1_TTL_MS, limit: limits.publisherLimit ?? PUBLISHER_LIMIT, getTracker: tokenTracker },

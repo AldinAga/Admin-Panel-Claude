@@ -6,12 +6,8 @@ import { parseLimit, single } from '../common/pagination';
 import { asRecord, rejectUnknownFields, requiredText } from '../common/validation';
 import { DB, Db, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
+import { STUCK_AFTER_ATTEMPTS } from './stuck';
 import { Actor } from '../operators/operators.service';
-
-// The worker never gives up on an event (it only backs off), so after this many
-// failed attempts an event is "stuck": it will keep failing until a human fixes
-// the cause or discards it. Same threshold the worker warns at.
-export const STUCK_AFTER_ATTEMPTS = 10;
 
 export interface OutboxEventView {
   seq: number;
@@ -143,7 +139,7 @@ export class OutboxService {
         entityType: 'outbox_event',
         entityId: row.id,
         before: { attempts: row.attempts, lastError: row.last_error },
-        after: { discarded: true, reason },
+        after: { discarded: true, reason, seq },
         ip: actor.ip,
       });
       return { seq, discarded: true };

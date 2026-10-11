@@ -147,6 +147,33 @@ describe('/v1 rate limits (e2e)', () => {
     expect((await publish(t2)).status).not.toBe(429);
   });
 
+  // Rotating the claimed installation id mints a fresh main bucket per request;
+  // only the per-address backstop bounds the flood.
+  it('installation routes: random valid installation ids from one IP hit the per-IP backstop', async () => {
+    await start({ installationLimit: 3, installationIpLimit: 5 });
+    for (let i = 0; i < 5; i++) {
+      const r = await http().get('/v1/license').set('X-Installation-Id', randomUUID());
+      expect(r.status).not.toBe(429);
+    }
+    expect((await http().get('/v1/license').set('X-Installation-Id', randomUUID()).expect(429)).body.code).toBe('rate_limited');
+  });
+
+  it('hosted routes: random well-formed tokens from one IP hit the per-IP backstop', async () => {
+    await start({ hostedLimit: 3, hostedIpLimit: 5 });
+    for (let i = 0; i < 5; i++) {
+      const r = await http().get('/v1/products/x/changes').set(bearer(newServiceToken()));
+      expect(r.status).not.toBe(429);
+    }
+    expect((await http().get('/v1/products/x/changes').set(bearer(newServiceToken())).expect(429)).body.code).toBe('rate_limited');
+  });
+
+  it('the per-IP backstops default to 600 a minute and are separate from the keys bucket', async () => {
+    const { loginThrottlers } = await import('../src/operators/login-throttle');
+    const byName = Object.fromEntries(loginThrottlers().map((t) => [t.name, t.limit]));
+    expect(byName['installation-ip']).toBe(600);
+    expect(byName['hosted-ip']).toBe(600);
+  });
+
   it('the /v1 buckets do not touch operator login or activation, and login does not touch them', async () => {
     await start({ installationLimit: 1, keysLimit: 1, hostedLimit: 1, publisherLimit: 1, ipLimit: 50, emailLimit: 50, activationLimit: 50 });
     await http().get('/v1/keys').expect(200);
@@ -265,7 +292,7 @@ describe('outbox operator tool (e2e)', () => {
         entityType: 'outbox_event',
         entityId: ev.id,
         before: { attempts: 14, lastError: 'issue failed' },
-        after: { discarded: true, reason: 'Pretplata je obrisana' },
+        after: { discarded: true, reason: 'Pretplata je obrisana', seq: ev.seq },
       });
     });
 
