@@ -72,6 +72,22 @@ async function storedRights(tx: Tx, sub: typeof schema.subscription.$inferSelect
   };
 }
 
+// What the subscription grants today, as an operator should see it: the same
+// "before" the preview diffs against. Licence issuing is the source of truth
+// (storedSubscriptionRights); when the catalogue has drifted so issuing would
+// refuse, fall back to the stored set and say so rather than hiding the row.
+export async function currentRights(
+  tx: Tx,
+  sub: typeof schema.subscription.$inferSelect,
+): Promise<{ rights: Rights; grantDrifted: boolean }> {
+  try {
+    return { rights: await storedSubscriptionRights(tx, sub), grantDrifted: false };
+  } catch (e) {
+    if (!(e instanceof DomainError)) throw e;
+    return { rights: await storedRights(tx, sub), grantDrifted: true };
+  }
+}
+
 const diffKeys = (a: Record<string, LimitValue>, b: Record<string, LimitValue>): string[] =>
   [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => !(k in a) || !(k in b) || a[k] !== b[k]).sort();
 
@@ -96,17 +112,8 @@ export async function previewRights(db: Db, input: PreviewInput): Promise<Previe
       if (!decision.ok) return { ok: false, code: decision.code, detail: decision.detail };
 
       // 'Before' is what licence issuing would grant today, so the diff matches
-      // what installations really receive; when the catalogue has drifted and
-      // issuing would refuse, fall back to the stored set and say so.
-      let before: Rights;
-      let grantDrifted = false;
-      try {
-        before = await storedSubscriptionRights(tx, current);
-      } catch (e) {
-        if (!(e instanceof DomainError)) throw e;
-        before = await storedRights(tx, current);
-        grantDrifted = true;
-      }
+      // what installations really receive (see currentRights for the fallback).
+      const { rights: before, grantDrifted } = await currentRights(tx, current);
       if (decision.kind !== 'patch') throw new Error('unreachable');
       // No-op and status-only changes recompute nothing: no module changes.
       const after = decision.noop || decision.rights === null ? before : decision.rights;

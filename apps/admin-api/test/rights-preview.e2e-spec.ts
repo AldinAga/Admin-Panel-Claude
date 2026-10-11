@@ -1,5 +1,6 @@
 import { INestApplication } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { Db, withTransaction } from '../src/db/database.module';
 import { storedSubscriptionRights } from '../src/plans/subscription-rights';
@@ -397,8 +398,15 @@ describe('subscriptions list and rights preview (e2e)', () => {
       expect(second.body.nextCursor).toBeNull();
     });
 
-    it.each(['productId=nope', 'clientId=nope', 'status=weird'])('bad filter %s -> 400', async (q) => {
+    it.each(['productId=nope', 'clientId=nope'])('bad filter %s -> 400', async (q) => {
       await http().get(`/admin/v1/subscriptions?${q}`).set(H).expect(400);
+    });
+
+    // Same parser and answer as the per-client list, so a client built against
+    // one route handles the other.
+    it('a bad status filter -> 422 invalid_status, like the per-client routes', async () => {
+      const res = await http().get('/admin/v1/subscriptions?status=weird').set(H).expect(422);
+      expect(res.body.code).toBe('invalid_status');
     });
 
     it('requires a session; every role may read; no secret material in the response', async () => {
@@ -409,6 +417,52 @@ describe('subscriptions list and rights preview (e2e)', () => {
       for (const role of ROLES) {
         const h = await auth(role);
         const res = await http().get('/admin/v1/subscriptions').set(h).expect(200);
+        expect(JSON.stringify(res.body)).not.toMatch(/hash|secret|private|password/i);
+      }
+    });
+  });
+
+  describe('GET /admin/v1/subscriptions/:id', () => {
+    it('returns the per-client view plus the effective rights', async () => {
+      const p = await seedProduct();
+      const plan = await seedPlan(p.id);
+      const c = await seedClient();
+      const sub = await seedSub(c.id, p.id, plan.id, { extraModules: ['hotel.reports'], limitOverrides: { rooms: 30 } });
+      const global = await http().get(`/admin/v1/subscriptions/${sub.id}`).set(H).expect(200);
+      const perClient = await http().get(`/admin/v1/clients/${c.id}/subscriptions/${sub.id}`).set(H).expect(200);
+      const { effective, ...rest } = global.body;
+      expect(rest).toEqual(perClient.body);
+      const granted = await withTransaction(db, (tx) => storedSubscriptionRights(tx, sub));
+      expect(effective).toEqual({ modules: granted.modules, limits: granted.limits, grantDrifted: false });
+      expect(effective.modules).toEqual(expect.arrayContaining(['hotel.reports', 'hotel.website']));
+      expect(effective.limits).toMatchObject({ rooms: 30 });
+    });
+
+    it('when the catalogue has drifted it falls back to the stored set and says so', async () => {
+      const p = await seedProduct();
+      const plan = await seedPlan(p.id);
+      const sub = await seedSub((await seedClient()).id, p.id, plan.id);
+      await db.update(schema.productModule).set({ dependsOn: ['hotel.reports'] }).where(eq(schema.productModule.key, 'hotel.website'));
+      await expect(withTransaction(db, (tx) => storedSubscriptionRights(tx, sub))).rejects.toMatchObject({ code: 'module_dependency' });
+      const res = await http().get(`/admin/v1/subscriptions/${sub.id}`).set(H).expect(200);
+      expect(res.body.effective.grantDrifted).toBe(true);
+      expect(res.body.effective.modules).toEqual(expect.arrayContaining(['hotel.booking_engine', 'hotel.website']));
+      expect(res.body.effective.limits).toMatchObject({ rooms: 20 });
+    });
+
+    it.each([randomUUID(), 'nope', '1'])('unknown or invalid id %s -> 404 subscription_not_found', async (id) => {
+      const res = await http().get(`/admin/v1/subscriptions/${id}`).set(H).expect(404);
+      expect(res.body.code).toBe('subscription_not_found');
+    });
+
+    it('requires a session; every role may read; no secret material in the response', async () => {
+      const p = await seedProduct();
+      const plan = await seedPlan(p.id);
+      const sub = await seedSub((await seedClient()).id, p.id, plan.id);
+      await http().get(`/admin/v1/subscriptions/${sub.id}`).expect(401);
+      for (const role of ROLES) {
+        const h = await auth(role);
+        const res = await http().get(`/admin/v1/subscriptions/${sub.id}`).set(h).expect(200);
         expect(JSON.stringify(res.body)).not.toMatch(/hash|secret|private|password/i);
       }
     });

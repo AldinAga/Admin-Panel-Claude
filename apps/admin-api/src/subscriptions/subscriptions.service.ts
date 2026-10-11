@@ -376,6 +376,15 @@ export class SubscriptionsService {
     return view(row);
   }
 
+  // The global detail route knows only the subscription id; the owning client
+  // is part of the answer instead of a precondition.
+  async getById(id: string): Promise<{ view: SubscriptionView; row: Row }> {
+    if (!UUID.test(id)) throw this.notFound();
+    const [row] = await this.db.select().from(schema.subscription).where(eq(schema.subscription.id, id));
+    if (!row) throw this.notFound();
+    return { view: view(row), row };
+  }
+
   async patch(clientId: string, id: string, body: unknown, actor: Actor): Promise<SubscriptionView> {
     const b = asRecord(body);
     rejectUnknownFields(b, FIELDS);

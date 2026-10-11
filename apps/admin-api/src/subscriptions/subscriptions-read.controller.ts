@@ -1,14 +1,14 @@
-import { Body, Controller, Get, HttpCode, Inject, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { DomainError } from '../common/errors';
 import { afterCursor, parseCursor, parseLimit, single, toPage } from '../common/pagination';
 import { UUID } from '../common/validation';
-import { DB, Db } from '../db/database.module';
+import { DB, Db, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
 import { OperatorAuthGuard } from '../operators/operator-auth.guard';
 import { RequirePermission } from '../operators/permissions';
-import { parsePreviewBody, previewRights } from './rights-preview';
-import { STATUSES } from './subscriptions.service';
+import { currentRights, parsePreviewBody, previewRights } from './rights-preview';
+import { statusOf, SubscriptionsService } from './subscriptions.service';
 
 const invalid = (message: string) => new DomainError('validation_error', message, 400);
 
@@ -25,7 +25,10 @@ function uuidFilter(name: string, raw: unknown): string | undefined {
 @Controller('admin/v1/subscriptions')
 @UseGuards(OperatorAuthGuard)
 export class SubscriptionsReadController {
-  constructor(@Inject(DB) private readonly db: Db) {}
+  constructor(
+    @Inject(DB) private readonly db: Db,
+    private readonly subscriptions: SubscriptionsService,
+  ) {}
 
   @Get()
   @RequirePermission('subscription.read')
@@ -34,10 +37,8 @@ export class SubscriptionsReadController {
     const cursor = parseCursor(query.cursor);
     const productId = uuidFilter('productId', query.productId);
     const clientId = uuidFilter('clientId', query.clientId);
-    const status = single('status', query.status);
-    if (status !== undefined && !(STATUSES as readonly string[]).includes(status)) {
-      throw invalid(`Status mora biti jedna od vrednosti: ${STATUSES.join(', ')}.`);
-    }
+    // The per-client routes' parser, so both answer a bad status the same way (422).
+    const status = query.status === undefined ? undefined : statusOf(query.status);
     const s = schema.subscription;
     const rows = await this.db
       .select({
@@ -82,6 +83,21 @@ export class SubscriptionsReadController {
       })),
       limit,
     );
+  }
+
+  // The per-client view plus what the subscription grants today. A permission
+  // of its own is not needed: it is the same data subscription.read already
+  // exposes per client, reachable here without knowing the client.
+  @Get(':id')
+  @RequirePermission('subscription.read')
+  async get(@Param('id') id: string) {
+    const { view, row } = await this.subscriptions.getById(id);
+    // Read only, like the preview: nothing here may leave a trace.
+    const { rights, grantDrifted } = await withTransaction(this.db, async (tx) => {
+      await tx.execute(sql`SET TRANSACTION READ ONLY`);
+      return currentRights(tx, row);
+    });
+    return { ...view, effective: { modules: rights.modules, limits: rights.limits, grantDrifted } };
   }
 
   // A read in POST clothing (the body is too structured for a query string), so
