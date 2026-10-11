@@ -208,6 +208,7 @@ describe('operator auth (e2e)', () => {
       expect(again.body.code).toBe('session_invalid');
     });
 
+    // Best-effort: the HTTP requests may serialise. The service-level test below is the proof.
     it('lets exactly one of two parallel renewals with the same token win', async () => {
       const op = await seedOperator(db, { email: 'ana@example.com', roles: ['owner'] });
       const old = await loginToken(app, op);
@@ -271,6 +272,34 @@ describe('operator auth (e2e)', () => {
         await expect(sessions.refresh(row.id)).rejects.toMatchObject({ code: 'session_invalid' });
         expect(await db.select().from(schema.operatorSession)).toHaveLength(1);
       }
+    });
+
+    it('refuses to renew for an operator disabled without the sessions being revoked', async () => {
+      const op = await seedOperator(db, { email: 'ana@example.com', roles: ['owner'] });
+      await loginToken(app, op);
+      const [row] = await db.select().from(schema.operatorSession);
+      await db.update(schema.operator).set({ status: 'disabled' }).where(eq(schema.operator.id, op.id));
+      await expect(app.get(SessionsService).refresh(row.id)).rejects.toMatchObject({ code: 'session_invalid' });
+      const rows = await db.select().from(schema.operatorSession);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].revokedAt).toBeNull();
+    });
+
+    it('answers the refresh of a disabled operator with 401 over HTTP', async () => {
+      const op = await seedOperator(db, { email: 'ana@example.com', roles: ['owner'] });
+      const token = await loginToken(app, op);
+      await db.update(schema.operator).set({ status: 'disabled' }).where(eq(schema.operator.id, op.id));
+      const res = await refresh(token).expect(401);
+      expect(res.body.code).toBe('session_invalid');
+      expect(await db.select().from(schema.operatorSession)).toHaveLength(1);
+    });
+
+    it('logout with the renewed token revokes the new session', async () => {
+      const op = await seedOperator(db, { email: 'ana@example.com', roles: ['owner'] });
+      const fresh = (await refresh(await loginToken(app, op)).expect(200)).body.token as string;
+      await http().post('/admin/v1/auth/logout').set('Authorization', `Bearer ${fresh}`).expect(204);
+      await http().get('/admin/v1/auth/me').set('Authorization', `Bearer ${fresh}`).expect(401);
+      expect((await db.select().from(schema.operatorSession)).filter((r) => r.revokedAt === null)).toHaveLength(0);
     });
 
     it('rejects a refresh without a token', async () => {

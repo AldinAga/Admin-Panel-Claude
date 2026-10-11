@@ -82,6 +82,22 @@ export class SessionsService {
   // so a failed insert cannot leave the operator with no session at all.
   async refresh(sessionId: string): Promise<IssuedSession> {
     return this.db.transaction(async (tx) => {
+      const invalid = () => new DomainError('session_invalid', 'Sesija nije važeća. Prijavite se ponovo.', 401);
+      const [owner] = await tx
+        .select({ operatorId: schema.operatorSession.operatorId })
+        .from(schema.operatorSession)
+        .where(eq(schema.operatorSession.id, sessionId));
+      if (!owner) throw invalid();
+      // Serialises with disabling an operator, which holds FOR UPDATE on this row
+      // while revoking sessions: without the lock, the revoke could miss the
+      // session inserted below (READ COMMITTED) and leave a disabled operator
+      // with a live token that revives on re-enable.
+      const locked = await tx
+        .select({ id: schema.operator.id })
+        .from(schema.operator)
+        .where(and(eq(schema.operator.id, owner.operatorId), eq(schema.operator.status, 'active')))
+        .for('share');
+      if (locked.length !== 1) throw invalid();
       const claimed = await tx
         .update(schema.operatorSession)
         .set({ revokedAt: sql`now()` })
@@ -97,9 +113,7 @@ export class SessionsService {
           operatorId: schema.operatorSession.operatorId,
           absoluteExpiresAt: schema.operatorSession.absoluteExpiresAt,
         });
-      if (claimed.length !== 1) {
-        throw new DomainError('session_invalid', 'Sesija nije važeća. Prijavite se ponovo.', 401);
-      }
+      if (claimed.length !== 1) throw invalid();
       const { operatorId, absoluteExpiresAt } = claimed[0];
       const token = randomBytes(32).toString('base64url');
       const expiresAt = new Date(Math.min(Date.now() + SESSION_TTL_MS, absoluteExpiresAt.getTime()));
@@ -114,7 +128,9 @@ export class SessionsService {
   }
 
   // Returns null for anything that is not a currently valid session of an
-  // active operator. Allow-list on purpose (status = 'active'), so a status
+  // active operator. Deadlines compare against the app clock, while refresh uses
+  // the database now(); same host in practice, so any skew is negligible.
+  // Allow-list on purpose (status = 'active'), so a status
   // added later is locked out until someone decides otherwise.
   async authenticate(token: string): Promise<AuthenticatedSession | null> {
     const [row] = await this.db
