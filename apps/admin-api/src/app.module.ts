@@ -13,11 +13,12 @@ import { KeysModule } from './keys/keys.module';
 import { InstallationsModule } from './installations/installations.module';
 import { InstallationApiModule } from './installation-api/installation-api.module';
 import { HostedApiModule } from './hosted-api/hosted-api.module';
+import { DashboardModule } from './dashboard/dashboard.controller';
 import { OutboxModule } from './outbox/outbox.module';
 import { ServiceTokensModule } from './service-tokens/service-tokens.module';
 
 @Module({
-  imports: [DatabaseModule, OperatorsModule, AuditModule, ClientsModule, ProductsModule, PlansModule, SubscriptionsModule, ServiceTokensModule, KeysModule, InstallationsModule, InstallationApiModule, HostedApiModule, OutboxModule],
+  imports: [DatabaseModule, OperatorsModule, AuditModule, ClientsModule, ProductsModule, PlansModule, SubscriptionsModule, ServiceTokensModule, KeysModule, InstallationsModule, InstallationApiModule, HostedApiModule, OutboxModule, DashboardModule],
   controllers: [HealthController],
   // Registered via APP_FILTER so every app built from AppModule (main and
   // tests) maps errors the same way without remembering to wire it.
