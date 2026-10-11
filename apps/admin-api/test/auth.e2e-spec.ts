@@ -4,6 +4,7 @@ import { eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { Db } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
+import { SessionsService } from '../src/operators/sessions.service';
 import { generateTotp } from '../src/operators/totp';
 import * as passwordModule from '../src/operators/password';
 import { createTestApp, loginToken, seedOperator, totpFor } from './app-harness';
@@ -250,6 +251,26 @@ describe('operator auth (e2e)', () => {
       const ttl = new Date(res.body.expiresAt).getTime() - Date.now();
       expect(ttl).toBeGreaterThan(12 * 3600_000 - 60_000);
       expect(ttl).toBeLessThanOrEqual(12 * 3600_000);
+    });
+
+    // The guard already screens these, so the HTTP tests cannot tell whether the
+    // UPDATE itself is conditional. Calling the service skips the guard, which
+    // is what a session that dies between guard and UPDATE looks like.
+    it('the renewal UPDATE itself refuses an absolute-expired, revoked or idle-expired session', async () => {
+      const sessions = app.get(SessionsService);
+      for (const dead of [
+        { absoluteExpiresAt: new Date(Date.now() - 1000) },
+        { revokedAt: new Date() },
+        { expiresAt: new Date(Date.now() - 1000) },
+      ]) {
+        await resetDb(db);
+        const op = await seedOperator(db, { email: 'ana@example.com', roles: ['owner'] });
+        await loginToken(app, op);
+        const [row] = await db.select().from(schema.operatorSession);
+        await db.update(schema.operatorSession).set(dead);
+        await expect(sessions.refresh(row.id)).rejects.toMatchObject({ code: 'session_invalid' });
+        expect(await db.select().from(schema.operatorSession)).toHaveLength(1);
+      }
     });
 
     it('rejects a refresh without a token', async () => {
