@@ -20,10 +20,21 @@ export class AuthController {
   @UseGuards(LoginThrottlerGuard)
   // The activation bucket belongs to POST /v1/installations/activate.
   @SkipThrottle({ activation: true })
-  async login(@Body() body: unknown): Promise<{ token: string; expiresAt: string }> {
+  async login(@Body() body: unknown): Promise<{ token: string; expiresAt: string; absoluteExpiresAt: string }> {
     const b = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
-    const { token, expiresAt } = await this.sessions.login(b.email, b.password, b.totp);
-    return { token, expiresAt: expiresAt.toISOString() };
+    const { token, expiresAt, absoluteExpiresAt } = await this.sessions.login(b.email, b.password, b.totp);
+    return { token, expiresAt: expiresAt.toISOString(), absoluteExpiresAt: absoluteExpiresAt.toISOString() };
+  }
+
+  // Not behind the login throttler: it needs a live bearer token, so it is no
+  // password-guessing surface.
+  @Post('refresh')
+  @HttpCode(200)
+  @UseGuards(OperatorAuthGuard)
+  @AnySession()
+  async refresh(@Req() req: OperatorRequest): Promise<{ token: string; expiresAt: string; absoluteExpiresAt: string }> {
+    const { token, expiresAt, absoluteExpiresAt } = await this.sessions.refresh(req.operator!.sessionId);
+    return { token, expiresAt: expiresAt.toISOString(), absoluteExpiresAt: absoluteExpiresAt.toISOString() };
   }
 
   @Post('logout')

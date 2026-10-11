@@ -16,7 +16,7 @@ import { seedInstallation, seedSubscription } from './license-fixtures';
 const READ = ['client.read', 'subscription.read', 'installation.read', 'product.read', 'plan.read', 'audit.read'];
 const SALES_WRITE = ['client.write', 'subscription.write', 'installation.create'];
 const TABLE: Record<string, string[]> = {
-  owner: [...READ, ...SALES_WRITE, 'installation.revoke', 'product.write', 'plan.write', 'service_token.manage', 'key.rotate', 'operator.manage'],
+  owner: [...READ, ...SALES_WRITE, 'installation.revoke', 'product.write', 'plan.write', 'service_token.manage', 'key.rotate', 'operator.manage', 'outbox.manage'],
   sales: [...READ, ...SALES_WRITE],
   support: [...READ, 'installation.revoke'],
   finance: [...READ],

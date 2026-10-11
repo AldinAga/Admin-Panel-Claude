@@ -7,7 +7,16 @@ import * as schema from '../db/schema';
 import { DUMMY_PASSWORD_HASH, verifyPassword } from './password';
 import { verifyTotp } from './totp';
 
+// Idle lifetime: moved forward by every renewal.
 export const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+// Hard ceiling from login; renewal never extends it, so a stolen token cannot be kept alive forever.
+export const SESSION_ABSOLUTE_TTL_MS = 24 * 60 * 60 * 1000;
+
+export interface IssuedSession {
+  token: string;
+  expiresAt: Date;
+  absoluteExpiresAt: Date;
+}
 // Any valid base32 string: lets the TOTP check run for an unknown email too.
 const DUMMY_TOTP_SECRET = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 
@@ -30,7 +39,7 @@ function invalidCredentials(): DomainError {
 export class SessionsService {
   constructor(@Inject(DB) private readonly db: Db) {}
 
-  async login(email: unknown, password: unknown, totp: unknown): Promise<{ token: string; expiresAt: Date }> {
+  async login(email: unknown, password: unknown, totp: unknown): Promise<IssuedSession> {
     const emailText = typeof email === 'string' ? email.trim() : '';
     // Bound the input: scrypt cost does not grow with length, but a megabyte
     // password still costs memory to receive and normalise.
@@ -54,13 +63,54 @@ export class SessionsService {
     if (!(await this.consumeTotpStep(op.id, totpStep))) throw invalidCredentials();
 
     const token = randomBytes(32).toString('base64url');
-    const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
+    const now = Date.now();
+    const expiresAt = new Date(now + SESSION_TTL_MS);
+    const absoluteExpiresAt = new Date(now + SESSION_ABSOLUTE_TTL_MS);
     await this.db.insert(schema.operatorSession).values({
       operatorId: op.id,
       tokenHash: hashToken(token),
       expiresAt,
+      absoluteExpiresAt,
     });
-    return { token, expiresAt };
+    return { token, expiresAt, absoluteExpiresAt };
+  }
+
+  // Swaps a live session for a new one with the same absolute ceiling. The
+  // conditional UPDATE is the claim: of two simultaneous renewals with one
+  // token only one gets a row back, and a revoked, idle-expired or
+  // absolute-expired session gets none. Revoke and insert share a transaction
+  // so a failed insert cannot leave the operator with no session at all.
+  async refresh(sessionId: string): Promise<IssuedSession> {
+    return this.db.transaction(async (tx) => {
+      const claimed = await tx
+        .update(schema.operatorSession)
+        .set({ revokedAt: sql`now()` })
+        .where(
+          and(
+            eq(schema.operatorSession.id, sessionId),
+            isNull(schema.operatorSession.revokedAt),
+            gt(schema.operatorSession.expiresAt, sql`now()`),
+            gt(schema.operatorSession.absoluteExpiresAt, sql`now()`),
+          ),
+        )
+        .returning({
+          operatorId: schema.operatorSession.operatorId,
+          absoluteExpiresAt: schema.operatorSession.absoluteExpiresAt,
+        });
+      if (claimed.length !== 1) {
+        throw new DomainError('session_invalid', 'Sesija nije važeća. Prijavite se ponovo.', 401);
+      }
+      const { operatorId, absoluteExpiresAt } = claimed[0];
+      const token = randomBytes(32).toString('base64url');
+      const expiresAt = new Date(Math.min(Date.now() + SESSION_TTL_MS, absoluteExpiresAt.getTime()));
+      await tx.insert(schema.operatorSession).values({
+        operatorId,
+        tokenHash: hashToken(token),
+        expiresAt,
+        absoluteExpiresAt,
+      });
+      return { token, expiresAt, absoluteExpiresAt };
+    });
   }
 
   // Returns null for anything that is not a currently valid session of an
@@ -80,6 +130,7 @@ export class SessionsService {
           eq(schema.operatorSession.tokenHash, hashToken(token)),
           isNull(schema.operatorSession.revokedAt),
           gt(schema.operatorSession.expiresAt, new Date()),
+          gt(schema.operatorSession.absoluteExpiresAt, new Date()),
           eq(schema.operator.status, 'active'),
         ),
       )
