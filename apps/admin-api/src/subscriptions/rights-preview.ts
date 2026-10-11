@@ -5,6 +5,7 @@ import { Db, Tx, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
 import { LimitValue, mergeLimits, storedEffectiveModules } from '../plans/entitlements';
 import { limitMapOf, loadCatalog, moduleListOf } from '../plans/plan-input';
+import { storedSubscriptionRights } from '../plans/subscription-rights';
 import { evaluateSubscriptionChange, planIdOf, Rights, statusOf, SubscriptionChange } from './subscriptions.service';
 
 export interface PreviewInput {
@@ -26,6 +27,9 @@ export type PreviewResult =
       removed: string[];
       limitsChanged: string[];
       affectedInstallations: number;
+      // True when the catalogue has changed so the stored grant no longer
+      // computes: 'before' then comes from the stored columns, not the rules.
+      grantDrifted: boolean;
     }
   | { ok: false; code: string; detail: string };
 
@@ -55,9 +59,10 @@ export function parsePreviewBody(body: unknown): PreviewInput {
   };
 }
 
-// What a stored subscription grants today, WITHOUT recomputing it through the
-// rules: a catalogue that has drifted under a live subscription must not stop
-// the operator from seeing (or cancelling) what it currently has.
+// The fallback for a subscription whose stored grant no longer computes: what it
+// holds today, read straight from the stored columns WITHOUT recomputing it
+// through the rules, so a catalogue that has drifted under a live subscription
+// does not stop the operator from seeing (or cancelling) what it currently has.
 async function storedRights(tx: Tx, sub: typeof schema.subscription.$inferSelect): Promise<Rights> {
   const [plan] = await tx.select().from(schema.plan).where(eq(schema.plan.id, sub.planId));
   const catalog = await loadCatalog(tx, sub.productId);
@@ -90,7 +95,18 @@ export async function previewRights(db: Db, input: PreviewInput): Promise<Previe
       const decision = await evaluateSubscriptionChange(tx, { kind: 'patch', current, changes }, { lock: false });
       if (!decision.ok) return { ok: false, code: decision.code, detail: decision.detail };
 
-      const before = await storedRights(tx, current);
+      // 'Before' is what licence issuing would grant today, so the diff matches
+      // what installations really receive; when the catalogue has drifted and
+      // issuing would refuse, fall back to the stored set and say so.
+      let before: Rights;
+      let grantDrifted = false;
+      try {
+        before = await storedSubscriptionRights(tx, current);
+      } catch (e) {
+        if (!(e instanceof DomainError)) throw e;
+        before = await storedRights(tx, current);
+        grantDrifted = true;
+      }
       if (decision.kind !== 'patch') throw new Error('unreachable');
       // No-op and status-only changes recompute nothing: no module changes.
       const after = decision.noop || decision.rights === null ? before : decision.rights;
@@ -106,6 +122,7 @@ export async function previewRights(db: Db, input: PreviewInput): Promise<Previe
         removed: before.modules.filter((m) => !after.modules.includes(m)),
         limitsChanged: diffKeys(before.limits, after.limits),
         affectedInstallations: n,
+        grantDrifted,
       };
     }
 
@@ -134,6 +151,7 @@ export async function previewRights(db: Db, input: PreviewInput): Promise<Previe
       removed: [],
       limitsChanged: Object.keys(decision.rights.limits).sort(),
       affectedInstallations: 0,
+      grantDrifted: false,
     };
   });
 }

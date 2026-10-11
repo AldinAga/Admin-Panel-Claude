@@ -1,7 +1,8 @@
 import { INestApplication } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
 import request from 'supertest';
-import { Db } from '../src/db/database.module';
+import { Db, withTransaction } from '../src/db/database.module';
+import { storedSubscriptionRights } from '../src/plans/subscription-rights';
 import * as schema from '../src/db/schema';
 import { createTestApp, loginToken, seedOperator } from './app-harness';
 import { resetDb } from './db-harness';
@@ -135,7 +136,7 @@ describe('subscriptions list and rights preview (e2e)', () => {
       const before = await snapshot();
 
       const res = await preview({ subscriptionId: sub.id, planId: plan.id, extraModules: ['hotel.reports'] }).expect(200);
-      expect(res.body).toMatchObject({ ok: true, added: ['hotel.reports'], removed: [], limitsChanged: [], affectedInstallations: 2 });
+      expect(res.body).toMatchObject({ ok: true, added: ['hotel.reports'], removed: [], limitsChanged: [], affectedInstallations: 2, grantDrifted: false });
       expect(res.body.modules).toEqual(['hotel.booking_engine', 'hotel.core', 'hotel.reports', 'hotel.website']);
       expect(res.body.limits).toEqual({ installations: 1, rooms: 20 });
       expect(await snapshot()).toEqual(before);
@@ -160,7 +161,7 @@ describe('subscriptions list and rights preview (e2e)', () => {
       const plan = await seedPlan(p.id);
       const c = await seedClient();
       const res = await preview({ clientId: c.id, planId: plan.id }).expect(200);
-      expect(res.body).toMatchObject({ ok: true, affectedInstallations: 0, removed: [] });
+      expect(res.body).toMatchObject({ ok: true, affectedInstallations: 0, removed: [], grantDrifted: false });
       expect(res.body.added).toEqual(res.body.modules);
       expect(res.body.modules).toEqual(['hotel.booking_engine', 'hotel.core', 'hotel.website']);
       expect(res.body.limitsChanged).toEqual(['installations', 'rooms']);
@@ -209,7 +210,7 @@ describe('subscriptions list and rights preview (e2e)', () => {
         .set({ dependsOn: ['hotel.reports'] })
         .where(eq(schema.productModule.key, 'hotel.website'));
       const res = await preview({ subscriptionId: sub.id, planId: plan.id, status: 'suspended' }).expect(200);
-      expect(res.body).toMatchObject({ ok: true, added: [], removed: [], limitsChanged: [] });
+      expect(res.body).toMatchObject({ ok: true, added: [], removed: [], limitsChanged: [], grantDrifted: true });
       expect(res.body.modules).toEqual(['hotel.booking_engine', 'hotel.core', 'hotel.website']);
     });
 
@@ -268,6 +269,8 @@ describe('subscriptions list and rights preview (e2e)', () => {
       mode: 'patch' | 'create';
       body: (c: Ctx) => Record<string, unknown>;
       drift?: boolean;
+      // The client already holds a live subscription for the product (create mode).
+      liveSub?: boolean;
       expectCode: string | null;
     }> = [
       { name: 'dependency break', mode: 'patch', body: (c) => ({ planId: c.plan, removedModules: ['hotel.booking_engine'] }), expectCode: 'module_dependency' },
@@ -280,10 +283,11 @@ describe('subscriptions list and rights preview (e2e)', () => {
       { name: 'valid remove', mode: 'patch', body: (c) => ({ planId: c.plan, removedModules: ['hotel.website'] }), expectCode: null },
       { name: 'create on an inactive plan', mode: 'create', body: (c) => ({ planId: c.inactivePlan, status: 'active' }), expectCode: 'plan_inactive' },
       { name: 'create as cancelled', mode: 'create', body: (c) => ({ planId: c.plan, status: 'cancelled' }), expectCode: 'invalid_status' },
+      { name: 'create where the client already has a live subscription', mode: 'create', liveSub: true, body: (c) => ({ planId: c.plan, status: 'active' }), expectCode: 'subscription_exists' },
       { name: 'valid create', mode: 'create', body: (c) => ({ planId: c.plan, status: 'trial' }), expectCode: null },
     ];
 
-    it.each(cases)('$name', async ({ mode, body, drift, expectCode }) => {
+    it.each(cases)('$name', async ({ mode, body, drift, liveSub, expectCode }) => {
       const p = await seedProduct();
       const plan = await seedPlan(p.id);
       const inactivePlan = await seedPlan(p.id, { name: 'Old', active: false });
@@ -291,7 +295,7 @@ describe('subscriptions list and rights preview (e2e)', () => {
       const otherPlan = await seedPlan(other.id, { modules: [], limits: {} });
       const c = await seedClient();
       // For create the client starts with no subscription; for patch it has one.
-      const sub = mode === 'patch' ? await seedSub(c.id, p.id, plan.id) : null;
+      const sub = mode === 'patch' || liveSub ? await seedSub(c.id, p.id, plan.id) : null;
       if (drift) {
         await db.update(schema.productModule).set({ dependsOn: ['hotel.reports'] }).where(eq(schema.productModule.key, 'hotel.website'));
       }
@@ -317,6 +321,20 @@ describe('subscriptions list and rights preview (e2e)', () => {
       if (expectCode === null) {
         expect(prev.body.ok).toBe(true);
         expect(real.status).toBeLessThan(300);
+        // The preview's grant must be what the real write saved, as licence
+        // issuing would compute it - not merely that both said yes.
+        const [saved] = await db.select().from(schema.subscription).where(eq(schema.subscription.clientId, c.id));
+        const issuing = withTransaction(db, (tx) => storedSubscriptionRights(tx, saved));
+        if (drift) {
+          // Issuing refuses a drifted grant, so the preview must say it fell back.
+          await expect(issuing).rejects.toMatchObject({ code: 'module_dependency' });
+          expect(prev.body.grantDrifted).toBe(true);
+        } else {
+          const granted = await issuing;
+          expect(prev.body.grantDrifted).toBe(false);
+          expect(prev.body.modules).toEqual(granted.modules);
+          expect(prev.body.limits).toEqual(granted.limits);
+        }
       } else {
         expect(prev.body.ok).toBe(false);
         expect(prev.body.code).toBe(expectCode);
