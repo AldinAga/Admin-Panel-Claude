@@ -58,6 +58,19 @@ export function isValidLimitValue(v: unknown): v is LimitValue {
   return v === null || (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0);
 }
 
+// The plan's limits overwritten key by key by the overrides, plus the built-in
+// installations default. Shared so a preview of an UNCHANGED grant reports the
+// same limits the rules above would have produced. Entries/fromEntries rather
+// than property assignment, so a key named "__proto__" never reaches the prototype.
+export function mergeLimits(
+  planLimits: Record<string, LimitValue>,
+  overrides: Record<string, LimitValue>,
+): Record<string, LimitValue> {
+  const merged = new Map<string, LimitValue>([[INSTALLATIONS_LIMIT, DEFAULT_INSTALLATIONS]]);
+  for (const [key, value] of [...Object.entries(planLimits), ...Object.entries(overrides)]) merged.set(key, value);
+  return Object.fromEntries([...merged.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+}
+
 export function computeEntitlements(input: EntitlementInput): EntitlementResult {
   const known = new Map(input.modules.map((m) => [m.key, m]));
   const grandfatheredModules = new Set(input.previous?.modules ?? []);
@@ -120,13 +133,11 @@ export function computeEntitlements(input: EntitlementInput): EntitlementResult 
       return fail('unknown_limit', `Tip limita je povučen i ne može se dodati: "${key}".`);
     }
   }
-  const merged = new Map<string, LimitValue>([[INSTALLATIONS_LIMIT, DEFAULT_INSTALLATIONS]]);
-  for (const [key, value] of requested) merged.set(key, value);
 
   return {
     ok: true,
     modules: [...included].sort(),
-    limits: Object.fromEntries([...merged.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
+    limits: mergeLimits(input.plan.limits, input.limitOverrides),
   };
 }
 
