@@ -88,3 +88,20 @@ export function toPage<T>(
     nextCursor: rows.length > limit && last ? encodeCursor({ ts: last.ts, id: last.id }) : null,
   };
 }
+
+// Lists keyed on a bigserial seq alone (outbox, audit): it is unique and
+// monotonic, so unlike the (created_at, id) cursor above it needs no timestamp
+// round trip and cannot split rows that share a created_at.
+export const encodeSeqCursor = (seq: number): string => Buffer.from(JSON.stringify({ seq }), 'utf8').toString('base64url');
+
+export function parseSeqCursor(raw: unknown): number | undefined {
+  const s = single('cursor', raw);
+  if (s === undefined) return undefined;
+  try {
+    const c = JSON.parse(Buffer.from(s, 'base64url').toString('utf8')) as { seq?: unknown };
+    if (typeof c.seq === 'number' && Number.isSafeInteger(c.seq) && c.seq > 0) return c.seq;
+  } catch {
+    // fall through to the single error below
+  }
+  throw invalid('Parametar "cursor" nije ispravan.');
+}

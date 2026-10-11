@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { and, desc, eq, isNull, lt, sql } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service';
 import { DomainError } from '../common/errors';
-import { parseLimit, single } from '../common/pagination';
+import { encodeSeqCursor, parseLimit, parseSeqCursor, single } from '../common/pagination';
 import { asRecord, rejectUnknownFields, requiredText } from '../common/validation';
 import { DB, Db, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
@@ -22,21 +22,6 @@ export interface OutboxEventView {
 
 const invalidParam = (message: string) => new DomainError('validation_error', message, 400);
 const notFound = () => new DomainError('outbox_event_not_found', 'Događaj nije pronađen.', 404);
-
-// The list is keyed on seq alone: it is unique and monotonic, so unlike the
-// (created_at, id) cursor of the other lists it needs no timestamp round trip.
-const encodeSeqCursor = (seq: number): string => Buffer.from(JSON.stringify({ seq }), 'utf8').toString('base64url');
-function parseSeqCursor(raw: unknown): number | undefined {
-  const s = single('cursor', raw);
-  if (s === undefined) return undefined;
-  try {
-    const c = JSON.parse(Buffer.from(s, 'base64url').toString('utf8')) as { seq?: unknown };
-    if (typeof c.seq === 'number' && Number.isSafeInteger(c.seq) && c.seq > 0) return c.seq;
-  } catch {
-    // fall through to the single error below
-  }
-  throw invalidParam('Parametar "cursor" nije ispravan.');
-}
 
 function parseStuck(raw: unknown): boolean {
   const s = single('stuck', raw);

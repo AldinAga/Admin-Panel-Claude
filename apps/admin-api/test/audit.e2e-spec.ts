@@ -72,6 +72,71 @@ describe('GET /admin/v1/audit (e2e)', () => {
     expect(res.body.items).toHaveLength(50);
     expect(res.body.items[0].after).toEqual({ n: 59 });
     expect(res.body.items[49].after).toEqual({ n: 10 });
+    expect(typeof res.body.nextCursor).toBe("string");
+  });
+
+  it("the last page has nextCursor null (exactly one page of rows is not a next page)", async () => {
+    await seedEvents(3);
+    const { token } = await login(["readonly"]);
+    const res = await get(token, "?limit=3").expect(200);
+    expect(res.body.items).toHaveLength(3);
+    expect(res.body.nextCursor).toBeNull();
+  });
+
+  it("pages through 7 rows in 3 pages of 3, every row exactly once, newest first", async () => {
+    await seedEvents(7);
+    const { token } = await login(["readonly"]);
+    const seen: number[] = [];
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      const res: { body: { items: { after: { n: number } }[]; nextCursor: string | null } } = await get(token, "?limit=3" + (cursor ? "&cursor=" + cursor : "")).expect(200);
+      pages++;
+      seen.push(...res.body.items.map((i: { after: { n: number } }) => i.after.n));
+      cursor = res.body.nextCursor;
+    } while (cursor && pages < 10);
+    expect(pages).toBe(3);
+    expect(seen).toEqual([6, 5, 4, 3, 2, 1, 0]);
+  });
+
+  it("pages stay exact for events sharing one created_at (the cursor is seq, not time)", async () => {
+    await db.transaction(async (tx) => {
+      for (let i = 0; i < 7; i++) {
+        await tx.insert(schema.auditEvent).values({ actorType: "system", action: "client.update", entityType: "client", entityId: "c-1", after: { n: i } });
+      }
+    });
+    const { token } = await login(["readonly"]);
+    const seen: number[] = [];
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      const res: { body: { items: { after: { n: number } }[]; nextCursor: string | null } } = await get(token, "?limit=3" + (cursor ? "&cursor=" + cursor : "")).expect(200);
+      pages++;
+      seen.push(...res.body.items.map((i: { after: { n: number } }) => i.after.n));
+      cursor = res.body.nextCursor;
+    } while (cursor && pages < 10);
+    expect(seen).toEqual([6, 5, 4, 3, 2, 1, 0]);
+  });
+
+  it("paging keeps the entity filters", async () => {
+    await seedEvents(4, { entityType: "client", entityId: "c-1" });
+    await seedEvents(4, { entityType: "plan", entityId: "p-1" });
+    const { token } = await login(["readonly"]);
+    const first = await get(token, "?entityType=client&limit=3").expect(200);
+    const second = await get(token, "?entityType=client&limit=3&cursor=" + first.body.nextCursor).expect(200);
+    expect(first.body.items).toHaveLength(3);
+    expect(second.body.items).toHaveLength(1);
+    expect(second.body.nextCursor).toBeNull();
+    expect(second.body.items[0].entityType).toBe("client");
+  });
+
+  it("a malformed cursor -> 400 validation_error", async () => {
+    const { token } = await login(["readonly"]);
+    const forged = Buffer.from(JSON.stringify({ seq: "1; drop" }), "utf8").toString("base64url");
+    for (const bad of ["not-a-cursor", forged, Buffer.from("{}").toString("base64url")]) {
+      const res = await get(token, "?cursor=" + bad).expect(400);
+      expect(res.body.code).toBe("validation_error");
+    }
   });
 
   it('events written in one transaction come back in reverse insert order', async () => {
