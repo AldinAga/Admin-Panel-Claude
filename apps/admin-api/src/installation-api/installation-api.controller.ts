@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Headers, HttpCode, Post, Req, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { InstallationApiService } from './installation-api.service';
+import { InstallationThrottlerGuard } from '../common/rate-limit';
 import { InstallationAuthGuard, InstallationRequest } from './installation-auth.guard';
 
 // Does an If-None-Match header (a list of entity tags, `*`, or weak `W/` tags)
@@ -13,9 +14,11 @@ function etagMatches(header: string | undefined, etag: string): boolean {
 
 // Installation-facing routes, authenticated by signed request, not by an
 // operator session. Not under /admin/v1, so the operator permission scan does
-// not (and must not) apply.
+// not (and must not) apply. The throttle guard is listed first so it runs
+// before authentication: unauthenticated floods are limited too, and one
+// bucket per installation is shared by both routes.
 @Controller('v1')
-@UseGuards(InstallationAuthGuard)
+@UseGuards(InstallationThrottlerGuard, InstallationAuthGuard)
 export class InstallationApiController {
   constructor(private readonly api: InstallationApiService) {}
 

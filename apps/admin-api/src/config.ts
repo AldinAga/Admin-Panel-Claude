@@ -1,9 +1,12 @@
 import { isAbsolute } from 'node:path';
+import { parseTrustProxy } from './common/trust-proxy';
 
 export interface AppConfig {
   port: number;
   databaseUrl: string;
   signingKeysDir: string;
+  // false (default) | hop count | trusted addresses; see parseTrustProxy.
+  trustProxy: false | number | string[];
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
@@ -56,5 +59,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     port: intInRange(env, 'ADMIN_API_PORT', 4100, 1, 65535),
     databaseUrl: required(env, 'DATABASE_URL'),
     signingKeysDir: absolutePath(env, 'SIGNING_KEYS_DIR'),
+    trustProxy: parseTrustProxy(env.TRUST_PROXY),
   };
 }

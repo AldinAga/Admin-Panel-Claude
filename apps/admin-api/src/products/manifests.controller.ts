@@ -1,4 +1,5 @@
 import { Body, Controller, Post, Req, UseGuards } from '@nestjs/common';
+import { PublisherThrottlerGuard } from '../common/rate-limit';
 import { ServiceTokenGuard, ServiceTokenRequest } from '../service-tokens/service-token.guard';
 import { ManifestsService } from './manifests.service';
 
@@ -6,7 +7,7 @@ import { ManifestsService } from './manifests.service';
 // product-scoped service token, never by an operator session. A test scans
 // that every route here carries the ServiceTokenGuard.
 @Controller('v1/products/:productKey/manifests')
-@UseGuards(ServiceTokenGuard('product_publisher'))
+@UseGuards(PublisherThrottlerGuard, ServiceTokenGuard('product_publisher'))
 export class ManifestsController {
   constructor(private readonly manifests: ManifestsService) {}
 

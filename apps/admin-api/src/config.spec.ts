@@ -12,6 +12,7 @@ describe('loadConfig', () => {
       port: 4100,
       databaseUrl: 'postgres://x',
       signingKeysDir: KEYS,
+      trustProxy: false,
     });
   });
 
@@ -23,6 +24,12 @@ describe('loadConfig', () => {
     const cfg = loadConfig({ ...base, LICENSE_LEASE_DAYS: '14', GRACE_DAYS: '3' });
     expect(cfg).not.toHaveProperty('licenseLeaseDays');
     expect(cfg).not.toHaveProperty('graceDays');
+  });
+
+  it('reads TRUST_PROXY, off by default, and refuses an invalid value naming it', () => {
+    expect(loadConfig({ ...base, TRUST_PROXY: '1' }).trustProxy).toBe(1);
+    expect(loadConfig({ ...base, TRUST_PROXY: '10.0.0.0/8' }).trustProxy).toEqual(['10.0.0.0/8']);
+    expect(() => loadConfig({ ...base, TRUST_PROXY: 'yes' })).toThrow(/TRUST_PROXY/);
   });
 
   it('throws naming DATABASE_URL when it is missing', () => {

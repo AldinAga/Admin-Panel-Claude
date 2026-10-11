@@ -1,5 +1,4 @@
 import { Body, Controller, HttpCode, Param, Post, Req, UseGuards } from '@nestjs/common';
-import { SkipThrottle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { OperatorAuthGuard, OperatorRequest } from '../operators/operator-auth.guard';
 import { RequireFreshTotp, RequirePermission } from '../operators/permissions';
@@ -43,8 +42,6 @@ export class InstallationsPublicController {
   @Post('activate')
   @HttpCode(200)
   @UseGuards(ActivationThrottlerGuard)
-  // The login buckets belong to the login route.
-  @SkipThrottle({ ip: true, email: true })
   activate(@Body() body: unknown, @Req() req: Request) {
     return this.installations.activate(body, req.ip);
   }

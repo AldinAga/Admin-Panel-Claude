@@ -1,6 +1,7 @@
 import { Controller, Get, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { DomainError } from '../common/errors';
+import { KeysThrottlerGuard } from '../common/rate-limit';
 import { OperatorAuthGuard, OperatorRequest } from '../operators/operator-auth.guard';
 import { RequireFreshTotp, RequirePermission } from '../operators/permissions';
 import { KeysService } from './keys.service';
@@ -39,6 +40,7 @@ function parseSince(raw: unknown): Date {
 // The set is self-authenticating (acceptKeySet verifies its signature against
 // the set they already trust), so serving it openly leaks nothing.
 @Controller('v1/keys')
+@UseGuards(KeysThrottlerGuard)
 export class KeysPublicController {
   constructor(private readonly keys: KeysService) {}
 
