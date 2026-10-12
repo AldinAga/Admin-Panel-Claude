@@ -121,10 +121,12 @@ export function OperatorForm(props: Props) {
                 <FormField label="Ime" error={errors.name}>
                   {(p) => <input {...p} value={name} onChange={(e) => setName(e.target.value)} className={inputClass} />}
                 </FormField>
+                {/* Neither "temporary" nor "changed after the first login": the API has no password-change
+                    endpoint and the panel no such screen, so this password stays until that exists. */}
                 <FormField
-                  label="Privremena lozinka"
+                  label="Lozinka"
                   error={errors.password}
-                  hint={`Najmanje ${MIN_PASSWORD_LENGTH} znakova. Operater je menja posle prve prijave.`}
+                  hint={`Najmanje ${MIN_PASSWORD_LENGTH} znakova. Promena lozinke u panelu još ne postoji, pa operater ovu lozinku zadržava; predajte je bezbednim putem.`}
                 >
                   {(p) => (
                     <input {...p} type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} className={inputClass} />

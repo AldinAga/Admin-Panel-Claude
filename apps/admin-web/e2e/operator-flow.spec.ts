@@ -129,6 +129,8 @@ test('operator flow: login to a re-issued licence without the removed module', a
     const form = page.locator('form').filter({ has: page.getByLabel('Probni dani') });
     await form.getByLabel('Naziv', { exact: true }).fill('Osnovni');
     await form.getByLabel('Cena').fill('1200,00');
+    // A plan limit is a number or an explicit Neograničeno; empty is refused.
+    await form.getByLabel('Sobe (rooms)').fill('20');
     await form.getByRole('checkbox', { name: 'Recepcija' }).check();
     await form.getByRole('button', { name: 'Sačuvaj' }).click();
     await expect(form).toBeHidden();

@@ -30,11 +30,15 @@ export function useOperatorActions() {
   return {
     async create(input: NewOperatorInput, totp: string): Promise<CreatedOperator> {
       const created = await api('POST', 'operators', { body: input, totp, schema: createdOperatorSchema });
-      await queryClient.invalidateQueries({ queryKey: ['operators'] });
+      // Not awaited: the secret exists only in this return value. If the list refetch hit a 401, the
+      // session handler would unload the page before the caller could show it, and it would be lost.
+      void queryClient.invalidateQueries({ queryKey: ['operators'] });
       return created;
     },
     async update(id: string, changes: { roles?: string[]; status?: 'active' | 'disabled' }, totp: string): Promise<void> {
       await api('PATCH', `operators/${encodeURIComponent(id)}`, { body: changes, totp, schema: z.unknown() });
+      // Editing yourself changes your own roles, and with them what the UI should offer.
+      void queryClient.invalidateQueries({ queryKey: ['me'] });
       await queryClient.invalidateQueries({ queryKey: ['operators'] });
     },
   };

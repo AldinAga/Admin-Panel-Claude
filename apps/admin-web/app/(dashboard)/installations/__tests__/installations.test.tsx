@@ -321,6 +321,24 @@ describe('Nova instalacija on the subscription page', () => {
     expect(JSON.stringify(qc.getMutationCache().getAll().map((m) => m.state.data))).not.toContain(CODE);
   });
 
+  it('shows the activation code even when the list refetch after creating never settles', async () => {
+    // A 401 during that refetch unloads the page; the code must already be on screen by then,
+    // so creating must not wait for the refetch. Here the refetch simply never answers.
+    const base = fetchMock.getMockImplementation()!;
+    let created = false;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      const p = new URL(url, 'http://x').pathname;
+      const method = init?.method ?? 'GET';
+      if (created && p === '/api/admin/installations' && method === 'GET') return new Promise<Response>(() => {});
+      if (p === '/api/admin/subscriptions/s-1/installations' && method === 'POST') created = true;
+      return base(url, init);
+    });
+    const { dialog } = await createOne();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Napravi instalaciju' }));
+    const secret = await screen.findByRole('dialog', { name: 'Aktivacioni kod' }, SLOW);
+    expect(within(secret).getByText('ABCDE-FGHJK')).toBeInTheDocument();
+  });
+
   it('creates one installation when the form is submitted twice', async () => {
     const { dialog } = await createOne();
     const form = within(dialog).getByRole('button', { name: 'Napravi instalaciju' }).closest('form') as HTMLFormElement;

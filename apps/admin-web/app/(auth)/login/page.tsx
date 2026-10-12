@@ -8,6 +8,7 @@ import { apiRequest, ApiError } from '@/lib/api';
 import { safeNext } from '@/lib/safe-next';
 import { FormField } from '@/components/FormField';
 
+const TOTP_FORMAT = /^\d{6}$/;
 const loginResponseSchema = z.object({ expiresAt: z.string(), absoluteExpiresAt: z.string() });
 
 function LoginForm() {
@@ -17,13 +18,21 @@ function LoginForm() {
   const [password, setPassword] = useState('');
   const [totp, setTotp] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [totpError, setTotpError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     if (pending) return;
-    setPending(true);
     setError(null);
+    // The form is noValidate (so our own Serbian messages show, not the browser's), which also
+    // skipped the pattern check: a short code reached the API and spent a login-throttle attempt.
+    if (!TOTP_FORMAT.test(totp)) {
+      setTotpError('Unesite šestocifreni kod iz aplikacije.');
+      return;
+    }
+    setTotpError(null);
+    setPending(true);
     try {
       await apiRequest('POST', '/api/auth/login', {
         body: { email, password, totp },
@@ -83,7 +92,7 @@ function LoginForm() {
               </div>
             )}
           </FormField>
-          <FormField label="Kod iz aplikacije" hint="Šestocifreni kod iz aplikacije za autentifikaciju.">
+          <FormField label="Kod iz aplikacije" error={totpError} hint="Šestocifreni kod iz aplikacije za autentifikaciju.">
             {(p) => (
               <div className="login-field relative">
                 <KeyRound className="login-input-icon" aria-hidden="true" />
@@ -96,7 +105,10 @@ function LoginForm() {
                   maxLength={6}
                   required
                   value={totp}
-                  onChange={(e) => setTotp(e.target.value.replace(/\D/g, ''))}
+                  onChange={(e) => {
+                    setTotp(e.target.value.replace(/\D/g, ''));
+                    setTotpError(null);
+                  }}
                   className="login-input"
                 />
               </div>

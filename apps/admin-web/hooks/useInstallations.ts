@@ -48,7 +48,9 @@ export function useInstallationActions() {
         body: input,
         schema: createdInstallationSchema,
       });
-      await queryClient.invalidateQueries({ queryKey: ['installations'] });
+      // Not awaited: the activation code exists only in this return value. If the list refetch hit a 401,
+      // the session handler would unload the page before the caller could show it, and it would be lost.
+      void queryClient.invalidateQueries({ queryKey: ['installations'] });
       // Subscription lists show an installation count.
       void queryClient.invalidateQueries({ queryKey: ['subscriptions'] });
       return created;

@@ -32,6 +32,15 @@ const dateOf = (iso: string) => iso.slice(0, 10);
 const toIso = (date: string) => `${date}T00:00:00.000Z`;
 const validDate = (date: string) => DATE_ONLY.test(date) && !Number.isNaN(Date.parse(toIso(date)));
 
+/**
+ * The operator's own calendar date. toISOString() is UTC, so in Belgrade between midnight and 01:00/02:00
+ * it proposed yesterday as the start of a new subscription.
+ */
+function localDate(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 /** Start + one plan period, clamped to the end of the month (31 January + 1 month = 28/29 February). */
 function addPeriod(date: string, period: string): string {
   if (!validDate(date)) return '';
@@ -78,7 +87,7 @@ export function SubscriptionForm({
   // An inactive plan blocks moving ONTO it, not editing a subscription that already sits on it.
   const offeredPlans = plans.filter((p) => p.active || p.id === subscription?.planId);
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDate(new Date());
   const [planId, setPlanId] = useState(subscription?.planId ?? '');
   const [status, setStatus] = useState(subscription?.status ?? 'active');
   const [start, setStart] = useState(subscription ? dateOf(subscription.currentPeriodStart) : today);

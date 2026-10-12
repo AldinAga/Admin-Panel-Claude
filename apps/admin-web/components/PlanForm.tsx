@@ -15,7 +15,16 @@ const ERROR_CODE_FIELD: Record<string, string> = {
 };
 
 const INSTALLATIONS = 'installations';
-const inputClass = 'w-full rounded-md border border-gray-300 px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-800';
+const DEFAULT_INSTALLATIONS = 1;
+const LIMIT_REQUIRED = 'Unesite broj ili označite Neograničeno.';
+const LIMIT_NOT_WHOLE = 'Limit mora biti ceo broj.';
+const inputClass =
+  'w-full rounded-md border border-gray-300 px-3 py-2 text-sm disabled:opacity-60 dark:border-gray-600 dark:bg-gray-800';
+
+interface LimitDraft {
+  text: string;
+  unlimited: boolean;
+}
 
 /** 123456 -> "1234,56": the plain form the price input accepts back through toMinor (no thousands dots). */
 function minorToInput(minor: number): string {
@@ -45,17 +54,23 @@ export function PlanForm({
   const [active, setActive] = useState(initial?.active ?? true);
 
   // A retired limit type is only shown while the plan still carries it; it cannot be newly added.
-  // The built-in installations limit is not a catalogue row; it comes first. Absent means 1 (API default), null unlimited.
+  // The built-in installations limit is not a catalogue row; it comes first.
   const limitTypes = [
     { key: INSTALLATIONS, name: 'Instalacije', unit: null as string | null, deprecated: false },
     ...catalogue.limitTypes.filter((l) => !l.deprecated || (initial && l.key in initial.limits)),
   ];
-  const [limitText, setLimitText] = useState<Record<string, string>>(() =>
+  // Same explicit model as SubscriptionForm: "unlimited" is a checkbox that sends null, never an empty field.
+  // An empty field used to mean unlimited here and "inherit the plan" there, so the same gesture meant
+  // opposite things on two screens. Now an empty number with the box off is simply refused.
+  // A stored null prefills as checked; an absent installations limit is the API default 1; an absent
+  // catalogue limit starts empty so the operator has to choose rather than inherit a silent unlimited.
+  const [limitDrafts, setLimitDrafts] = useState<Record<string, LimitDraft>>(() =>
     Object.fromEntries(
       limitTypes.map((l) => {
+        const has = initial ? l.key in initial.limits : false;
         const stored = initial?.limits[l.key];
-        if (l.key === INSTALLATIONS && stored === undefined) return [l.key, '1'];
-        return [l.key, stored == null ? '' : String(stored)];
+        if (l.key === INSTALLATIONS && !has) return [l.key, { text: String(DEFAULT_INSTALLATIONS), unlimited: false }];
+        return [l.key, { text: has && stored !== null ? String(stored) : '', unlimited: has && stored === null }];
       })
     )
   );
@@ -96,15 +111,14 @@ export function PlanForm({
       return setFieldError({ field: 'trial', message: 'Probni dani moraju biti ceo broj od 0 do 365.' });
     }
 
-    // Empty means "bez ograničenja" and is sent as an explicit null; a typed value must be a whole number.
     const limits: Record<string, LimitValue> = Object.fromEntries(carried);
     for (const l of limitTypes) {
-      const text = (limitText[l.key] ?? '').trim();
-      if (text === '') limits[l.key] = null;
+      const draft = limitDrafts[l.key] ?? { text: '', unlimited: false };
+      const text = draft.text.trim();
+      if (draft.unlimited) limits[l.key] = null;
+      else if (text === '') return setFieldError({ field: `limit:${l.key}`, message: LIMIT_REQUIRED });
       else if (/^\d+$/.test(text) && Number.isSafeInteger(Number(text))) limits[l.key] = Number(text);
-      else {
-        return setFieldError({ field: `limit:${l.key}`, message: 'Limit mora biti ceo broj ili prazno polje za bez ograničenja.' });
-      }
+      else return setFieldError({ field: `limit:${l.key}`, message: LIMIT_NOT_WHOLE });
     }
 
     inFlight.current = true;
@@ -201,27 +215,38 @@ export function PlanForm({
         <fieldset className="space-y-2">
           <legend className="mb-1 text-sm font-medium">Limiti</legend>
           <div className="grid gap-4 sm:grid-cols-2">
-            {limitTypes.map((l) => (
-              <FormField
-                key={l.key}
-                label={l.unit ? `${l.name} (${l.unit})` : l.name}
-                error={errorFor(`limit:${l.key}`)}
-                hint={l.key === INSTALLATIONS ? 'Prazno = neograničeno' : 'Prazno = bez ograničenja'}
-              >
-                {(p) => (
-                  <input
-                    {...p}
-                    value={limitText[l.key] ?? ''}
-                    onChange={(e) => {
-                      setLimitText((t) => ({ ...t, [l.key]: e.target.value }));
-                      clear(`limit:${l.key}`);
-                    }}
-                    inputMode="numeric"
-                    className={inputClass}
-                  />
-                )}
-              </FormField>
-            ))}
+            {limitTypes.map((l) => {
+              const draft = limitDrafts[l.key] ?? { text: '', unlimited: false };
+              const set = (next: LimitDraft) => {
+                setLimitDrafts((d) => ({ ...d, [l.key]: next }));
+                clear(`limit:${l.key}`);
+              };
+              return (
+                <div key={l.key} className="space-y-1">
+                  <FormField label={l.unit ? `${l.name} (${l.unit})` : l.name} error={errorFor(`limit:${l.key}`)}>
+                    {(p) => (
+                      <input
+                        {...p}
+                        value={draft.text}
+                        disabled={draft.unlimited}
+                        onChange={(e) => set({ text: e.target.value, unlimited: false })}
+                        inputMode="numeric"
+                        className={inputClass}
+                      />
+                    )}
+                  </FormField>
+                  <label className="inline-flex items-center gap-2 text-xs">
+                    <input
+                      type="checkbox"
+                      aria-label={`Neograničeno (${l.name})`}
+                      checked={draft.unlimited}
+                      onChange={(e) => set({ text: '', unlimited: e.target.checked })}
+                    />
+                    Neograničeno
+                  </label>
+                </div>
+              );
+            })}
           </div>
         </fieldset>
       )}

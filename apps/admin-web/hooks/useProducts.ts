@@ -138,7 +138,9 @@ export function useServiceTokenActions(productId: string) {
   return {
     async create(input: { role: ServiceTokenRole; name: string }, totp: string): Promise<CreatedServiceToken> {
       const created = await api('POST', base, { body: input, totp, schema: createdServiceTokenSchema });
-      await queryClient.invalidateQueries({ queryKey: ['service-tokens', productId] });
+      // Not awaited: the token exists only in this return value. If the list refetch hit a 401, the
+      // session handler would unload the page before the caller could show it, and it would be lost.
+      void queryClient.invalidateQueries({ queryKey: ['service-tokens', productId] });
       return created;
     },
     async revoke(tokenId: string, totp: string): Promise<void> {

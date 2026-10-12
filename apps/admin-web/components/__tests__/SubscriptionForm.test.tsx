@@ -255,6 +255,27 @@ describe('SubscriptionForm', () => {
     });
   });
 
+  describe('default start date', () => {
+    const originalTz = process.env.TZ;
+    afterEach(() => {
+      vi.useRealTimers();
+      process.env.TZ = originalTz;
+    });
+
+    // Belgrade is UTC+2 in October: 23:30 UTC on the 11th is already 01:30 on the 12th locally,
+    // and the operator expects "today" to be the date on their own calendar.
+    it.each([
+      ['just after local midnight', '2026-10-11T22:30:00.000Z', '2026-10-12'],
+      ['just before local midnight', '2026-10-12T21:30:00.000Z', '2026-10-12'],
+    ])('is the local date %s', (_label, now, expected) => {
+      process.env.TZ = 'Europe/Belgrade';
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(now));
+      render(<SubscriptionForm catalogue={catalogue} plans={plans} clientId="c-9" submitLabel="Sačuvaj" onSubmit={vi.fn()} />);
+      expect(screen.getByLabelText('Početak perioda')).toHaveValue(expected);
+    });
+  });
+
   it('renders a cancelled subscription read-only: nothing enabled, no save, no preview request', () => {
     renderEdit(undefined, detail({ status: 'cancelled' }));
     const controls = [...screen.getAllByRole('checkbox'), ...screen.getAllByRole('textbox'), ...screen.getAllByRole('combobox')];

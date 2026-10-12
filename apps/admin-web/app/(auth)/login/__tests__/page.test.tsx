@@ -46,6 +46,19 @@ describe('login page', () => {
     });
   });
 
+  it.each([['12345'], ['']])('sends no request for a TOTP of %j and says why', async (code) => {
+    // Every login attempt counts against the API's throttle; a code that cannot be right must not spend one.
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(200, OK));
+    render(<LoginPage />);
+    await userEvent.type(screen.getByLabelText('E-pošta'), 'op@example.com');
+    await userEvent.type(screen.getByLabelText('Lozinka'), 'tajna-lozinka');
+    if (code) await userEvent.type(screen.getByLabelText('Kod iz aplikacije'), code);
+    await userEvent.click(screen.getByRole('button', { name: 'Prijavi se' }));
+    expect(await screen.findByText('Unesite šestocifreni kod iz aplikacije.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Kod iz aplikacije').getAttribute('aria-invalid')).toBe('true');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('returns to a same-origin next path', async () => {
     search = 'next=%2Fclients';
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(200, OK));

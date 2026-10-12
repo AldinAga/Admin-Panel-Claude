@@ -177,6 +177,7 @@ describe('ProductDetailPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Novi plan' }));
     fireEvent.change(screen.getByLabelText('Naziv'), { target: { value: 'Pro' } });
     fireEvent.change(screen.getByLabelText('Cena'), { target: { value: '2.400,50' } });
+    fireEvent.change(screen.getByLabelText('Uređaji (kom)'), { target: { value: '5' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sačuvaj' }));
     await waitFor(() => expect(calls('POST', '/api/admin/products/p-1/plans').length).toBe(1));
     expect(JSON.parse(String(calls('POST', '/api/admin/products/p-1/plans')[0][1].body)).priceMinor).toBe(240050);
@@ -253,6 +254,30 @@ describe('ProductDetailPage', () => {
     expect(document.body.textContent).not.toContain(SECRET);
     expect(JSON.stringify(qc.getQueryCache().getAll().map((q) => q.state.data))).not.toContain(SECRET);
     expect(JSON.stringify(qc.getMutationCache().getAll().map((m) => m.state.data))).not.toContain(SECRET);
+  });
+
+  it('shows a new service token even when the list refetch after creating never settles', async () => {
+    // A 401 during that refetch unloads the page; the token must already be on screen by then,
+    // so creating must not wait for the refetch. Here the refetch simply never answers.
+    const base = fetchMock.getMockImplementation()!;
+    let created = false;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      const p = new URL(url, 'http://x').pathname;
+      const method = init?.method ?? 'GET';
+      if (created && p === '/api/admin/products/p-1/service-tokens' && method === 'GET') return new Promise<Response>(() => {});
+      if (p === '/api/admin/products/p-1/service-tokens' && method === 'POST') created = true;
+      return base(url, init);
+    });
+    renderWith(<ProductDetailPage />);
+    await screen.findByText('Token 1');
+    fireEvent.click(screen.getByRole('button', { name: 'Novi token' }));
+    fireEvent.change(screen.getByLabelText('Naziv tokena'), { target: { value: 'CI izdavač' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Napravi token' }));
+    const totp = await screen.findByRole('dialog', { name: 'Novi servisni token' });
+    fireEvent.change(within(totp).getByLabelText('Kod iz aplikacije za autentifikaciju'), { target: { value: '123456' } });
+    fireEvent.click(within(totp).getByRole('button', { name: 'Potvrdi' }));
+    const secretDialog = await screen.findByRole('dialog', { name: 'Servisni token' }, { timeout: 3000 });
+    expect(within(secretDialog).getByText(SECRET)).toBeTruthy();
   });
 
   it('revokes a token through a fresh TOTP', async () => {

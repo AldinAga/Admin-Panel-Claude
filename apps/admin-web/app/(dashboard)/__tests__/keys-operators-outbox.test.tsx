@@ -184,6 +184,17 @@ describe('KeysPage', () => {
     expect(screen.queryByRole('button', { name: 'Rotiraj ključ' })).toBeNull();
   });
 
+  it.each([
+    [['key.rotate'], true],
+    [[], false],
+  ])('with permissions %j, once me has loaded, "Rotiraj ključ" is shown: %s', async (granted, shown) => {
+    permissions = granted;
+    const { qc } = renderWith(<KeysPage />);
+    await screen.findByRole('table', { name: 'Ključevi' }, SLOW);
+    await waitFor(() => expect(qc.getQueryData(['me'])).toBeDefined());
+    expect(screen.queryByRole('button', { name: 'Rotiraj ključ' }) !== null).toBe(shown);
+  });
+
   it('shows other errors as received', async () => {
     keysResponse = () => json({ code: 'boom', message: 'Baza nije dostupna.' }, 500);
     renderWith(<KeysPage />);
@@ -213,13 +224,63 @@ describe('OperatorsPage', () => {
     expect(screen.queryByRole('button', { name: 'Novi operater' })).toBeNull();
   });
 
+  it.each([
+    [['operator.manage'], true],
+    [[], false],
+  ])('with permissions %j, once me has loaded, "Novi operater" and "Izmeni" are shown: %s', async (granted, shown) => {
+    permissions = granted;
+    const { qc } = renderWith(<OperatorsPage />);
+    await screen.findByRole('table', { name: 'Operateri' }, SLOW);
+    await waitFor(() => expect(qc.getQueryData(['me'])).toBeDefined());
+    expect(screen.queryByRole('button', { name: 'Novi operater' }) !== null).toBe(shown);
+    expect(screen.queryByRole('button', { name: 'Izmeni ana@firma.rs' }) !== null).toBe(shown);
+  });
+
+  it('does not promise a password change the panel cannot do', async () => {
+    renderWith(<OperatorsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Novi operater' }, SLOW));
+    const dialog = await screen.findByRole('dialog', { name: 'Novi operater' });
+    // There is no password-change endpoint or screen: no "temporary", no "changes it after the first login".
+    expect(within(dialog).queryByLabelText(/Privremena/)).toBeNull();
+    expect(dialog.textContent).not.toMatch(/menja posle prve prijave/);
+    expect(within(dialog).getByText(/promena lozinke u panelu još ne postoji/i)).toBeInTheDocument();
+  });
+
+  it('shows the otpauth address even when the operators refetch after creating never settles', async () => {
+    // A 401 during that refetch unloads the page; the address must already be on screen by then.
+    const base = fetchMock.getMockImplementation()!;
+    let created = false;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      const p = new URL(url, 'http://x').pathname;
+      const method = init?.method ?? 'GET';
+      if (created && p === '/api/admin/operators' && method === 'GET') return new Promise<Response>(() => {});
+      if (p === '/api/admin/operators' && method === 'POST') created = true;
+      return base(url, init);
+    });
+    const { dialog } = await fillNew();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Nastavi' }));
+    fireEvent.click(within(await totpDialog('Potvrda izmene operatera')).getByRole('button', { name: 'Potvrdi' }));
+    const secret = await screen.findByRole('dialog', { name: 'Podešavanje aplikacije za autentifikaciju' }, SLOW);
+    expect(within(secret).getByText(OTPAUTH)).toBeInTheDocument();
+  });
+
+  it('re-reads me after an operator edit, so editing yourself refreshes what the UI offers', async () => {
+    const dialog = await startEdit();
+    fireEvent.change(within(dialog).getByLabelText('Status'), { target: { value: 'disabled' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Nastavi' }));
+    const before = calls('GET', '/api/auth/me').length;
+    fireEvent.click(within(await totpDialog('Potvrda izmene operatera')).getByRole('button', { name: 'Potvrdi' }));
+    await waitFor(() => expect(calls('PATCH', '/api/admin/operators/op-1')).toHaveLength(1));
+    await waitFor(() => expect(calls('GET', '/api/auth/me').length).toBeGreaterThan(before));
+  });
+
   async function fillNew(over: { email?: string; name?: string; password?: string; role?: string } = {}) {
     const view = renderWith(<OperatorsPage />);
     fireEvent.click(await screen.findByRole('button', { name: 'Novi operater' }, SLOW));
     const dialog = await screen.findByRole('dialog', { name: 'Novi operater' });
     fireEvent.change(within(dialog).getByLabelText('E-pošta'), { target: { value: over.email ?? 'novi@firma.rs' } });
     fireEvent.change(within(dialog).getByLabelText('Ime'), { target: { value: over.name ?? 'Novi Operater' } });
-    fireEvent.change(within(dialog).getByLabelText('Privremena lozinka'), { target: { value: over.password ?? 'privremena-lozinka-1' } });
+    fireEvent.change(within(dialog).getByLabelText('Lozinka'), { target: { value: over.password ?? 'privremena-lozinka-1' } });
     fireEvent.click(within(dialog).getByLabelText(over.role ?? 'Podrška'));
     return { ...view, dialog };
   }
@@ -393,11 +454,17 @@ describe('OutboxPage', () => {
     expect(screen.queryByRole('dialog', { name: 'Potvrda odbacivanja događaja' })).toBeNull();
   });
 
-  it('says "Nemate dozvolu" on 403 and hides the discard action without outbox.manage', async () => {
-    permissions = [];
-    renderWith(<OutboxPage />);
+  // Gating is only meaningful once /api/auth/me has answered: before that can() is false for everyone,
+  // so a "hidden" assertion made earlier would pass whatever the permissions were.
+  it.each([
+    [['outbox.manage'], true],
+    [[], false],
+  ])('with permissions %j, once me has loaded, the discard action is shown: %s', async (granted, shown) => {
+    permissions = granted;
+    const { qc } = renderWith(<OutboxPage />);
     await screen.findByRole('table', { name: 'Red događaja' }, SLOW);
-    expect(screen.queryByRole('button', { name: 'Odbaci događaj 7' })).toBeNull();
+    await waitFor(() => expect(qc.getQueryData(['me'])).toBeDefined());
+    expect(screen.queryByRole('button', { name: 'Odbaci događaj 7' }) !== null).toBe(shown);
   });
 
   it('says "Nemate dozvolu" when the API refuses the list', async () => {
