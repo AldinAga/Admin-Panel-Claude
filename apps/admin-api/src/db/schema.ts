@@ -248,8 +248,16 @@ export const ownerInvite = pgTable(
     codeHash: bytea('code_hash').notNull().unique(),
     expiresAt: ts('expires_at').notNull(),
     usedAt: ts('used_at'),
+    // Superseded by a newer invite, or locked after too many wrong codes; see 0009_owner_invite_attempts.sql.
+    voidedAt: ts('voided_at'),
+    failedAttempts: integer('failed_attempts').notNull().default(0),
   },
-  (t) => [index('owner_invite_subscription_idx').on(t.subscriptionId, t.createdAt.desc())],
+  (t) => [
+    index('owner_invite_subscription_idx').on(t.subscriptionId, t.createdAt.desc()),
+    uniqueIndex('owner_invite_one_live_idx')
+      .on(t.subscriptionId)
+      .where(sql`used_at IS NULL AND voided_at IS NULL`),
+  ],
 );
 
 export const license = pgTable('license', {

@@ -1,5 +1,5 @@
 import { INestApplication } from '@nestjs/common';
-import { eq, isNull } from 'drizzle-orm';
+import { eq, isNull, sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -92,21 +92,53 @@ describe('owner invites (e2e)', () => {
       expect(JSON.stringify(await db.select().from(schema.auditEvent))).not.toContain(code);
     });
 
-    it('a new invite supersedes the old one: only the newest hash is readable and the old one cannot be claimed', async () => {
+    it('a new invite supersedes the old one: the old code no longer claims, the new one does', async () => {
       const s = await seedSubscription(db, { now: new Date() });
       const token = await tokenFor(s.productId);
       const first = (await issue(await operator('owner'), s.subscriptionId)).body;
       const second = (await issue(await operator('sales'), s.subscriptionId, { email: 'drugi@example.com' })).body;
       expect(second.code).not.toBe(first.code);
 
-      const read = await getInvite(s, token).expect(200);
-      expect(read.body.codeHash).toBe(sha256hex(second.code));
-      expect(read.body.email).toBe('drugi@example.com');
+      expect((await getInvite(s, token).expect(200)).body.email).toBe('drugi@example.com');
+      const stale = await claim(s, token, { code: first.code, email: 'drugi@example.com' }).expect(409);
+      expect(stale.body.code).toBe('invite_invalid');
+      await claim(s, token, { code: second.code, email: 'drugi@example.com' }).expect(200);
+    });
 
-      // A child that verified the OLD code and claims with its hash is refused.
-      const stale = await claim(s, token, { codeHash: sha256hex(first.code) }).expect(409);
-      expect(stale.body.code).toBe('invite_expired');
-      await claim(s, token, { codeHash: sha256hex(second.code) }).expect(200);
+    it('two parallel issues leave exactly one live invite and only its code claims', async () => {
+      const s = await seedSubscription(db, { now: new Date() });
+      const token = await tokenFor(s.productId);
+      const [a, b] = [await operator('owner'), await operator('sales')];
+      // TOTPs first, both requests built in the same tick (one listener per app).
+      const codes = [await totpFor(a.op.totpSecret), await totpFor(b.op.totpSecret)];
+      const post = (who: typeof a, totp: string, email: string) =>
+        http().post(`/admin/v1/subscriptions/${s.subscriptionId}/owner-invite`).set('Authorization', `Bearer ${who.token}`).set('X-TOTP', totp).send({ email });
+      const results = await Promise.all([post(a, codes[0], 'a@example.com'), post(b, codes[1], 'b@example.com')]);
+      expect(results.map((r) => r.status)).toEqual([201, 201]);
+
+      const rows = await db.select().from(schema.ownerInvite);
+      expect(rows).toHaveLength(2);
+      const live = rows.filter((r) => r.usedAt === null && r.voidedAt === null);
+      expect(live).toHaveLength(1);
+      const liveIdx = results.findIndex((r) => Buffer.from(live[0].codeHash).toString('hex') === sha256hex(r.body.code));
+      expect(liveIdx).toBeGreaterThanOrEqual(0);
+      const emails = ['a@example.com', 'b@example.com'];
+      const voidedIdx = 1 - liveIdx;
+
+      expect((await getInvite(s, token).expect(200)).body.email).toBe(emails[liveIdx]);
+      const wrong = await claim(s, token, { code: results[voidedIdx].body.code, email: emails[voidedIdx] }).expect(409);
+      expect(wrong.body.code).toBe('invite_invalid');
+      await claim(s, token, { code: results[liveIdx].body.code, email: emails[liveIdx] }).expect(200);
+    });
+
+    it("the expiry is computed by the database: exactly 72 h after the row's own database timestamp", async () => {
+      const s = await seedSubscription(db, { now: new Date() });
+      const res = await issue(await operator('owner'), s.subscriptionId);
+      expect(res.status).toBe(201);
+      const { rows } = await db.execute<{ ok: boolean }>(
+        sql`SELECT (expires_at - created_at) = interval '72 hours' AS ok FROM owner_invite`,
+      );
+      expect(rows[0].ok).toBe(true);
     });
 
     it('without a fresh X-TOTP -> 401 totp_required and nothing is created', async () => {
@@ -156,7 +188,7 @@ describe('owner invites (e2e)', () => {
   });
 
   describe('hosted: GET owner-invite', () => {
-    it('returns { email, codeHash, expiresAt, usedAt } of the newest invite; 404 when there is none', async () => {
+    it('returns { email, expiresAt, usedAt } and NO hash of the code; 404 when there is none', async () => {
       const s = await seedSubscription(db, { now: new Date() });
       const token = await tokenFor(s.productId);
       const none = await getInvite(s, token).expect(404);
@@ -164,25 +196,22 @@ describe('owner invites (e2e)', () => {
 
       const issued = (await issue(await operator('owner'), s.subscriptionId)).body;
       const res = await getInvite(s, token).expect(200);
-      expect(res.body).toEqual({
-        email: 'vlasnik@example.com',
-        codeHash: sha256hex(issued.code),
-        expiresAt: issued.expiresAt,
-        usedAt: null,
-      });
+      expect(res.body).toEqual({ email: 'vlasnik@example.com', expiresAt: issued.expiresAt, usedAt: null });
+      expect(JSON.stringify(res.body)).not.toContain(sha256hex(issued.code));
+      expect(JSON.stringify(res.body)).not.toContain(issued.code);
     });
 
-    it('only sees its own product: another product\'s token -> 403, a foreign subscription id under own key -> 404, no token -> 401', async () => {
+    it("only sees its own product: another product's token -> 403, a foreign subscription id under own key -> 404, no token -> 401", async () => {
       const a = await seedSubscription(db, { now: new Date() });
       const b = await seedSubscription(db, { now: new Date() });
-      await issue(await operator('owner'), b.subscriptionId);
+      const issuedB = (await issue(await operator('owner'), b.subscriptionId)).body;
       const ta = await tokenFor(a.productId);
 
       expect((await getInvite(b, ta).expect(403)).body.code).toBe('forbidden_product');
       const foreign = await getInvite(a, ta, b.subscriptionId).expect(404);
       expect(foreign.body.code).toBe('invite_not_found');
       expect(JSON.stringify(foreign.body)).not.toContain('vlasnik@example.com');
-      await claim(a, ta, {}, b.subscriptionId).expect(404);
+      await claim(a, ta, { code: issuedB.code, email: 'vlasnik@example.com' }, b.subscriptionId).expect(404);
       expect(await db.select().from(schema.ownerInvite).where(isNull(schema.ownerInvite.usedAt))).toHaveLength(1);
       await getInvite(a).expect(401);
       const pub = await tokenFor(a.productId, 'product_publisher');
@@ -191,67 +220,132 @@ describe('owner invites (e2e)', () => {
   });
 
   describe('hosted: POST owner-invite/claim', () => {
-    it('claims once: 200 with usedAt, a service-actor audit row; the second claim -> 409 invite_used', async () => {
+    const EMAIL = 'vlasnik@example.com';
+    const invite = async (s: Seed) => (await issue(await operator('owner'), s.subscriptionId)).body as { code: string; expiresAt: string };
+    const attempts = async () => (await db.select().from(schema.ownerInvite))[0].failedAttempts;
+
+    it('right code + email: 200 with usedAt, used_at set, a service-actor audit row without the code or its hash', async () => {
       const s = await seedSubscription(db, { now: new Date() });
       const token = await tokenFor(s.productId);
-      const issued = (await issue(await operator('owner'), s.subscriptionId)).body;
+      const issued = await invite(s);
 
-      const ok = await claim(s, token, { codeHash: sha256hex(issued.code) }).expect(200);
+      // Code typed as on paper (lower case, dashes) and an e-mail in other case still match.
+      const typed = `${issued.code.slice(0, 4)}-${issued.code.slice(4, 8)}-${issued.code.slice(8)}`.toLowerCase();
+      const ok = await claim(s, token, { code: typed, email: ' Vlasnik@Example.COM ' }).expect(200);
       expect(typeof ok.body.usedAt).toBe('string');
+      expect(Object.keys(ok.body)).toEqual(['usedAt']);
       const [row] = await db.select().from(schema.ownerInvite);
       expect(row.usedAt).not.toBeNull();
 
       const trail = await audits('owner_invite.claim');
       expect(trail).toHaveLength(1);
       expect(trail[0].actorType).toBe('service');
-      expect(JSON.stringify(await db.select().from(schema.auditEvent))).not.toContain(issued.code);
+      const everything = JSON.stringify(await db.select().from(schema.auditEvent));
+      expect(everything).not.toContain(issued.code);
+      expect(everything).not.toContain(sha256hex(issued.code));
+      expect(JSON.stringify(ok.body)).not.toContain(issued.code);
 
-      const again = await claim(s, token).expect(409);
+      const again = await claim(s, token, { code: issued.code, email: EMAIL }).expect(409);
       expect(again.body.code).toBe('invite_used');
       expect(await audits('owner_invite.claim')).toHaveLength(1);
       expect((await getInvite(s, token).expect(200)).body.usedAt).toBe(ok.body.usedAt);
     });
 
-    it('an expired invite -> 409 invite_expired and it is not marked used', async () => {
+    it('wrong code -> 409 invite_invalid, failed_attempts + 1, nothing leaks, invite stays usable', async () => {
       const s = await seedSubscription(db, { now: new Date() });
       const token = await tokenFor(s.productId);
-      await issue(await operator('owner'), s.subscriptionId);
+      const issued = await invite(s);
+      const res = await claim(s, token, { code: 'AAAAAAAAAAAA', email: EMAIL }).expect(409);
+      expect(res.body.code).toBe('invite_invalid');
+      expect(JSON.stringify(res.body)).not.toContain(issued.code);
+      expect(await attempts()).toBe(1);
+      const trail = await audits('owner_invite.claim_failed');
+      expect(trail).toHaveLength(1);
+      expect(JSON.stringify(trail)).not.toContain(issued.code);
+      expect(JSON.stringify(trail)).not.toContain('AAAAAAAAAAAA');
+      await claim(s, token, { code: issued.code, email: EMAIL }).expect(200);
+    });
+
+    it('right code, wrong email -> the same 409 invite_invalid (no hint which half was wrong) and the attempt counts', async () => {
+      const s = await seedSubscription(db, { now: new Date() });
+      const token = await tokenFor(s.productId);
+      const issued = await invite(s);
+      const wrongCode = await claim(s, token, { code: 'AAAAAAAAAAAA', email: EMAIL }).expect(409);
+      const wrongEmail = await claim(s, token, { code: issued.code, email: 'neko@drugi.rs' }).expect(409);
+      expect(wrongEmail.body).toEqual(wrongCode.body);
+      expect(await attempts()).toBe(2);
+      expect((await db.select().from(schema.ownerInvite))[0].usedAt).toBeNull();
+    });
+
+    it('the 5th failure voids the invite; afterwards even the right code -> 409 invite_locked', async () => {
+      const s = await seedSubscription(db, { now: new Date() });
+      const token = await tokenFor(s.productId);
+      const issued = await invite(s);
+      for (let i = 1; i <= 5; i++) {
+        const r = await claim(s, token, { code: 'AAAAAAAAAAAA', email: EMAIL }).expect(409);
+        expect(r.body.code).toBe('invite_invalid');
+        expect(await attempts()).toBe(i);
+      }
+      expect((await db.select().from(schema.ownerInvite))[0].voidedAt).not.toBeNull();
+      const right = await claim(s, token, { code: issued.code, email: EMAIL }).expect(409);
+      expect(right.body.code).toBe('invite_locked');
+      expect((await db.select().from(schema.ownerInvite))[0].usedAt).toBeNull();
+      expect(await attempts()).toBe(5);
+      // The operator recovers by issuing a new invite (another operator: a TOTP step is single-use).
+      const fresh = (await issue(await operator('sales'), s.subscriptionId)).body;
+      await claim(s, token, { code: fresh.code, email: EMAIL }).expect(200);
+    });
+
+    it('an expired invite -> 409 invite_expired, not marked used, the wrong-guess counter untouched', async () => {
+      const s = await seedSubscription(db, { now: new Date() });
+      const token = await tokenFor(s.productId);
+      const issued = await invite(s);
       await db.update(schema.ownerInvite).set({ expiresAt: new Date(Date.now() - 1000) });
 
-      const res = await claim(s, token).expect(409);
+      const res = await claim(s, token, { code: issued.code, email: EMAIL }).expect(409);
       expect(res.body.code).toBe('invite_expired');
+      expect((await db.select().from(schema.ownerInvite))[0].usedAt).toBeNull();
+      expect(await attempts()).toBe(0);
+      expect(await audits('owner_invite.claim')).toHaveLength(0);
+    });
+
+    it('a subscription that is no longer trial/active -> 409 subscription_not_live and the invite is not used', async () => {
+      const s = await seedSubscription(db, { now: new Date() });
+      const token = await tokenFor(s.productId);
+      const issued = await invite(s);
+      await db.update(schema.subscription).set({ status: 'suspended' }).where(eq(schema.subscription.id, s.subscriptionId));
+      const res = await claim(s, token, { code: issued.code, email: EMAIL }).expect(409);
+      expect(res.body.code).toBe('subscription_not_live');
       expect((await db.select().from(schema.ownerInvite))[0].usedAt).toBeNull();
       expect(await audits('owner_invite.claim')).toHaveLength(0);
     });
 
-    it('no invite -> 404; malformed codeHash -> 422; unknown field -> 422', async () => {
+    it('no invite -> 404; missing/ill-typed fields, unknown fields and the removed codeHash -> 422', async () => {
       const s = await seedSubscription(db, { now: new Date() });
       const token = await tokenFor(s.productId);
-      expect((await claim(s, token).expect(404)).body.code).toBe('invite_not_found');
-      await issue(await operator('owner'), s.subscriptionId);
-      expect((await claim(s, token, { codeHash: 'xyz' }).expect(422)).body.code).toBe('validation_error');
-      expect((await claim(s, token, { other: 1 }).expect(422)).body.code).toBe('unknown_field');
+      expect((await claim(s, token, { code: 'ABC', email: EMAIL }).expect(404)).body.code).toBe('invite_not_found');
+      const issued = await invite(s);
+      for (const body of [{}, { code: issued.code }, { email: EMAIL }, { code: 5, email: EMAIL }, { code: issued.code, email: 5 }, { code: '', email: EMAIL }]) {
+        expect((await claim(s, token, body).expect(422)).body.code).toBe('validation_error');
+      }
+      expect((await claim(s, token, { code: issued.code, email: EMAIL, codeHash: sha256hex(issued.code) }).expect(422)).body.code).toBe('unknown_field');
       expect((await db.select().from(schema.ownerInvite))[0].usedAt).toBeNull();
+      expect(await attempts()).toBe(0);
     });
 
-    it('a codeHash that does not match the current invite is refused and burns nothing', async () => {
+    it('two parallel correct claims: exactly one 200, the other 409 invite_used, one audit row', async () => {
       const s = await seedSubscription(db, { now: new Date() });
       const token = await tokenFor(s.productId);
-      await issue(await operator('owner'), s.subscriptionId);
-      const res = await claim(s, token, { codeHash: sha256hex('NEPOZNAT') }).expect(409);
-      expect(res.body.code).toBe('invite_mismatch');
-      expect((await db.select().from(schema.ownerInvite))[0].usedAt).toBeNull();
-    });
+      const issued = await invite(s);
 
-    it('two parallel claims: exactly one 200, the other 409 invite_used, one audit row', async () => {
-      const s = await seedSubscription(db, { now: new Date() });
-      const token = await tokenFor(s.productId);
-      await issue(await operator('owner'), s.subscriptionId);
-
-      const results = await Promise.all([claim(s, token), claim(s, token)]);
+      const results = await Promise.all([
+        claim(s, token, { code: issued.code, email: EMAIL }),
+        claim(s, token, { code: issued.code, email: EMAIL }),
+      ]);
       expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
       expect(results.find((r) => r.status === 409)!.body.code).toBe('invite_used');
       expect(await audits('owner_invite.claim')).toHaveLength(1);
+      expect(await attempts()).toBe(0);
     });
   });
 });

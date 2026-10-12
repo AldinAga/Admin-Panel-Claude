@@ -65,21 +65,25 @@ The product is always the token's own.
   `409 subscription_not_live` (suspended, past_due or cancelled only),
   `409 installation_limit`, `422 delivery_kind_not_allowed` (as on the operator route),
   `422 validation_error` / `unknown_field`.
-- `GET /v1/products/:productKey/subscriptions/:subscriptionId/owner-invite`: the newest
-  owner invite of a subscription to the token's product,
-  `{ email, codeHash, expiresAt, usedAt }`. `codeHash` is the hex SHA-256 of the code after
-  normalisation (upper-case, spaces and dashes removed); the code itself is never served.
-  A subscription of another product, an unknown or malformed id and a subscription
-  without an invite all answer `404 invite_not_found`.
+- `GET /v1/products/:productKey/subscriptions/:subscriptionId/owner-invite`: the current
+  owner invite of a subscription to the token's product, `{ email, expiresAt, usedAt }`
+  (the live invite, else the most recent one). It does **not** carry the code or any hash of
+  it: an unsalted hash of a 12-character code could be brute-forced offline, bypassing the
+  attempt limit. A subscription of another product, an unknown or malformed id and a
+  subscription without an invite all answer `404 invite_not_found`.
 - `POST /v1/products/:productKey/subscriptions/:subscriptionId/owner-invite/claim
-  { codeHash? }`: marks the invite used once the owner has proved the code, answer `200`
-  `{ usedAt }`. The claim is one conditional UPDATE (`used_at IS NULL AND expires_at > now()`),
-  so of two parallel claims exactly one wins. Optional `codeHash` names the invite whose code the
-  child verified: without it the newest invite is claimed, with it a claim after the operator
-  issued a newer invite cannot burn the new one. The audit row (`owner_invite.claim`) has
-  actor type `service`. Errors: `404 invite_not_found`, `409 invite_used`,
-  `409 invite_expired` (also a superseded invite), `409 invite_mismatch` (`codeHash` matches no
-  invite of the subscription), `422 validation_error` / `unknown_field`.
+  { code, email }` (both required): the child sends what the owner typed and the server
+  decides. `code` is normalised (upper-case, spaces and dashes removed) and its SHA-256 is
+  compared with the stored hash in constant time; `email` is compared case-insensitively.
+  Only when both match is the invite claimed, by one conditional UPDATE
+  (`used_at IS NULL AND voided_at IS NULL AND expires_at > now()`) on the row locked for the
+  claim, so of two parallel claims exactly one wins. Answer `200 { usedAt }`. Audit rows
+  (`owner_invite.claim`, `owner_invite.claim_failed`) have actor type `service` and never
+  contain the code or its hash. Errors: `404 invite_not_found`; `409 invite_invalid` (wrong
+  code OR wrong email, one answer for both; counts as a failed attempt; the 5th failed attempt
+  voids the invite); `409 invite_locked` (voided by failed attempts, issue a new one);
+  `409 invite_used`; `409 invite_expired` (also a superseded invite); `409 subscription_not_live`
+  (the subscription is no longer trial/active); `422 validation_error` / `unknown_field`.
 
 ## Owner invites (operator)
 
@@ -88,8 +92,9 @@ The product is always the token's own.
 child product's account and answers `201 { code, expiresAt }`. The code (12 characters from the
 activation-code alphabet, about 59 bits) is shown once; only its SHA-256 is stored and the audit
 row (`owner_invite.issue`: subscription, e-mail, expiry, number of superseded invites) never
-contains it. Valid 72 hours. A new invite expires every earlier unused one of the same
-subscription. Allowed on `trial` and `active` subscriptions only.
+contains it. Valid 72 hours, computed by the database. A new invite voids every earlier unused
+one of the same subscription (`voided_at`); a unique index allows at most one unused, unvoided
+invite per subscription. Allowed on `trial` and `active` subscriptions only.
 Errors: `401 totp_required`, `403 forbidden`, `404 subscription_not_found`,
 `409 subscription_not_live`, `422 validation_error` / `unknown_field` (missing, malformed or
 over-long e-mail, extra field).
