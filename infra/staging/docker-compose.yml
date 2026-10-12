@@ -94,11 +94,16 @@ services:
         condition: service_completed_successfully
 
 # A fixed subnet so admin-web-claude can have a fixed address for TRUST_PROXY.
+# Docker hands out dynamic addresses only from ip_range (.128-.255), so the
+# fixed .10 is never given to another container: otherwise, after redeploys,
+# a container started first could hold .10 (admin-web then fails with
+# "Address already in use") and the API would trust the wrong container.
 networks:
   default:
     ipam:
       config:
         - subnet: 172.30.99.0/24
+          ip_range: 172.30.99.128/25
 
 volumes:
   pgdata:

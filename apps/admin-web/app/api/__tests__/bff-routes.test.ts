@@ -276,6 +276,28 @@ describe('proxy', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('refuses a matching Origin and Host without X-Admin-Web, before calling the API', async () => {
+    const res = await proxyPost(
+      behindCustomServer({ host: '192.168.1.199:3100', origin: 'http://192.168.1.199:3100', 'content-type': 'application/json' }),
+      ctx('clients'),
+    );
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ code: 'csrf_rejected' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  // Deliberate: only the host is compared. TLS may end at a proxy in front of the app, so the browser's
+  // https Origin meets a plain-HTTP hop; a different scheme on the same host is not a cross-site request.
+  it('matches Origin and Host regardless of scheme (intentional)', async () => {
+    fetchMock.mockResolvedValue(json(201, { id: 'c1' }));
+    const res = await proxyPost(
+      behindCustomServer({ host: 'admin.example', origin: 'https://admin.example', 'x-admin-web': '1', 'content-type': 'application/json' }),
+      ctx('clients'),
+    );
+    expect(res.status).toBe(201);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('refuses an Origin that differs from the Host header, or an opaque one', async () => {
     for (const origin of ['http://localhost:3000', 'https://evil.example', 'null']) {
       const res = await proxyPost(

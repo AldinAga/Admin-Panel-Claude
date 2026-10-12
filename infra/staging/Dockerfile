@@ -1,4 +1,5 @@
-# Staging image for admin-api and admin-worker (one image, two commands).
+# Staging image for admin-api, admin-worker and admin-web (one image, three
+# commands; admin-web runs `node server.js` from its prebuilt .next directory).
 #
 # Dependencies are NOT installed here. The NAS's Docker has no buildx, so a
 # BuildKit secret mount is unavailable, and installing @platform/* from the

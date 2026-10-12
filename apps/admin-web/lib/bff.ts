@@ -102,6 +102,13 @@ export function withCookies(res: Response, cookies: string[]): Response {
  * Host is the standard same-origin test. The scheme is not compared: TLS may
  * be terminated in front of the app, and a scheme alone does not make a
  * request cross-site. `request.url` remains the fallback when Host is absent.
+ *
+ * DNS rebinding is the one case where an attacker does choose Host: their
+ * page's name re-resolves to this server, so Origin and Host match (both the
+ * attacker's name) and this check passes. That gap is safe because cookies are
+ * scoped to the host the browser thinks it is talking to: the request carries
+ * no `ap_session` set for our host, so it reaches the API without a session
+ * and gets 401 (login itself still needs the password and a TOTP code).
  */
 export function rejectCsrf(request: Request): Response | null {
   if (!MUTATING.has(request.method.toUpperCase())) return null;
