@@ -7,8 +7,13 @@
 #   infra/staging/deploy.sh --test-only [ref]   # run the suite, leave staging alone
 #
 # Run from a machine holding ~/.ssh/synology_claude_ci. The registry token
-# lives only in /volume1/ci/.npmrc on the NAS and is mounted read-only into the
-# throwaway install container; it never enters an image layer or this repo.
+# lives only in /volume1/ci/.npmrc on the NAS and is mounted read-only into
+# ci-runner-claude; it never enters an image layer or this repo.
+#
+# Nothing this script starts may exit: Synology's Container Manager mails
+# "stopped unexpectedly" for every container that stops, `--rm` or not. Builds
+# and tests therefore run via `docker exec` in the long-running claude-ci
+# project (ci-compose.yml), and migrations run inside admin-api-claude.
 set -euo pipefail
 
 TEST_ONLY=0
@@ -19,7 +24,6 @@ NAS="claude-ci@192.168.1.199"
 KEY="$HOME/.ssh/synology_claude_ci"
 ROOT=/volume1/ci/admin-panel
 DOCKER=/usr/local/bin/docker
-NODE_IMAGE=node:20-bookworm-slim
 
 cd "$(git rev-parse --show-toplevel)"
 SHA="$(git rev-parse --short "$REF")"
@@ -35,38 +39,28 @@ nas "umask 077; test -f $ROOT/staging.env || echo POSTGRES_PASSWORD=\$(head -c 2
 
 COMPOSE="$DOCKER compose -f $ROOT/src/infra/staging/docker-compose.yml --env-file $ROOT/staging.env"
 
-# Throwaway Node containers run as claude-ci, not root: files they leave in the
-# bind-mounted tree must stay deletable by the next deploy's rm -rf. Without
-# root, corepack cannot install pnpm into /usr/local/bin, so it goes to /tmp/bin.
-NODE_RUN="$DOCKER run --rm --user \$(id -u):\$(id -g) -e HOME=/tmp -e npm_config_store_dir=/store \
-  -v $ROOT/src:/src -v $ROOT/pnpm-store:/store -w /src"
+# The CI helpers are started once and then left running; `up -d` is a no-op
+# when nothing changed. The runner runs as claude-ci so the files it writes stay
+# deletable by the next deploy's rm -rf.
+echo "==> CI okruženje (ci-runner-claude, postgres-test-claude)"
+nas "mkdir -p /volume1/ci/pnpm-store && CI_UID=\$(id -u) CI_GID=\$(id -g) \
+  $DOCKER compose -f $ROOT/src/infra/staging/ci-compose.yml up -d --wait"
+
+# Without root, corepack cannot install pnpm into /usr/local/bin, so it goes to
+# /tmp/bin inside the runner.
 PNPM="mkdir -p /tmp/bin && corepack enable --install-directory /tmp/bin && export PATH=/tmp/bin:\$PATH"
+CI_EXEC="$DOCKER exec -w /ci/admin-panel/src ci-runner-claude"
 
-echo "==> instaliram zavisnosti i gradim (privremeni kontejner)"
-nas "mkdir -p $ROOT/pnpm-store && $NODE_RUN --name build-admin-panel-claude \
-  -v /volume1/ci/.npmrc:/tmp/.npmrc:ro $NODE_IMAGE \
-  sh -c '$PNPM && pnpm install --frozen-lockfile && pnpm --filter admin-api build && pnpm --filter admin-worker build && pnpm --filter admin-web build'"
+echo "==> instaliram zavisnosti i gradim"
+nas "$CI_EXEC sh -c '$PNPM && pnpm install --frozen-lockfile && pnpm --filter admin-api build && pnpm --filter admin-worker build && pnpm --filter admin-web build'"
 
-# Tests get their own throwaway Postgres, not the staging one: the suites
-# TRUNCATE every table before each test, and on the NAS's HDD with fsync on
-# that took over Jest's 5 s hook timeout (733 of 908 tests timed out). Data on
-# tmpfs with fsync off is safe here because the database dies with the run.
-TEST_NET=tests-admin-panel-claude
-cleanup_tests() {
-  nas "$DOCKER rm -f postgres-test-claude >/dev/null 2>&1; $DOCKER network rm $TEST_NET >/dev/null 2>&1; true"
-}
-trap cleanup_tests EXIT
-cleanup_tests
-
+# Tests use postgres-test-claude (tmpfs, fsync off), never the staging database:
+# the suites TRUNCATE every table before each test, which on the NAS's HDD with
+# fsync on exceeded Jest's 5 s hook timeout.
 echo "==> pokrećem testove na NAS-u"
-nas "$DOCKER network create $TEST_NET >/dev/null && \
-  $DOCKER run -d --name postgres-test-claude --network $TEST_NET \
-  -e POSTGRES_PASSWORD=postgres --tmpfs /var/lib/postgresql/data:rw,size=1g \
-  postgres:16-alpine -c fsync=off -c synchronous_commit=off -c full_page_writes=off >/dev/null && \
-  until $DOCKER exec postgres-test-claude pg_isready -h 127.0.0.1 -U postgres -q; do sleep 1; done"
-nas "$NODE_RUN --name tests-admin-panel-claude --network $TEST_NET \
+nas "$DOCKER exec -w /ci/admin-panel/src \
   -e DATABASE_URL=postgres://postgres:postgres@postgres-test-claude:5432/admin_panel_test \
-  $NODE_IMAGE sh -c '$PNPM && pnpm test && pnpm typecheck'"
+  ci-runner-claude sh -c '$PNPM && pnpm test && pnpm typecheck'"
 echo "==> testovi zeleni ($SHA)"
 
 if [ "$TEST_ONLY" = 1 ]; then exit 0; fi
@@ -74,7 +68,9 @@ if [ "$TEST_ONLY" = 1 ]; then exit 0; fi
 echo "==> gradim sliku i podižem staging"
 nas "cp $ROOT/src/infra/staging/.dockerignore $ROOT/src/.dockerignore && \
   $DOCKER build -q -f $ROOT/src/infra/staging/Dockerfile -t admin-panel-claude:staging -t admin-panel-claude:$SHA $ROOT/src"
-nas "$COMPOSE up -d --remove-orphans"
+# admin-api-claude migrates before it listens; --wait fails the deploy when its
+# healthcheck never turns green (e.g. a failed migration).
+nas "$COMPOSE up -d --remove-orphans --wait"
 
 # Every deploy tags a new admin-panel-claude:<sha> image (~1 GB) and nothing
 # removed them, so the NAS filled up one deploy at a time. Keep the newest 3

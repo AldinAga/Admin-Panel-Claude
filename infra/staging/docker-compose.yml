@@ -33,24 +33,23 @@ services:
       timeout: 3s
       retries: 20
 
-  # One-shot: the API and worker start only after migrations succeeded, so a
-  # failed migration leaves the previous containers down rather than running
-  # new code against an old schema.
-  admin-migrate-claude:
-    <<: *app
-    container_name: admin-migrate-claude
-    restart: 'no'
-    working_dir: /app/apps/admin-api
-    command: ['node', 'dist/db/migrate-cli.js']
-    depends_on:
-      postgres-claude:
-        condition: service_healthy
-
+  # Migrations run at API start, inside this long-running container, instead of
+  # in a one-shot container: Synology's Container Manager mails "stopped
+  # unexpectedly" for EVERY container that exits, even with exit 0 and even
+  # when `run --rm` removes it straight away. migrate() takes an advisory lock
+  # and skips applied files, so a restart re-running it is harmless; if it
+  # fails, the API never starts, the healthcheck stays red and the worker
+  # (which waits for a healthy API) never meets a half-migrated schema.
   admin-api-claude:
     <<: *app
     container_name: admin-api-claude
     working_dir: /app/apps/admin-api
-    command: ['node', 'dist/main.js']
+    command: ['sh', '-c', 'node dist/db/migrate-cli.js && exec node dist/main.js']
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:4100/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
     environment:
       <<: *app-env
       ADMIN_API_PORT: '4100'
@@ -61,8 +60,8 @@ services:
     ports:
       - '4100:4100'
     depends_on:
-      admin-migrate-claude:
-        condition: service_completed_successfully
+      postgres-claude:
+        condition: service_healthy
 
   # Operator web UI (Next.js behind its own BFF). Plain HTTP on the LAN, hence
   # ADMIN_WEB_INSECURE_COOKIES (staging only, see apps/admin-web/lib/bff.ts).
@@ -90,8 +89,8 @@ services:
     working_dir: /app/apps/admin-worker
     command: ['node', 'dist/admin-worker/src/main.js']
     depends_on:
-      admin-migrate-claude:
-        condition: service_completed_successfully
+      admin-api-claude:
+        condition: service_healthy
 
 # A fixed subnet so admin-web-claude can have a fixed address for TRUST_PROXY.
 # Docker hands out dynamic addresses only from ip_range (.128-.255), so the
