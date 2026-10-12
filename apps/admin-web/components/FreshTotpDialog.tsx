@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 
 /**
  * Re-confirmation with a fresh TOTP code, shared by every action admin-api
@@ -26,6 +26,15 @@ export function FreshTotpDialog({
   const [pending, setPending] = useState(false);
   // Ref guard: a double click submits twice before the disabled state renders.
   const inFlight = useRef(false);
+
+  // The component stays mounted while closed, so reset explicitly: a reopened
+  // dialog must not show the previous attempt's error or half-typed code.
+  useEffect(() => {
+    if (!open) {
+      setCode('');
+      setError(null);
+    }
+  }, [open]);
 
   if (!open) return null;
 

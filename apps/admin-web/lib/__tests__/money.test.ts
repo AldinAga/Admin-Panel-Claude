@@ -17,7 +17,7 @@ describe('toMinor', () => {
     expect(() => toMinor('12.345')).toThrow();
   });
 
-  it.each(['1,234', '1.234,567', '12.3456', '-5', '-0,50', '', '  ', 'abc', '1,2,3'])('rejects %j', (input) => {
+  it.each(['1,234', '1.234,567', '12.3456', '-5', '-0,50', '', '  ', 'abc', '1,2,3', '1234.', '1234,', '12.', ',5'])('rejects %j', (input) => {
     expect(() => toMinor(input)).toThrow();
   });
 });

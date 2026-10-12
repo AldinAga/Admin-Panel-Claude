@@ -60,6 +60,20 @@ describe('FreshTotpDialog', () => {
     expect(onConfirm).toHaveBeenNthCalledWith(2, '222222');
   });
 
+  it('forgets the error and the typed code when it is closed and opened again', async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn().mockRejectedValue(new ApiError(401, 'totp_required', 'Kod nije ispravan.'));
+    const { rerender } = render(<FreshTotpDialog open title="T" onConfirm={onConfirm} />);
+    await user.type(screen.getByLabelText(/kod/i), '111111');
+    await user.click(screen.getByRole('button', { name: /potvrdi/i }));
+    await screen.findByRole('alert');
+    await user.type(screen.getByLabelText(/kod/i), '22');
+    rerender(<FreshTotpDialog open={false} title="T" onConfirm={onConfirm} />);
+    rerender(<FreshTotpDialog open title="T" onConfirm={onConfirm} />);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByLabelText(/kod/i)).toHaveValue('');
+  });
+
   it('renders nothing when closed', () => {
     render(<FreshTotpDialog open={false} title="T" onConfirm={vi.fn()} />);
     expect(screen.queryByRole('dialog')).toBeNull();

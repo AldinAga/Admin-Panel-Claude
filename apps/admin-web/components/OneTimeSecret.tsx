@@ -6,7 +6,9 @@ import { useState } from 'react';
  * Shows an activation code / service token / otpauth URL exactly once.
  *
  * The value is copied into this component's own state on mount and wiped on
- * close; later prop changes are ignored on purpose. Callers must pass the
+ * close; later prop changes are ignored on purpose. To show a different secret
+ * (a second mutation result) remount the component with a new `key`, e.g.
+ * `key={result.id}`; a changed `value` alone does nothing. Callers must pass the
  * mutation RESULT straight in (from `mutateAsync` or the mutation's `data`
  * for the dialog's lifetime) and must never write it into a query (`useQuery`,
  * `setQueryData`), because React Query would keep it in its cache after the

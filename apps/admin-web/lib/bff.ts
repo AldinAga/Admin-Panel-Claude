@@ -20,18 +20,36 @@ export function jsonResponse(status: number, body: unknown, extraHeaders: Record
   });
 }
 
-export function readSessionToken(request: Request): string | null {
+/**
+ * Companion cookie carrying the idle deadline (ISO `expiresAt`). The session
+ * token is httpOnly and the API's `auth/me` body has no deadline, so the BFF
+ * keeps it here (same attributes and Max-Age as the session cookie) and adds
+ * it to `/api/auth/me`; the browser uses it to schedule the proactive refresh.
+ */
+export const EXPIRY_COOKIE = 'ap_session_exp';
+
+function readCookie(request: Request, name: string): string | null {
   const header = request.headers.get('cookie');
   if (!header) return null;
   for (const part of header.split(';')) {
     const eq = part.indexOf('=');
     if (eq < 0) continue;
-    if (part.slice(0, eq).trim() === SESSION_COOKIE) {
+    if (part.slice(0, eq).trim() === name) {
       const value = part.slice(eq + 1).trim();
       return value.length > 0 ? value : null;
     }
   }
   return null;
+}
+
+export function readSessionToken(request: Request): string | null {
+  return readCookie(request, SESSION_COOKIE);
+}
+
+/** The stored idle deadline, or null when the cookie is missing or not a date. */
+export function readSessionExpiry(request: Request): string | null {
+  const value = readCookie(request, EXPIRY_COOKIE);
+  return value && !Number.isNaN(Date.parse(value)) ? value : null;
 }
 
 function cookieAttributes(maxAge: number): string {
@@ -40,13 +58,21 @@ function cookieAttributes(maxAge: number): string {
 }
 
 /** Max-Age is the time left to the API's absolute deadline, so the cookie never outlives the session. */
-export function sessionSetCookie(token: string, absoluteExpiresAt: string, now: number = Date.now()): string {
-  const seconds = Math.max(0, Math.floor((Date.parse(absoluteExpiresAt) - now) / 1000));
-  return `${SESSION_COOKIE}=${token}${cookieAttributes(seconds)}`;
+export function sessionSetCookies(session: ApiSession, now: number = Date.now()): string[] {
+  const seconds = Math.max(0, Math.floor((Date.parse(session.absoluteExpiresAt) - now) / 1000));
+  const attrs = cookieAttributes(seconds);
+  return [`${SESSION_COOKIE}=${session.token}${attrs}`, `${EXPIRY_COOKIE}=${session.expiresAt}${attrs}`];
 }
 
-export function clearSessionCookie(): string {
-  return `${SESSION_COOKIE}=${cookieAttributes(0)}`;
+/** Both cookies always go together: a stale deadline without a session would mislead the client. */
+export function clearSessionCookies(): string[] {
+  return [`${SESSION_COOKIE}=${cookieAttributes(0)}`, `${EXPIRY_COOKIE}=${cookieAttributes(0)}`];
+}
+
+/** JSON response that also sets/clears the session cookies (one Set-Cookie header each). */
+export function withCookies(res: Response, cookies: string[]): Response {
+  for (const c of cookies) res.headers.append('Set-Cookie', c);
+  return res;
 }
 
 /**
@@ -100,7 +126,9 @@ export async function readApiSession(res: Response): Promise<ApiSession | null> 
     const b = (await res.json()) as Partial<ApiSession>;
     if (typeof b.token !== 'string' || !COOKIE_SAFE.test(b.token)) return null;
     if (typeof b.expiresAt !== 'string' || typeof b.absoluteExpiresAt !== 'string') return null;
-    if (Number.isNaN(Date.parse(b.absoluteExpiresAt))) return null;
+    if (Number.isNaN(Date.parse(b.absoluteExpiresAt)) || Number.isNaN(Date.parse(b.expiresAt))) return null;
+    // Both values end up in cookies: refuse anything that is not a plain cookie-safe string.
+    if (!COOKIE_SAFE.test(b.expiresAt)) return null;
     return { token: b.token, expiresAt: b.expiresAt, absoluteExpiresAt: b.absoluteExpiresAt };
   } catch {
     return null;
@@ -205,6 +233,5 @@ export async function unauthorizedResponse(res: Response, usedToken: string | nu
       message: 'Sesija je obnovljena. Pokušajte ponovo.',
     });
   }
-  out.headers.append('Set-Cookie', clearSessionCookie());
-  return out;
+  return withCookies(out, clearSessionCookies());
 }

@@ -7,6 +7,7 @@ import { GET as me } from '../auth/me/route';
 import { GET as proxyGet, POST as proxyPost } from '../admin/[...path]/route';
 import { resetSupersededForTests } from '@/lib/bff';
 
+const EXP = new Date(Date.now() + 3_600_000).toISOString();
 const ORIGIN = 'http://localhost:3100';
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -41,12 +42,12 @@ const setCookies = (res: Response) => res.headers.getSetCookie();
 describe('login', () => {
   it('sets an httpOnly cookie and keeps the token out of the body', async () => {
     const abs = new Date(Date.now() + 3600_000).toISOString();
-    fetchMock.mockResolvedValue(json(200, { token: 'T-secret', expiresAt: 'e', absoluteExpiresAt: abs }));
+    fetchMock.mockResolvedValue(json(200, { token: 'T-secret', expiresAt: EXP, absoluteExpiresAt: abs }));
     const res = await login(req('/api/auth/login', { method: 'POST', headers: mutating(), body: '{"email":"a"}' }));
     expect(res.status).toBe(200);
     const text = await res.text();
     expect(text).not.toContain('T-secret');
-    expect(JSON.parse(text)).toEqual({ expiresAt: 'e', absoluteExpiresAt: abs });
+    expect(JSON.parse(text)).toEqual({ expiresAt: EXP, absoluteExpiresAt: abs });
     const [cookie] = setCookies(res);
     expect(cookie).toMatch(/^ap_session=T-secret;/);
     expect(cookie).toContain('HttpOnly');
@@ -68,7 +69,7 @@ describe('login', () => {
 
   it('adds Secure in production', async () => {
     vi.stubEnv('NODE_ENV', 'production');
-    fetchMock.mockResolvedValue(json(200, { token: 't', expiresAt: 'e', absoluteExpiresAt: new Date(Date.now() + 5000).toISOString() }));
+    fetchMock.mockResolvedValue(json(200, { token: 't', expiresAt: EXP, absoluteExpiresAt: new Date(Date.now() + 5000).toISOString() }));
     const res = await login(req('/api/auth/login', { method: 'POST', headers: mutating(), body: '{}' }));
     expect(setCookies(res)[0]).toContain('Secure');
     vi.unstubAllEnvs();
@@ -81,7 +82,7 @@ describe('malformed API session responses', () => {
   const future = () => new Date(Date.now() + 9e6).toISOString();
 
   it('answers 502 and sets no cookie when a 200 has no string token (login and refresh)', async () => {
-    fetchMock.mockResolvedValue(json(200, { expiresAt: 'e', absoluteExpiresAt: future() }));
+    fetchMock.mockResolvedValue(json(200, { expiresAt: EXP, absoluteExpiresAt: future() }));
     for (const res of [await post(login, '/api/auth/login'), await post(refresh, '/api/auth/refresh', 'ap_session=T')]) {
       expect(res.status).toBe(502);
       expect(setCookies(res)).toEqual([]);
@@ -90,7 +91,7 @@ describe('malformed API session responses', () => {
 
   it('refuses a token that is not cookie-safe (header injection) with 502', async () => {
     for (const token of ['a;b', 'a b', 'a\r\nSet-Cookie: x=y', 'é', '']) {
-      fetchMock.mockResolvedValueOnce(json(200, { token, expiresAt: 'e', absoluteExpiresAt: future() }));
+      fetchMock.mockResolvedValueOnce(json(200, { token, expiresAt: EXP, absoluteExpiresAt: future() }));
       const res = await post(login, '/api/auth/login');
       expect(res.status).toBe(502);
       expect(setCookies(res)).toEqual([]);
@@ -98,7 +99,7 @@ describe('malformed API session responses', () => {
   });
 
   it('does not mark the old token superseded when the refresh body is malformed', async () => {
-    fetchMock.mockResolvedValueOnce(json(200, { expiresAt: 'e', absoluteExpiresAt: future() }));
+    fetchMock.mockResolvedValueOnce(json(200, { expiresAt: EXP, absoluteExpiresAt: future() }));
     await post(refresh, '/api/auth/refresh', 'ap_session=T1');
     fetchMock.mockResolvedValueOnce(json(401, { code: 'session_invalid', message: 'x' }));
     const res = await proxyGet(req('/api/admin/clients', { headers: { cookie: 'ap_session=T1' } }), ctx('clients'));
@@ -237,7 +238,7 @@ describe('proxy', () => {
   it('leaves the cookie alone on a 401 for a token a refresh already replaced', async () => {
     // 1) refresh swaps T1 -> T2
     fetchMock.mockResolvedValueOnce(
-      json(200, { token: 'T2', expiresAt: 'e', absoluteExpiresAt: new Date(Date.now() + 9e6).toISOString() }),
+      json(200, { token: 'T2', expiresAt: EXP, absoluteExpiresAt: new Date(Date.now() + 9e6).toISOString() }),
     );
     const r = await refresh(req('/api/auth/refresh', { method: 'POST', headers: mutating({ cookie: 'ap_session=T1' }) }));
     expect(setCookies(r)[0]).toMatch(/^ap_session=T2;/);
@@ -277,10 +278,61 @@ describe('logout', () => {
 });
 
 describe('me', () => {
-  it('forwards the cookie token as Authorization', async () => {
+  const withExp = (exp: string = EXP) => ({ cookie: `ap_session=T; ap_session_exp=${exp}` });
+
+  it('forwards the cookie token as Authorization and adds expiresAt from the companion cookie', async () => {
     fetchMock.mockResolvedValue(json(200, { id: '1' }));
-    const res = await me(req('/api/auth/me', { headers: { cookie: 'ap_session=T' } }));
-    expect(await res.json()).toEqual({ id: '1' });
+    const res = await me(req('/api/auth/me', { headers: withExp() }));
+    expect(await res.json()).toEqual({ id: '1', expiresAt: EXP });
     expect((fetchMock.mock.calls[0][1].headers as Headers).get('authorization')).toBe('Bearer T');
+  });
+
+  it('answers 401 session_invalid and clears both cookies when the companion cookie is missing or not a date', async () => {
+    for (const headers of [{ cookie: 'ap_session=T' }, withExp('garbage')]) {
+      const res = await me(req('/api/auth/me', { headers }));
+      expect(res.status).toBe(401);
+      expect((await res.json()).code).toBe('session_invalid');
+      const cookies = setCookies(res);
+      expect(cookies.some((c) => /^ap_session=;.*Max-Age=0/.test(c))).toBe(true);
+      expect(cookies.some((c) => /^ap_session_exp=;.*Max-Age=0/.test(c))).toBe(true);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('companion expiry cookie', () => {
+  it('login and refresh set ap_session_exp with the same attributes and Max-Age as ap_session', async () => {
+    const abs = new Date(Date.now() + 3600_000).toISOString();
+    for (const [handler, path, cookie] of [
+      [login, '/api/auth/login', undefined],
+      [refresh, '/api/auth/refresh', 'ap_session=T1'],
+    ] as const) {
+      fetchMock.mockResolvedValueOnce(json(200, { token: 'T9', expiresAt: EXP, absoluteExpiresAt: abs }));
+      const res = await handler(req(path, { method: 'POST', headers: mutating(cookie ? { cookie } : {}), body: '{}' }));
+      const [session, exp] = setCookies(res);
+      expect(session).toMatch(/^ap_session=T9;/);
+      expect(exp).toMatch(new RegExp(`^ap_session_exp=${EXP};`));
+      for (const attr of ['HttpOnly', 'SameSite=Strict', 'Path=/']) expect(exp).toContain(attr);
+      expect(/Max-Age=(\d+)/.exec(exp)![1]).toBe(/Max-Age=(\d+)/.exec(session)![1]);
+    }
+  });
+
+  it('logout clears ap_session_exp too', async () => {
+    fetchMock.mockResolvedValue(json(200, {}));
+    const res = await logout(req('/api/auth/logout', { method: 'POST', headers: mutating({ cookie: 'ap_session=T' }) }));
+    expect(setCookies(res).some((c) => /^ap_session_exp=;.*Max-Age=0/.test(c))).toBe(true);
+  });
+
+  it('a proxied session_invalid 401 clears both cookies', async () => {
+    fetchMock.mockResolvedValue(json(401, { code: 'session_invalid', message: 'x' }));
+    const res = await proxyGet(req('/api/admin/clients', { headers: { cookie: 'ap_session=CURRENT' } }), ctx('clients'));
+    expect(setCookies(res).some((c) => /^ap_session_exp=;.*Max-Age=0/.test(c))).toBe(true);
+  });
+
+  it('refuses a login/refresh body whose expiresAt is not a date', async () => {
+    fetchMock.mockResolvedValueOnce(json(200, { token: 'T', expiresAt: 'nope', absoluteExpiresAt: EXP }));
+    const res = await login(req('/api/auth/login', { method: 'POST', headers: mutating(), body: '{}' }));
+    expect(res.status).toBe(502);
+    expect(setCookies(res)).toEqual([]);
   });
 });

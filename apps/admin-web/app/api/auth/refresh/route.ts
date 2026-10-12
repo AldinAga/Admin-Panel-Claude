@@ -7,7 +7,8 @@ import {
   markSuperseded,
   readSessionToken,
   rejectCsrf,
-  sessionSetCookie,
+  sessionSetCookies,
+  withCookies,
   unauthorizedResponse,
   relayError,
 } from '@/lib/bff';
@@ -28,9 +29,8 @@ export async function POST(request: Request): Promise<Response> {
   // The API killed the old token at once; remember that so a late 401 for it
   // does not clear the cookie we are about to set (see lib/bff.ts).
   markSuperseded(token);
-  return jsonResponse(
-    200,
-    { expiresAt: session.expiresAt, absoluteExpiresAt: session.absoluteExpiresAt },
-    { 'Set-Cookie': sessionSetCookie(session.token, session.absoluteExpiresAt) },
+  return withCookies(
+    jsonResponse(200, { expiresAt: session.expiresAt, absoluteExpiresAt: session.absoluteExpiresAt }),
+    sessionSetCookies(session),
   );
 }

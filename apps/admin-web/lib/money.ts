@@ -17,6 +17,7 @@ export function toMinor(input: string): number {
 
   let integerPart: string;
   let decimalPart = '';
+  let hasSeparator = false;
 
   const commaCount = (raw.match(/,/g) ?? []).length;
   const dotCount = (raw.match(/\./g) ?? []).length;
@@ -29,12 +30,14 @@ export function toMinor(input: string): number {
     if (dotCount > 0 && !GROUPED_INTEGER.test(left)) throw new Error('Neispravno grupisanje hiljada.');
     integerPart = left.replace(/\./g, '');
     decimalPart = right;
+    hasSeparator = true;
   } else if (dotCount === 1) {
     const [left, right] = raw.split('.');
     // "12.345" could be 12 dinars 345 para or twelve thousand three hundred forty-five.
     if (right.length === 3) throw new Error('Iznos je dvosmislen: koristite zarez za decimale (12,345 nije dozvoljeno).');
     integerPart = left;
     decimalPart = right;
+    hasSeparator = true;
   } else if (dotCount > 1) {
     if (!GROUPED_INTEGER.test(raw)) throw new Error('Neispravno grupisanje hiljada.');
     integerPart = raw.replace(/\./g, '');
@@ -42,6 +45,8 @@ export function toMinor(input: string): number {
     integerPart = raw;
   }
 
+  // A trailing separator ("1234.") is an unfinished number, not 1234.
+  if (hasSeparator && decimalPart === '') throw new Error('Iznos ima prazan decimalni deo.');
   if (!/^\d+$/.test(integerPart)) throw new Error('Neispravan iznos.');
   if (decimalPart !== '' && !/^\d+$/.test(decimalPart)) throw new Error('Neispravan iznos.');
   if (decimalPart.length > 2) throw new Error('Iznos može imati najviše dve decimale.');

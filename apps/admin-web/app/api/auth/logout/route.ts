@@ -1,4 +1,4 @@
-import { apiHeaders, callApi, clearSessionCookie, jsonResponse, readSessionToken, rejectCsrf } from '@/lib/bff';
+import { apiHeaders, callApi, clearSessionCookies, withCookies, jsonResponse, readSessionToken, rejectCsrf } from '@/lib/bff';
 
 export async function POST(request: Request): Promise<Response> {
   const blocked = rejectCsrf(request);
@@ -11,5 +11,5 @@ export async function POST(request: Request): Promise<Response> {
     // operator signed in locally.
     await callApi('/admin/v1/auth/logout', { method: 'POST', headers: apiHeaders(request, token) });
   }
-  return jsonResponse(200, { ok: true }, { 'Set-Cookie': clearSessionCookie() });
+  return withCookies(jsonResponse(200, { ok: true }), clearSessionCookies());
 }

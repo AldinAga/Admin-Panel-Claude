@@ -13,8 +13,8 @@ export const meSchema = z.object({
   name: z.string(),
   roles: z.array(z.string()),
   permissions: z.array(z.string()),
-  // Not sent by admin-api today; if the BFF ever adds it, useMe feeds it to scheduleRefresh.
-  expiresAt: z.string().optional(),
+  // Idle deadline, added by the BFF from its ap_session_exp cookie (admin-api does not send it).
+  expiresAt: z.string(),
 });
 export type Me = z.infer<typeof meSchema>;
 
