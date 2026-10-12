@@ -52,8 +52,20 @@ export function readSessionExpiry(request: Request): string | null {
   return value && !Number.isNaN(Date.parse(value)) ? value : null;
 }
 
+/**
+ * STAGING ONLY: `ADMIN_WEB_INSECURE_COOKIES=1` drops `Secure` in production.
+ * The NAS staging is served over plain HTTP on a LAN address
+ * (http://192.168.1.199:3100), where a browser silently discards a Secure
+ * cookie, so nobody could stay logged in. Only the exact value "1" counts.
+ * Never set it where the app is reachable over HTTPS or from outside a
+ * trusted network: without Secure the session cookie travels in clear text.
+ */
+function secureCookies(): boolean {
+  return process.env.NODE_ENV === 'production' && process.env.ADMIN_WEB_INSECURE_COOKIES !== '1';
+}
+
 function cookieAttributes(maxAge: number): string {
-  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  const secure = secureCookies() ? '; Secure' : '';
   return `; Max-Age=${maxAge}; Path=/; HttpOnly; SameSite=Strict${secure}`;
 }
 

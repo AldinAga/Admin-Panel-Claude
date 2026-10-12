@@ -215,6 +215,19 @@ uzastopne radnje sa kodom ne smeju osloniti na isti.
   objava manifesta i IP rezerve). Postoji samo zato da E2E testovi mogu da šalju mnogo zahteva sa
   jedne adrese; **nikad ga ne postavljajte u produkciji**. Nevažeća vrednost zaustavlja pokretanje
   porukom koja imenuje promenljivu.
+- **`ADMIN_WEB_INSECURE_COOKIES` (samo za staging).** U produkciji (`NODE_ENV=production`, što
+  `node server.js` postavlja sam) `admin-web` šalje kolačiće sesije sa atributom `Secure`, pa ih
+  pregledač vraća samo preko HTTPS-a. Staging na NAS-u (`http://192.168.1.199:3100`) radi preko
+  običnog HTTP-a na lokalnoj mreži i tamo bi pregledač odbacio kolačić, pa niko ne bi ostao
+  prijavljen. Zato samo staging compose postavlja `ADMIN_WEB_INSECURE_COOKIES=1` (važi samo tačna
+  vrednost `1`), čime se `Secure` izostavlja. **Nikad ga ne postavljajte u produkciji** ni bilo gde
+  gde je aplikacija dostupna preko HTTPS-a ili van poverljive mreže: bez `Secure` kolačić sesije
+  putuje nešifrovan.
+- **Staging na NAS-u (`infra/staging`).** `deploy.sh` gradi i `admin-web`; compose ga pokreće kao
+  `admin-web-claude` (port `3100`, `ADMIN_API_URL=http://admin-api-claude:4100`). Mreža projekta
+  ima fiksni opseg `172.30.99.0/24`, `admin-web-claude` fiksnu adresu `172.30.99.10`, a
+  `admin-api-claude` ima `TRUST_PROXY` tačno na tu adresu. Adrese: API `http://192.168.1.199:4100`,
+  web `http://192.168.1.199:3100`.
 - **Zaglavljeni događaji (outbox).** Worker nikad ne odustaje od događaja. Vlasnik ih vidi sa
   `GET /admin/v1/outbox?stuck=true` (neobrađeni sa 10 ili više pokušaja) i može da odbaci događaj
   sa `POST /admin/v1/outbox/:seq/discard` (`{ "reason": "..." }`, traži svež TOTP); odbacivanje se

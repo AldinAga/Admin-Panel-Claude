@@ -54,11 +54,35 @@ services:
     environment:
       <<: *app-env
       ADMIN_API_PORT: '4100'
+      # Exactly admin-web-claude's fixed address below: the BFF forwards the
+      # operator's address in X-Forwarded-For, and only that one hop is trusted,
+      # so the login throttle and the audit log see the operator, not the BFF.
+      TRUST_PROXY: '172.30.99.10'
     ports:
       - '4100:4100'
     depends_on:
       admin-migrate-claude:
         condition: service_completed_successfully
+
+  # Operator web UI (Next.js behind its own BFF). Plain HTTP on the LAN, hence
+  # ADMIN_WEB_INSECURE_COOKIES (staging only, see apps/admin-web/lib/bff.ts).
+  admin-web-claude:
+    image: admin-panel-claude:staging
+    container_name: admin-web-claude
+    restart: unless-stopped
+    working_dir: /app/apps/admin-web
+    command: ['node', 'server.js']
+    environment:
+      PORT: '3100'
+      ADMIN_API_URL: http://admin-api-claude:4100
+      ADMIN_WEB_INSECURE_COOKIES: '1'
+    ports:
+      - '3100:3100'
+    depends_on:
+      - admin-api-claude
+    networks:
+      default:
+        ipv4_address: 172.30.99.10
 
   admin-worker-claude:
     <<: *app
@@ -68,6 +92,13 @@ services:
     depends_on:
       admin-migrate-claude:
         condition: service_completed_successfully
+
+# A fixed subnet so admin-web-claude can have a fixed address for TRUST_PROXY.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.99.0/24
 
 volumes:
   pgdata:

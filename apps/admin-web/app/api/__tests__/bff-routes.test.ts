@@ -74,6 +74,46 @@ describe('login', () => {
     expect(setCookies(res)[0]).toContain('Secure');
     vi.unstubAllEnvs();
   });
+
+  describe('ADMIN_WEB_INSECURE_COOKIES (staging over plain HTTP)', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+    const cookiesFor = async () => {
+      fetchMock.mockResolvedValue(json(200, { token: 't', expiresAt: EXP, absoluteExpiresAt: new Date(Date.now() + 5000).toISOString() }));
+      return setCookies(await login(req('/api/auth/login', { method: 'POST', headers: mutating(), body: '{}' })));
+    };
+
+    it('=1 drops Secure from both session cookies in production, keeping the other attributes', async () => {
+      vi.stubEnv('NODE_ENV', 'production');
+      vi.stubEnv('ADMIN_WEB_INSECURE_COOKIES', '1');
+      const cookies = await cookiesFor();
+      expect(cookies).toHaveLength(2);
+      for (const c of cookies) {
+        expect(c).not.toContain('Secure');
+        expect(c).toContain('HttpOnly');
+        expect(c).toContain('SameSite=Strict');
+      }
+    });
+
+    it('any other value keeps Secure in production', async () => {
+      vi.stubEnv('NODE_ENV', 'production');
+      for (const value of ['0', 'true', '']) {
+        vi.stubEnv('ADMIN_WEB_INSECURE_COOKIES', value);
+        for (const c of await cookiesFor()) expect(c).toContain('Secure');
+      }
+    });
+
+    it('also applies to the cookie-clearing logout response', async () => {
+      vi.stubEnv('NODE_ENV', 'production');
+      vi.stubEnv('ADMIN_WEB_INSECURE_COOKIES', '1');
+      fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+      const res = await logout(req('/api/auth/logout', { method: 'POST', headers: mutating({ cookie: 'ap_session=T' }) }));
+      const cleared = setCookies(res);
+      expect(cleared.length).toBeGreaterThan(0);
+      for (const c of cleared) expect(c).not.toContain('Secure');
+    });
+  });
 });
 
 describe('malformed API session responses', () => {

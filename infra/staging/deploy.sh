@@ -45,7 +45,7 @@ PNPM="mkdir -p /tmp/bin && corepack enable --install-directory /tmp/bin && expor
 echo "==> instaliram zavisnosti i gradim (privremeni kontejner)"
 nas "mkdir -p $ROOT/pnpm-store && $NODE_RUN --name build-admin-panel-claude \
   -v /volume1/ci/.npmrc:/tmp/.npmrc:ro $NODE_IMAGE \
-  sh -c '$PNPM && pnpm install --frozen-lockfile && pnpm --filter admin-api build && pnpm --filter admin-worker build'"
+  sh -c '$PNPM && pnpm install --frozen-lockfile && pnpm --filter admin-api build && pnpm --filter admin-worker build && pnpm --filter admin-web build'"
 
 # Tests get their own throwaway Postgres, not the staging one: the suites
 # TRUNCATE every table before each test, and on the NAS's HDD with fsync on
@@ -77,4 +77,4 @@ nas "cp $ROOT/src/infra/staging/.dockerignore $ROOT/src/.dockerignore && \
 nas "$COMPOSE up -d --remove-orphans"
 # compose v2.20 on the NAS rejects Go templates in `compose ps --format`.
 nas "$DOCKER ps -a --filter label=com.docker.compose.project=claude-staging --format '{{.Names}} {{.Status}}'"
-echo "==> staging $SHA: http://192.168.1.199:4100"
+echo "==> staging $SHA: API http://192.168.1.199:4100, web http://192.168.1.199:3100"
