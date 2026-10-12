@@ -221,6 +221,32 @@ describe('proxy', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  // Behind server.js, Next hands route handlers a request.url on localhost:3000 whatever address the
+  // browser used; the Host header is what the browser actually connected to.
+  const behindCustomServer = (headers: Record<string, string>) =>
+    new Request('http://localhost:3000/api/admin/clients', { method: 'POST', headers: { cookie: 'ap_session=T', ...headers }, body: '{}' });
+
+  it('accepts a same-origin POST judged by the Host header, not by request.url', async () => {
+    fetchMock.mockResolvedValue(json(201, { id: 'c1' }));
+    const res = await proxyPost(
+      behindCustomServer({ host: '192.168.1.199:3100', origin: 'http://192.168.1.199:3100', 'x-admin-web': '1', 'content-type': 'application/json' }),
+      ctx('clients'),
+    );
+    expect(res.status).toBe(201);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses an Origin that differs from the Host header, or an opaque one', async () => {
+    for (const origin of ['http://localhost:3000', 'https://evil.example', 'null']) {
+      const res = await proxyPost(
+        behindCustomServer({ host: '192.168.1.199:3100', origin, 'x-admin-web': '1', 'content-type': 'application/json' }),
+        ctx('clients'),
+      );
+      expect(res.status).toBe(403);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('returns 401 without calling the API when there is no cookie', async () => {
     const res = await proxyGet(req('/api/admin/clients'), ctx('clients'));
     expect(res.status).toBe(401);

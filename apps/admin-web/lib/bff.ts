@@ -81,15 +81,34 @@ export function withCookies(res: Response, cookies: string[]): Response {
  * a plain cross-origin form) plus an Origin equal to our own. A missing Origin
  * is refused too: browsers always send it on same-origin POST/PATCH/DELETE.
  * Returns a 403 response to send, or null when the request may proceed.
+ *
+ * "Our own" host is the request's Host header, not `request.url`: behind the
+ * custom server (`server.js`) Next builds `request.url` from its own default
+ * (`localhost:3000`), whatever address the browser used, so comparing against
+ * it refused every same-origin POST (found by the E2E suite). A cross-site
+ * page cannot choose the Host its victim's browser sends, so Origin host ==
+ * Host is the standard same-origin test. The scheme is not compared: TLS may
+ * be terminated in front of the app, and a scheme alone does not make a
+ * request cross-site. `request.url` remains the fallback when Host is absent.
  */
 export function rejectCsrf(request: Request): Response | null {
   if (!MUTATING.has(request.method.toUpperCase())) return null;
-  const origin = request.headers.get('origin');
-  const ownOrigin = new URL(request.url).origin;
-  if (request.headers.get('x-admin-web') !== '1' || origin !== ownOrigin) {
+  const ownHost = request.headers.get('host') ?? new URL(request.url).host;
+  if (request.headers.get('x-admin-web') !== '1' || originHost(request.headers.get('origin')) !== ownHost) {
     return jsonResponse(403, { code: 'csrf_rejected', message: 'Zahtev je odbijen.' });
   }
   return null;
+}
+
+/** Host (with port) of an Origin header; null for a missing, opaque ("null") or malformed one. */
+function originHost(origin: string | null): string | null {
+  if (!origin) return null;
+  try {
+    const url = new URL(origin);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.host : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
