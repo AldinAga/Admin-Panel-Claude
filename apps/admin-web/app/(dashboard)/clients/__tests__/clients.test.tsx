@@ -153,16 +153,29 @@ describe('ClientDetailPage', () => {
     expect((await screen.findByRole('link', { name: 'Nova pretplata' })).getAttribute('href')).toBe('/clients/c-1/subscriptions/new');
   });
 
-  it('asks for confirmation before archiving and sends nothing until confirmed', async () => {
+  it('asks for confirmation before archiving, then closes the dialog and re-reads the client', async () => {
+    // Stateful from the PATCH on, so the re-read is what makes "Arhiviraj" go away.
+    const base = fetchMock.getMockImplementation()!;
+    let archived = false;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      const p = new URL(url, 'http://x').pathname;
+      const method = init?.method ?? 'GET';
+      if (p === '/api/admin/clients/c-1' && method === 'PATCH') archived = true;
+      if (p === '/api/admin/clients/c-1' && method === 'GET' && archived) return Promise.resolve(json(client(1, { status: 'archived' })));
+      return base(url, init);
+    });
     renderWith(<ClientDetailPage />);
     await screen.findByRole('heading', { name: 'Klijent 1' });
     fireEvent.click(await screen.findByRole('button', { name: 'Arhiviraj' }));
     expect(calls('PATCH', '/api/admin/clients/c-1').length).toBe(0);
-    const dialog = screen.getByRole('dialog');
+    expect(screen.getByRole('dialog', { name: 'Arhiviranje klijenta' })).toBeInTheDocument();
+    const readsBefore = calls('GET', '/api/admin/clients/c-1').length;
     fireEvent.click(screen.getByRole('button', { name: 'Potvrdi' }));
     await waitFor(() => expect(calls('PATCH', '/api/admin/clients/c-1').length).toBe(1));
     expect(JSON.parse(String(calls('PATCH', '/api/admin/clients/c-1')[0][1].body))).toEqual({ status: 'archived' });
-    expect(dialog).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(calls('GET', '/api/admin/clients/c-1').length).toBeGreaterThan(readsBefore));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Arhiviraj' })).toBeNull());
   });
 
   it('cancelling the archive confirmation sends nothing', async () => {
