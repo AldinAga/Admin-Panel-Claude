@@ -13,6 +13,9 @@
     "isolatedModules": true,
     "jsx": "preserve",
     "incremental": true,
+    // Type-checking only: e2e/setup.ts imports admin-api's test harness, whose
+    // type imports reach Nest's decorated modules. The app itself has no decorators.
+    "experimentalDecorators": true,
     "types": ["node", "vitest/globals"],
     "plugins": [{ "name": "next" }],
     "paths": { "@/*": ["./*"] }

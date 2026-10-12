@@ -158,6 +158,35 @@ oni se međusobno obaraju.
 `apps/admin-api/test/isolation.e2e-spec.ts` nabraja svaku `/v1` rutu i pada ako neka nema
 klasifikaciju izolacije (instalacija A ne vidi B, token proizvoda X ne vidi proizvod Y).
 
+### E2E
+
+Playwright test (`apps/admin-web/e2e/operator-flow.spec.ts`) prolazi ceo tok operatera iz
+specifikacije (§16) kroz pravi interfejs, pravi `admin-api` i pravi `admin-worker`: prijava sa
+TOTP kodom → prva rotacija ključa → klijent → proizvod i servisni token → objava manifesta tim
+tokenom → plan → pretplata sa dodatnim modulom → instalacija (aktivacioni kod se čita sa ekrana) →
+aktivacija sa novim Ed25519 parom → isključenje dodatnog modula (pregled prava pokazuje
+uklanjanje) → posle obrade reda detalj instalacije prikazuje novu reviziju licence bez tog modula.
+
+Preduslovi:
+
+- Lokalni PostgreSQL 16 na `localhost:5432` sa nalogom `postgres`/`postgres`. Test koristi svoju
+  bazu `admin_panel_e2e_test` (pravi je sam, primenjuje migracije i prazni je pre svakog pokretanja;
+  ime mora da se završava na `_test`). Drugu vezu zadajte sa `E2E_DATABASE_URL`.
+- Chromium za Playwright, jednom: `pnpm --filter admin-web exec playwright install chromium`.
+- Slobodni portovi `3199` (web) i `4199` (API); menjaju se sa `E2E_WEB_PORT` / `E2E_API_PORT`.
+
+```bash
+pnpm test:e2e    # gradi admin-api, admin-worker i admin-web, pa pokreće Playwright
+```
+
+Pre testa se pravi prvi vlasnik pravom komandom `bootstrap-owner` (lozinka preko stdin-a), a
+`admin-api` (sa `THROTTLE_MULTIPLIER=50` i privremenim `SIGNING_KEYS_DIR`), `admin-worker`
+(`WORKER_POLL_MS=200`) i `admin-web` (`node server.js`) se pokreću kao zasebni procesi i gase na
+kraju, i kad test padne. Logovi procesa ostaju u privremenom direktorijumu čiju putanju test
+ispisuje. `pnpm test` (Vitest) ovaj test ne pokreće. Test traje oko pola minuta, a do 30 sekundi
+duže kad mora da sačeka novi TOTP korak: API odbija ponovljen korak (`totp_last_step`), pa se tri
+uzastopne radnje sa kodom ne smeju osloniti na isti.
+
 ### Napomene za produkciju
 
 - **Reverzni proxy (`TRUST_PROXY`).** Sva ograničenja po IP adresi (prijava operatera, aktivacija,
