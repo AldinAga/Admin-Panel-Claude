@@ -14,7 +14,20 @@ import { useState } from 'react';
  * `setQueryData`), because React Query would keep it in its cache after the
  * dialog is gone.
  */
-export function OneTimeSecret({ value, label = 'Tajna vrednost', onClose }: { value: string; label?: string; onClose: () => void }) {
+export function OneTimeSecret({
+  value,
+  label = 'Tajna vrednost',
+  format,
+  note,
+  onClose,
+}: {
+  value: string;
+  label?: string;
+  /** Display-only transform (e.g. grouping a code); Kopiraj still copies the value exactly as given. */
+  format?: (value: string) => string;
+  note?: string;
+  onClose: () => void;
+}) {
   const [secret, setSecret] = useState<string | null>(value);
   const [copied, setCopied] = useState(false);
 
@@ -41,7 +54,8 @@ export function OneTimeSecret({ value, label = 'Tajna vrednost', onClose }: { va
         <p role="note" className="text-sm font-medium text-amber-600">
           Prikazuje se samo jednom. Sačuvajte je pre zatvaranja prozora.
         </p>
-        <code className="block break-all rounded-md bg-muted px-3 py-2 text-sm">{secret}</code>
+        <code className="block break-all rounded-md bg-muted px-3 py-2 text-sm">{format ? format(secret) : secret}</code>
+        {note && <p className="text-sm text-muted-foreground">{note}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" onClick={copy} className="rounded-md border px-3 py-2 text-sm">
             {copied ? 'Kopirano' : 'Kopiraj'}

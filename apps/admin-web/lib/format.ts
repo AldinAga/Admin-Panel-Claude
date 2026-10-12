@@ -30,3 +30,11 @@ export function formatRelative(iso?: string | null): string {
     return iso;
   }
 }
+
+/**
+ * Activation codes are 10 characters; operators read them aloud and copy them from paper, so they are shown as
+ * 5+5. Display only: the clipboard and the API always get the code exactly as issued (the API ignores dashes anyway).
+ */
+export function groupActivationCode(code: string): string {
+  return code.length === 10 ? `${code.slice(0, 5)}-${code.slice(5)}` : code;
+}

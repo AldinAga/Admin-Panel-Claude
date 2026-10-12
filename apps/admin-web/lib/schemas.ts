@@ -233,3 +233,35 @@ export const rightsPreviewSchema = z.discriminatedUnion('ok', [
   z.object({ ok: z.literal(false), code: z.string(), detail: z.string() }),
 ]);
 export type RightsPreviewResult = z.infer<typeof rightsPreviewSchema>;
+
+/** One licence in `GET /admin/v1/installations/:id`. The API types status/modules loosely (stored payload), so they stay `unknown`. */
+export const licenseSummarySchema = z.object({
+  revision: z.number(),
+  issuedAt: z.string(),
+  validUntil: z.string(),
+  keyId: z.string(),
+  subscriptionStatus: z.unknown(),
+  modules: z.unknown(),
+});
+export type LicenseSummary = z.infer<typeof licenseSummarySchema>;
+
+/** `GET /admin/v1/installations/:id`: the list item plus licences and whether an unused activation code exists. */
+export const installationDetailSchema = installationListItemSchema.extend({
+  publicKey: z.string().nullable(),
+  activationCodeActive: z.boolean(),
+  licenses: z.array(licenseSummarySchema),
+});
+export type InstallationDetail = z.infer<typeof installationDetailSchema>;
+
+/** Response of creating an installation: the only place the plaintext `activationCode` ever appears. */
+export const createdInstallationSchema = z.object({
+  id: z.string(),
+  subscriptionId: z.string(),
+  kind: z.string(),
+  name: z.string(),
+  status: z.string(),
+  createdAt: z.string(),
+  activationCode: z.string(),
+  activationCodeExpiresAt: z.string(),
+});
+export type CreatedInstallation = z.infer<typeof createdInstallationSchema>;
