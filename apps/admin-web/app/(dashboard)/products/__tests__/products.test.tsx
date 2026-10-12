@@ -51,6 +51,7 @@ const plan = {
   trialDays: 14,
   active: true,
 };
+const plan2 = { ...plan, id: 'pl-2', name: 'Premium', priceMinor: 990000, limits: { devices: 9 } };
 const catalogue = {
   modules: [
     { key: 'base', name: 'Osnova', description: null, dependsOn: [], core: true, deprecated: false },
@@ -92,9 +93,10 @@ beforeEach(() => {
     if (p === '/api/admin/products/p-1' && method === 'GET') return json(product(1));
     if (p === '/api/admin/products/p-1' && method === 'PATCH') return json(product(1, { status: 'archived' }));
     if (p === '/api/admin/products/p-1/catalogue') return json(catalogue);
-    if (p === '/api/admin/products/p-1/plans' && method === 'GET') return json({ items: [plan], nextCursor: null });
+    if (p === '/api/admin/products/p-1/plans' && method === 'GET') return json({ items: [plan, plan2], nextCursor: null });
     if (p === '/api/admin/products/p-1/plans' && method === 'POST') return json({ ...plan, id: 'pl-2' }, 201);
     if (p === '/api/admin/products/p-1/plans/pl-1' && method === 'PATCH') return json(plan);
+    if (p === '/api/admin/products/p-1/plans/pl-2' && method === 'PATCH') return json(plan2);
     if (p === '/api/admin/products/p-1/service-tokens' && method === 'GET') return json({ items: tokens });
     if (p === '/api/admin/products/p-1/service-tokens' && method === 'POST') {
       tokens = [token(2), ...tokens];
@@ -189,6 +191,20 @@ describe('ProductDetailPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sačuvaj' }));
     await waitFor(() => expect(calls('PATCH', '/api/admin/products/p-1/plans/pl-1').length).toBe(1));
     expect(JSON.parse(String(calls('PATCH', '/api/admin/products/p-1/plans/pl-1')[0][1].body)).priceMinor).toBe(150000);
+  });
+
+  it('switching from one plan edit to another loads the second plan and patches only it', async () => {
+    renderWith(<ProductDetailPage />);
+    await screen.findByText('Premium');
+    fireEvent.click(screen.getByRole('button', { name: 'Izmeni plan Standard' }));
+    expect((screen.getByLabelText('Naziv') as HTMLInputElement).value).toBe('Standard');
+    fireEvent.click(screen.getByRole('button', { name: 'Izmeni plan Premium' }));
+    expect((screen.getByLabelText('Naziv') as HTMLInputElement).value).toBe('Premium');
+    expect((screen.getByLabelText('Cena') as HTMLInputElement).value).toBe('9900,00');
+    fireEvent.click(screen.getByRole('button', { name: 'Sačuvaj' }));
+    await waitFor(() => expect(calls('PATCH', '/api/admin/products/p-1/plans/pl-2').length).toBe(1));
+    expect(calls('PATCH', '/api/admin/products/p-1/plans/pl-1').length).toBe(0);
+    expect(JSON.parse(String(calls('PATCH', '/api/admin/products/p-1/plans/pl-2')[0][1].body))).toMatchObject({ name: 'Premium', priceMinor: 990000 });
   });
 
   it('hides the plan and token cards without their permissions', async () => {

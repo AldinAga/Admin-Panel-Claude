@@ -41,13 +41,26 @@ export function ModulePicker({
     setWarning(null);
     if (on) {
       const next = new Set(value);
+      // A retired module cannot be newly granted, so a module that needs one cannot be added either:
+      // the API would answer module_dependency. Refuse here and say why instead of adding it silently.
+      const blocked = new Set<string>();
       const visit = (k: string) => {
         const m = byKey.get(k);
         if (!m || m.core || next.has(k)) return;
+        if (m.deprecated && !grandfathered.has(k)) {
+          blocked.add(k);
+          return;
+        }
         next.add(k);
         m.dependsOn.forEach(visit);
       };
       visit(key);
+      if (blocked.size > 0) {
+        setWarning(
+          `Modul „${label(key)}“ se ne može dodati: zavisi od povučenog modula ${[...blocked].map(label).join(', ')}.`
+        );
+        return;
+      }
       onChange([...next].sort());
       return;
     }

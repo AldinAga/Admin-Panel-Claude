@@ -30,7 +30,7 @@ describe('PlanForm', () => {
     expect(onSubmit).toHaveBeenCalledWith({
       name: 'Standard',
       modules: ['kds'],
-      limits: { devices: null },
+      limits: { installations: 1, devices: null },
       priceMinor: 120000,
       currency: 'RSD',
       period: 'month',
@@ -39,6 +39,26 @@ describe('PlanForm', () => {
     });
     // A deprecated limit type nobody uses is not offered.
     expect(screen.queryByLabelText(/Stari limit/)).toBeNull();
+  });
+
+  it('sends the installations limit, prefilled from the plan, and treats empty as unlimited', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const plan: Plan = {
+      id: 'pl-1', createdAt: '2026-10-01T00:00:00.000Z', productId: 'p-1', name: 'Pro', modules: [], limits: { installations: 4 },
+      priceMinor: 1000, currency: 'RSD', period: 'month', trialDays: 0, active: true,
+    };
+    const { unmount } = render(<PlanForm catalogue={catalogue} initial={plan} submitLabel="Sačuvaj" onSubmit={onSubmit} />);
+    expect((screen.getByLabelText('Instalacije') as HTMLInputElement).value).toBe('4');
+    fill('Instalacije', '12');
+    fireEvent.click(screen.getByRole('button', { name: 'Sačuvaj' }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled());
+    expect(onSubmit.mock.calls[0][0].limits.installations).toBe(12);
+    unmount();
+    render(<PlanForm catalogue={catalogue} initial={plan} submitLabel="Sačuvaj" onSubmit={onSubmit} />);
+    fill('Instalacije', '');
+    fireEvent.click(screen.getByRole('button', { name: 'Sačuvaj' }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
+    expect(onSubmit.mock.calls[1][0].limits.installations).toBeNull();
   });
 
   it('sends a typed limit as an integer', async () => {

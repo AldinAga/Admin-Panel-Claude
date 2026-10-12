@@ -14,6 +14,7 @@ const ERROR_CODE_FIELD: Record<string, string> = {
   invalid_price: 'price',
 };
 
+const INSTALLATIONS = 'installations';
 const inputClass = 'w-full rounded-md border border-gray-300 px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-800';
 
 /** 123456 -> "1234,56": the plain form the price input accepts back through toMinor (no thousands dots). */
@@ -44,11 +45,21 @@ export function PlanForm({
   const [active, setActive] = useState(initial?.active ?? true);
 
   // A retired limit type is only shown while the plan still carries it; it cannot be newly added.
-  const limitTypes = catalogue.limitTypes.filter((l) => !l.deprecated || (initial && l.key in initial.limits));
+  // The built-in installations limit is not a catalogue row; it comes first. Absent means 1 (API default), null unlimited.
+  const limitTypes = [
+    { key: INSTALLATIONS, name: 'Instalacije', unit: null as string | null, deprecated: false },
+    ...catalogue.limitTypes.filter((l) => !l.deprecated || (initial && l.key in initial.limits)),
+  ];
   const [limitText, setLimitText] = useState<Record<string, string>>(() =>
-    Object.fromEntries(limitTypes.map((l) => [l.key, initial?.limits[l.key] == null ? '' : String(initial.limits[l.key])]))
+    Object.fromEntries(
+      limitTypes.map((l) => {
+        const stored = initial?.limits[l.key];
+        if (l.key === INSTALLATIONS && stored === undefined) return [l.key, '1'];
+        return [l.key, stored == null ? '' : String(stored)];
+      })
+    )
   );
-  // Limits the form has no input for (the built-in "installations", a type the catalogue dropped) are
+  // Limits the form has no input for (a type the catalogue dropped) are
   // carried through untouched: PATCH replaces the whole map, so omitting them would silently delete them.
   const shownKeys = new Set(limitTypes.map((l) => l.key));
   const carried = Object.entries(initial?.limits ?? {}).filter(([k]) => !shownKeys.has(k));
@@ -195,7 +206,7 @@ export function PlanForm({
                 key={l.key}
                 label={l.unit ? `${l.name} (${l.unit})` : l.name}
                 error={errorFor(`limit:${l.key}`)}
-                hint="Prazno = bez ograničenja"
+                hint={l.key === INSTALLATIONS ? 'Prazno = neograničeno' : 'Prazno = bez ograničenja'}
               >
                 {(p) => (
                   <input

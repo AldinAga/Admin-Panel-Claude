@@ -21,6 +21,7 @@ const catalogue: Catalogue = {
     mod('kds', { dependsOn: ['orders'] }),
     mod('bump', { dependsOn: ['kds'] }),
     mod('legacy', { deprecated: true }),
+    mod('needs_legacy', { dependsOn: ['legacy'] }),
   ],
   limitTypes: [],
   manifests: [],
@@ -90,5 +91,21 @@ describe('ModulePicker', () => {
     expect(box('legacy').checked).toBe(true);
     fireEvent.click(box('legacy'));
     expect(box('legacy').checked).toBe(false);
+  });
+
+  it('does not silently add a retired dependency: it refuses and says why', () => {
+    const onChange = vi.fn();
+    render(<Harness onChange={onChange} />);
+    fireEvent.click(box('needs_legacy'));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(box('needs_legacy').checked).toBe(false);
+    expect(screen.getByRole('alert').textContent).toMatch(/Modul needs_legacy.*povučen.*Modul legacy/);
+  });
+
+  it('adds a retired dependency that is already granted', () => {
+    const onChange = vi.fn();
+    render(<Harness previous={['legacy']} onChange={onChange} />);
+    fireEvent.click(box('needs_legacy'));
+    expect(onChange).toHaveBeenLastCalledWith(['legacy', 'needs_legacy']);
   });
 });

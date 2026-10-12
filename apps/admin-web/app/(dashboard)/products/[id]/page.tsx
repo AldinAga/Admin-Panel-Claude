@@ -154,7 +154,7 @@ function Plans({ productId, catalogue, canWrite, archived }: { productId: string
       )}
       {editing && catalogue && (
         <div className="mb-4">
-          <EditPlan productId={productId} plan={editing} catalogue={catalogue} onDone={() => setEditing(null)} />
+          <EditPlan key={editing.id} productId={productId} plan={editing} catalogue={catalogue} onDone={() => setEditing(null)} />
         </div>
       )}
       <DataState
