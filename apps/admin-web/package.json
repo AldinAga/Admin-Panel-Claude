@@ -16,7 +16,8 @@
     "next": "^15.5.24",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "tailwind-merge": "^2.3.0"
+    "tailwind-merge": "^2.3.0",
+    "zod": "^3"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^6.4.0",
