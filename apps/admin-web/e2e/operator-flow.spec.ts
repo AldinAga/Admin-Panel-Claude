@@ -50,7 +50,7 @@ const manifest = {
   modules: [
     { key: 'hotel.core', name: 'Osnova', depends_on: [], core: true, remote_toggle: false, required_by_profile: [] },
     { key: 'hotel.reception', name: 'Recepcija', depends_on: ['hotel.core'], core: false, remote_toggle: false, required_by_profile: [] },
-    { key: 'hotel.website', name: 'Veb sajt', depends_on: ['hotel.core'], core: false, remote_toggle: false, required_by_profile: [] },
+    { key: 'hotel.website', name: 'Veb sajt', depends_on: ['hotel.core'], core: false, remote_toggle: true, required_by_profile: [] },
   ],
   limit_types: [{ key: 'rooms', name: 'Sobe', unit: 'rooms' }],
   metric_types: [],
@@ -145,7 +145,7 @@ test('operator flow: login to a re-issued licence without the removed module', a
     await page.getByRole('link', { name: 'Nova pretplata' }).click();
     await page.getByLabel('Proizvod').selectOption({ label: 'Hotel E2E' });
     await page.getByLabel('Plan').selectOption({ label: 'Osnovni' });
-    await page.getByRole('checkbox', { name: 'Veb sajt' }).check();
+    await page.getByRole('switch', { name: 'Veb sajt' }).click();
     const preview = page.getByRole('region', { name: 'Pregled prava' });
     await expect(preview).toContainText('Pogođene instalacije: 0');
     await page.getByRole('button', { name: 'Sačuvaj' }).click();
@@ -182,7 +182,7 @@ test('operator flow: login to a re-issued licence without the removed module', a
     await page.goto(subscriptionUrl);
     const preview = page.getByRole('region', { name: 'Pregled prava' });
     await expect(preview).toContainText('Uklonjeni moduli: —');
-    await page.getByRole('checkbox', { name: 'Veb sajt' }).uncheck();
+    await page.getByRole('switch', { name: 'Veb sajt' }).click();
     await expect(preview).toContainText('Uklonjeni moduli: Veb sajt');
     await expect(preview).toContainText('Pogođene instalacije: 1');
     await page.getByRole('button', { name: 'Sačuvaj' }).click();

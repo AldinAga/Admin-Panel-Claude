@@ -160,6 +160,8 @@ export const catalogueModuleSchema = z.object({
   description: z.string().nullable(),
   dependsOn: z.array(z.string()),
   core: z.boolean(),
+  // false = granted through the plan only; the API refuses a per-subscription override (module_not_remote_toggle).
+  remoteToggle: z.boolean(),
   deprecated: z.boolean(),
 });
 export type CatalogueModule = z.infer<typeof catalogueModuleSchema>;

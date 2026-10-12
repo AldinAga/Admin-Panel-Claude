@@ -53,9 +53,9 @@ describe('subscriptions list and rights preview (e2e)', () => {
     const [p] = await db.insert(schema.product).values({ key, name: key }).returning();
     await db.insert(schema.productModule).values([
       { productId: p.id, key: `${key}.core`, name: 'Core', core: true },
-      { productId: p.id, key: `${key}.booking_engine`, name: 'Booking' },
-      { productId: p.id, key: `${key}.website`, name: 'Website', dependsOn: [`${key}.booking_engine`] },
-      { productId: p.id, key: `${key}.reports`, name: 'Reports' },
+      { productId: p.id, key: `${key}.booking_engine`, name: 'Booking', remoteToggle: true },
+      { productId: p.id, key: `${key}.website`, name: 'Website', dependsOn: [`${key}.booking_engine`], remoteToggle: true },
+      { productId: p.id, key: `${key}.reports`, name: 'Reports', remoteToggle: true },
       { productId: p.id, key: `${key}.legacy`, name: 'Legacy', deprecated: true },
     ]);
     await db.insert(schema.productLimitType).values([

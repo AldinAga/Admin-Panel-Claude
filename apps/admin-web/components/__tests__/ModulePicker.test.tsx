@@ -10,6 +10,7 @@ const mod = (key: string, over: Record<string, unknown> = {}) => ({
   description: null,
   dependsOn: [] as string[],
   core: false,
+  remoteToggle: true,
   deprecated: false,
   ...over,
 });

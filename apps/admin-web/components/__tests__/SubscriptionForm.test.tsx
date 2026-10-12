@@ -6,9 +6,10 @@ import type { Catalogue, Plan, SubscriptionDetail } from '@/lib/schemas';
 
 const catalogue: Catalogue = {
   modules: [
-    { key: 'base', name: 'Osnova', description: null, dependsOn: [], core: true, deprecated: false },
-    { key: 'kds', name: 'Kuhinjski ekran', description: null, dependsOn: [], core: false, deprecated: false },
-    { key: 'reports', name: 'Izveštaji', description: null, dependsOn: ['kds'], core: false, deprecated: false },
+    { key: 'base', name: 'Osnova', description: null, dependsOn: [], core: true, remoteToggle: true, deprecated: false },
+    { key: 'kds', name: 'Kuhinjski ekran', description: null, dependsOn: [], core: false, remoteToggle: true, deprecated: false },
+    { key: 'reports', name: 'Izveštaji', description: null, dependsOn: ['kds'], core: false, remoteToggle: true, deprecated: false },
+    { key: 'fixed', name: 'Fiksni modul', description: null, dependsOn: [], core: false, remoteToggle: false, deprecated: false },
   ],
   limitTypes: [{ key: 'devices', name: 'Uređaji', unit: 'kom', deprecated: false }],
   manifests: [],
@@ -127,8 +128,8 @@ describe('SubscriptionForm', () => {
   it('asks about the form as it stands: extra and removed modules relative to the plan, and limit overrides', async () => {
     renderEdit();
     await previewSettled();
-    fireEvent.click(screen.getByRole('checkbox', { name: /Izveštaji/ })); // extra
-    fireEvent.click(screen.getByRole('checkbox', { name: /Kuhinjski ekran/ })); // refused: reports needs it
+    fireEvent.click(screen.getByRole('switch', { name: /Izveštaji/ })); // extra
+    fireEvent.click(screen.getByRole('switch', { name: /Kuhinjski ekran/ })); // refused: reports needs it
     fireEvent.change(screen.getByLabelText('Uređaji (kom)'), { target: { value: '8' } });
     await waitFor(() => {
       expect(previewBodies().at(-1)).toEqual({
@@ -145,7 +146,7 @@ describe('SubscriptionForm', () => {
   it('submits the delta against the plan, keeps an untouched period timestamp, and sends unlimited as null', async () => {
     const onSubmit = renderEdit();
     await previewSettled();
-    fireEvent.click(screen.getByRole('checkbox', { name: /Kuhinjski ekran/ })); // removed
+    fireEvent.click(screen.getByRole('switch', { name: /Kuhinjski ekran/ })); // removed
     fireEvent.click(screen.getByRole('checkbox', { name: 'Neograničeno (Instalacije)' }));
     await previewSettled();
     fireEvent.click(save());
@@ -165,12 +166,66 @@ describe('SubscriptionForm', () => {
   it('keeps the operator\'s module changes when the plan changes', async () => {
     renderEdit();
     await previewSettled();
-    fireEvent.click(screen.getByRole('checkbox', { name: /Kuhinjski ekran/ })); // removed from Standard
+    fireEvent.click(screen.getByRole('switch', { name: /Kuhinjski ekran/ })); // removed from Standard
     pick('Plan', 'pl-2'); // Pro also contains reports
     await waitFor(() => {
       const last = previewBodies().at(-1);
       expect(last).toMatchObject({ planId: 'pl-2', extraModules: [], removedModules: ['kds'] });
     }, SLOW);
+  });
+
+  it('turns a module on and off with a switch; the core switch cannot be turned off', async () => {
+    renderEdit();
+    await previewSettled();
+    const core = screen.getByRole('switch', { name: /Osnova/ });
+    expect(core).toBeChecked();
+    expect(core).toBeDisabled();
+    const reports = screen.getByRole('switch', { name: /Izveštaji/ });
+    expect(reports).not.toBeChecked();
+    fireEvent.click(reports);
+    expect(reports).toBeChecked();
+    fireEvent.click(reports);
+    expect(reports).not.toBeChecked();
+  });
+
+  it('switching a module on switches its dependency on too, and the delta follows', async () => {
+    // Pro grants kds and reports; start from a subscription without kds to see the dependency come along.
+    renderEdit(undefined, detail({ removedModules: ['kds'], effective: { modules: ['base'], limits: {}, grantDrifted: false } }));
+    await previewSettled();
+    fireEvent.click(screen.getByRole('switch', { name: /Izveštaji/ }));
+    expect(screen.getByRole('switch', { name: /Kuhinjski ekran/ })).toBeChecked();
+    expect(screen.getByText(/uključen jer ga traži Izveštaji/)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(previewBodies().at(-1)).toMatchObject({ extraModules: ['reports'], removedModules: [] });
+    }, SLOW);
+  });
+
+  it('refuses to switch off a dependency of a switched-on module', async () => {
+    renderEdit(undefined, detail({ effective: { modules: ['base', 'kds', 'reports'], limits: {}, grantDrifted: false } }));
+    await previewSettled();
+    fireEvent.click(screen.getByRole('switch', { name: /Kuhinjski ekran/ }));
+    expect(screen.getByRole('switch', { name: /Kuhinjski ekran/ })).toBeChecked();
+    expect(screen.getByRole('alert')).toHaveTextContent('Izveštaji');
+  });
+
+  it('a module that only the plan can change is locked and never part of the delta', async () => {
+    const onSubmit = renderEdit();
+    await previewSettled();
+    const fixed = screen.getByRole('switch', { name: /Fiksni modul/ });
+    expect(fixed).toBeDisabled();
+    fireEvent.click(fixed);
+    fireEvent.click(save());
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ extraModules: [], removedModules: [] });
+  });
+
+  it('shows a module_not_remote_toggle refusal from the server as received', async () => {
+    const message = 'Modul se menja samo kroz plan, ne po pretplati: "fixed".';
+    const onSubmit = vi.fn().mockRejectedValue(new ApiError(422, 'module_not_remote_toggle', message));
+    renderEdit(onSubmit);
+    await previewSettled();
+    fireEvent.click(save());
+    expect(await screen.findByText(message)).toBeInTheDocument();
   });
 
   it('sends one request for a double submit', async () => {
@@ -280,7 +335,7 @@ describe('SubscriptionForm', () => {
 
   it('renders a cancelled subscription read-only: nothing enabled, no save, no preview request', () => {
     renderEdit(undefined, detail({ status: 'cancelled' }));
-    const controls = [...screen.getAllByRole('checkbox'), ...screen.getAllByRole('textbox'), ...screen.getAllByRole('combobox')];
+    const controls = [...screen.getAllByRole('switch'), ...screen.getAllByRole('checkbox'), ...screen.getAllByRole('textbox'), ...screen.getAllByRole('combobox')];
     expect(controls.length).toBeGreaterThan(0);
     for (const c of controls) expect(c).toBeDisabled();
     expect(screen.getByLabelText('Početak perioda')).toBeDisabled();

@@ -6,8 +6,8 @@ import type { Catalogue, Plan } from '@/lib/schemas';
 
 const catalogue: Catalogue = {
   modules: [
-    { key: 'base', name: 'Osnova', description: null, dependsOn: [], core: true, deprecated: false },
-    { key: 'kds', name: 'Kuhinjski ekran', description: null, dependsOn: [], core: false, deprecated: false },
+    { key: 'base', name: 'Osnova', description: null, dependsOn: [], core: true, remoteToggle: true, deprecated: false },
+    { key: 'kds', name: 'Kuhinjski ekran', description: null, dependsOn: [], core: false, remoteToggle: true, deprecated: false },
   ],
   limitTypes: [
     { key: 'devices', name: 'Uređaji', unit: 'kom', deprecated: false },

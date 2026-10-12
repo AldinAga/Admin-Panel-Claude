@@ -43,9 +43,9 @@ describe('plans and subscriptions (e2e)', () => {
     const [p] = await db.insert(schema.product).values({ key, name: key }).returning();
     await db.insert(schema.productModule).values([
       { productId: p.id, key: `${key}.core`, name: 'Core', core: true },
-      { productId: p.id, key: `${key}.booking_engine`, name: 'Booking' },
-      { productId: p.id, key: `${key}.website`, name: 'Website', dependsOn: [`${key}.booking_engine`] },
-      { productId: p.id, key: `${key}.reports`, name: 'Reports' },
+      { productId: p.id, key: `${key}.booking_engine`, name: 'Booking', remoteToggle: true },
+      { productId: p.id, key: `${key}.website`, name: 'Website', dependsOn: [`${key}.booking_engine`], remoteToggle: true },
+      { productId: p.id, key: `${key}.reports`, name: 'Reports', remoteToggle: true },
       { productId: p.id, key: `${key}.legacy`, name: 'Legacy', deprecated: true },
       { productId: p.id, key: `${key}.legacy2`, name: 'Legacy 2', deprecated: true },
     ]);
@@ -257,6 +257,73 @@ describe('plans and subscriptions (e2e)', () => {
   });
 
   describe('subscriptions', () => {
+    describe('remote_toggle enforcement', () => {
+      const seedSubscriptionRow = async (clientId: string, productId: string, planId: string, o: Partial<typeof schema.subscription.$inferInsert> = {}) =>
+        (
+          await db
+            .insert(schema.subscription)
+            .values({ clientId, productId, planId, status: 'active', currentPeriodStart: new Date(now), currentPeriodEnd: new Date(now + 30 * 864e5), ...o })
+            .returning()
+        )[0];
+      // hotel.reports is switchable by the operator in the other tests; here it is turned into a plan-only module.
+      const lockReports = () =>
+        db.update(schema.productModule).set({ remoteToggle: false }).where(eq(schema.productModule.key, 'hotel.reports'));
+
+      it('creating a subscription with an extra module that is plan-only -> 422 module_not_remote_toggle, nothing written', async () => {
+        const token = await login('owner');
+        const p = await seedProduct();
+        const c = await seedClient();
+        const plan = await seedPlan(p.id);
+        await lockReports();
+        const before = await counts();
+        const res = await http().post(subsUrl(c.id)).set(auth(token)).send(subBody(plan.id, { extraModules: ['hotel.reports'] })).expect(422);
+        expect(res.body.code).toBe('module_not_remote_toggle');
+        expect(res.body.message ?? res.body.detail).toContain('hotel.reports');
+        expect(await counts()).toEqual(before);
+      });
+
+      it('removing a plan-only module the plan grants -> 422; the same removal of a switchable module is fine', async () => {
+        const token = await login('owner');
+        const p = await seedProduct();
+        const c = await seedClient();
+        const plan = await seedPlan(p.id, { modules: ['hotel.booking_engine', 'hotel.reports'] });
+        const sub = await seedSubscriptionRow(c.id, p.id, plan.id);
+        await lockReports();
+        const url = `${subsUrl(c.id)}/${sub.id}`;
+        const refused = await http().patch(url).set(auth(token)).send({ removedModules: ['hotel.reports'] }).expect(422);
+        expect(refused.body.code).toBe('module_not_remote_toggle');
+        await http().patch(url).set(auth(token)).send({ removedModules: ['hotel.booking_engine'] }).expect(200);
+      });
+
+      it('an unchanged plan-only extra does not block an unrelated edit, and a plan change is not an override', async () => {
+        const token = await login('owner');
+        const p = await seedProduct();
+        const c = await seedClient();
+        const plan = await seedPlan(p.id);
+        const plan2 = await seedPlan(p.id, { name: 'Pro', modules: ['hotel.booking_engine', 'hotel.reports'] });
+        const sub = await seedSubscriptionRow(c.id, p.id, plan.id, { extraModules: ['hotel.reports'] });
+        await lockReports();
+        const url = `${subsUrl(c.id)}/${sub.id}`;
+        await http().patch(url).set(auth(token)).send({ limitOverrides: { rooms: 5 } }).expect(200);
+        // Moving to a plan that grants reports itself: the stored extra is now redundant, not a new override.
+        await http().patch(url).set(auth(token)).send({ planId: plan2.id, extraModules: [] }).expect(200);
+      });
+
+      it('the rights preview refuses with the same code as saving would', async () => {
+        const token = await login('owner');
+        const p = await seedProduct();
+        const c = await seedClient();
+        const plan = await seedPlan(p.id);
+        await lockReports();
+        const res = await http()
+          .post('/admin/v1/subscriptions/preview')
+          .set(auth(token))
+          .send({ clientId: c.id, planId: plan.id, extraModules: ['hotel.reports'] })
+          .expect(200);
+        expect(res.body).toMatchObject({ ok: false, code: 'module_not_remote_toggle' });
+      });
+    });
+
     it('sales creates one: exactly one audit, one outbox row and one change row, all naming it', async () => {
       const token = await login('sales');
       const p = await seedProduct();

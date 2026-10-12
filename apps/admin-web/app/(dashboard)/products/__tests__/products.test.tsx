@@ -54,8 +54,8 @@ const plan = {
 const plan2 = { ...plan, id: 'pl-2', name: 'Premium', priceMinor: 990000, limits: { devices: 9 } };
 const catalogue = {
   modules: [
-    { key: 'base', name: 'Osnova', description: null, dependsOn: [], core: true, deprecated: false },
-    { key: 'kds', name: 'Kuhinjski ekran', description: null, dependsOn: [], core: false, deprecated: false },
+    { key: 'base', name: 'Osnova', description: null, dependsOn: [], core: true, remoteToggle: true, deprecated: false },
+    { key: 'kds', name: 'Kuhinjski ekran', description: null, dependsOn: [], core: false, remoteToggle: true, deprecated: false },
   ],
   limitTypes: [{ key: 'devices', name: 'Uređaji', unit: 'kom', deprecated: false }],
   manifests: [],

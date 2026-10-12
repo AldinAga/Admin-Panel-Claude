@@ -73,8 +73,9 @@ export function timestampOf(label: string, v: unknown): Date {
   return date;
 }
 
+// remoteToggle is read here (not in ProductModuleRow) because only the subscription write path enforces it.
 export interface Catalog {
-  modules: ProductModuleRow[];
+  modules: Array<ProductModuleRow & { remoteToggle: boolean }>;
   limitTypes: LimitTypeRow[];
 }
 
@@ -85,6 +86,7 @@ export async function loadCatalog(tx: Tx, productId: string): Promise<Catalog> {
       dependsOn: schema.productModule.dependsOn,
       core: schema.productModule.core,
       deprecated: schema.productModule.deprecated,
+      remoteToggle: schema.productModule.remoteToggle,
     })
     .from(schema.productModule)
     .where(eq(schema.productModule.productId, productId))

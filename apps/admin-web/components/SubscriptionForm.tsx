@@ -3,7 +3,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { FormField } from '@/components/FormField';
-import { ModulePicker } from '@/components/ModulePicker';
+import { ModuleSwitches } from '@/components/ModuleSwitches';
 import { RightsPreview, formatLimit, type PreviewRequest, type PreviewState } from '@/components/RightsPreview';
 import { ApiError } from '@/lib/api';
 import { statusLabel } from '@/lib/status-labels';
@@ -95,7 +95,7 @@ export function SubscriptionForm({
   // Until the operator types an end date themselves, a new subscription's end follows the plan period.
   const endTouched = useRef(!!subscription);
 
-  // The picker's value is the effective non-core module set; extra/removed are derived from it against the plan
+  // The switches' value is the effective non-core module set; extra/removed are derived from it against the plan
   // at submit time, so a plan change can keep the operator's own additions and removals.
   const [modules, setModules] = useState<string[]>(
     () => subscription?.effective.modules.filter((k) => !coreKeys.has(k)) ?? [],
@@ -254,7 +254,7 @@ export function SubscriptionForm({
           {formError}
         </p>
       )}
-      {/* A disabled fieldset disables every control inside it, including the ones in ModulePicker. */}
+      {/* A disabled fieldset disables every control inside it, including the module switches. */}
       <fieldset disabled={locked} className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2">
           <FormField label="Plan" error={errorFor('plan')}>
@@ -308,7 +308,7 @@ export function SubscriptionForm({
           </FormField>
         </div>
 
-        <ModulePicker catalogue={catalogue} value={modules} onChange={setModules} previous={subscription?.effective.modules} />
+        <ModuleSwitches catalogue={catalogue} value={modules} onChange={setModules} previous={subscription?.effective.modules} locked={locked} />
 
         <fieldset className="space-y-2">
           <legend className="mb-1 text-sm font-medium">Limiti</legend>

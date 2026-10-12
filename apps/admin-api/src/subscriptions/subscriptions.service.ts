@@ -16,7 +16,7 @@ import * as schema from '../db/schema';
 import { enqueueOutbox, recordSubscriptionChange } from '../licenses/outbox';
 import { Actor } from '../operators/operators.service';
 import { computeEntitlements, LimitValue, ProductModuleRow, storedEffectiveModules } from '../plans/entitlements';
-import { entitlementError, limitMapOf, limitPairs, loadCatalog, moduleListOf, timestampOf } from '../plans/plan-input';
+import { Catalog, entitlementError, limitMapOf, limitPairs, loadCatalog, moduleListOf, timestampOf } from '../plans/plan-input';
 
 export const STATUSES = ['trial', 'active', 'past_due', 'suspended', 'cancelled'] as const;
 type Status = (typeof STATUSES)[number];
@@ -154,6 +154,30 @@ function retiredPlanRefusal(catalog: ProductModuleRow[], planModules: string[], 
   );
 }
 
+// Some modules are granted through the plan only (the product's manifest says remote_toggle: false), so an
+// operator cannot switch them per subscription. Only an override that is NEW in this change counts: an unchanged
+// one must not block an unrelated edit, and an override the plan already satisfies (extra of a module the plan
+// grants, removal of one it does not) changes nothing and is ignored.
+function remoteToggleRefusal(
+  catalog: Catalog['modules'],
+  planModules: string[],
+  extra: string[],
+  removed: string[],
+): Refusal | null {
+  const locked = new Set(catalog.filter((m) => !m.remoteToggle && !m.core).map((m) => m.key));
+  const offending = [
+    ...extra.filter((k) => !planModules.includes(k)),
+    ...removed.filter((k) => planModules.includes(k)),
+  ]
+    .filter((k) => locked.has(k))
+    .sort();
+  if (offending.length === 0) return null;
+  return refuse(
+    'module_not_remote_toggle',
+    `Modul se menja samo kroz plan, ne po pretplati: ${offending.map((k) => `"${k}"`).join(', ')}.`,
+  );
+}
+
 const clientNotFound = () => new DomainError('client_not_found', 'Klijent nije pronađen.', 404);
 const subscriptionExists = () =>
   new DomainError('subscription_exists', 'Klijent već ima aktivnu pretplatu za ovaj proizvod.', 409);
@@ -202,6 +226,8 @@ export async function evaluateSubscriptionChange(
       limitOverrides: values.limitOverrides,
     });
     if (!rights.ok) return refusalOf(entitlementError(rights));
+    const notToggleable = remoteToggleRefusal(catalog.modules, plan.modules, values.extraModules, values.removedModules);
+    if (notToggleable) return notToggleable;
     // The unique index stays the claim for races; this read only lets the
     // preview (and an obvious duplicate) refuse with the same code up front.
     const [live] = await tx
@@ -276,6 +302,13 @@ export async function evaluateSubscriptionChange(
     },
   });
   if (!rights.ok) return refusalOf(entitlementError(rights));
+  const notToggleable = remoteToggleRefusal(
+    catalog.modules,
+    plan.modules,
+    after.extraModules.filter((k) => !before.extraModules.includes(k)),
+    after.removedModules.filter((k) => !before.removedModules.includes(k)),
+  );
+  if (notToggleable) return notToggleable;
   return {
     ok: true,
     kind: 'patch',

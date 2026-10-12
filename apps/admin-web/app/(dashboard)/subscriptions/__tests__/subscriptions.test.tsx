@@ -24,8 +24,8 @@ import NewSubscriptionPage from '@/app/(dashboard)/clients/[id]/subscriptions/ne
 
 const catalogue = {
   modules: [
-    { key: 'base', name: 'Osnova', description: null, dependsOn: [], core: true, deprecated: false },
-    { key: 'kds', name: 'Kuhinjski ekran', description: null, dependsOn: [], core: false, deprecated: false },
+    { key: 'base', name: 'Osnova', description: null, dependsOn: [], core: true, remoteToggle: true, deprecated: false },
+    { key: 'kds', name: 'Kuhinjski ekran', description: null, dependsOn: [], core: false, remoteToggle: true, deprecated: false },
   ],
   limitTypes: [],
   manifests: [],
@@ -173,7 +173,7 @@ describe('SubscriptionPage', () => {
     current = detail({ status: 'cancelled' });
     renderWith(<SubscriptionPage />);
     expect(await screen.findByText(/Otkazana pretplata je samo za čitanje/)).toBeInTheDocument();
-    for (const c of [...screen.getAllByRole('combobox'), ...screen.getAllByRole('checkbox'), ...screen.getAllByRole('textbox')]) {
+    for (const c of [...screen.getAllByRole('combobox'), ...screen.getAllByRole('switch'), ...screen.getAllByRole('checkbox'), ...screen.getAllByRole('textbox')]) {
       expect(c).toBeDisabled();
     }
     expect(screen.queryByRole('button', { name: 'Sačuvaj' })).toBeNull();
