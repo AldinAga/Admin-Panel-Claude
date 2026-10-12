@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { HostedThrottlerGuard } from '../common/rate-limit';
 import { ProductFromToken, ServiceTokenGuard, ServiceTokenRequest } from '../service-tokens/service-token.guard';
 import { HostedApiService } from './hosted-api.service';
@@ -14,6 +14,33 @@ export class HostedChangesController {
   @Get()
   changes(@Query() query: Record<string, unknown>, @Req() req: ServiceTokenRequest) {
     return this.hosted.changes(req.serviceToken!.productId, query);
+  }
+}
+
+// A child product reads the clients behind its subscriptions. :productKey is
+// checked against the token by the guard; the lookup itself is by the token's
+// product, so a client of another product is a 404, never a 403.
+@Controller('v1/products/:productKey/clients')
+@UseGuards(HostedThrottlerGuard, ServiceTokenGuard('hosted_service'))
+export class HostedClientsController {
+  constructor(private readonly hosted: HostedApiService) {}
+
+  @Get(':clientId')
+  get(@Param('clientId') clientId: string, @Req() req: ServiceTokenRequest) {
+    return this.hosted.getClient(req.serviceToken!.productId, clientId);
+  }
+}
+
+// A child asks for an on-prem installation for one of its clients; the
+// activation code in the answer is shown once, as for an operator.
+@Controller('v1/products/:productKey/installations')
+@UseGuards(HostedThrottlerGuard, ServiceTokenGuard('hosted_service'))
+export class HostedInstallationsController {
+  constructor(private readonly hosted: HostedApiService) {}
+
+  @Post()
+  request(@Body() body: unknown, @Req() req: ServiceTokenRequest) {
+    return this.hosted.requestInstallation(req.serviceToken!, body, req.ip);
   }
 }
 

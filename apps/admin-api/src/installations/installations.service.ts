@@ -120,14 +120,22 @@ export class InstallationsService {
         const expiresAt = new Date(Date.now() + CODE_TTL_MS);
         await tx.insert(schema.activationCode).values({ installationId: row.id, codeHash: hashCode(code), expiresAt });
         await this.audit.record(tx, {
-          actorType: 'operator',
+          actorType: actor.kind ?? 'operator',
           actorId: actor.id,
           action: 'installation.create',
           entityType: 'installation',
           entityId: row.id,
           before: null,
           // The code itself never goes into the trail, only that one was issued.
-          after: { subscriptionId, kind, name, status: 'pending', activationCodeExpiresAt: expiresAt.toISOString() },
+          after: {
+            subscriptionId,
+            kind,
+            name,
+            status: 'pending',
+            activationCodeExpiresAt: expiresAt.toISOString(),
+            // Named here (not as a key containing "token", which the audit scrub drops).
+            ...(actor.kind === 'service' ? { requestedBy: `servisni token ${actor.name ?? actor.id}` } : {}),
+          },
           ip: actor.ip,
         });
         return {

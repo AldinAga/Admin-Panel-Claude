@@ -37,6 +37,10 @@ export const MIN_PASSWORD_LENGTH = 12;
 export interface Actor {
   id: string;
   ip?: string;
+  // Absent means an operator. A hosted child calling with its service token is
+  // recorded as such (with the token's name), not as a fake operator.
+  kind?: 'operator' | 'service';
+  name?: string;
 }
 
 // Audit snapshots are built from this allow-list of fields on purpose: copying

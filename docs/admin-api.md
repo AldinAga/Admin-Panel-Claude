@@ -50,6 +50,21 @@ The product is always the token's own.
     now > `graceUntil`: a hosted product sees expiry exactly like an installation.
   - `{ status: 'suspended' | 'none', modules: [], limits: {} }` otherwise.
   - `{ status: 'error', code }` when the stored rights no longer compute.
+- `GET /v1/products/:productKey/clients/:clientId`: the client behind a subscription
+  (any status) to the token's product, `{ id, name, legalName, pib, email, address, status }`.
+  A client with no subscription to that product, an unknown id and a malformed id
+  all answer `404 client_not_found`: a child never learns about another product's client.
+- `POST /v1/products/:productKey/installations { clientId, name }`: requests an
+  `on_prem` installation on the client's live (trial/active) subscription to the
+  token's product. `kind` is not accepted (always `on_prem`). Same rules as the operator
+  route (`InstallationsService.create`), answer `201`
+  `{ installationId, activationCode, activationCodeExpiresAt }`; the code is shown once
+  and works on `POST /v1/installations/activate`. The audit row (`installation.create`)
+  has actor type `service`, the token's id, and `requestedBy: "servisni token <ime>"`.
+  Errors: `404 client_not_found` (no subscription to the product),
+  `409 subscription_not_live` (suspended, past_due or cancelled only),
+  `409 installation_limit`, `422 delivery_kind_not_allowed` (as on the operator route),
+  `422 validation_error` / `unknown_field`.
 
 ## Products: lease and grace
 

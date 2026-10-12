@@ -35,12 +35,16 @@ const CLASSIFICATION: Record<string, Isolation> = {
   'POST /v1/products/:productKey/manifests': 'product-token',
   'GET /v1/products/:productKey/changes': 'product-token',
   'POST /v1/licenses/check': 'product-token',
+  // Attacked in hosted-children.e2e-spec.ts: a client or token of another
+  // product is a 404 / 403 and nothing is created.
+  'GET /v1/products/:productKey/clients/:clientId': 'product-token',
+  'POST /v1/products/:productKey/installations': 'product-token',
 };
 
 // The number of /v1 routes today. Enumeration reading nothing (a renamed
 // private field, a different Express version) would make the comparison below
 // vacuously pass, so a floor guards the enumeration itself.
-const MIN_V1_ROUTES = 7;
+const MIN_V1_ROUTES = 9;
 
 interface ExpressLayer {
   route?: { path: string; methods: Record<string, boolean> };

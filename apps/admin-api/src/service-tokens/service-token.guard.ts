@@ -19,6 +19,7 @@ export const SERVICE_TOKEN_ROLES: readonly ServiceTokenRole[] = ['product_publis
 
 export interface AuthenticatedServiceToken {
   id: string;
+  name: string;
   productId: string;
   role: ServiceTokenRole;
 }
@@ -63,6 +64,7 @@ export function ServiceTokenGuard(role: ServiceTokenRole): Type<CanActivate> {
       const [row] = await this.db
         .select({
           id: schema.serviceToken.id,
+          name: schema.serviceToken.name,
           productId: schema.serviceToken.productId,
           role: schema.serviceToken.role,
           revokedAt: schema.serviceToken.revokedAt,
@@ -85,7 +87,7 @@ export function ServiceTokenGuard(role: ServiceTokenRole): Type<CanActivate> {
         throw new DomainError('forbidden_product', 'Ovaj token ne važi za traženi proizvod.', 403);
       }
 
-      req.serviceToken = { id: row.id, productId: row.productId, role };
+      req.serviceToken = { id: row.id, name: row.name, productId: row.productId, role };
       return true;
     }
   }

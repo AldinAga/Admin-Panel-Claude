@@ -1,10 +1,12 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, eq, gt, ne } from 'drizzle-orm';
+import { and, asc, eq, exists, gt, ne, sql } from 'drizzle-orm';
 import { DomainError } from '../common/errors';
 import { parseLimit, single } from '../common/pagination';
 import { asRecord, rejectUnknownFields, unprocessable, UUID } from '../common/validation';
 import { DB, Db, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
+import { InstallationsService } from '../installations/installations.service';
+import type { AuthenticatedServiceToken } from '../service-tokens/service-token.guard';
 
 const DAY_MS = 86_400_000;
 import { LimitValue } from '../plans/entitlements';
@@ -30,7 +32,86 @@ const LIVE_STATUSES = ['trial', 'active', 'past_due'];
 
 @Injectable()
 export class HostedApiService {
-  constructor(@Inject(DB) private readonly db: Db) {}
+  constructor(
+    @Inject(DB) private readonly db: Db,
+    private readonly installations: InstallationsService,
+  ) {}
+
+  // A child reads the client behind a subscription it serves. "Serves" is any
+  // subscription to the token's product, cancelled included (the child may
+  // still hold the restaurant it created); a client known only through another
+  // product is indistinguishable from one that does not exist. Only the
+  // identity fields a child needs: no notes, no SEF id.
+  async getClient(productId: string, rawClientId: string) {
+    const clientId = parseClientId(rawClientId);
+    const [row] = await this.db
+      .select({
+        id: schema.client.id,
+        name: schema.client.name,
+        legalName: schema.client.legalName,
+        pib: schema.client.pib,
+        email: schema.client.contactEmail,
+        address: schema.client.address,
+        status: schema.client.status,
+      })
+      .from(schema.client)
+      .where(
+        and(
+          eq(schema.client.id, clientId),
+          exists(
+            this.db
+              .select({ one: sql`1` })
+              .from(schema.subscription)
+              .where(and(eq(schema.subscription.clientId, schema.client.id), eq(schema.subscription.productId, productId))),
+          ),
+        ),
+      );
+    if (!row) throw clientNotFound();
+    return row;
+  }
+
+  // Asks for an on-prem installation (the gateway of one restaurant) on the
+  // client's subscription to the token's product. The limit, the delivery-kind
+  // rule, the audit row and the one-time code all come from the operator path's
+  // InstallationsService.create, so the two entrances cannot drift apart; this
+  // method only resolves WHICH subscription and WHO is acting.
+  async requestInstallation(token: AuthenticatedServiceToken, body: unknown, ip?: string) {
+    const b = asRecord(body);
+    rejectUnknownFields(b, ['clientId', 'name']);
+    if (typeof b.clientId !== 'string' || !UUID.test(b.clientId)) {
+      throw unprocessable('Polje "clientId" mora biti UUID.');
+    }
+
+    const subs = await this.db
+      .select({ id: schema.subscription.id, status: schema.subscription.status })
+      .from(schema.subscription)
+      .where(and(eq(schema.subscription.clientId, b.clientId), eq(schema.subscription.productId, token.productId)));
+    // No subscription to THIS product at all: the client is not ours to know.
+    if (subs.length === 0) throw clientNotFound();
+    // At most one non-cancelled subscription per client and product (unique
+    // index). create() re-reads and locks it, so a status change between this
+    // lookup and the lock is judged there, not here.
+    const live = subs.find((s) => s.status !== 'cancelled');
+    if (!live) {
+      throw new DomainError(
+        'subscription_not_live',
+        'Pretplata nije aktivna (probna ili aktivna) i ne može dobiti novu instalaciju.',
+        409,
+      );
+    }
+
+    // kind is fixed here, never taken from the body: a child's gateway is on_prem.
+    const created = await this.installations.create(
+      live.id,
+      { kind: 'on_prem', name: b.name },
+      { id: token.id, name: token.name, kind: 'service', ip },
+    );
+    return {
+      installationId: created.id,
+      activationCode: created.activationCode,
+      activationCodeExpiresAt: created.activationCodeExpiresAt,
+    };
+  }
 
   // seq is a global bigserial, so it is monotone but not dense per product:
   // a client resumes from `nextSince` and never assumes consecutive numbers.
@@ -112,6 +193,15 @@ export class HostedApiService {
       }
     });
   }
+}
+
+const clientNotFound = () => new DomainError('client_not_found', 'Klijent nije pronađen.', 404);
+
+// A malformed id gets the same answer as an unknown one: the caller learns
+// nothing about which ids exist.
+function parseClientId(raw: unknown): string {
+  if (typeof raw !== 'string' || !UUID.test(raw)) throw clientNotFound();
+  return raw;
 }
 
 function parseSince(raw: unknown): number {

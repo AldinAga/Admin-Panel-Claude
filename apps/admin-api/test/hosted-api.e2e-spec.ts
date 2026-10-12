@@ -301,6 +301,8 @@ describe('hosted-service API (e2e)', () => {
     expect(Object.fromEntries(found)).toEqual({
       'HostedLicenseCheckController.check': 'hosted_service',
       'HostedChangesController.changes': 'hosted_service',
+      'HostedClientsController.get': 'hosted_service',
+      'HostedInstallationsController.request': 'hosted_service',
       'ManifestsController.publish': 'product_publisher',
     });
   });
