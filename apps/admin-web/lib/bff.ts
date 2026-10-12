@@ -64,6 +64,16 @@ function secureCookies(): boolean {
   return process.env.NODE_ENV === 'production' && process.env.ADMIN_WEB_INSECURE_COOKIES !== '1';
 }
 
+/**
+ * SameSite=Strict, deliberately, not Lax. The cost: a top-level navigation
+ * from another site (a link in an e-mail, a chat message, a bookmark manager
+ * that opens via a redirect) arrives WITHOUT the cookie, so an operator who is
+ * signed in lands on /login once and has to click through it. The benefit:
+ * no cross-site request of any kind, including a top-level GET, ever carries
+ * the session, which leaves the CSRF check below as a second layer rather than
+ * the only one. For an admin console that can revoke installations and rotate
+ * keys, one extra click on inbound links is the cheaper side of that trade.
+ */
 function cookieAttributes(maxAge: number): string {
   const secure = secureCookies() ? '; Secure' : '';
   return `; Max-Age=${maxAge}; Path=/; HttpOnly; SameSite=Strict${secure}`;
@@ -204,10 +214,21 @@ function pruneSuperseded(now: number): void {
   }
 }
 
-export function markSuperseded(token: string, now: number = Date.now()): void {
+/**
+ * Records `token` as replaced. Returns whether it was NOT already recorded, so
+ * a tentative mark (set before the refresh call, see the refresh route) can be
+ * undone without erasing a mark an earlier, successful refresh made.
+ */
+export function markSuperseded(token: string, now: number = Date.now()): boolean {
+  const fresh = !isSuperseded(token, now);
   superseded.delete(digest(token)); // re-insert keeps Map order = age order
   superseded.set(digest(token), now + SUPERSEDED_TTL_MS);
   pruneSuperseded(now);
+  return fresh;
+}
+
+export function unmarkSuperseded(token: string): void {
+  superseded.delete(digest(token));
 }
 
 export function isSuperseded(token: string, now: number = Date.now()): boolean {

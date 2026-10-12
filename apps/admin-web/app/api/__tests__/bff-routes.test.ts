@@ -342,6 +342,53 @@ describe('proxy', () => {
     expect(setCookies(current)[0]).toMatch(/Max-Age=0/);
   });
 
+  it('treats the old token as superseded while its refresh is still in flight', async () => {
+    // The API kills T1 the moment it accepts the refresh, before its answer
+    // reaches the BFF; a request that left with T1 can 401 in that window.
+    let answer!: (r: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => (answer = resolve)));
+    const pending = refresh(req('/api/auth/refresh', { method: 'POST', headers: mutating({ cookie: 'ap_session=T1' }) }));
+    fetchMock.mockResolvedValueOnce(json(401, { code: 'session_invalid', message: 'x' }));
+    const late = await proxyGet(req('/api/admin/clients', { headers: { cookie: 'ap_session=T1' } }), ctx('clients'));
+    expect((await late.json()).code).toBe('session_superseded');
+    expect(setCookies(late)).toEqual([]);
+    answer(json(200, { token: 'T2', expiresAt: EXP, absoluteExpiresAt: new Date(Date.now() + 9e6).toISOString() }));
+    expect((await pending).status).toBe(200);
+  });
+
+  it.each([
+    ['a 500', () => Promise.resolve(json(500, { code: 'internal', message: 'x' }))],
+    ['a network failure', () => Promise.reject(new Error('down'))],
+    ['a malformed 200', () => Promise.resolve(json(200, { expiresAt: EXP }))],
+  ])('un-marks the old token when the refresh fails with %s', async (_label, outcome) => {
+    fetchMock.mockImplementationOnce(outcome);
+    const r = await refresh(req('/api/auth/refresh', { method: 'POST', headers: mutating({ cookie: 'ap_session=T1' }) }));
+    expect(r.status).not.toBe(200);
+    fetchMock.mockResolvedValueOnce(json(401, { code: 'session_invalid', message: 'x' }));
+    const late = await proxyGet(req('/api/admin/clients', { headers: { cookie: 'ap_session=T1' } }), ctx('clients'));
+    expect((await late.json()).code).toBe('session_invalid');
+    expect(setCookies(late)[0]).toMatch(/Max-Age=0/);
+  });
+
+  it('clears the cookie when the refresh itself is refused with session_invalid', async () => {
+    fetchMock.mockResolvedValueOnce(json(401, { code: 'session_invalid', message: 'x' }));
+    const r = await refresh(req('/api/auth/refresh', { method: 'POST', headers: mutating({ cookie: 'ap_session=T1' }) }));
+    expect((await r.json()).code).toBe('session_invalid');
+    expect(setCookies(r)[0]).toMatch(/Max-Age=0/);
+  });
+
+  it('a failed refresh does not un-mark a token an earlier refresh really replaced', async () => {
+    fetchMock.mockResolvedValueOnce(
+      json(200, { token: 'T2', expiresAt: EXP, absoluteExpiresAt: new Date(Date.now() + 9e6).toISOString() }),
+    );
+    await refresh(req('/api/auth/refresh', { method: 'POST', headers: mutating({ cookie: 'ap_session=T1' }) }));
+    fetchMock.mockResolvedValueOnce(json(500, { code: 'internal', message: 'x' }));
+    await refresh(req('/api/auth/refresh', { method: 'POST', headers: mutating({ cookie: 'ap_session=T1' }) }));
+    fetchMock.mockResolvedValueOnce(json(401, { code: 'session_invalid', message: 'x' }));
+    const late = await proxyGet(req('/api/admin/clients', { headers: { cookie: 'ap_session=T1' } }), ctx('clients'));
+    expect((await late.json()).code).toBe('session_superseded');
+  });
+
   it('passes the API status and body through', async () => {
     fetchMock.mockResolvedValue(json(409, { code: 'already_revoked', message: 'm' }));
     const res = await proxyGet(req('/api/admin/x', { headers: { cookie: 'ap_session=T' } }), ctx('x'));
@@ -373,6 +420,13 @@ describe('me', () => {
     const res = await me(req('/api/auth/me', { headers: withExp() }));
     expect(await res.json()).toEqual({ id: '1', expiresAt: EXP });
     expect((fetchMock.mock.calls[0][1].headers as Headers).get('authorization')).toBe('Bearer T');
+  });
+
+  it('answers an honest 502 (not an unhandled 500) when the API sends a non-JSON 200', async () => {
+    fetchMock.mockResolvedValue(new Response('<html>proxy page</html>', { status: 200 }));
+    const res = await me(req('/api/auth/me', { headers: withExp() }));
+    expect(res.status).toBe(502);
+    expect((await res.json()).code).toBe('api_invalid_response');
   });
 
   it('answers 401 session_invalid and clears both cookies when the companion cookie is missing or not a date', async () => {

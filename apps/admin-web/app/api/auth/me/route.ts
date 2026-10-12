@@ -1,5 +1,6 @@
 import {
   apiHeaders,
+  badApiResponse,
   callApi,
   clearSessionCookies,
   jsonResponse,
@@ -25,5 +26,15 @@ export async function GET(request: Request): Promise<Response> {
   const res = await callApi('/admin/v1/auth/me', { method: 'GET', headers: apiHeaders(request, token) });
   if (res.status === 401) return unauthorizedResponse(res, token);
   if (!res.ok) return relayError(res);
-  return jsonResponse(200, { ...(await res.json()), expiresAt });
+  // A 200 that is not a JSON object (an HTML page from something in front of
+  // the API, a truncated body) is the API's fault, not ours: answer the same
+  // honest 502 as login/refresh instead of letting the route throw a 500.
+  let body: unknown;
+  try {
+    body = await res.json();
+  } catch {
+    return badApiResponse();
+  }
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return badApiResponse();
+  return jsonResponse(200, { ...body, expiresAt });
 }

@@ -23,6 +23,11 @@ describe('safeNext', () => {
     expect(safeNext(input)).toBe('/dashboard');
   });
 
+  it('sends the bare root to /dashboard, since / itself only redirects', () => {
+    expect(safeNext('/')).toBe('/dashboard');
+    expect(safeNext('/?x=1')).toBe('/dashboard');
+  });
+
   it('falls back for a missing value', () => {
     expect(safeNext(null)).toBe('/dashboard');
     expect(safeNext(undefined)).toBe('/dashboard');

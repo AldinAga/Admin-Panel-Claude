@@ -20,7 +20,9 @@ export interface ApiOptions<S extends z.ZodTypeAny> {
   schema: S;
 }
 
-type Method = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+// Exactly the verbs the BFF proxy exports (app/api/admin/[...path]/route.ts);
+// a PUT would compile here and then 405 at runtime.
+type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 
 /**
  * Typed call to admin-api through the BFF (`/api/admin/<path>`). The session
