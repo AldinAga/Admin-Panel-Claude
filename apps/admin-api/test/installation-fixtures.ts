@@ -1,9 +1,8 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createPrivateKey, randomBytes, randomUUID, sign } from 'node:crypto';
 import { eq } from 'drizzle-orm';
-import { generateSigningKeyPair } from '@platform/licensing';
+import { canonicalRequest, generateSigningKeyPair, toBase64Url, type RequestParts } from '@platform/licensing';
 import type { Db } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
-import { RequestParts, signRequest } from '../src/installation-api/request-signature';
 import { issueLicense } from '../src/licenses/license-issuer';
 import type { KeysService } from '../src/keys/keys.service';
 import { seedSubscription, type Seed } from './license-fixtures';
@@ -77,6 +76,13 @@ export interface SignedOptions {
 
 export const newNonce = () => randomBytes(18).toString('base64url');
 
+// Signs the canonical string directly instead of through the SDK's signRequest:
+// these tests deliberately send malformed nonces and timestamps to prove the
+// guard refuses them, and signRequest would (rightly) refuse to produce those.
+function signCanonical(parts: RequestParts, privateKeyPem: string): string {
+  return toBase64Url(sign(null, Buffer.from(canonicalRequest(parts), 'utf8'), createPrivateKey(privateKeyPem)));
+}
+
 // The four headers (plus the body to send) for one signed request.
 export function signedRequest(inst: ActivatedInstallation, o: SignedOptions) {
   const method = o.method ?? 'GET';
@@ -98,7 +104,7 @@ export function signedRequest(inst: ActivatedInstallation, o: SignedOptions) {
       'X-Installation-Id': o.installationId ?? inst.installationId,
       'X-Timestamp': timestamp,
       'X-Nonce': nonce,
-      'X-Signature': signRequest(parts, o.signWith ?? inst.privateKeyPem),
+      'X-Signature': signCanonical(parts, o.signWith ?? inst.privateKeyPem),
     },
   };
 }

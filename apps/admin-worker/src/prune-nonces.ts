@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import type { Db } from '../../admin-api/src/db/database.module';
-import { NONCE_RETENTION_MS } from '../../admin-api/src/installation-api/request-signature';
+import { NONCE_RETENTION_MS } from '@platform/licensing';
 
 // Deletes request nonces older than the retention (15 min). The API accepts a
 // request only within +-5 min of its clock, so a captured request is

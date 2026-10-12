@@ -13,8 +13,8 @@ import {
   MAX_CLOCK_SKEW_MS,
   NONCE_PATTERN,
   TIMESTAMP_PATTERN,
-  verifyRequest,
-} from './request-signature';
+  verifyRequestSignature,
+} from '@platform/licensing';
 
 export type InstallationRow = typeof schema.installation.$inferSelect;
 
@@ -80,20 +80,16 @@ export class InstallationAuthGuard implements CanActivate {
     if (Number.isNaN(sentAt)) return fail('unparseable timestamp', installationId);
     if (Math.abs(Date.now() - sentAt) > MAX_CLOCK_SKEW_MS) return fail('timestamp outside the window', installationId);
 
-    const valid = verifyRequest(
-      {
-        method: req.method,
-        // As received, query string included; req.url would be relative to a
-        // mount point, originalUrl never is.
-        pathWithQuery: req.originalUrl,
-        timestamp,
-        nonce,
-        // Absent when there was no body to parse: the empty body.
-        body: req.rawBody ?? Buffer.alloc(0),
-      },
-      signature,
-      installation.publicKey,
-    );
+    const valid = verifyRequestSignature({
+      publicKey: installation.publicKey,
+      method: req.method,
+      // As received, query string included; req.url would be relative to a
+      // mount point, originalUrl never is.
+      pathWithQuery: req.originalUrl,
+      // Absent when there was no body to parse: the empty body.
+      body: req.rawBody ?? Buffer.alloc(0),
+      headers: { [HEADER_TIMESTAMP]: timestamp, [HEADER_NONCE]: nonce, [HEADER_SIGNATURE]: signature },
+    });
     if (!valid) return fail('bad signature', installationId);
 
     if (installation.status === 'revoked') throw revoked();
