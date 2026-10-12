@@ -116,3 +116,77 @@ export const installationListItemSchema = z.object({
 });
 export type InstallationListItem = z.infer<typeof installationListItemSchema>;
 export const installationPageSchema = pageSchema(installationListItemSchema);
+
+/** A product as admin-api returns it (create, list item, detail, patch). */
+export const productSchema = z.object({
+  id: z.string(),
+  createdAt: z.string(),
+  key: z.string(),
+  name: z.string(),
+  status: z.string(),
+  defaultExpiryMode: z.string(),
+  deliveryKinds: z.array(z.string()),
+  leaseDays: z.number(),
+  graceDays: z.number(),
+});
+export type Product = z.infer<typeof productSchema>;
+export const productPageSchema = pageSchema(productSchema);
+
+/** A limit is an integer >= 0, or null for "unlimited". */
+export const limitValueSchema = z.number().nullable();
+export type LimitValue = z.infer<typeof limitValueSchema>;
+
+/** A plan (`/admin/v1/products/:id/plans`). Money is integer minor units. */
+export const planSchema = z.object({
+  id: z.string(),
+  createdAt: z.string(),
+  productId: z.string(),
+  name: z.string(),
+  modules: z.array(z.string()),
+  limits: z.record(limitValueSchema),
+  priceMinor: z.number(),
+  currency: z.string(),
+  period: z.string(),
+  trialDays: z.number(),
+  active: z.boolean(),
+});
+export type Plan = z.infer<typeof planSchema>;
+export const planPageSchema = pageSchema(planSchema);
+
+/** `GET /admin/v1/products/:id/catalogue` (docs/admin-api.md). */
+export const catalogueModuleSchema = z.object({
+  key: z.string(),
+  name: z.string(),
+  description: z.string().nullable(),
+  dependsOn: z.array(z.string()),
+  core: z.boolean(),
+  deprecated: z.boolean(),
+});
+export type CatalogueModule = z.infer<typeof catalogueModuleSchema>;
+export const catalogueLimitTypeSchema = z.object({
+  key: z.string(),
+  name: z.string(),
+  unit: z.string().nullable(),
+  deprecated: z.boolean(),
+});
+export type CatalogueLimitType = z.infer<typeof catalogueLimitTypeSchema>;
+export const catalogueSchema = z.object({
+  modules: z.array(catalogueModuleSchema),
+  limitTypes: z.array(catalogueLimitTypeSchema),
+  manifests: z.array(z.object({ version: z.string(), publishedAt: z.string() })),
+});
+export type Catalogue = z.infer<typeof catalogueSchema>;
+
+/** Service token as listed: never carries the secret. */
+export const serviceTokenSchema = z.object({
+  id: z.string(),
+  role: z.string(),
+  name: z.string(),
+  createdAt: z.string(),
+  revokedAt: z.string().nullable(),
+});
+export type ServiceToken = z.infer<typeof serviceTokenSchema>;
+export const serviceTokenListSchema = z.object({ items: z.array(serviceTokenSchema) });
+/** Response of minting a token: the only place the plaintext `token` ever appears. */
+export const createdServiceTokenSchema = serviceTokenSchema.extend({ token: z.string() });
+export type CreatedServiceToken = z.infer<typeof createdServiceTokenSchema>;
