@@ -51,7 +51,7 @@ describe('bootstrap-owner', () => {
   it('creates the first owner from a piped password and prints an otpauth URI', async () => {
     const r = await run(['--email', 'vlasnik@example.com', '--name', 'Vlasnik'], 'prva-lozinka-12345\n');
     expect(r.code).toBe(0);
-    expect(r.out).toMatch(/otpauth:\/\/totp\/Admin%20Panel:vlasnik%40example\.com\?secret=[A-Z2-7]{32}/);
+    expect(r.out).toMatch(/otpauth:\/\/totp\/Centralni%20admin:vlasnik%40example\.com\?secret=[A-Z2-7]{32}/);
     expect(r.out).not.toContain('prva-lozinka-12345');
 
     const [op] = await db.select().from(schema.operator).where(eq(schema.operator.email, 'vlasnik@example.com'));

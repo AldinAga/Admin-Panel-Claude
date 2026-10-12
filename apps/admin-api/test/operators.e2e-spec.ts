@@ -120,7 +120,7 @@ describe('operator management (e2e)', () => {
       const res = await create(token, await totpFor(op.totpSecret), newOp).expect(201);
       expect(res.body).toMatchObject({ email: newOp.email, name: 'Nova', status: 'active', roles: ['finance'] });
       expect(res.body.otpauthUri).toMatch(
-        /^otpauth:\/\/totp\/Admin%20Panel:nova%40example\.com\?secret=[A-Z2-7]{32}&issuer=Admin%20Panel/,
+        /^otpauth:\/\/totp\/Centralni%20admin:nova%40example\.com\?secret=[A-Z2-7]{32}&issuer=Centralni%20admin/,
       );
       expect(JSON.stringify(res.body)).not.toContain(newOp.password);
       expect(JSON.stringify(res.body)).not.toContain('scrypt$');

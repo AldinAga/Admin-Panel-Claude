@@ -1,10 +1,10 @@
-# Admin Panel
+# Centralni admin
 
 Centralna platforma za licenciranje svih proizvoda: klijenti, proizvodi, planovi,
 pretplate, uključivanje i isključivanje modula, aktivacija instalacija, potpisane
 licence, naplata, nadzor instalacija, daljinska ažuriranja, operateri i audit.
 
-Prvi klijenti su Ugostiteljski POS i Hotelski sistem. Admin Panel ne sadrži znanje
+Prvi klijenti su Ugostiteljski POS i Hotelski sistem. Centralni admin ne sadrži znanje
 ni o jednom konkretnom proizvodu: proizvod je podatak, a module i limite svaki
 proizvod objavljuje kroz svoj manifest.
 
@@ -13,8 +13,8 @@ proizvod objavljuje kroz svoj manifest.
 | Repo | Uloga |
 |---|---|
 | [Platform-Kit-Claude](https://github.com/AldinAga/Platform-Kit-Claude) | `@platform/licensing` (format licence, potpis, verifikacija) i `@platform/money` |
-| [Ugostiteljski-POS-Claude](https://github.com/AldinAga/Ugostiteljski-POS-Claude) | Prvi klijent Admin Panela |
-| [Hotelski-System-Claude](https://github.com/AldinAga/Hotelski-System-Claude) | Drugi klijent Admin Panela |
+| [Ugostiteljski-POS-Claude](https://github.com/AldinAga/Ugostiteljski-POS-Claude) | Prvi klijent Centralnog admina |
+| [Hotelski-System-Claude](https://github.com/AldinAga/Hotelski-System-Claude) | Drugi klijent Centralnog admina |
 
 Paketi `@platform/*` se instaliraju sa privatnog registra na NAS-u
 (`http://192.168.1.199:4873`, samo lokalna mreža).
@@ -22,7 +22,7 @@ Paketi `@platform/*` se instaliraju sa privatnog registra na NAS-u
 ## Dokumentacija
 
 - Dizajn: [docs/specs/2026-10-10-licensing-platform-design.md](docs/specs/2026-10-10-licensing-platform-design.md)
-  (faze u §15; faza 0 je završena u Platform Kit-u, sledeća je faza 1 — jezgro Admin Panela).
+  (faze u §15; faza 0 je završena u Platform Kit-u, sledeća je faza 1 — jezgro Centralnog admina).
 - Operaterski API (`/admin/v1`): [docs/admin-api.md](docs/admin-api.md)
 - API za instalacije i hostovane servise (`/v1`): [docs/installation-api.md](docs/installation-api.md)
 

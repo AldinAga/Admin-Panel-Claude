@@ -84,6 +84,6 @@ export function verifyTotp(secret: string, code: string, now: Date = new Date())
 }
 
 export function otpauthUri(secret: string, email: string): string {
-  const issuer = encodeURIComponent('Admin Panel');
+  const issuer = encodeURIComponent('Centralni admin');
   return `otpauth://totp/${issuer}:${encodeURIComponent(email)}?secret=${secret}&issuer=${issuer}&algorithm=SHA1&digits=${DIGITS}&period=${STEP_SECONDS}`;
 }

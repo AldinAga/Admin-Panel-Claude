@@ -40,10 +40,10 @@ describe('totp', () => {
     expect(verifyTotp(secret, generateTotp(secret), new Date())).not.toBeNull();
   });
 
-  it('builds an otpauth URI with issuer Admin Panel and the email as label', () => {
+  it('builds an otpauth URI with issuer Centralni admin and the email as label', () => {
     const uri = otpauthUri(RFC_SECRET, 'ana@example.com');
     expect(uri).toBe(
-      `otpauth://totp/Admin%20Panel:ana%40example.com?secret=${RFC_SECRET}&issuer=Admin%20Panel&algorithm=SHA1&digits=6&period=30`,
+      `otpauth://totp/Centralni%20admin:ana%40example.com?secret=${RFC_SECRET}&issuer=Centralni%20admin&algorithm=SHA1&digits=6&period=30`,
     );
   });
 });
