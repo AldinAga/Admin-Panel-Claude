@@ -1,6 +1,6 @@
 # Installation API
 
-Public and installation-facing endpoints of the Admin Panel: the public key sets
+Public and installation-facing endpoints of Centralni admin: the public key sets
 (`GET /v1/keys`), activation, and the signed-request endpoints a running
 installation uses (`GET /v1/license`, `POST /v1/heartbeat`).
 

@@ -55,7 +55,7 @@ function LoginForm() {
           <div className="login-logo-glow">
             <ShieldCheck className="h-6 w-6" />
           </div>
-          <h1 className="text-xl font-semibold">Admin Panel</h1>
+          <h1 className="text-xl font-semibold">Centralni admin</h1>
           <p className="text-sm text-muted-foreground">Prijavite se da biste upravljali licencama.</p>
         </div>
 

@@ -4,7 +4,7 @@ import { Providers } from '@/components/Providers';
 import ThemeScript from './theme-script';
 
 export const metadata: Metadata = {
-  title: 'Admin Panel',
+  title: 'Centralni admin',
   description: 'Administracija licenciranja',
 };
 

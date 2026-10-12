@@ -46,11 +46,11 @@ export default function DashboardSidebar({ items = navigationItems }: { items?: 
     >
       <div className="flex h-full flex-col">
         <div className="flex h-16 items-center border-b border-white/60 px-4 dark:border-white/10">
-          <Link href="/dashboard" className="flex items-center gap-2.5" aria-label="Admin Panel">
+          <Link href="/dashboard" className="flex items-center gap-2.5" aria-label="Centralni admin">
             <span className="icon-chip h-9 w-9 shrink-0">
               <ShieldCheck className="h-5 w-5" strokeWidth={2.25} />
             </span>
-            <span className="admin-heading hidden text-lg font-bold lg:inline">Admin Panel</span>
+            <span className="admin-heading hidden text-lg font-bold lg:inline">Centralni admin</span>
           </Link>
         </div>
 

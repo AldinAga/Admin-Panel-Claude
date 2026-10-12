@@ -23,7 +23,7 @@ import OperatorsPage from '@/app/(dashboard)/operators/page';
 import OutboxPage from '@/app/(dashboard)/outbox/page';
 
 const TOTP_LABEL = 'Kod iz aplikacije za autentifikaciju';
-const OTPAUTH = 'otpauth://totp/Admin%20Panel:novi%40firma.rs?secret=JBSWY3DPEHPK3PXP&issuer=Admin%20Panel';
+const OTPAUTH = 'otpauth://totp/Centralni%20admin:novi%40firma.rs?secret=JBSWY3DPEHPK3PXP&issuer=Centralni%20admin';
 const SLOW = { timeout: 3000 };
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });

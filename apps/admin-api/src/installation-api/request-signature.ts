@@ -1,7 +1,7 @@
 import { createHash, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
 import { fromBase64Url, toBase64Url } from '@platform/licensing';
 
-// The request-signing scheme installations use towards the Admin Panel. It is
+// The request-signing scheme installations use towards Centralni admin. It is
 // documented in docs/installation-api.md because every product has to repeat
 // it byte for byte; in phase 2 this file moves into @platform/licensing so the
 // server and the product SDK share one implementation.
