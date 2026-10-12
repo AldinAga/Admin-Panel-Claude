@@ -41,11 +41,24 @@ export function scheduleRefresh(expiresAt: string): Promise<SessionTimes | null>
   return inFlight;
 }
 
+/**
+ * What a 401 from the BFF means (contract for Task 3's `api()`):
+ * - `session_invalid`: the session is gone, call `onUnauthorized()`.
+ * - `session_superseded`: the token this request used was replaced by a
+ *   refresh; the browser already holds the new cookie, so retry the request
+ *   ONCE and only then, if it fails again, treat it as `session_invalid`.
+ * - anything else (e.g. `totp_required`): not a session failure, show the error.
+ */
+export function shouldLogOut(code: string | undefined): boolean {
+  return code === 'session_invalid';
+}
+
 async function doRefresh(): Promise<SessionTimes | null> {
   try {
     const res = await fetch('/api/auth/refresh', { method: 'POST', headers: { 'X-Admin-Web': '1' } });
     if (res.status === 401) {
-      onUnauthorized();
+      const body = (await res.json().catch(() => ({}))) as { code?: string };
+      if (shouldLogOut(body.code)) onUnauthorized();
       return null;
     }
     if (!res.ok) return null;

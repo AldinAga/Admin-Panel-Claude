@@ -1,4 +1,4 @@
-import { callApi, jsonResponse, rejectCsrf, relayError, sessionSetCookie, apiHeaders } from '@/lib/bff';
+import { apiHeaders, badApiResponse, callApi, jsonResponse, readApiSession, rejectCsrf, relayError, sessionSetCookie } from '@/lib/bff';
 
 export async function POST(request: Request): Promise<Response> {
   const blocked = rejectCsrf(request);
@@ -12,7 +12,8 @@ export async function POST(request: Request): Promise<Response> {
   });
   if (res.status !== 200) return relayError(res);
 
-  const session = (await res.json()) as { token: string; expiresAt: string; absoluteExpiresAt: string };
+  const session = await readApiSession(res);
+  if (!session) return badApiResponse();
   // The token goes into the cookie only; the body carries deadlines.
   return jsonResponse(
     200,

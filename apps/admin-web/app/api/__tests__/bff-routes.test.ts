@@ -75,6 +75,37 @@ describe('login', () => {
   });
 });
 
+describe('malformed API session responses', () => {
+  const post = (h: (r: Request) => Promise<Response>, p: string, cookie?: string) =>
+    h(req(p, { method: 'POST', headers: mutating(cookie ? { cookie } : {}), body: '{}' }));
+  const future = () => new Date(Date.now() + 9e6).toISOString();
+
+  it('answers 502 and sets no cookie when a 200 has no string token (login and refresh)', async () => {
+    fetchMock.mockResolvedValue(json(200, { expiresAt: 'e', absoluteExpiresAt: future() }));
+    for (const res of [await post(login, '/api/auth/login'), await post(refresh, '/api/auth/refresh', 'ap_session=T')]) {
+      expect(res.status).toBe(502);
+      expect(setCookies(res)).toEqual([]);
+    }
+  });
+
+  it('refuses a token that is not cookie-safe (header injection) with 502', async () => {
+    for (const token of ['a;b', 'a b', 'a\r\nSet-Cookie: x=y', 'é', '']) {
+      fetchMock.mockResolvedValueOnce(json(200, { token, expiresAt: 'e', absoluteExpiresAt: future() }));
+      const res = await post(login, '/api/auth/login');
+      expect(res.status).toBe(502);
+      expect(setCookies(res)).toEqual([]);
+    }
+  });
+
+  it('does not mark the old token superseded when the refresh body is malformed', async () => {
+    fetchMock.mockResolvedValueOnce(json(200, { expiresAt: 'e', absoluteExpiresAt: future() }));
+    await post(refresh, '/api/auth/refresh', 'ap_session=T1');
+    fetchMock.mockResolvedValueOnce(json(401, { code: 'session_invalid', message: 'x' }));
+    const res = await proxyGet(req('/api/admin/clients', { headers: { cookie: 'ap_session=T1' } }), ctx('clients'));
+    expect(setCookies(res)[0]).toMatch(/Max-Age=0/);
+  });
+});
+
 describe('proxy', () => {
   it('sets Authorization from the cookie, drops the inbound one, and forwards only allowed headers', async () => {
     fetchMock.mockResolvedValue(json(200, { ok: 1 }));
@@ -103,21 +134,66 @@ describe('proxy', () => {
     expect(h.get('cookie')).toBeNull();
   });
 
-  it('sets X-Forwarded-For to the address the BFF sees and never appends the browser chain', async () => {
+  it('forwards the single socket-derived X-Forwarded-For value as is', async () => {
     fetchMock.mockResolvedValue(json(200, {}));
-    // The hop in front of the BFF appended the real peer address last.
+    // server.js strips browser-sent values, so what arrives is the one Next filled from the socket.
     await proxyGet(
-      req('/api/admin/clients', { headers: { cookie: 'ap_session=T', 'x-forwarded-for': '6.6.6.6, 203.0.113.9' } }),
+      req('/api/admin/clients', { headers: { cookie: 'ap_session=T', 'x-forwarded-for': '203.0.113.9' } }),
       ctx('clients'),
     );
     const h = fetchMock.mock.calls[0][1].headers as Headers;
     expect(h.get('x-forwarded-for')).toBe('203.0.113.9');
   });
 
+  it('does not fall back to x-real-ip, which a browser can set', async () => {
+    fetchMock.mockResolvedValue(json(200, {}));
+    await proxyGet(
+      req('/api/admin/clients', { headers: { cookie: 'ap_session=T', 'x-real-ip': '6.6.6.6' } }),
+      ctx('clients'),
+    );
+    const h = fetchMock.mock.calls[0][1].headers as Headers;
+    expect(h.get('x-forwarded-for')).toBeNull();
+    expect(h.get('x-real-ip')).toBeNull();
+  });
+
   it('sends no X-Forwarded-For when the BFF sees no address', async () => {
     fetchMock.mockResolvedValue(json(200, {}));
     await proxyGet(req('/api/admin/clients', { headers: { cookie: 'ap_session=T' } }), ctx('clients'));
     expect((fetchMock.mock.calls[0][1].headers as Headers).get('x-forwarded-for')).toBeNull();
+  });
+
+  it('404s auth/* paths without calling the API, so a raw token can never reach the browser', async () => {
+    for (const p of [['auth', 'refresh'], ['auth', 'login'], ['auth'], ['Auth', 'me']]) {
+      const res = await proxyPost(
+        req('/api/admin/' + p.join('/'), { method: 'POST', headers: mutating({ cookie: 'ap_session=T' }), body: '{}' }),
+        ctx(...p),
+      );
+      expect(res.status).toBe(404);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects dot segments (fetch would normalise them out of /admin/v1) without calling the API', async () => {
+    for (const p of [['..', 'x'], ['clients', '..', '..', 'health'], ['.', 'clients'], ['%2e%2e', 'x'], ['a/b']]) {
+      const res = await proxyGet(req('/api/admin/x', { headers: { cookie: 'ap_session=T' } }), ctx(...p));
+      expect([400, 404]).toContain(res.status);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps the cookie on a 401 that is not a session failure (wrong TOTP)', async () => {
+    fetchMock.mockResolvedValue(json(401, { code: 'totp_required', message: 'Unesite kod.' }));
+    const res = await proxyPost(
+      req('/api/admin/products/1/service-tokens', {
+        method: 'POST',
+        headers: mutating({ cookie: 'ap_session=CURRENT', 'x-totp': '000000' }),
+        body: '{}',
+      }),
+      ctx('products', '1', 'service-tokens'),
+    );
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ code: 'totp_required', message: 'Unesite kod.' });
+    expect(setCookies(res)).toEqual([]);
   });
 
   it('refuses a POST without X-Admin-Web, or with a foreign Origin, before calling the API', async () => {
@@ -169,6 +245,7 @@ describe('proxy', () => {
     fetchMock.mockResolvedValueOnce(json(401, { code: 'session_invalid', message: 'x' }));
     const late = await proxyGet(req('/api/admin/clients', { headers: { cookie: 'ap_session=T1' } }), ctx('clients'));
     expect(late.status).toBe(401);
+    expect((await late.json()).code).toBe('session_superseded');
     expect(setCookies(late)).toEqual([]);
     // 3) a 401 for the new token still clears
     fetchMock.mockResolvedValueOnce(json(401, { code: 'session_invalid', message: 'x' }));

@@ -23,6 +23,15 @@ async function proxy(request: Request, ctx: Ctx): Promise<Response> {
   if (!token) return jsonResponse(401, { code: 'session_invalid', message: 'Sesija je istekla.' });
 
   const { path } = await ctx.params;
+  // auth/* has its own handlers that keep the token in the cookie; proxying it
+  // would hand a raw { token } to browser JS. Dot segments would let fetch
+  // normalise the URL out of /admin/v1, so any odd segment is refused outright.
+  if (path.length === 0 || path.some((p) => p === '' || p === '.' || p === '..' || p.includes('/') || p.includes('\\') || p.includes('%'))) {
+    return jsonResponse(404, { code: 'not_found', message: 'Nepoznata putanja.' });
+  }
+  if (path[0]!.toLowerCase() === 'auth') {
+    return jsonResponse(404, { code: 'not_found', message: 'Nepoznata putanja.' });
+  }
   const url = `${apiBase()}/admin/v1/${path.map(encodeURIComponent).join('/')}${new URL(request.url).search}`;
 
   const extra: Record<string, string> = {};

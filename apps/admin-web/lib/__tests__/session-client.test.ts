@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { onUnauthorized, scheduleRefresh, setNavigatorForTests } from '../session-client';
+import { onUnauthorized, scheduleRefresh, setNavigatorForTests, shouldLogOut } from '../session-client';
 
 let navigate: ReturnType<typeof vi.fn>;
 let fetchMock: ReturnType<typeof vi.fn>;
@@ -46,9 +46,24 @@ describe('scheduleRefresh', () => {
   });
 
   it('redirects to login once when the refresh itself is 401', async () => {
-    fetchMock.mockResolvedValue(new Response('{}', { status: 401 }));
+    fetchMock.mockImplementation(async () => new Response('{"code":"session_invalid"}', { status: 401 }));
     await scheduleRefresh(soon());
     await scheduleRefresh(soon());
     expect(navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not log out when the refresh 401 is session_superseded (another refresh already won)', async () => {
+    fetchMock.mockResolvedValue(new Response('{"code":"session_superseded"}', { status: 401 }));
+    expect(await scheduleRefresh(soon())).toBeNull();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+});
+
+describe('shouldLogOut', () => {
+  it('is true only for session_invalid; session_superseded means retry once, other 401s are not session failures', () => {
+    expect(shouldLogOut('session_invalid')).toBe(true);
+    expect(shouldLogOut('session_superseded')).toBe(false);
+    expect(shouldLogOut('totp_required')).toBe(false);
+    expect(shouldLogOut(undefined)).toBe(false);
   });
 });

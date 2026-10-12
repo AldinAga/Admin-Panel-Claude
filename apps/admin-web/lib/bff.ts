@@ -70,20 +70,45 @@ export function rejectCsrf(request: Request): Response | null {
  * Address the API should treat as the operator. Next 15 route handlers have no
  * `request.ip`; Next's own server only fills `x-forwarded-for` from the socket
  * when the header is absent (`??=`), so a browser-sent value would survive.
- * We therefore take the RIGHTMOST entry, which is the one appended by the
- * nearest hop (the reverse proxy in front of the BFF) and cannot be forged by
- * the browser, and we never forward the browser's chain. Falls back to
- * `x-real-ip`. Deploy the BFF behind a proxy that appends the peer address;
- * exposed directly, the header cannot be trusted and the rate limiter at the
- * API would see whatever the client claims.
+ * `server.js` therefore deletes the browser's `x-forwarded-for` and
+ * `x-real-ip` before Next sees the request, so the single `x-forwarded-for`
+ * value read here is `socket.remoteAddress`. There is deliberately no
+ * `x-real-ip` fallback (a browser can set it). The app must be started through
+ * `server.js`. If a reverse proxy is ever added, trusting N hops must be
+ * explicit configuration, not a default.
  */
 export function clientAddress(request: Request): string | null {
-  const xff = request.headers.get('x-forwarded-for');
-  if (xff) {
-    const parts = xff.split(',').map((p) => p.trim()).filter(Boolean);
-    if (parts.length > 0) return parts[parts.length - 1]!;
+  return request.headers.get('x-forwarded-for')?.trim() || null;
+}
+
+/** RFC 6265 cookie-octet: no controls, space, quote, comma, semicolon, backslash or non-ASCII. */
+const COOKIE_SAFE = /^[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]+$/;
+
+export interface ApiSession {
+  token: string;
+  expiresAt: string;
+  absoluteExpiresAt: string;
+}
+
+/**
+ * Validates a 200 login/refresh body. Returns null when it is not usable (no
+ * string token, a token that could inject cookie attributes, or unparseable
+ * deadlines); callers answer an honest 502 rather than set `ap_session=undefined`.
+ */
+export async function readApiSession(res: Response): Promise<ApiSession | null> {
+  try {
+    const b = (await res.json()) as Partial<ApiSession>;
+    if (typeof b.token !== 'string' || !COOKIE_SAFE.test(b.token)) return null;
+    if (typeof b.expiresAt !== 'string' || typeof b.absoluteExpiresAt !== 'string') return null;
+    if (Number.isNaN(Date.parse(b.absoluteExpiresAt))) return null;
+    return { token: b.token, expiresAt: b.expiresAt, absoluteExpiresAt: b.absoluteExpiresAt };
+  } catch {
+    return null;
   }
-  return request.headers.get('x-real-ip')?.trim() || null;
+}
+
+export function badApiResponse(): Response {
+  return jsonResponse(502, { code: 'api_invalid_response', message: 'Servis je vratio neispravan odgovor.' });
 }
 
 /* ---- Superseded-token memory ------------------------------------------
@@ -160,10 +185,26 @@ export function apiHeaders(request: Request, token: string | null, extra: Record
   return h;
 }
 
-/** A 401 response that clears the cookie unless the token used was already replaced by a refresh. */
-export function unauthorizedResponse(res: Response, usedToken: string | null): Promise<Response> {
-  return relayError(res).then((out) => {
-    if (!usedToken || !isSuperseded(usedToken)) out.headers.append('Set-Cookie', clearSessionCookie());
-    return out;
-  });
+/**
+ * Relays an API 401.
+ * - Only `session_invalid` is a session failure. Any other 401 code (notably
+ *   `totp_required` for a mistyped fresh-TOTP code) is passed through and the
+ *   cookie is kept, otherwise a typo would log the operator out.
+ * - `session_invalid` for a token a refresh already replaced is relayed as
+ *   `session_superseded` with the cookie untouched: the browser holds the new
+ *   token, so the client should retry once instead of logging out.
+ * - Otherwise the cookie is cleared.
+ */
+export async function unauthorizedResponse(res: Response, usedToken: string | null): Promise<Response> {
+  const out = await relayError(res);
+  const body = (await out.clone().json()) as { code: string };
+  if (body.code !== 'session_invalid') return out;
+  if (usedToken && isSuperseded(usedToken)) {
+    return jsonResponse(401, {
+      code: 'session_superseded',
+      message: 'Sesija je obnovljena. Pokušajte ponovo.',
+    });
+  }
+  out.headers.append('Set-Cookie', clearSessionCookie());
+  return out;
 }

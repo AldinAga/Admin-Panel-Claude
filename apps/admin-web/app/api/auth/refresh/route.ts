@@ -1,5 +1,7 @@
 import {
   apiHeaders,
+  badApiResponse,
+  readApiSession,
   callApi,
   jsonResponse,
   markSuperseded,
@@ -21,7 +23,8 @@ export async function POST(request: Request): Promise<Response> {
   if (res.status === 401) return unauthorizedResponse(res, token);
   if (res.status !== 200) return relayError(res);
 
-  const session = (await res.json()) as { token: string; expiresAt: string; absoluteExpiresAt: string };
+  const session = await readApiSession(res);
+  if (!session) return badApiResponse();
   // The API killed the old token at once; remember that so a late 401 for it
   // does not clear the cookie we are about to set (see lib/bff.ts).
   markSuperseded(token);
