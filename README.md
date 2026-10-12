@@ -199,7 +199,10 @@ uzastopne radnje sa kodom ne smeju osloniti na isti.
   porukom koja imenuje promenljivu.
   Web sloj (BFF, faza 1b-web) prosleđuje `X-Forwarded-For` sa adresom operatera: postavite
   `TRUST_PROXY` na adresu tog BFF-a (ne na broj skokova, osim ako je to zaista jedini proksi), da
-  ograničenje prijave i IP u auditu vide operatera, a ne BFF.
+  ograničenje prijave i IP u auditu vide operatera, a ne BFF. **U produkciji je ovo obavezno:**
+  bez toga API vidi samo adresu BFF-a, pa svi operateri dele jednu korpu ograničenja prijave
+  (nekoliko pogrešnih pokušaja jednog operatera zaključava prijavu svima) i audit za svaku radnju
+  beleži adresu BFF-a umesto adrese operatera.
 - **Ograničenja `/v1` ruta** (po minutu, u memoriji procesa, 429 `rate_limited`): `GET /v1/license` i
   `POST /v1/heartbeat` zajedno 120 po `X-Installation-Id` (ili po IP-u kad zaglavlje nije ispravan
   uuid); `GET /v1/keys` 60 po IP-u; rute hosted servisa 600 po tokenu; objava manifesta 60 po
@@ -228,6 +231,13 @@ uzastopne radnje sa kodom ne smeju osloniti na isti.
   ima fiksni opseg `172.30.99.0/24`, `admin-web-claude` fiksnu adresu `172.30.99.10`, a
   `admin-api-claude` ima `TRUST_PROXY` tačno na tu adresu. Adrese: API `http://192.168.1.199:4100`,
   web `http://192.168.1.199:3100`.
+  Podmreža `172.30.99.0/24` je fiksna u `infra/staging/docker-compose.yml`; Docker dinamički deli
+  samo `172.30.99.128/25`, pa `.10` uvek ostaje za `admin-web-claude`. Ako je ta podmreža na NAS-u
+  već zauzeta (compose tada odbija `up` sa „Pool overlaps“), promenite istovremeno `subnet`,
+  `ip_range`, `ipv4_address` i `TRUST_PROXY`: `TRUST_PROXY` koji ne odgovara adresi BFF-a vraća
+  problem zajedničke korpe opisan gore.
+  Posle uspešnog `up` skripta briše stare slike `admin-panel-claude:<sha>` i ostavlja tri
+  najnovije (upravo pokrenutu i dve prethodne, za povratak); druge slike i tag `:staging` ne dira.
 - **Zaglavljeni događaji (outbox).** Worker nikad ne odustaje od događaja. Vlasnik ih vidi sa
   `GET /admin/v1/outbox?stuck=true` (neobrađeni sa 10 ili više pokušaja) i može da odbaci događaj
   sa `POST /admin/v1/outbox/:seq/discard` (`{ "reason": "..." }`, traži svež TOTP); odbacivanje se

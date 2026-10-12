@@ -75,6 +75,23 @@ echo "==> gradim sliku i podižem staging"
 nas "cp $ROOT/src/infra/staging/.dockerignore $ROOT/src/.dockerignore && \
   $DOCKER build -q -f $ROOT/src/infra/staging/Dockerfile -t admin-panel-claude:staging -t admin-panel-claude:$SHA $ROOT/src"
 nas "$COMPOSE up -d --remove-orphans"
+
+# Every deploy tags a new admin-panel-claude:<sha> image (~1 GB) and nothing
+# removed them, so the NAS filled up one deploy at a time. Keep the newest 3
+# commit tags: the one just deployed (excluded from the list explicitly, so a
+# cached rebuild of an older commit can never untag what is running) plus the
+# two before it, as rollback targets. Only tags of admin-panel-claude are ever
+# touched, never :staging, never another repository, and never
+# `docker image prune -a`, which would hit containers that are not ours.
+# `docker images` lists newest first. Removing a tag deletes the image only
+# when no other tag holds it. A failed removal must not fail a deploy that has
+# already succeeded, hence the trailing `true`. `\$tag` is escaped so the NAS
+# shell expands it, not this one.
+echo "==> brišem stare slike admin-panel-claude (ostaju 3 najnovije)"
+nas "$DOCKER images admin-panel-claude --format '{{.Tag}}' \
+  | grep -v -x -e staging -e '<none>' -e $SHA \
+  | tail -n +3 \
+  | while read -r tag; do $DOCKER rmi admin-panel-claude:\$tag >/dev/null && echo \"   obrisana admin-panel-claude:\$tag\"; done; true"
 # compose v2.20 on the NAS rejects Go templates in `compose ps --format`.
 nas "$DOCKER ps -a --filter label=com.docker.compose.project=claude-staging --format '{{.Names}} {{.Status}}'"
 echo "==> staging $SHA: API http://192.168.1.199:4100, web http://192.168.1.199:3100"
