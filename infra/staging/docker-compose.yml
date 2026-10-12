@@ -1,0 +1,110 @@
+# Always-on staging of the Admin Panel on the Synology NAS (192.168.1.199).
+#
+# A compose project of its own, so it never touches the containers already
+# running there; every container name ends in -claude to make that obvious.
+# Postgres has no published port: only this project's network reaches it.
+# POSTGRES_PASSWORD comes from staging.env on the NAS (chmod 600, never in git).
+name: claude-staging
+
+x-app: &app
+  image: admin-panel-claude:staging
+  restart: unless-stopped
+  environment: &app-env
+    DATABASE_URL: postgres://admin_panel:${POSTGRES_PASSWORD:?set in staging.env}@postgres-claude:5432/admin_panel
+    # API and worker must see the same absolute key directory (Ruling R15).
+    SIGNING_KEYS_DIR: /var/lib/admin-panel/keys
+  volumes:
+    - keys:/var/lib/admin-panel/keys
+
+services:
+  postgres-claude:
+    image: postgres:16-alpine
+    container_name: postgres-claude
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: admin_panel
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in staging.env}
+      POSTGRES_DB: admin_panel
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U admin_panel -d admin_panel']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # One-shot: the API and worker start only after migrations succeeded, so a
+  # failed migration leaves the previous containers down rather than running
+  # new code against an old schema.
+  admin-migrate-claude:
+    <<: *app
+    container_name: admin-migrate-claude
+    restart: 'no'
+    working_dir: /app/apps/admin-api
+    command: ['node', 'dist/db/migrate-cli.js']
+    depends_on:
+      postgres-claude:
+        condition: service_healthy
+
+  admin-api-claude:
+    <<: *app
+    container_name: admin-api-claude
+    working_dir: /app/apps/admin-api
+    command: ['node', 'dist/main.js']
+    environment:
+      <<: *app-env
+      ADMIN_API_PORT: '4100'
+      # Exactly admin-web-claude's fixed address below: the BFF forwards the
+      # operator's address in X-Forwarded-For, and only that one hop is trusted,
+      # so the login throttle and the audit log see the operator, not the BFF.
+      TRUST_PROXY: '172.30.99.10'
+    ports:
+      - '4100:4100'
+    depends_on:
+      admin-migrate-claude:
+        condition: service_completed_successfully
+
+  # Operator web UI (Next.js behind its own BFF). Plain HTTP on the LAN, hence
+  # ADMIN_WEB_INSECURE_COOKIES (staging only, see apps/admin-web/lib/bff.ts).
+  admin-web-claude:
+    image: admin-panel-claude:staging
+    container_name: admin-web-claude
+    restart: unless-stopped
+    working_dir: /app/apps/admin-web
+    command: ['node', 'server.js']
+    environment:
+      PORT: '3100'
+      ADMIN_API_URL: http://admin-api-claude:4100
+      ADMIN_WEB_INSECURE_COOKIES: '1'
+    ports:
+      - '3100:3100'
+    depends_on:
+      - admin-api-claude
+    networks:
+      default:
+        ipv4_address: 172.30.99.10
+
+  admin-worker-claude:
+    <<: *app
+    container_name: admin-worker-claude
+    working_dir: /app/apps/admin-worker
+    command: ['node', 'dist/admin-worker/src/main.js']
+    depends_on:
+      admin-migrate-claude:
+        condition: service_completed_successfully
+
+# A fixed subnet so admin-web-claude can have a fixed address for TRUST_PROXY.
+# Docker hands out dynamic addresses only from ip_range (.128-.255), so the
+# fixed .10 is never given to another container: otherwise, after redeploys,
+# a container started first could hold .10 (admin-web then fails with
+# "Address already in use") and the API would trust the wrong container.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.99.0/24
+          ip_range: 172.30.99.128/25
+
+volumes:
+  pgdata:
+  keys:

@@ -1,0 +1,7 @@
+.git
+.npmrc
+**/.env
+**/.env.*
+**/.keys*
+**/coverage
+.superpowers

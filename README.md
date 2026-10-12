@@ -158,6 +158,35 @@ oni se međusobno obaraju.
 `apps/admin-api/test/isolation.e2e-spec.ts` nabraja svaku `/v1` rutu i pada ako neka nema
 klasifikaciju izolacije (instalacija A ne vidi B, token proizvoda X ne vidi proizvod Y).
 
+### E2E
+
+Playwright test (`apps/admin-web/e2e/operator-flow.spec.ts`) prolazi ceo tok operatera iz
+specifikacije (§16) kroz pravi interfejs, pravi `admin-api` i pravi `admin-worker`: prijava sa
+TOTP kodom → prva rotacija ključa → klijent → proizvod i servisni token → objava manifesta tim
+tokenom → plan → pretplata sa dodatnim modulom → instalacija (aktivacioni kod se čita sa ekrana) →
+aktivacija sa novim Ed25519 parom → isključenje dodatnog modula (pregled prava pokazuje
+uklanjanje) → posle obrade reda detalj instalacije prikazuje novu reviziju licence bez tog modula.
+
+Preduslovi:
+
+- Lokalni PostgreSQL 16 na `localhost:5432` sa nalogom `postgres`/`postgres`. Test koristi svoju
+  bazu `admin_panel_e2e_test` (pravi je sam, primenjuje migracije i prazni je pre svakog pokretanja;
+  ime mora da se završava na `_test`). Drugu vezu zadajte sa `E2E_DATABASE_URL`.
+- Chromium za Playwright, jednom: `pnpm --filter admin-web exec playwright install chromium`.
+- Slobodni portovi `3199` (web) i `4199` (API); menjaju se sa `E2E_WEB_PORT` / `E2E_API_PORT`.
+
+```bash
+pnpm test:e2e    # gradi admin-api, admin-worker i admin-web, pa pokreće Playwright
+```
+
+Pre testa se pravi prvi vlasnik pravom komandom `bootstrap-owner` (lozinka preko stdin-a), a
+`admin-api` (sa `THROTTLE_MULTIPLIER=50` i privremenim `SIGNING_KEYS_DIR`), `admin-worker`
+(`WORKER_POLL_MS=200`) i `admin-web` (`node server.js`) se pokreću kao zasebni procesi i gase na
+kraju, i kad test padne. Logovi procesa ostaju u privremenom direktorijumu čiju putanju test
+ispisuje. `pnpm test` (Vitest) ovaj test ne pokreće. Test traje oko pola minuta, a do 30 sekundi
+duže kad mora da sačeka novi TOTP korak: API odbija ponovljen korak (`totp_last_step`), pa se tri
+uzastopne radnje sa kodom ne smeju osloniti na isti.
+
 ### Napomene za produkciju
 
 - **Reverzni proxy (`TRUST_PROXY`).** Sva ograničenja po IP adresi (prijava operatera, aktivacija,
@@ -170,7 +199,10 @@ klasifikaciju izolacije (instalacija A ne vidi B, token proizvoda X ne vidi proi
   porukom koja imenuje promenljivu.
   Web sloj (BFF, faza 1b-web) prosleđuje `X-Forwarded-For` sa adresom operatera: postavite
   `TRUST_PROXY` na adresu tog BFF-a (ne na broj skokova, osim ako je to zaista jedini proksi), da
-  ograničenje prijave i IP u auditu vide operatera, a ne BFF.
+  ograničenje prijave i IP u auditu vide operatera, a ne BFF. **U produkciji je ovo obavezno:**
+  bez toga API vidi samo adresu BFF-a, pa svi operateri dele jednu korpu ograničenja prijave
+  (nekoliko pogrešnih pokušaja jednog operatera zaključava prijavu svima) i audit za svaku radnju
+  beleži adresu BFF-a umesto adrese operatera.
 - **Ograničenja `/v1` ruta** (po minutu, u memoriji procesa, 429 `rate_limited`): `GET /v1/license` i
   `POST /v1/heartbeat` zajedno 120 po `X-Installation-Id` (ili po IP-u kad zaglavlje nije ispravan
   uuid); `GET /v1/keys` 60 po IP-u; rute hosted servisa 600 po tokenu; objava manifesta 60 po
@@ -186,6 +218,26 @@ klasifikaciju izolacije (instalacija A ne vidi B, token proizvoda X ne vidi proi
   objava manifesta i IP rezerve). Postoji samo zato da E2E testovi mogu da šalju mnogo zahteva sa
   jedne adrese; **nikad ga ne postavljajte u produkciji**. Nevažeća vrednost zaustavlja pokretanje
   porukom koja imenuje promenljivu.
+- **`ADMIN_WEB_INSECURE_COOKIES` (samo za staging).** U produkciji (`NODE_ENV=production`, što
+  `node server.js` postavlja sam) `admin-web` šalje kolačiće sesije sa atributom `Secure`, pa ih
+  pregledač vraća samo preko HTTPS-a. Staging na NAS-u (`http://192.168.1.199:3100`) radi preko
+  običnog HTTP-a na lokalnoj mreži i tamo bi pregledač odbacio kolačić, pa niko ne bi ostao
+  prijavljen. Zato samo staging compose postavlja `ADMIN_WEB_INSECURE_COOKIES=1` (važi samo tačna
+  vrednost `1`), čime se `Secure` izostavlja. **Nikad ga ne postavljajte u produkciji** ni bilo gde
+  gde je aplikacija dostupna preko HTTPS-a ili van poverljive mreže: bez `Secure` kolačić sesije
+  putuje nešifrovan.
+- **Staging na NAS-u (`infra/staging`).** `deploy.sh` gradi i `admin-web`; compose ga pokreće kao
+  `admin-web-claude` (port `3100`, `ADMIN_API_URL=http://admin-api-claude:4100`). Mreža projekta
+  ima fiksni opseg `172.30.99.0/24`, `admin-web-claude` fiksnu adresu `172.30.99.10`, a
+  `admin-api-claude` ima `TRUST_PROXY` tačno na tu adresu. Adrese: API `http://192.168.1.199:4100`,
+  web `http://192.168.1.199:3100`.
+  Podmreža `172.30.99.0/24` je fiksna u `infra/staging/docker-compose.yml`; Docker dinamički deli
+  samo `172.30.99.128/25`, pa `.10` uvek ostaje za `admin-web-claude`. Ako je ta podmreža na NAS-u
+  već zauzeta (compose tada odbija `up` sa „Pool overlaps“), promenite istovremeno `subnet`,
+  `ip_range`, `ipv4_address` i `TRUST_PROXY`: `TRUST_PROXY` koji ne odgovara adresi BFF-a vraća
+  problem zajedničke korpe opisan gore.
+  Posle uspešnog `up` skripta briše stare slike `admin-panel-claude:<sha>` i ostavlja tri
+  najnovije (upravo pokrenutu i dve prethodne, za povratak); druge slike i tag `:staging` ne dira.
 - **Zaglavljeni događaji (outbox).** Worker nikad ne odustaje od događaja. Vlasnik ih vidi sa
   `GET /admin/v1/outbox?stuck=true` (neobrađeni sa 10 ili više pokušaja) i može da odbaci događaj
   sa `POST /admin/v1/outbox/:seq/discard` (`{ "reason": "..." }`, traži svež TOTP); odbacivanje se
