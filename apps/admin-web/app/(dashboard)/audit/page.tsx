@@ -128,14 +128,15 @@ function AuditView() {
     router.replace(qs ? `${pathname}?${qs}` : pathname);
   }
 
-  // Changing either filter changes the key, which remounts both children: the list drops its cursor
+  // Changing either filter changes the keys, which remounts both children (the prefixes keep the two siblings
+  // from sharing a key, which React warns about): the list drops its cursor
   // history and the inputs follow the URL when it changes from outside (a pasted or followed link).
   const filterKey = `${entityType}|${entityId}`;
 
   return (
     <div className="space-y-4">
-      <FilterForm key={filterKey} entityType={entityType} entityId={entityId} onApply={apply} />
-      <AuditList key={filterKey} entityType={entityType} entityId={entityId} />
+      <FilterForm key={`filter:${filterKey}`} entityType={entityType} entityId={entityId} onApply={apply} />
+      <AuditList key={`list:${filterKey}`} entityType={entityType} entityId={entityId} />
     </div>
   );
 }

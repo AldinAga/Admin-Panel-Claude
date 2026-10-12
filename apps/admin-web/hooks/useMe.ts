@@ -10,6 +10,9 @@ import { scheduleRefresh } from '@/lib/session-client';
 // that fires a hair early from landing on the wrong side of `scheduleRefresh`'s check.
 const REFRESH_LEAD_MS = 30 * 60 * 1000;
 const TIMER_MARGIN_MS = 1000;
+// setTimeout stores its delay in a signed 32-bit int: anything longer fires immediately (Node warns with
+// TimeoutOverflowWarning). Real sessions live at most 24 h, but a far-future deadline must not turn into a refresh storm.
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 /**
  * The signed-in operator. Uses the BFF's own `/api/auth/me` because the
@@ -38,12 +41,17 @@ export function useMe() {
         if (times) void queryClient.invalidateQueries({ queryKey: ['me'] });
       });
     };
-    const wait = Date.parse(expiresAt) - Date.now() - REFRESH_LEAD_MS;
-    if (wait <= 0) {
-      refresh();
-      return;
-    }
-    const timer = setTimeout(refresh, wait + TIMER_MARGIN_MS);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Re-evaluated on every firing: a clamped timer wakes up early, finds the deadline still far away and re-arms.
+    const arm = () => {
+      const wait = Date.parse(expiresAt) - Date.now() - REFRESH_LEAD_MS;
+      if (wait <= 0) {
+        refresh();
+        return;
+      }
+      timer = setTimeout(arm, Math.min(wait + TIMER_MARGIN_MS, MAX_TIMER_MS));
+    };
+    arm();
     return () => clearTimeout(timer);
   }, [expiresAt, queryClient]);
 

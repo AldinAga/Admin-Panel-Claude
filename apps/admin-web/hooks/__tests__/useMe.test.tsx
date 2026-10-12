@@ -75,4 +75,21 @@ describe('useMe', () => {
     });
     await waitFor(() => expect(refreshCalls()).toHaveLength(1));
   });
+
+  it('never arms a timer longer than setTimeout can hold, and still refreshes once the deadline nears', async () => {
+    // 40 days away: unclamped, the delay exceeds 2^31-1 ms and Node fires it at once with a TimeoutOverflowWarning.
+    meBody.expiresAt = new Date(Date.now() + 40 * 24 * 60 * MIN).toISOString();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const spy = vi.spyOn(globalThis, 'setTimeout');
+    const { result } = renderHook(() => useMe(), { wrapper });
+    await waitFor(() => expect(result.current.data).toBeDefined());
+    const delays = spy.mock.calls.map(([, ms]) => Number(ms ?? 0));
+    expect(Math.max(...delays)).toBeLessThanOrEqual(2 ** 31 - 1);
+    // The clamped timer firing early must re-arm instead of refreshing a session that is nowhere near expiry.
+    await act(async () => {
+      vi.advanceTimersByTime(2 ** 31);
+    });
+    expect(refreshCalls()).toHaveLength(0);
+    spy.mockRestore();
+  });
 });

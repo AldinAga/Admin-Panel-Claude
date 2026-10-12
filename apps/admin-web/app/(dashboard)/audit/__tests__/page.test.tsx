@@ -127,4 +127,17 @@ describe('AuditPage', () => {
     renderPage();
     expect(await screen.findByText('Neispravan kursor.')).toBeTruthy();
   });
+
+  it('renders its filter form and list without React key warnings, also across a filter change', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    params = new URLSearchParams('entityType=client');
+    const view = renderPage();
+    await screen.findByText('client.update.2');
+    params = new URLSearchParams('entityType=client&entityId=c-1');
+    view.rerender(<AuditPage />);
+    await screen.findByText('client.update.2');
+    const keyWarnings = errors.mock.calls.filter((c) => String(c[0]).includes('same key'));
+    errors.mockRestore();
+    expect(keyWarnings).toEqual([]);
+  });
 });
