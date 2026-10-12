@@ -65,7 +65,10 @@ test('operator flow: login to a re-issued licence without the removed module', a
   let installationId = '';
 
   await test.step('prijava sa TOTP kodom', async () => {
-    await page.goto('/login');
+    // Start at the bare address, as an operator typing the host would: the middleware sends a
+    // signed-out visitor to /login?next=%2F, and after login "/" must land on the dashboard, not a 404.
+    await page.goto('/');
+    await expect(page).toHaveURL(/\/login\?next=%2F$/);
     await page.getByLabel('E-pošta').fill(E2E_OWNER.email);
     await page.getByLabel('Lozinka').fill(E2E_OWNER.password);
     await page.getByLabel('Kod iz aplikacije').fill(await freshTotp());
