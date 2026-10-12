@@ -8,9 +8,11 @@ export const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 export const CODE_LENGTH = 10;
 export const CODE_TTL_MS = 72 * 3_600_000;
 
-export function newActivationCode(): string {
+// The length is a parameter so owner invites (12 characters, ~59 bits) draw
+// from the same alphabet and generator as activation codes (10 by default).
+export function newActivationCode(length: number = CODE_LENGTH): string {
   let out = '';
-  for (let i = 0; i < CODE_LENGTH; i++) out += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
+  for (let i = 0; i < length; i++) out += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
   return out;
 }
 

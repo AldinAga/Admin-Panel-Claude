@@ -1,5 +1,6 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { HostedThrottlerGuard } from '../common/rate-limit';
+import { OwnerInviteService } from '../subscriptions/owner-invite.service';
 import { ProductFromToken, ServiceTokenGuard, ServiceTokenRequest } from '../service-tokens/service-token.guard';
 import { HostedApiService } from './hosted-api.service';
 
@@ -55,5 +56,25 @@ export class HostedLicenseCheckController {
   @HttpCode(200)
   check(@Body() body: unknown, @Req() req: ServiceTokenRequest) {
     return this.hosted.check(req.serviceToken!.productId, body);
+  }
+}
+
+// A child reads the owner invite of one of ITS subscriptions and claims it once
+// the owner has proved the code. Both lookups are scoped to the token's product,
+// so a subscription of another product is a 404, never a 403.
+@Controller('v1/products/:productKey/subscriptions/:subscriptionId/owner-invite')
+@UseGuards(HostedThrottlerGuard, ServiceTokenGuard('hosted_service'))
+export class HostedOwnerInviteController {
+  constructor(private readonly invites: OwnerInviteService) {}
+
+  @Get()
+  read(@Param('subscriptionId') subscriptionId: string, @Req() req: ServiceTokenRequest) {
+    return this.invites.read(req.serviceToken!.productId, subscriptionId);
+  }
+
+  @Post('claim')
+  @HttpCode(200)
+  claim(@Param('subscriptionId') subscriptionId: string, @Body() body: unknown, @Req() req: ServiceTokenRequest) {
+    return this.invites.claim(req.serviceToken!, subscriptionId, body, req.ip);
   }
 }

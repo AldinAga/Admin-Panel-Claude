@@ -237,6 +237,21 @@ export const activationCode = pgTable(
   (t) => [index('activation_code_installation_idx').on(t.installationId)],
 );
 
+// One-time invite for a child product's account owner; see 0008_owner_invite.sql.
+export const ownerInvite = pgTable(
+  'owner_invite',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    subscriptionId: uuid('subscription_id').notNull().references(() => subscription.id),
+    email: text('email').notNull(),
+    codeHash: bytea('code_hash').notNull().unique(),
+    expiresAt: ts('expires_at').notNull(),
+    usedAt: ts('used_at'),
+  },
+  (t) => [index('owner_invite_subscription_idx').on(t.subscriptionId, t.createdAt.desc())],
+);
+
 export const license = pgTable('license', {
   id: id(),
   createdAt: createdAt(),

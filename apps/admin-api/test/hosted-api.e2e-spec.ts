@@ -303,6 +303,8 @@ describe('hosted-service API (e2e)', () => {
       'HostedChangesController.changes': 'hosted_service',
       'HostedClientsController.get': 'hosted_service',
       'HostedInstallationsController.request': 'hosted_service',
+      'HostedOwnerInviteController.read': 'hosted_service',
+      'HostedOwnerInviteController.claim': 'hosted_service',
       'ManifestsController.publish': 'product_publisher',
     });
   });

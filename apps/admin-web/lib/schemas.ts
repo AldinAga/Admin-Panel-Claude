@@ -320,3 +320,10 @@ export const outboxEventSchema = z.object({
 });
 export type OutboxEvent = z.infer<typeof outboxEventSchema>;
 export const outboxPageSchema = pageSchema(outboxEventSchema);
+
+/** Response of issuing an owner invite: the only place the plaintext `code` ever appears. */
+export const ownerInviteIssuedSchema = z.object({
+  code: z.string(),
+  expiresAt: z.string(),
+});
+export type OwnerInviteIssued = z.infer<typeof ownerInviteIssuedSchema>;

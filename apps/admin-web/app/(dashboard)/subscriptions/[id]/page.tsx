@@ -6,6 +6,7 @@ import { useParams } from 'next/navigation';
 import DataState from '@/components/DataState';
 import StatusBadge from '@/components/StatusBadge';
 import { InstallationCreateDialog } from '@/components/InstallationCreateDialog';
+import { OwnerInviteDialog } from '@/components/OwnerInviteDialog';
 import SubscriptionForm from '@/components/SubscriptionForm';
 import { useSubscriptionInstallations } from '@/hooks/useInstallations';
 import { useMe } from '@/hooks/useMe';
@@ -29,6 +30,7 @@ function SubscriptionBody({ detail }: { detail: SubscriptionDetail }) {
   const [saves, setSaves] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [inviting, setInviting] = useState(false);
   const canReadInstallations = can(me, 'installation.read');
   const installations = useSubscriptionInstallations(detail.id, canReadInstallations);
 
@@ -87,6 +89,25 @@ function SubscriptionBody({ detail }: { detail: SubscriptionDetail }) {
           </section>
         )}
       </DataState>
+      {can(me, 'subscription.write') && (
+        <section className={card}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold">Vlasnik lokala</h2>
+              <p className="text-sm text-gray-500 dark:text-gray-400">
+                Jednokratna pozivnica kojom vlasnik sam postavlja pristup. Važi 72 sata.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setInviting(true)}
+              className="rounded bg-primary-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-primary-700"
+            >
+              Pozivnica za vlasnika
+            </button>
+          </div>
+        </section>
+      )}
       {canReadInstallations && (
         <section className={card}>
           <div className="mb-2 flex items-center justify-between">
@@ -142,6 +163,7 @@ function SubscriptionBody({ detail }: { detail: SubscriptionDetail }) {
           </DataState>
         </section>
       )}
+      {inviting && <OwnerInviteDialog subscriptionId={detail.id} onClose={() => setInviting(false)} />}
       {creating && product.data && (
         <InstallationCreateDialog subscriptionId={detail.id} deliveryKinds={product.data.deliveryKinds} onClose={() => setCreating(false)} />
       )}

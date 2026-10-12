@@ -38,3 +38,8 @@ export function formatRelative(iso?: string | null): string {
 export function groupActivationCode(code: string): string {
   return code.length === 10 ? `${code.slice(0, 5)}-${code.slice(5)}` : code;
 }
+
+/** 12-character owner-invite code as 4+4+4 for reading aloud; display only, the value itself is never altered. */
+export function groupInviteCode(code: string): string {
+  return code.length === 12 ? `${code.slice(0, 4)}-${code.slice(4, 8)}-${code.slice(8)}` : code;
+}

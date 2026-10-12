@@ -65,6 +65,34 @@ The product is always the token's own.
   `409 subscription_not_live` (suspended, past_due or cancelled only),
   `409 installation_limit`, `422 delivery_kind_not_allowed` (as on the operator route),
   `422 validation_error` / `unknown_field`.
+- `GET /v1/products/:productKey/subscriptions/:subscriptionId/owner-invite`: the newest
+  owner invite of a subscription to the token's product,
+  `{ email, codeHash, expiresAt, usedAt }`. `codeHash` is the hex SHA-256 of the code after
+  normalisation (upper-case, spaces and dashes removed); the code itself is never served.
+  A subscription of another product, an unknown or malformed id and a subscription
+  without an invite all answer `404 invite_not_found`.
+- `POST /v1/products/:productKey/subscriptions/:subscriptionId/owner-invite/claim
+  { codeHash? }`: marks the invite used once the owner has proved the code, answer `200`
+  `{ usedAt }`. The claim is one conditional UPDATE (`used_at IS NULL AND expires_at > now()`),
+  so of two parallel claims exactly one wins. Optional `codeHash` names the invite whose code the
+  child verified: without it the newest invite is claimed, with it a claim after the operator
+  issued a newer invite cannot burn the new one. The audit row (`owner_invite.claim`) has
+  actor type `service`. Errors: `404 invite_not_found`, `409 invite_used`,
+  `409 invite_expired` (also a superseded invite), `409 invite_mismatch` (`codeHash` matches no
+  invite of the subscription), `422 validation_error` / `unknown_field`.
+
+## Owner invites (operator)
+
+`POST /admin/v1/subscriptions/:subscriptionId/owner-invite { email }`: permission
+`subscription.write` and a fresh `X-TOTP`. Issues a one-time invite for the owner of the
+child product's account and answers `201 { code, expiresAt }`. The code (12 characters from the
+activation-code alphabet, about 59 bits) is shown once; only its SHA-256 is stored and the audit
+row (`owner_invite.issue`: subscription, e-mail, expiry, number of superseded invites) never
+contains it. Valid 72 hours. A new invite expires every earlier unused one of the same
+subscription. Allowed on `trial` and `active` subscriptions only.
+Errors: `401 totp_required`, `403 forbidden`, `404 subscription_not_found`,
+`409 subscription_not_live`, `422 validation_error` / `unknown_field` (missing, malformed or
+over-long e-mail, extra field).
 
 ## Products: lease and grace
 
