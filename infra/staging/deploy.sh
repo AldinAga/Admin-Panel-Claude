@@ -74,6 +74,11 @@ if [ "$TEST_ONLY" = 1 ]; then exit 0; fi
 echo "==> gradim sliku i podižem staging"
 nas "cp $ROOT/src/infra/staging/.dockerignore $ROOT/src/.dockerignore && \
   $DOCKER build -q -f $ROOT/src/infra/staging/Dockerfile -t admin-panel-claude:staging -t admin-panel-claude:$SHA $ROOT/src"
+# Migrations first, as a container that is removed when it exits (see the
+# profile note in docker-compose.yml). set -e stops here if they fail, before
+# the running API and worker are replaced.
+nas "$COMPOSE up -d --wait postgres-claude && \
+  $COMPOSE --profile migrate run --rm --name admin-migrate-claude admin-migrate-claude"
 nas "$COMPOSE up -d --remove-orphans"
 
 # Every deploy tags a new admin-panel-claude:<sha> image (~1 GB) and nothing
