@@ -1,0 +1,32 @@
+import { format, formatDistanceToNow, parseISO } from 'date-fns';
+import { srLatn } from 'date-fns/locale';
+
+// Dates arrive from the API as ISO strings; null/invalid input renders as a dash
+// or the raw string rather than throwing in the middle of a table.
+
+export function formatDateTime(iso?: string | null): string {
+  if (!iso) return '—';
+  try {
+    return format(parseISO(iso), 'dd.MM.yyyy HH:mm', { locale: srLatn });
+  } catch {
+    return iso;
+  }
+}
+
+export function formatDate(iso?: string | null): string {
+  if (!iso) return '—';
+  try {
+    return format(parseISO(iso), 'dd.MM.yyyy', { locale: srLatn });
+  } catch {
+    return iso;
+  }
+}
+
+export function formatRelative(iso?: string | null): string {
+  if (!iso) return '—';
+  try {
+    return formatDistanceToNow(parseISO(iso), { addSuffix: true, locale: srLatn });
+  } catch {
+    return iso;
+  }
+}

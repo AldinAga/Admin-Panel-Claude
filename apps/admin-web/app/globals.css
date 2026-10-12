@@ -1,0 +1,421 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * The `.light`/`.dark` class on <html> is the ONLY thing that decides the
+ * theme here, matching tailwind.config.js's `darkMode: 'class'`. Flipping these
+ * variables from `@media (prefers-color-scheme: dark)` instead put them on a
+ * different switch from every `dark:` utility in the app, which can only
+ * disagree. The OS preference is still honoured — theme-script.tsx resolves it
+ * into a class when the user has expressed no explicit choice.
+ */
+:root,
+.light {
+  --foreground: #171717;
+  --background: #ffffff;
+}
+
+.dark {
+  --foreground: #ededed;
+  --background: #0a0a0a;
+}
+
+/*
+ * Motion tokens.
+ *
+ * Tailwind's default `ease` is cubic-bezier(0.4, 0, 0.2, 1), which is a mild
+ * ease-in-out: it starts slowly, and the first frame is the one the user is
+ * watching. These are the strong ease-out / ease-in-out variants, exposed as
+ * variables so component classes and the config below name the same curves.
+ *
+ * `ease-in` is deliberately absent. On UI it delays the initial movement,
+ * which reads as the interface being slow to respond even at identical
+ * duration.
+ */
+:root {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --duration-press: 120ms;
+  --duration-fast: 160ms;
+  --duration-panel: 220ms;
+}
+
+body {
+  color: var(--foreground);
+  background: var(--background);
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+@layer base {
+  /*
+   * A single focus ring for everything focusable that does not already
+   * declare one. `:focus-visible` rather than `:focus`, so a mouse press on
+   * a button leaves nothing behind while keyboard and assistive navigation
+   * always show where they are.
+   *
+   * Text inputs keep their own `focus:` rings on purpose — a clicked input
+   * is about to receive typing, so its ring belongs on plain focus. This
+   * rule does not override them; it only covers what has nothing.
+   */
+  :focus-visible {
+    outline: 2px solid theme('colors.primary.500');
+    outline-offset: 2px;
+  }
+
+  /*
+   * Numbers that are read down a column — money, counts, percentages,
+   * timestamps — get tabular figures so the digits share a width and the
+   * columns line up. Without it a total re-rendering from 1.290,00 to 990,00
+   * shifts sideways, which reads as the figure being unstable.
+   */
+  table,
+  td,
+  th,
+  time,
+  [data-numeric] {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Headings tighten slightly as they grow; at display sizes the default
+     tracking looks loose. */
+  h1,
+  h2 {
+    letter-spacing: -0.01em;
+  }
+}
+
+@layer utilities {
+  /*
+   * Press feedback. Applied by class rather than to every <button>, because
+   * an icon-only toggle in a dense toolbar should not shrink — this is for
+   * the deliberate, primary-action buttons.
+   *
+   * In the utilities layer, not components: the buttons carrying this class also
+   * carry Tailwind's transition-colors utility, which lives in that same layer
+   * and therefore beat a components-layer rule outright — the transition
+   * shorthand was being dropped entirely and the press snapped instead of
+   * easing. Measured in the browser, not assumed.
+   *
+   * The property list keeps the colour properties alongside transform, so
+   * whichever of the two rules the cascade picks, hover colours still
+   * animate.
+   */
+  .press {
+    transition-property: transform, color, background-color, border-color;
+    transition-duration: var(--duration-press);
+    transition-timing-function: var(--ease-out);
+  }
+
+  .press:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  /*
+   * Login submit: lifts toward the pointer on hover (real pointers only —
+   * touch fires sticky hovers), and its shadow grows with it so the lift
+   * reads as elevation, not a nudge. Declared after .press in the same layer
+   * so it wins the transition-property list and the :active rule below
+   * wins over :hover while pressed.
+   */
+  .login-submit {
+    transition-property: transform, box-shadow, color, background-color, border-color;
+    transition-duration: var(--duration-fast);
+    transition-timing-function: var(--ease-out);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .login-submit:hover:not(:disabled) {
+      transform: translateY(-1px);
+      box-shadow: 0 10px 24px -6px theme('colors.primary.600 / 55%');
+    }
+  }
+
+  .login-submit:active:not(:disabled) {
+    transform: translateY(0) scale(0.97);
+    transition-duration: var(--duration-press);
+  }
+}
+
+@layer components {
+  /*
+   * Content entering on navigation. The admin is a page-per-route app, so a
+   * short fade-and-lift on the main region marks that the content changed
+   * without animating each of the widgets inside it.
+   */
+  .page-enter {
+    animation: page-enter var(--duration-panel) var(--ease-out);
+  }
+
+  @keyframes page-enter {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+
+  /*
+   * Mesh-gradient backdrop: a handful of large, softly-blurred colour blobs fixed
+   * behind the whole app. On its own it would be a distraction; it exists to give
+   * the glass panels (.glass-panel, .admin-card below) something translucent to
+   * actually show through -- glassmorphism over a flat single-colour background
+   * is indistinguishable from a flat single-colour background. Opacity is low and
+   * blur is heavy so it reads as ambient light, not as decoration competing with
+   * content; --mesh-* variables carry the same colours in both themes; only their
+   * opacity drops in dark mode; where the strength differs.
+   */
+  .mesh-bg {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+    pointer-events: none;
+    background: var(--background);
+  }
+  .mesh-bg::before,
+  .mesh-bg::after {
+    content: '';
+    position: absolute;
+    width: 60vmax;
+    height: 60vmax;
+    border-radius: 50%;
+    filter: blur(120px);
+  }
+  .mesh-bg::before {
+    top: -20vmax;
+    left: -10vmax;
+    background: radial-gradient(circle, theme('colors.primary.400') 0%, transparent 70%);
+    opacity: 0.22;
+  }
+  .mesh-bg::after {
+    bottom: -25vmax;
+    right: -15vmax;
+    background: radial-gradient(circle, theme('colors.fuchsia.400') 0%, transparent 70%);
+    opacity: 0.16;
+  }
+  .dark .mesh-bg::before {
+    opacity: 0.14;
+  }
+  .dark .mesh-bg::after {
+    opacity: 0.1;
+  }
+
+  /* Frosted-glass chrome (sidebar, header) -- sits above .mesh-bg's blobs. */
+  .glass-panel {
+    @apply bg-white/70 dark:bg-gray-900/60 backdrop-blur-xl border-white/60 dark:border-white/10;
+  }
+
+  /*
+   * Shared surface for cards, tables and forms: a translucent glass panel with a
+   * gradient sheen. Callers add their own padding/layout utilities alongside it.
+   */
+  .admin-card {
+    @apply rounded-xl border border-white/60 dark:border-white/10 bg-white/75 dark:bg-gray-800/60 backdrop-blur-xl shadow-lg shadow-gray-900/5 dark:shadow-black/20;
+  }
+
+  /* Gradient page-title treatment. */
+  .admin-heading {
+    @apply bg-gradient-to-r from-primary-700 via-fuchsia-600 to-primary-500 bg-clip-text text-transparent dark:from-primary-300 dark:via-fuchsia-300 dark:to-primary-500;
+  }
+
+  /* Primary call-to-action button -- gradient fill instead of a flat bg-primary-600. */
+  .btn-primary {
+    @apply rounded-lg bg-gradient-to-b from-primary-500 to-primary-700 px-4 py-2 text-sm font-medium text-white shadow-md shadow-primary-900/25 transition hover:from-primary-400 hover:to-primary-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 disabled:opacity-50;
+  }
+
+  /* Icon chip -- the little rounded-square backdrop behind a Lucide nav/brand icon. */
+  .icon-chip {
+    @apply flex items-center justify-center rounded-lg bg-gradient-to-br from-primary-500 to-primary-700 text-white shadow-sm shadow-primary-900/20;
+  }
+
+  /*
+   * Login card: glass card with a slowly rotating gradient border, used by the
+   * sign-in page.
+   */
+  .login-card {
+    @apply admin-card relative p-8;
+    animation: login-card-in 0.55s var(--ease-out) both;
+  }
+  .login-card::before {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    z-index: -1;
+    border-radius: inherit;
+    padding: 1px;
+    background: conic-gradient(
+      from var(--login-glow-angle, 0deg),
+      theme('colors.primary.400'),
+      theme('colors.fuchsia.400'),
+      theme('colors.primary.400')
+    );
+    -webkit-mask:
+      linear-gradient(#fff 0 0) content-box,
+      linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    opacity: 0.55;
+    animation: login-glow-spin 7s linear infinite;
+    pointer-events: none;
+  }
+
+  .login-logo-glow {
+    @apply icon-chip relative h-12 w-12;
+  }
+  .login-logo-glow::after {
+    content: '';
+    position: absolute;
+    inset: -6px;
+    border-radius: inherit;
+    background: inherit;
+    filter: blur(14px);
+    opacity: 0.55;
+    z-index: -1;
+    animation: login-logo-pulse 2.6s var(--ease-in-out, ease-in-out) infinite;
+  }
+
+  .login-input {
+    @apply w-full rounded-md border border-gray-300 bg-white/80 py-2 pl-10 pr-3 text-sm text-gray-900 shadow-sm transition-all duration-200 placeholder:text-gray-400 focus:-translate-y-0.5 focus:border-primary-400 focus:shadow-md focus:outline-none focus:ring-2 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-900/60 dark:text-white;
+  }
+  .login-input-icon {
+    @apply pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400 transition-colors;
+  }
+  .login-field:focus-within .login-input-icon {
+    @apply text-primary-500;
+  }
+
+  .btn-shine {
+    position: relative;
+    overflow: hidden;
+  }
+  .btn-shine::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    left: -60%;
+    width: 40%;
+    background: linear-gradient(115deg, transparent, rgba(255, 255, 255, 0.45), transparent);
+    transform: skewX(-20deg);
+    transition: left 0.6s var(--ease-out);
+    pointer-events: none;
+  }
+  .btn-shine:hover::after {
+    left: 130%;
+  }
+
+  /* In-button spinner while a submit is in flight — constant motion, so linear. */
+  .btn-spinner {
+    display: inline-block;
+    width: 1rem;
+    height: 1rem;
+    border-radius: 9999px;
+    border: 2px solid rgb(255 255 255 / 0.35);
+    border-top-color: #fff;
+    animation: btn-spin 700ms linear infinite;
+  }
+}
+
+@keyframes btn-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes btn-spinner-pulse {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+@property --login-glow-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes login-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
+  }
+}
+
+@keyframes login-glow-spin {
+  to {
+    --login-glow-angle: 360deg;
+  }
+}
+
+@keyframes login-logo-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.7;
+    transform: scale(1.12);
+  }
+}
+
+/*
+ * Reduced motion: movement and scaling go, opacity stays. Opacity still
+ * carries meaning (something arrived), while translation and scale are the
+ * parts that cause discomfort.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .page-enter {
+    animation: page-enter-fade var(--duration-fast) ease;
+  }
+
+  .press:active:not(:disabled) {
+    transform: none;
+  }
+
+  .login-card {
+    animation: login-card-in var(--duration-fast) ease;
+  }
+  .login-card::before,
+  .login-logo-glow::after {
+    animation: none;
+  }
+  .login-input:focus {
+    transform: none;
+  }
+  .login-submit:hover:not(:disabled),
+  .login-submit:active:not(:disabled) {
+    transform: none;
+  }
+  /* Still signals "working", without rotation. */
+  .btn-spinner {
+    animation: btn-spinner-pulse 1s ease infinite;
+  }
+
+  /*
+   * Deliberately NOT the usual blanket
+   * `*, *::before, *::after { animation-duration: 0.01ms !important }`.
+   *
+   * That reset is applied by reflex and it is wrong twice over here. It kills
+   * the opacity fades this block just substituted in — !important on the
+   * universal selector outranks the rule above — so the setting that asked
+   * for gentler motion produces none at all. And it strips transitions from
+   * things that are not motion, like the colour change on a hover or the
+   * ring on a focused control, which is where a transition is doing
+   * comprehension work rather than decoration.
+   *
+   * The named rules above remove what actually causes discomfort: movement
+   * and scaling. Everything else is left alone on purpose.
+   */
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+@keyframes page-enter-fade {
+  from {
+    opacity: 0;
+  }
+}
