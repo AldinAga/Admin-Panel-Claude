@@ -1,0 +1,74 @@
+# Always-on staging of the Admin Panel on the Synology NAS (192.168.1.199).
+#
+# A compose project of its own, so it never touches the containers already
+# running there; every container name ends in -claude to make that obvious.
+# Postgres has no published port: only this project's network reaches it.
+# POSTGRES_PASSWORD comes from staging.env on the NAS (chmod 600, never in git).
+name: claude-staging
+
+x-app: &app
+  image: admin-panel-claude:staging
+  restart: unless-stopped
+  environment: &app-env
+    DATABASE_URL: postgres://admin_panel:${POSTGRES_PASSWORD:?set in staging.env}@postgres-claude:5432/admin_panel
+    # API and worker must see the same absolute key directory (Ruling R15).
+    SIGNING_KEYS_DIR: /var/lib/admin-panel/keys
+  volumes:
+    - keys:/var/lib/admin-panel/keys
+
+services:
+  postgres-claude:
+    image: postgres:16-alpine
+    container_name: postgres-claude
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: admin_panel
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in staging.env}
+      POSTGRES_DB: admin_panel
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U admin_panel -d admin_panel']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # One-shot: the API and worker start only after migrations succeeded, so a
+  # failed migration leaves the previous containers down rather than running
+  # new code against an old schema.
+  admin-migrate-claude:
+    <<: *app
+    container_name: admin-migrate-claude
+    restart: 'no'
+    working_dir: /app/apps/admin-api
+    command: ['node', 'dist/db/migrate-cli.js']
+    depends_on:
+      postgres-claude:
+        condition: service_healthy
+
+  admin-api-claude:
+    <<: *app
+    container_name: admin-api-claude
+    working_dir: /app/apps/admin-api
+    command: ['node', 'dist/main.js']
+    environment:
+      <<: *app-env
+      ADMIN_API_PORT: '4100'
+    ports:
+      - '4100:4100'
+    depends_on:
+      admin-migrate-claude:
+        condition: service_completed_successfully
+
+  admin-worker-claude:
+    <<: *app
+    container_name: admin-worker-claude
+    working_dir: /app/apps/admin-worker
+    command: ['node', 'dist/admin-worker/src/main.js']
+    depends_on:
+      admin-migrate-claude:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:
+  keys:

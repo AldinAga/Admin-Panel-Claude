@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Ships a commit of this repo to the NAS, runs the full test suite there and,
+# only if it is green, rebuilds and restarts the claude-staging project.
+#
+#   infra/staging/deploy.sh            # deploy HEAD
+#   infra/staging/deploy.sh master     # deploy another ref
+#   infra/staging/deploy.sh --test-only [ref]   # run the suite, leave staging alone
+#
+# Run from a machine holding ~/.ssh/synology_claude_ci. The registry token
+# lives only in /volume1/ci/.npmrc on the NAS and is mounted read-only into the
+# throwaway install container; it never enters an image layer or this repo.
+set -euo pipefail
+
+TEST_ONLY=0
+if [ "${1:-}" = "--test-only" ]; then TEST_ONLY=1; shift; fi
+REF="${1:-HEAD}"
+
+NAS="claude-ci@192.168.1.199"
+KEY="$HOME/.ssh/synology_claude_ci"
+ROOT=/volume1/ci/admin-panel
+DOCKER=/usr/local/bin/docker
+NODE_IMAGE=node:20-bookworm-slim
+
+cd "$(git rev-parse --show-toplevel)"
+SHA="$(git rev-parse --short "$REF")"
+nas() { ssh -i "$KEY" -o BatchMode=yes -o LogLevel=ERROR "$NAS" "$@"; }
+
+echo "==> $SHA: kopiram izvorni kod na NAS"
+nas "rm -rf $ROOT/src && mkdir -p $ROOT/src"
+git archive --format=tar "$REF" | nas "tar -x -C $ROOT/src"
+
+# staging.env is created once with a random password and then left alone, so a
+# redeploy never changes the credentials of a database that already has data.
+nas "umask 077; test -f $ROOT/staging.env || echo POSTGRES_PASSWORD=\$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n') > $ROOT/staging.env"
+
+COMPOSE="$DOCKER compose -f $ROOT/src/infra/staging/docker-compose.yml --env-file $ROOT/staging.env"
+
+# Throwaway Node containers run as claude-ci, not root: files they leave in the
+# bind-mounted tree must stay deletable by the next deploy's rm -rf. Without
+# root, corepack cannot install pnpm into /usr/local/bin, so it goes to /tmp/bin.
+NODE_RUN="$DOCKER run --rm --user \$(id -u):\$(id -g) -e HOME=/tmp -e npm_config_store_dir=/store \
+  -v $ROOT/src:/src -v $ROOT/pnpm-store:/store -w /src"
+PNPM="mkdir -p /tmp/bin && corepack enable --install-directory /tmp/bin && export PATH=/tmp/bin:\$PATH"
+
+echo "==> instaliram zavisnosti i gradim (privremeni kontejner)"
+nas "mkdir -p $ROOT/pnpm-store && $NODE_RUN --name build-admin-panel-claude \
+  -v /volume1/ci/.npmrc:/tmp/.npmrc:ro $NODE_IMAGE \
+  sh -c '$PNPM && pnpm install --frozen-lockfile && pnpm --filter admin-api build && pnpm --filter admin-worker build'"
+
+echo "==> pokrećem testove na NAS-u"
+nas "$COMPOSE up -d --wait postgres-claude"
+nas "set -a; . $ROOT/staging.env; set +a; $NODE_RUN --name tests-admin-panel-claude \
+  --network claude-staging_default \
+  -e DATABASE_URL=postgres://admin_panel:\$POSTGRES_PASSWORD@postgres-claude:5432/admin_panel_test \
+  $NODE_IMAGE sh -c '$PNPM && pnpm test && pnpm typecheck'"
+echo "==> testovi zeleni ($SHA)"
+
+if [ "$TEST_ONLY" = 1 ]; then exit 0; fi
+
+echo "==> gradim sliku i podižem staging"
+nas "cp $ROOT/src/infra/staging/.dockerignore $ROOT/src/.dockerignore && \
+  $DOCKER build -q -f $ROOT/src/infra/staging/Dockerfile -t admin-panel-claude:staging -t admin-panel-claude:$SHA $ROOT/src"
+nas "$COMPOSE up -d --remove-orphans"
+nas "$COMPOSE ps --format '{{.Name}} {{.Status}}'"
+echo "==> staging $SHA: http://192.168.1.199:4100"
