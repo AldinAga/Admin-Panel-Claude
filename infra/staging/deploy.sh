@@ -47,11 +47,25 @@ nas "mkdir -p $ROOT/pnpm-store && $NODE_RUN --name build-admin-panel-claude \
   -v /volume1/ci/.npmrc:/tmp/.npmrc:ro $NODE_IMAGE \
   sh -c '$PNPM && pnpm install --frozen-lockfile && pnpm --filter admin-api build && pnpm --filter admin-worker build'"
 
+# Tests get their own throwaway Postgres, not the staging one: the suites
+# TRUNCATE every table before each test, and on the NAS's HDD with fsync on
+# that took over Jest's 5 s hook timeout (733 of 908 tests timed out). Data on
+# tmpfs with fsync off is safe here because the database dies with the run.
+TEST_NET=tests-admin-panel-claude
+cleanup_tests() {
+  nas "$DOCKER rm -f postgres-test-claude >/dev/null 2>&1; $DOCKER network rm $TEST_NET >/dev/null 2>&1; true"
+}
+trap cleanup_tests EXIT
+cleanup_tests
+
 echo "==> pokrećem testove na NAS-u"
-nas "$COMPOSE up -d --wait postgres-claude"
-nas "set -a; . $ROOT/staging.env; set +a; $NODE_RUN --name tests-admin-panel-claude \
-  --network claude-staging_default \
-  -e DATABASE_URL=postgres://admin_panel:\$POSTGRES_PASSWORD@postgres-claude:5432/admin_panel_test \
+nas "$DOCKER network create $TEST_NET >/dev/null && \
+  $DOCKER run -d --name postgres-test-claude --network $TEST_NET \
+  -e POSTGRES_PASSWORD=postgres --tmpfs /var/lib/postgresql/data:rw,size=1g \
+  postgres:16-alpine -c fsync=off -c synchronous_commit=off -c full_page_writes=off >/dev/null && \
+  until $DOCKER exec postgres-test-claude pg_isready -h 127.0.0.1 -U postgres -q; do sleep 1; done"
+nas "$NODE_RUN --name tests-admin-panel-claude --network $TEST_NET \
+  -e DATABASE_URL=postgres://postgres:postgres@postgres-test-claude:5432/admin_panel_test \
   $NODE_IMAGE sh -c '$PNPM && pnpm test && pnpm typecheck'"
 echo "==> testovi zeleni ($SHA)"
 
@@ -61,5 +75,6 @@ echo "==> gradim sliku i podižem staging"
 nas "cp $ROOT/src/infra/staging/.dockerignore $ROOT/src/.dockerignore && \
   $DOCKER build -q -f $ROOT/src/infra/staging/Dockerfile -t admin-panel-claude:staging -t admin-panel-claude:$SHA $ROOT/src"
 nas "$COMPOSE up -d --remove-orphans"
-nas "$COMPOSE ps --format '{{.Name}} {{.Status}}'"
+# compose v2.20 on the NAS rejects Go templates in `compose ps --format`.
+nas "$DOCKER ps -a --filter label=com.docker.compose.project=claude-staging --format '{{.Names}} {{.Status}}'"
 echo "==> staging $SHA: http://192.168.1.199:4100"
