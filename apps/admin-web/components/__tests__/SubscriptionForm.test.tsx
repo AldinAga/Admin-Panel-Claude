@@ -256,19 +256,21 @@ describe('SubscriptionForm', () => {
   });
 
   describe('default start date', () => {
-    const originalTz = process.env.TZ;
     afterEach(() => {
       vi.useRealTimers();
-      process.env.TZ = originalTz;
     });
 
-    // Belgrade is UTC+2 in October: 23:30 UTC on the 11th is already 01:30 on the 12th locally,
+    // Belgrade is UTC+2 in October: 22:30 UTC on the 11th is already 00:30 on the 12th locally,
     // and the operator expects "today" to be the date on their own calendar.
+    // The zone is pinned in vitest.config.ts, NOT here: setting process.env.TZ at runtime is silently
+    // ignored by a Linux worker thread (it stays UTC), which made this test machine-dependent.
     it.each([
       ['just after local midnight', '2026-10-11T22:30:00.000Z', '2026-10-12'],
       ['just before local midnight', '2026-10-12T21:30:00.000Z', '2026-10-12'],
     ])('is the local date %s', (_label, now, expected) => {
-      process.env.TZ = 'Europe/Belgrade';
+      // Guard against a vacuous pass: if the runner ignored the pinned zone, local == UTC and the
+      // "after midnight" case could not distinguish local from UTC dates at all.
+      expect(new Date(now).getTimezoneOffset()).toBe(-120);
       vi.useFakeTimers({ toFake: ['Date'] });
       vi.setSystemTime(new Date(now));
       render(<SubscriptionForm catalogue={catalogue} plans={plans} clientId="c-9" submitLabel="Sačuvaj" onSubmit={vi.fn()} />);
