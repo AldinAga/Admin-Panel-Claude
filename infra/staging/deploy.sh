@@ -75,5 +75,6 @@ echo "==> gradim sliku i podižem staging"
 nas "cp $ROOT/src/infra/staging/.dockerignore $ROOT/src/.dockerignore && \
   $DOCKER build -q -f $ROOT/src/infra/staging/Dockerfile -t admin-panel-claude:staging -t admin-panel-claude:$SHA $ROOT/src"
 nas "$COMPOSE up -d --remove-orphans"
-nas "$COMPOSE ps --format '{{.Name}} {{.Status}}'"
+# compose v2.20 on the NAS rejects Go templates in `compose ps --format`.
+nas "$DOCKER ps -a --filter label=com.docker.compose.project=claude-staging --format '{{.Names}} {{.Status}}'"
 echo "==> staging $SHA: http://192.168.1.199:4100"
