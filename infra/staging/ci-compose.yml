@@ -1,0 +1,45 @@
+# Long-running CI helpers on the NAS, shared by every repo deployed there.
+#
+# Synology's Container Manager mails "stopped unexpectedly" for EVERY container
+# that exits — exit 0 and `docker run --rm` included — so builds and test runs
+# must not live in throwaway containers. Instead these two stay up and deploy
+# scripts work through `docker exec`:
+#   ci-runner-claude      Node 20, runs as claude-ci (files it writes into
+#                         /volume1/ci stay deletable by the next deploy); /ci is
+#                         /volume1/ci, the registry token is mounted read-only
+#                         and never enters an image.
+#   postgres-test-claude  disposable test database: data on tmpfs, fsync off
+#                         (the suites TRUNCATE before every test, which timed
+#                         out on the NAS's HDD), no published port.
+name: claude-ci
+
+services:
+  ci-runner-claude:
+    image: node:20-bookworm-slim
+    container_name: ci-runner-claude
+    restart: unless-stopped
+    init: true
+    user: '${CI_UID:?}:${CI_GID:?}'
+    command: ['sleep', 'infinity']
+    working_dir: /ci
+    environment:
+      HOME: /tmp
+      npm_config_store_dir: /ci/pnpm-store
+    volumes:
+      - /volume1/ci:/ci
+      - /volume1/ci/.npmrc:/tmp/.npmrc:ro
+
+  postgres-test-claude:
+    image: postgres:16-alpine
+    container_name: postgres-test-claude
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: postgres
+    command: ['postgres', '-c', 'fsync=off', '-c', 'synchronous_commit=off', '-c', 'full_page_writes=off']
+    tmpfs:
+      - /var/lib/postgresql/data:rw,size=1g
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U postgres']
+      interval: 5s
+      timeout: 3s
+      retries: 20
