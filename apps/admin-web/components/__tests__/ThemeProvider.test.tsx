@@ -1,5 +1,11 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { vi } from 'vitest';
+
+// The header also hosts the operator area; theme switching does not need a session, so stub it.
+vi.mock('@/hooks/useMe', () => ({ useMe: () => ({ data: undefined }) }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => {} }) }));
+vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({ clear: () => {} }) }));
 import { ThemeProvider } from '@/components/ThemeProvider';
 import DashboardHeader from '@/components/DashboardHeader';
 

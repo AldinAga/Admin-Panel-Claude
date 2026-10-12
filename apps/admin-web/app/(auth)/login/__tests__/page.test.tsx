@@ -1,0 +1,100 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { vi } from 'vitest';
+
+const replace = vi.fn();
+let search = '';
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace }),
+  useSearchParams: () => new URLSearchParams(search),
+}));
+
+import LoginPage from '../page';
+
+const OK = { expiresAt: 'a', absoluteExpiresAt: 'b' };
+
+function jsonResponse(status: number, body: unknown) {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+}
+
+async function fillAndSubmit() {
+  await userEvent.type(screen.getByLabelText('E-pošta'), 'op@example.com');
+  await userEvent.type(screen.getByLabelText('Lozinka'), 'tajna-lozinka');
+  await userEvent.type(screen.getByLabelText('Kod iz aplikacije'), '123456');
+  await userEvent.click(screen.getByRole('button', { name: 'Prijavi se' }));
+}
+
+describe('login page', () => {
+  beforeEach(() => {
+    replace.mockReset();
+    search = '';
+    vi.restoreAllMocks();
+  });
+
+  it('signs in and goes to /dashboard', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(200, OK));
+    render(<LoginPage />);
+    await fillAndSubmit();
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/dashboard'));
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe('/api/auth/login');
+    expect(JSON.parse((init as RequestInit).body as string)).toEqual({
+      email: 'op@example.com',
+      password: 'tajna-lozinka',
+      totp: '123456',
+    });
+  });
+
+  it('returns to a same-origin next path', async () => {
+    search = 'next=%2Fclients';
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(200, OK));
+    render(<LoginPage />);
+    await fillAndSubmit();
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/clients'));
+  });
+
+  it('ignores next=//evil.com', async () => {
+    search = 'next=' + encodeURIComponent('//evil.com');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(200, OK));
+    render(<LoginPage />);
+    await fillAndSubmit();
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/dashboard'));
+  });
+
+  it('shows the API message and does not navigate on failure', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      jsonResponse(401, { code: 'invalid_credentials', message: 'Pogrešna e-pošta, lozinka ili kod.' })
+    );
+    render(<LoginPage />);
+    await fillAndSubmit();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Pogrešna e-pošta, lozinka ili kod.');
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Prijavi se' })).toBeEnabled();
+  });
+
+  it('shows the rate limit message from the API', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      jsonResponse(429, { code: 'rate_limited', message: 'Previše pokušaja. Pokušajte kasnije.' })
+    );
+    render(<LoginPage />);
+    await fillAndSubmit();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Previše pokušaja. Pokušajte kasnije.');
+  });
+
+  it('disables the button while the request is in flight and sends one request', async () => {
+    let resolve!: (r: Response) => void;
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockReturnValue(new Promise<Response>((r) => (resolve = r)));
+    render(<LoginPage />);
+    await fillAndSubmit();
+
+    const button = screen.getByRole('button', { name: /Prijavljivanje/ });
+    expect(button).toBeDisabled();
+    await userEvent.click(button);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    resolve(jsonResponse(200, OK));
+    await waitFor(() => expect(replace).toHaveBeenCalled());
+  });
+});
