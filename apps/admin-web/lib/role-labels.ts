@@ -11,3 +11,6 @@ const LABELS: Record<string, string> = {
 export function roleLabel(key: string): string {
   return LABELS[key] ?? key;
 }
+
+/** Every role key admin-api seeds, in the order the forms offer them. */
+export const ROLE_KEYS = Object.keys(LABELS);

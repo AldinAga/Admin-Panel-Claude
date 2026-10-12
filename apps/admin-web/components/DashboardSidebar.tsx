@@ -18,18 +18,20 @@ export interface NavItem {
   label: string;
   href: string;
   icon: LucideIcon;
+  /** Permission the operator needs to see this item; absent means every signed-in operator. */
+  permission?: string;
 }
 
-// Exported as plain data so a later task can filter it by the operator's
-// permissions before handing it to the sidebar; the component never decides
+// Exported as plain data: PermittedSidebar filters it by the operator's
+// permissions before handing it to the sidebar; this component never decides
 // who may see what.
 export const navigationItems: NavItem[] = [
   { label: 'Kontrolna tabla', href: '/dashboard', icon: LayoutDashboard },
   { label: 'Klijenti', href: '/clients', icon: Users },
   { label: 'Proizvodi', href: '/products', icon: Package },
-  { label: 'Ključevi', href: '/keys', icon: KeyRound },
-  { label: 'Operateri', href: '/operators', icon: ShieldCheck },
-  { label: 'Red događaja', href: '/outbox', icon: Send },
+  { label: 'Ključevi', href: '/keys', icon: KeyRound, permission: 'key.rotate' },
+  { label: 'Operateri', href: '/operators', icon: ShieldCheck, permission: 'operator.manage' },
+  { label: 'Red događaja', href: '/outbox', icon: Send, permission: 'outbox.manage' },
   { label: 'Audit', href: '/audit', icon: ScrollText },
 ];
 

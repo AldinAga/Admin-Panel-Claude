@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DataState } from '@/components/DataState';
+import { ApiError } from '@/lib/api';
 
 describe('DataState', () => {
   it('shows a loading indicator and no children while loading', () => {
@@ -44,5 +45,25 @@ describe('DataState', () => {
       </DataState>
     );
     expect(screen.getByText('sadržaj')).toBeInTheDocument();
+  });
+
+  it('says "Nemate dozvolu" instead of the raw message for a 403, without a retry button', () => {
+    render(
+      <DataState isLoading={false} error={new ApiError(403, 'forbidden', 'Zabranjeno.')} isEmpty={false} onRetry={() => {}}>
+        <p>sadržaj</p>
+      </DataState>
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('Nemate dozvolu');
+    expect(screen.queryByText('Zabranjeno.')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Pokušaj ponovo' })).not.toBeInTheDocument();
+  });
+
+  it('still shows the raw message for other API errors', () => {
+    render(
+      <DataState isLoading={false} error={new ApiError(500, 'boom', 'Baza nije dostupna.')} isEmpty={false}>
+        <p>sadržaj</p>
+      </DataState>
+    );
+    expect(screen.getByText('Baza nije dostupna.')).toBeInTheDocument();
   });
 });

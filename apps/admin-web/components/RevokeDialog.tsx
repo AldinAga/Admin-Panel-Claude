@@ -4,6 +4,21 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { FormField } from '@/components/FormField';
 import { FreshTotpDialog } from '@/components/FreshTotpDialog';
 
+export interface ReasonDialogCopy {
+  title: string;
+  description: string;
+  reasonLabel: string;
+  totpTitle: string;
+}
+
+// Defaults are the installation-revoke wording; the outbox discard passes its own, so the two-step flow exists once.
+const REVOKE_COPY: ReasonDialogCopy = {
+  title: 'Opoziv instalacije',
+  description: 'Opozvana instalacija više ne dobija licence i ne može se vratiti. Razlog se upisuje u evidenciju.',
+  reasonLabel: 'Razlog opoziva',
+  totpTitle: 'Potvrda opoziva instalacije',
+};
+
 /**
  * Two steps: the reason (the API wants 1-500 characters and records it in the audit trail), then a fresh TOTP.
  * `onRevoke` may throw: the TOTP dialog shows the message and stays open for another code. A caller that wants to
@@ -13,10 +28,12 @@ export function RevokeDialog({
   open,
   onRevoke,
   onClose,
+  copy = REVOKE_COPY,
 }: {
   open: boolean;
   onRevoke: (reason: string, totp: string) => Promise<void>;
   onClose: () => void;
+  copy?: ReasonDialogCopy;
 }) {
   const [reason, setReason] = useState('');
   const [reasonError, setReasonError] = useState<string | null>(null);
@@ -55,15 +72,15 @@ export function RevokeDialog({
             noValidate
             role="dialog"
             aria-modal="true"
-            aria-label="Opoziv instalacije"
+            aria-label={copy.title}
             onSubmit={next}
             className="w-full max-w-md space-y-4 rounded-lg bg-background p-6 shadow-lg"
           >
-            <h2 className="text-lg font-semibold">Opoziv instalacije</h2>
+            <h2 className="text-lg font-semibold">{copy.title}</h2>
             <p className="text-sm text-gray-600 dark:text-gray-300">
-              Opozvana instalacija više ne dobija licence i ne može se vratiti. Razlog se upisuje u evidenciju.
+              {copy.description}
             </p>
-            <FormField label="Razlog opoziva" error={reasonError}>
+            <FormField label={copy.reasonLabel} error={reasonError}>
               {(p) => (
                 <textarea
                   {...p}
@@ -88,7 +105,7 @@ export function RevokeDialog({
       )}
       <FreshTotpDialog
         open={open && confirming}
-        title="Potvrda opoziva instalacije"
+        title={copy.totpTitle}
         // Back to the reason step rather than closing, so a typed reason is not lost.
         onCancel={() => setConfirming(false)}
         onConfirm={(totp) => onRevoke(reason.trim(), totp)}

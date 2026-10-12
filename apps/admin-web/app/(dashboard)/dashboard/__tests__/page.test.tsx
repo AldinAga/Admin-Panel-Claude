@@ -113,10 +113,20 @@ describe('DashboardPage', () => {
   it('shows the API error message as received', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: 'forbidden', message: 'Nemate dozvolu.' }), { status: 403 }))
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: 'boom', message: 'Baza nije dostupna.' }), { status: 500 }))
     );
     renderPage();
-    expect(await screen.findByText('Nemate dozvolu.')).toBeTruthy();
+    expect(await screen.findByText('Baza nije dostupna.')).toBeTruthy();
+  });
+
+  it('says "Nemate dozvolu" for a 403 instead of the raw message', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: 'forbidden', message: 'Zabranjeno.' }), { status: 403 }))
+    );
+    renderPage();
+    expect(await screen.findByText('Nemate dozvolu')).toBeTruthy();
+    expect(screen.queryByText('Zabranjeno.')).toBeNull();
   });
 
   it('says so when no key was ever rotated', async () => {

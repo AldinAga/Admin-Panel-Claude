@@ -265,3 +265,58 @@ export const createdInstallationSchema = z.object({
   activationCodeExpiresAt: z.string(),
 });
 export type CreatedInstallation = z.infer<typeof createdInstallationSchema>;
+
+/** `GET /admin/v1/keys`: public signing keys only, newest first. Dates are null while a key is still the active one. */
+export const signingKeySchema = z.object({
+  keyId: z.string(),
+  status: z.string(),
+  activeFrom: z.string(),
+  activeUntil: z.string().nullable(),
+  retireAfter: z.string().nullable(),
+  publicKey: z.string(),
+});
+export type SigningKey = z.infer<typeof signingKeySchema>;
+export const keyListSchema = z.object({
+  keys: z.array(signingKeySchema),
+  latestKeySetIssuedAt: z.string().nullable(),
+});
+
+/** `POST /admin/v1/keys/rotate`. */
+export const rotatedKeySchema = z.object({ newKeyId: z.string() });
+
+/** `GET /admin/v1/operators` item. Never carries a password hash or TOTP secret. */
+export const operatorSchema = z.object({
+  id: z.string(),
+  email: z.string(),
+  displayName: z.string(),
+  status: z.string(),
+  roles: z.array(z.string()),
+  createdAt: z.string(),
+  lastLoginAt: z.string().nullable(),
+});
+export type Operator = z.infer<typeof operatorSchema>;
+export const operatorPageSchema = pageSchema(operatorSchema);
+
+/** Response of creating an operator: the only place the otpauth address (it embeds the TOTP secret) ever appears. */
+export const createdOperatorSchema = z.object({
+  id: z.string(),
+  email: z.string(),
+  name: z.string(),
+  status: z.string(),
+  roles: z.array(z.string()),
+  otpauthUri: z.string(),
+});
+export type CreatedOperator = z.infer<typeof createdOperatorSchema>;
+
+/** `GET /admin/v1/outbox` item. `payload` is ids only and is displayed as stored. */
+export const outboxEventSchema = z.object({
+  seq: z.number(),
+  kind: z.string(),
+  payload: z.unknown(),
+  attempts: z.number(),
+  lastError: z.string().nullable(),
+  lastAttemptAt: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type OutboxEvent = z.infer<typeof outboxEventSchema>;
+export const outboxPageSchema = pageSchema(outboxEventSchema);

@@ -1,6 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
+import { ApiError } from '@/lib/api';
 
 interface DataStateProps {
   isLoading: boolean;
@@ -36,6 +37,17 @@ export function DataState({
       <div role="status" className="flex items-center justify-center gap-3 py-12 text-gray-500 dark:text-gray-400">
         <div className="h-6 w-6 animate-spin rounded-full border-4 border-primary-200 border-t-primary-600" />
         <span>Učitavanje...</span>
+      </div>
+    );
+  }
+
+  // 403 is not an outage: the operator's role simply does not cover this screen, so say that instead of
+  // showing the raw API message in a red failure box. The UI hides what it can, but admin-api stays the source of truth.
+  if (error instanceof ApiError && error.status === 403) {
+    return (
+      <div role="alert" className="rounded-lg border-2 border-amber-400 bg-amber-50 p-6 dark:border-amber-600 dark:bg-amber-900/30">
+        <p className="font-bold text-amber-900 dark:text-amber-200">Nemate dozvolu</p>
+        <p className="mt-1 text-sm text-amber-800 dark:text-amber-300">Vaša uloga nema pristup ovom delu. Obratite se vlasniku naloga.</p>
       </div>
     );
   }

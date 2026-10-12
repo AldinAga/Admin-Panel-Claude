@@ -14,6 +14,7 @@ const STATUSES: Record<string, StatusInfo> = {
   active: { label: 'Aktivna', tone: 'good' },
   pending: { label: 'Na čekanju', tone: 'warn' },
   retiring: { label: 'Povlači se', tone: 'warn' },
+  retired: { label: 'Povučen', tone: 'neutral' },
   revoked: { label: 'Opozvana', tone: 'bad' },
   archived: { label: 'Arhivirana', tone: 'neutral' },
   trial: { label: 'Probna', tone: 'warn' },
