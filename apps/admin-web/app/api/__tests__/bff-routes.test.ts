@@ -1,0 +1,209 @@
+// @vitest-environment node
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { POST as login } from '../auth/login/route';
+import { POST as logout } from '../auth/logout/route';
+import { POST as refresh } from '../auth/refresh/route';
+import { GET as me } from '../auth/me/route';
+import { GET as proxyGet, POST as proxyPost } from '../admin/[...path]/route';
+import { resetSupersededForTests } from '@/lib/bff';
+
+const ORIGIN = 'http://localhost:3100';
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+function req(path: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}) {
+  return new Request(`${ORIGIN}${path}`, {
+    method: init.method ?? 'GET',
+    headers: init.headers,
+    body: init.body,
+  });
+}
+const mutating = (extra: Record<string, string> = {}) => ({
+  'x-admin-web': '1',
+  origin: ORIGIN,
+  'content-type': 'application/json',
+  ...extra,
+});
+const ctx = (...path: string[]) => ({ params: Promise.resolve({ path }) });
+
+let fetchMock: ReturnType<typeof vi.fn>;
+beforeEach(() => {
+  fetchMock = vi.fn();
+  vi.stubGlobal('fetch', fetchMock);
+  resetSupersededForTests();
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const setCookies = (res: Response) => res.headers.getSetCookie();
+
+describe('login', () => {
+  it('sets an httpOnly cookie and keeps the token out of the body', async () => {
+    const abs = new Date(Date.now() + 3600_000).toISOString();
+    fetchMock.mockResolvedValue(json(200, { token: 'T-secret', expiresAt: 'e', absoluteExpiresAt: abs }));
+    const res = await login(req('/api/auth/login', { method: 'POST', headers: mutating(), body: '{"email":"a"}' }));
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).not.toContain('T-secret');
+    expect(JSON.parse(text)).toEqual({ expiresAt: 'e', absoluteExpiresAt: abs });
+    const [cookie] = setCookies(res);
+    expect(cookie).toMatch(/^ap_session=T-secret;/);
+    expect(cookie).toContain('HttpOnly');
+    expect(cookie).toContain('SameSite=Strict');
+    expect(cookie).toContain('Path=/');
+    const maxAge = Number(/Max-Age=(\d+)/.exec(cookie)![1]);
+    expect(maxAge).toBeGreaterThan(3590);
+    expect(maxAge).toBeLessThanOrEqual(3600);
+    expect(fetchMock.mock.calls[0][0]).toBe('http://localhost:4100/admin/v1/auth/login');
+  });
+
+  it('relays API errors with the same status and no cookie', async () => {
+    fetchMock.mockResolvedValue(json(401, { code: 'invalid_credentials', message: 'Pogrešni podaci.' }));
+    const res = await login(req('/api/auth/login', { method: 'POST', headers: mutating(), body: '{}' }));
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ code: 'invalid_credentials', message: 'Pogrešni podaci.' });
+    expect(setCookies(res)).toEqual([]);
+  });
+
+  it('adds Secure in production', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    fetchMock.mockResolvedValue(json(200, { token: 't', expiresAt: 'e', absoluteExpiresAt: new Date(Date.now() + 5000).toISOString() }));
+    const res = await login(req('/api/auth/login', { method: 'POST', headers: mutating(), body: '{}' }));
+    expect(setCookies(res)[0]).toContain('Secure');
+    vi.unstubAllEnvs();
+  });
+});
+
+describe('proxy', () => {
+  it('sets Authorization from the cookie, drops the inbound one, and forwards only allowed headers', async () => {
+    fetchMock.mockResolvedValue(json(200, { ok: 1 }));
+    await proxyPost(
+      req('/api/admin/installations/abc/revoke?x=1', {
+        method: 'POST',
+        headers: mutating({
+          cookie: 'ap_session=COOKIE-TOKEN',
+          authorization: 'Bearer ATTACKER',
+          'x-totp': '123456',
+          'x-evil': 'yes',
+        }),
+        body: '{"reason":"r"}',
+      }),
+      ctx('installations', 'abc', 'revoke'),
+    );
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('http://localhost:4100/admin/v1/installations/abc/revoke?x=1');
+    expect(init.method).toBe('POST');
+    expect(init.body).toBe('{"reason":"r"}');
+    const h = init.headers as Headers;
+    expect(h.get('authorization')).toBe('Bearer COOKIE-TOKEN');
+    expect(h.get('x-totp')).toBe('123456');
+    expect(h.get('content-type')).toBe('application/json');
+    expect(h.get('x-evil')).toBeNull();
+    expect(h.get('cookie')).toBeNull();
+  });
+
+  it('sets X-Forwarded-For to the address the BFF sees and never appends the browser chain', async () => {
+    fetchMock.mockResolvedValue(json(200, {}));
+    // The hop in front of the BFF appended the real peer address last.
+    await proxyGet(
+      req('/api/admin/clients', { headers: { cookie: 'ap_session=T', 'x-forwarded-for': '6.6.6.6, 203.0.113.9' } }),
+      ctx('clients'),
+    );
+    const h = fetchMock.mock.calls[0][1].headers as Headers;
+    expect(h.get('x-forwarded-for')).toBe('203.0.113.9');
+  });
+
+  it('sends no X-Forwarded-For when the BFF sees no address', async () => {
+    fetchMock.mockResolvedValue(json(200, {}));
+    await proxyGet(req('/api/admin/clients', { headers: { cookie: 'ap_session=T' } }), ctx('clients'));
+    expect((fetchMock.mock.calls[0][1].headers as Headers).get('x-forwarded-for')).toBeNull();
+  });
+
+  it('refuses a POST without X-Admin-Web, or with a foreign Origin, before calling the API', async () => {
+    const noHeader = await proxyPost(
+      req('/api/admin/clients', { method: 'POST', headers: { cookie: 'ap_session=T', origin: ORIGIN }, body: '{}' }),
+      ctx('clients'),
+    );
+    const foreign = await proxyPost(
+      req('/api/admin/clients', {
+        method: 'POST',
+        headers: mutating({ cookie: 'ap_session=T', origin: 'https://evil.example' }),
+        body: '{}',
+      }),
+      ctx('clients'),
+    );
+    const noOrigin = await proxyPost(
+      req('/api/admin/clients', { method: 'POST', headers: { cookie: 'ap_session=T', 'x-admin-web': '1' }, body: '{}' }),
+      ctx('clients'),
+    );
+    for (const res of [noHeader, foreign, noOrigin]) {
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ code: 'csrf_rejected' });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('returns 401 without calling the API when there is no cookie', async () => {
+    const res = await proxyGet(req('/api/admin/clients'), ctx('clients'));
+    expect(res.status).toBe(401);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('clears the cookie on a 401 for a current token', async () => {
+    fetchMock.mockResolvedValue(json(401, { code: 'session_invalid', message: 'Istekla.' }));
+    const res = await proxyGet(req('/api/admin/clients', { headers: { cookie: 'ap_session=CURRENT' } }), ctx('clients'));
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ code: 'session_invalid', message: 'Istekla.' });
+    expect(setCookies(res)[0]).toMatch(/^ap_session=;.*Max-Age=0/);
+  });
+
+  it('leaves the cookie alone on a 401 for a token a refresh already replaced', async () => {
+    // 1) refresh swaps T1 -> T2
+    fetchMock.mockResolvedValueOnce(
+      json(200, { token: 'T2', expiresAt: 'e', absoluteExpiresAt: new Date(Date.now() + 9e6).toISOString() }),
+    );
+    const r = await refresh(req('/api/auth/refresh', { method: 'POST', headers: mutating({ cookie: 'ap_session=T1' }) }));
+    expect(setCookies(r)[0]).toMatch(/^ap_session=T2;/);
+    // 2) the late request that left with T1 comes back 401
+    fetchMock.mockResolvedValueOnce(json(401, { code: 'session_invalid', message: 'x' }));
+    const late = await proxyGet(req('/api/admin/clients', { headers: { cookie: 'ap_session=T1' } }), ctx('clients'));
+    expect(late.status).toBe(401);
+    expect(setCookies(late)).toEqual([]);
+    // 3) a 401 for the new token still clears
+    fetchMock.mockResolvedValueOnce(json(401, { code: 'session_invalid', message: 'x' }));
+    const current = await proxyGet(req('/api/admin/clients', { headers: { cookie: 'ap_session=T2' } }), ctx('clients'));
+    expect(setCookies(current)[0]).toMatch(/Max-Age=0/);
+  });
+
+  it('passes the API status and body through', async () => {
+    fetchMock.mockResolvedValue(json(409, { code: 'already_revoked', message: 'm' }));
+    const res = await proxyGet(req('/api/admin/x', { headers: { cookie: 'ap_session=T' } }), ctx('x'));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ code: 'already_revoked', message: 'm' });
+  });
+});
+
+describe('logout', () => {
+  it('clears the cookie even when the API answers 500', async () => {
+    fetchMock.mockResolvedValue(json(500, { code: 'internal', message: 'x' }));
+    const res = await logout(req('/api/auth/logout', { method: 'POST', headers: mutating({ cookie: 'ap_session=T' }) }));
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(setCookies(res)[0]).toMatch(/^ap_session=;.*Max-Age=0/);
+  });
+
+  it('clears the cookie even when the API is unreachable', async () => {
+    fetchMock.mockRejectedValue(new Error('down'));
+    const res = await logout(req('/api/auth/logout', { method: 'POST', headers: mutating({ cookie: 'ap_session=T' }) }));
+    expect(setCookies(res)[0]).toMatch(/Max-Age=0/);
+  });
+});
+
+describe('me', () => {
+  it('forwards the cookie token as Authorization', async () => {
+    fetchMock.mockResolvedValue(json(200, { id: '1' }));
+    const res = await me(req('/api/auth/me', { headers: { cookie: 'ap_session=T' } }));
+    expect(await res.json()).toEqual({ id: '1' });
+    expect((fetchMock.mock.calls[0][1].headers as Headers).get('authorization')).toBe('Bearer T');
+  });
+});
