@@ -190,3 +190,46 @@ export const serviceTokenListSchema = z.object({ items: z.array(serviceTokenSche
 /** Response of minting a token: the only place the plaintext `token` ever appears. */
 export const createdServiceTokenSchema = serviceTokenSchema.extend({ token: z.string() });
 export type CreatedServiceToken = z.infer<typeof createdServiceTokenSchema>;
+
+/** A subscription as create/PATCH return it (docs/admin-api.md). Limit overrides: integer, or null for "unlimited". */
+export const subscriptionSchema = z.object({
+  id: z.string(),
+  createdAt: z.string(),
+  clientId: z.string(),
+  productId: z.string(),
+  planId: z.string(),
+  extraModules: z.array(z.string()),
+  removedModules: z.array(z.string()),
+  limitOverrides: z.record(limitValueSchema),
+  status: z.string(),
+  currentPeriodStart: z.string(),
+  currentPeriodEnd: z.string(),
+  cancelAt: z.string().nullable(),
+});
+export type Subscription = z.infer<typeof subscriptionSchema>;
+
+/** `GET /admin/v1/subscriptions/:id`: the stored view plus what licence issuing grants today. */
+export const subscriptionDetailSchema = subscriptionSchema.extend({
+  effective: z.object({
+    modules: z.array(z.string()),
+    limits: z.record(limitValueSchema),
+    grantDrifted: z.boolean(),
+  }),
+});
+export type SubscriptionDetail = z.infer<typeof subscriptionDetailSchema>;
+
+/** `POST /admin/v1/subscriptions/preview`: always 200; a change that would be refused is `ok: false` with the code the real write returns. */
+export const rightsPreviewSchema = z.discriminatedUnion('ok', [
+  z.object({
+    ok: z.literal(true),
+    modules: z.array(z.string()),
+    limits: z.record(limitValueSchema),
+    added: z.array(z.string()),
+    removed: z.array(z.string()),
+    limitsChanged: z.array(z.string()),
+    affectedInstallations: z.number(),
+    grantDrifted: z.boolean(),
+  }),
+  z.object({ ok: z.literal(false), code: z.string(), detail: z.string() }),
+]);
+export type RightsPreviewResult = z.infer<typeof rightsPreviewSchema>;
