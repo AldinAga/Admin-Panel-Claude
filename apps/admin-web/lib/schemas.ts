@@ -62,3 +62,57 @@ export const auditEventSchema = z.object({
 });
 export type AuditEvent = z.infer<typeof auditEventSchema>;
 export const auditPageSchema = pageSchema(auditEventSchema);
+
+/** A client as admin-api returns it (create, list item, detail, patch). Optional text fields are null when unset. */
+export const clientSchema = z.object({
+  id: z.string(),
+  createdAt: z.string(),
+  name: z.string(),
+  legalName: z.string().nullable(),
+  pib: z.string().nullable(),
+  registrationNumber: z.string().nullable(),
+  address: z.string().nullable(),
+  contactEmail: z.string().nullable(),
+  sefId: z.string().nullable(),
+  status: z.string(),
+  notes: z.string().nullable(),
+});
+export type Client = z.infer<typeof clientSchema>;
+export const clientPageSchema = pageSchema(clientSchema);
+
+/** `GET /admin/v1/subscriptions` item (docs/admin-api.md). */
+export const subscriptionListItemSchema = z.object({
+  id: z.string(),
+  clientId: z.string(),
+  clientName: z.string(),
+  productId: z.string(),
+  productKey: z.string(),
+  planId: z.string(),
+  planName: z.string(),
+  status: z.string(),
+  currentPeriodStart: z.string().nullable(),
+  currentPeriodEnd: z.string().nullable(),
+  installationCount: z.number(),
+});
+export type SubscriptionListItem = z.infer<typeof subscriptionListItemSchema>;
+export const subscriptionPageSchema = pageSchema(subscriptionListItemSchema);
+
+/** `GET /admin/v1/installations` item (docs/admin-api.md). */
+export const installationListItemSchema = z.object({
+  id: z.string(),
+  subscriptionId: z.string(),
+  clientId: z.string(),
+  clientName: z.string(),
+  productKey: z.string(),
+  kind: z.string(),
+  name: z.string().nullable(),
+  status: z.string(),
+  version: z.string().nullable(),
+  releaseChannel: z.string().nullable(),
+  lastHeartbeatAt: z.string().nullable(),
+  createdAt: z.string(),
+  latestRevision: z.number().nullable(),
+  latestValidUntil: z.string().nullable(),
+});
+export type InstallationListItem = z.infer<typeof installationListItemSchema>;
+export const installationPageSchema = pageSchema(installationListItemSchema);

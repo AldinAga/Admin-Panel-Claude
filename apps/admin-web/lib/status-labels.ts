@@ -16,6 +16,10 @@ const STATUSES: Record<string, StatusInfo> = {
   retiring: { label: 'Povlači se', tone: 'warn' },
   revoked: { label: 'Opozvana', tone: 'bad' },
   archived: { label: 'Arhivirana', tone: 'neutral' },
+  trial: { label: 'Probna', tone: 'warn' },
+  past_due: { label: 'Kasni plaćanje', tone: 'warn' },
+  suspended: { label: 'Suspendovana', tone: 'bad' },
+  cancelled: { label: 'Otkazana', tone: 'neutral' },
 };
 
 export function statusLabel(status: string | null | undefined): string {
