@@ -3,12 +3,12 @@
 import { useState, type FormEvent } from 'react';
 import { FormField } from '@/components/FormField';
 import { FreshTotpDialog } from '@/components/FreshTotpDialog';
+import { ModalShell, actionsClass, inputClass, primaryButtonClass, secondaryButtonClass } from '@/components/ModalShell';
 import { OneTimeSecret } from '@/components/OneTimeSecret';
 import { issueOwnerInvite } from '@/hooks/useOwnerInvite';
 import { formatDateTime, groupInviteCode } from '@/lib/format';
 import type { OwnerInviteIssued } from '@/lib/schemas';
 
-const inputClass = 'w-full rounded-md border border-gray-300 px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-800';
 // Same shape check admin-api applies; the API stays the authority.
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -58,31 +58,24 @@ export function OwnerInviteDialog({ subscriptionId, onClose }: { subscriptionId:
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-      <form
-        noValidate
-        role="dialog"
-        aria-modal="true"
-        aria-label="Pozivnica za vlasnika"
-        onSubmit={next}
-        className="w-full max-w-md space-y-4 rounded-xl border border-gray-200 bg-white p-6 text-gray-900 shadow-2xl dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
-      >
-        <h2 className="text-lg font-semibold">Pozivnica za vlasnika</h2>
-        <p className="text-sm text-gray-600 dark:text-gray-400">
-          Vlasnik lokala dobija jednokratni kod kojim sam postavlja lozinku. Nova pozivnica poništava prethodnu.
-        </p>
-        <FormField label="Email vlasnika" error={emailError}>
-          {(p) => <input {...p} type="email" value={email} maxLength={254} onChange={(e) => setEmail(e.target.value)} className={inputClass} />}
-        </FormField>
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={onClose} className="rounded-md border px-3 py-2 text-sm">
-            Otkaži
-          </button>
-          <button type="submit" className="rounded-md bg-primary-600 px-4 py-2 text-sm font-medium text-white">
-            Nastavi
-          </button>
-        </div>
-      </form>
-    </div>
+    <ModalShell label="Pozivnica za vlasnika" noValidate onSubmit={next}>
+      <h2>Pozivnica za vlasnika</h2>
+      <p className="text-soft text-sm">
+        Vlasnik lokala dobija jednokratni kod kojim sam postavlja lozinku. Nova pozivnica poništava prethodnu.
+      </p>
+      <FormField label="Email vlasnika" error={emailError}>
+        {(p) => (
+          <input {...p} type="email" value={email} maxLength={254} onChange={(e) => setEmail(e.target.value)} className={inputClass} />
+        )}
+      </FormField>
+      <div className={actionsClass}>
+        <button type="button" onClick={onClose} className={secondaryButtonClass}>
+          Otkaži
+        </button>
+        <button type="submit" className={primaryButtonClass}>
+          Nastavi
+        </button>
+      </div>
+    </ModalShell>
   );
 }

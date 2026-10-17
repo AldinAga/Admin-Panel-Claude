@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import ClientForm from '@/components/ClientForm';
@@ -32,11 +32,21 @@ function ClientList({ status }: { status: ClientStatusFilter }) {
             <table className="w-full text-left text-sm">
               <thead className="text-gray-500 dark:text-gray-400">
                 <tr>
-                  <th scope="col" className="p-3">Naziv</th>
-                  <th scope="col" className="p-3">PIB</th>
-                  <th scope="col" className="p-3">E-pošta</th>
-                  <th scope="col" className="p-3">Status</th>
-                  <th scope="col" className="p-3">Kreiran</th>
+                  <th scope="col" className="p-3">
+                    Naziv
+                  </th>
+                  <th scope="col" className="p-3">
+                    PIB
+                  </th>
+                  <th scope="col" className="p-3">
+                    E-pošta
+                  </th>
+                  <th scope="col" className="p-3">
+                    Status
+                  </th>
+                  <th scope="col" className="p-3">
+                    Kreiran
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -79,6 +89,18 @@ function ClientsView() {
   const { data: me } = useMe();
   const create = useCreateClient();
   const [creating, setCreating] = useState(false);
+  const wantsNew = params.get('new') === '1';
+
+  // The dock's "+ Klijent" arrives as ?new=1. Open the same form the page's own button opens, then drop the marker
+  // so a refresh or the back button does not reopen it. The status filter is kept.
+  useEffect(() => {
+    if (!wantsNew) return;
+    setCreating(true);
+    const rest = new URLSearchParams(window.location.search);
+    rest.delete('new');
+    const query = rest.toString();
+    router.replace(query ? `${pathname}?${query}` : pathname);
+  }, [wantsNew, router, pathname]);
 
   // The filter lives in the URL so a link to a filtered view works. Anything but the two known values means "all".
   const raw = params.get('status');

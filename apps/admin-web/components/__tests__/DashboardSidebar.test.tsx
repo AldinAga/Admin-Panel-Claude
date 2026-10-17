@@ -31,4 +31,17 @@ describe('DashboardSidebar', () => {
     const nav = screen.getByRole('navigation', { name: 'Glavna navigacija' });
     expect(within(nav).getAllByRole('link').map((a) => a.textContent)).toEqual(['Audit']);
   });
+
+  it('is a glass card, not the pre-redesign panel', () => {
+    render(<DashboardSidebar />);
+    const aside = screen.getByRole('complementary', { name: 'Bočni meni' });
+    expect(aside).toHaveClass('glass');
+    expect(aside).not.toHaveClass('glass-panel');
+  });
+
+  it('marks the active item with the glass-strong highlight class as well as aria-current', () => {
+    render(<DashboardSidebar />);
+    expect(screen.getByRole('link', { name: 'Klijenti' })).toHaveClass('nav-link-active');
+    expect(screen.getByRole('link', { name: 'Proizvodi' })).not.toHaveClass('nav-link-active');
+  });
 });

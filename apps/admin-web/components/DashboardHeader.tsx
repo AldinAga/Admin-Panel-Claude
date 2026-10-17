@@ -1,22 +1,58 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
-import { LogOut, Moon, Sun } from 'lucide-react';
+import { LogOut, Menu, Search } from 'lucide-react';
 import { z } from 'zod';
-import { useTheme } from '@/components/ThemeProvider';
+import { GlassCard } from '@/components/glass/GlassCard';
+import { useNavDrawer } from '@/components/NavDrawerContext';
+import { ThemeModeSwitch } from '@/components/ThemeModeSwitch';
 import { useMe } from '@/hooks/useMe';
 import { apiRequest } from '@/lib/api';
 import { roleLabel } from '@/lib/role-labels';
 
-export default function DashboardHeader() {
-  const { theme, toggleTheme } = useTheme();
+// What the top bar says for each section. Static descriptions only: the prototype's "ažurirano pre 5 s" style
+// subtitles would need data this component does not have, and an invented figure is worse than none.
+const SECTIONS: { prefix: string; title: string; subtitle: string }[] = [
+  { prefix: '/dashboard', title: 'Kontrolna tabla', subtitle: 'Pregled svih proizvoda' },
+  { prefix: '/clients', title: 'Klijenti', subtitle: 'Lokali i firme koje koriste vaše proizvode' },
+  { prefix: '/subscriptions', title: 'Pretplata', subtitle: 'Plan, rokovi i instalacije' },
+  { prefix: '/installations', title: 'Instalacija', subtitle: 'Stanje i licenca jedne instalacije' },
+  { prefix: '/products', title: 'Proizvodi', subtitle: 'Katalog, planovi i servisni tokeni' },
+  { prefix: '/keys', title: 'Ključevi', subtitle: 'Potpisivanje licenci' },
+  { prefix: '/operators', title: 'Operateri', subtitle: 'Ko sme da upravlja panelom' },
+  { prefix: '/outbox', title: 'Red događaja', subtitle: 'Isporuka poruka proizvodima' },
+  { prefix: '/audit', title: 'Audit', subtitle: 'Evidencija svih izmena' },
+];
+
+function sectionFor(pathname: string | null) {
+  const path = pathname ?? '';
+  return SECTIONS.find((s) => path === s.prefix || path.startsWith(s.prefix + '/')) ?? { title: 'Centralni admin', subtitle: '' };
+}
+
+function initials(name: string): string {
+  const letters = name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]!.toUpperCase());
+  return letters.join('') || '?';
+}
+
+/**
+ * @param onOpenSearch Hook for the command palette (Task 5). While it is absent the search pill is a harmless
+ *   button: clicking changes nothing, and it does not pretend to search.
+ */
+export default function DashboardHeader({ onOpenSearch }: { onOpenSearch?: () => void }) {
   const { data: me } = useMe();
   const router = useRouter();
+  const pathname = usePathname();
   const queryClient = useQueryClient();
+  const drawer = useNavDrawer();
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState(false);
+  const section = sectionFor(pathname);
 
   async function logout() {
     if (loggingOut) return;
@@ -36,42 +72,60 @@ export default function DashboardHeader() {
   }
 
   return (
-    <header className="glass-panel fixed left-0 right-0 top-0 z-30 flex h-16 items-center justify-end border-b px-4 pl-20 lg:pl-72">
-      <div className="flex items-center gap-3">
+    <GlassCard as="header" className="topbar">
+      <button
+        type="button"
+        className="menu-btn spring-press"
+        aria-label="Meni"
+        aria-controls="app-sidebar"
+        aria-expanded={drawer.open}
+        onClick={() => drawer.setOpen(!drawer.open)}
+      >
+        <Menu className="h-[18px] w-[18px]" aria-hidden="true" />
+      </button>
+
+      <div className="topbar-title">
+        {/* Not a heading: every page already has its own h1, and two would split the outline. */}
+        <p className="topbar-title-text" data-testid="topbar-title">
+          {section.title}
+        </p>
+        {section.subtitle && <p className="topbar-sub">{section.subtitle}</p>}
+      </div>
+
+      <div className="topbar-actions">
+        <button type="button" className="search-pill" aria-label="Pretraga klijenata, instalacija" onClick={onOpenSearch}>
+          <Search className="h-4 w-4 flex-none" aria-hidden="true" />
+          <span>Pretraga klijenata, instalacija…</span>
+          <span className="kbd" aria-hidden="true">
+            Ctrl K
+          </span>
+        </button>
+
+        <ThemeModeSwitch />
+
         {me && (
-          <div className="text-right leading-tight">
-            <p className="text-sm font-medium">{me.name}</p>
-            <p className="text-xs text-gray-600 dark:text-gray-400">{me.roles.map(roleLabel).join(', ')}</p>
+          <div className="flex items-center gap-2.5">
+            <div className="hidden text-right leading-tight xl:block">
+              <p className="text-sm font-medium">{me.name}</p>
+              <p className="text-soft text-xs">{me.roles.map(roleLabel).join(', ')}</p>
+            </div>
+            <div className="avatar" aria-hidden="true" title={me.name}>
+              {initials(me.name)}
+            </div>
           </div>
         )}
+
         {logoutError && (
-          <p role="alert" className="text-xs text-red-600">
+          <p role="alert" className="text-xs text-red-700 dark:text-red-300">
             Odjava nije uspela. Pokušajte ponovo.
           </p>
         )}
-        <button
-          type="button"
-          onClick={logout}
-          disabled={loggingOut}
-          className="flex items-center gap-1.5 rounded-lg px-2 py-2 text-sm transition-colors hover:bg-white/60 disabled:opacity-60 dark:hover:bg-white/10"
-        >
+        <button type="button" onClick={logout} disabled={loggingOut} className="icon-btn spring-press">
           <LogOut className="h-4 w-4" aria-hidden="true" />
-          Odjavi se
-        </button>
-
-        <button
-          type="button"
-          onClick={toggleTheme}
-          className="rounded-lg p-2 transition-colors hover:bg-white/60 dark:hover:bg-white/10"
-          aria-label={theme === 'dark' ? 'Svetli način rada' : 'Tamni način rada'}
-        >
-          {theme === 'dark' ? (
-            <Sun className="h-5 w-5 text-yellow-400" />
-          ) : (
-            <Moon className="h-5 w-5 text-gray-600 dark:text-gray-300" />
-          )}
+          {/* Icon-only on narrow screens; the name stays in the accessibility tree. */}
+          <span className="sr-only sm:not-sr-only">Odjavi se</span>
         </button>
       </div>
-    </header>
+    </GlassCard>
   );
 }

@@ -10,6 +10,16 @@ vi.mock('next/navigation', () => ({
 }));
 
 import LoginPage from '../page';
+import { ThemeProvider } from '@/components/ThemeProvider';
+
+// The page carries the theme switch, which needs the provider the root layout supplies in the app.
+function renderLogin() {
+  return render(
+    <ThemeProvider>
+      <LoginPage />
+    </ThemeProvider>
+  );
+}
 
 const OK = { expiresAt: 'a', absoluteExpiresAt: 'b' };
 
@@ -29,11 +39,25 @@ describe('login page', () => {
     replace.mockReset();
     search = '';
     vi.restoreAllMocks();
+    window.matchMedia = ((q: string) => ({
+      matches: false,
+      media: q,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })) as unknown as typeof window.matchMedia;
+  });
+
+  it('sits on the glass backdrop in a glass card and offers the theme switch', () => {
+    const { container } = renderLogin();
+    expect(container.querySelectorAll('.glass-backdrop')).toHaveLength(1);
+    expect(container.querySelector('.login-card')).toHaveClass('glass');
+    expect(container.querySelector('.mesh-bg')).toBeNull();
+    expect(screen.getByRole('radiogroup', { name: 'Tema' })).toBeInTheDocument();
   });
 
   it('signs in and goes to /dashboard', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(200, OK));
-    render(<LoginPage />);
+    renderLogin();
     await fillAndSubmit();
 
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/dashboard'));
@@ -49,7 +73,7 @@ describe('login page', () => {
   it.each([['12345'], ['']])('sends no request for a TOTP of %j and says why', async (code) => {
     // Every login attempt counts against the API's throttle; a code that cannot be right must not spend one.
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(200, OK));
-    render(<LoginPage />);
+    renderLogin();
     await userEvent.type(screen.getByLabelText('E-pošta'), 'op@example.com');
     await userEvent.type(screen.getByLabelText('Lozinka'), 'tajna-lozinka');
     if (code) await userEvent.type(screen.getByLabelText('Kod iz aplikacije'), code);
@@ -62,7 +86,7 @@ describe('login page', () => {
   it('returns to a same-origin next path', async () => {
     search = 'next=%2Fclients';
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(200, OK));
-    render(<LoginPage />);
+    renderLogin();
     await fillAndSubmit();
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/clients'));
   });
@@ -70,7 +94,7 @@ describe('login page', () => {
   it('ignores next=//evil.com', async () => {
     search = 'next=' + encodeURIComponent('//evil.com');
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(200, OK));
-    render(<LoginPage />);
+    renderLogin();
     await fillAndSubmit();
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/dashboard'));
   });
@@ -79,7 +103,7 @@ describe('login page', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       jsonResponse(401, { code: 'invalid_credentials', message: 'Pogrešna e-pošta, lozinka ili kod.' })
     );
-    render(<LoginPage />);
+    renderLogin();
     await fillAndSubmit();
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Pogrešna e-pošta, lozinka ili kod.');
@@ -91,7 +115,7 @@ describe('login page', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       jsonResponse(429, { code: 'rate_limited', message: 'Previše pokušaja. Pokušajte kasnije.' })
     );
-    render(<LoginPage />);
+    renderLogin();
     await fillAndSubmit();
     expect(await screen.findByRole('alert')).toHaveTextContent('Previše pokušaja. Pokušajte kasnije.');
   });
@@ -99,7 +123,7 @@ describe('login page', () => {
   it('disables the button while the request is in flight and sends one request', async () => {
     let resolve!: (r: Response) => void;
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockReturnValue(new Promise<Response>((r) => (resolve = r)));
-    render(<LoginPage />);
+    renderLogin();
     await fillAndSubmit();
 
     const button = screen.getByRole('button', { name: /Prijavljivanje/ });

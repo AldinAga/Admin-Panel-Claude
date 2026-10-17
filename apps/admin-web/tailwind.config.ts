@@ -21,6 +21,9 @@ const config: Config = {
         // Token-backed colours (globals.css). The older components used
         // `bg-background` / `bg-muted` / `bg-primary` without these existing, so
         // those classes generated nothing; they now resolve in both themes.
+        // These are plain var() strings, so Tailwind cannot add an alpha channel: `bg-primary/20` generates NOTHING.
+        // Do not use opacity modifiers on them (components/__tests__/colour-tokens.test.ts enforces it); use the CSS
+        // tokens directly instead. The numbered primary scale below is real hex and is unaffected.
         background: 'var(--bg-1)',
         foreground: 'var(--text)',
         muted: 'var(--muted)',

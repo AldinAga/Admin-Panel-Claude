@@ -4,7 +4,7 @@ import { vi } from 'vitest';
 
 // The header also hosts the operator area; theme switching does not need a session, so stub it.
 vi.mock('@/hooks/useMe', () => ({ useMe: () => ({ data: undefined }) }));
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => {} }) }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => {} }), usePathname: () => '/dashboard' }));
 vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({ clear: () => {} }) }));
 import { ThemeProvider, useThemeMode } from '@/components/ThemeProvider';
 import DashboardHeader from '@/components/DashboardHeader';
@@ -140,7 +140,7 @@ describe('theme mode', () => {
   });
 });
 
-describe('header theme toggle (legacy button)', () => {
+describe('header theme switch', () => {
   beforeEach(() => {
     window.localStorage.clear();
     root().className = '';
@@ -156,11 +156,11 @@ describe('header theme toggle (legacy button)', () => {
     );
     expect(root()).not.toHaveClass('dark');
 
-    await userEvent.click(screen.getByRole('button', { name: 'Tamni način rada' }));
+    await userEvent.click(screen.getByRole('radio', { name: 'Tamna tema' }));
     expect(root()).toHaveClass('dark');
     expect(window.localStorage.getItem('lg-theme')).toBe('dark');
 
-    await userEvent.click(screen.getByRole('button', { name: 'Svetli način rada' }));
+    await userEvent.click(screen.getByRole('radio', { name: 'Svetla tema' }));
     expect(root()).not.toHaveClass('dark');
     expect(window.localStorage.getItem('lg-theme')).toBe('light');
   });

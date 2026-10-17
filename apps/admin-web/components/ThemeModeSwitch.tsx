@@ -1,6 +1,6 @@
 'use client';
 
-import type { KeyboardEvent, ReactNode } from 'react';
+import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useThemeMode } from '@/components/ThemeProvider';
 import type { ThemeMode } from '@/lib/theme';
 
@@ -56,8 +56,17 @@ const OPTIONS: { mode: ThemeMode; label: string; icon: ReactNode }[] = [
  * environments without layout.
  */
 export function ThemeModeSwitch() {
-  const { mode, setMode } = useThemeMode();
+  const { mode, setMode, ready } = useThemeMode();
   const index = OPTIONS.findIndex((o) => o.mode === mode);
+
+  // The provider reads the stored mode after mount, so the pill is first drawn at 'system' and then corrected to the
+  // stored mode. Animating that correction shows the pill sliding across on every page load. The transition is
+  // therefore off (and identical on the server and in the first client render, so hydration agrees) until the render
+  // that carries the stored mode has been committed; only then does an effect switch animation on for user picks.
+  const [animate, setAnimate] = useState(false);
+  useEffect(() => {
+    if (ready) setAnimate(true);
+  }, [ready]);
 
   // A radiogroup is one tab stop; arrows move the selection like native radios.
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
@@ -71,7 +80,7 @@ export function ThemeModeSwitch() {
 
   return (
     <div role="radiogroup" aria-label="Tema" className="seg seg-icons" onKeyDown={onKeyDown}>
-      <span className="seg-pill" aria-hidden="true" style={{ transform: `translateX(${index * 100}%)` }} />
+      <span className="seg-pill" aria-hidden="true" style={{ transform: `translateX(${index * 100}%)`, transition: animate ? undefined : 'none' }} />
       {OPTIONS.map((o) => (
         <button
           key={o.mode}

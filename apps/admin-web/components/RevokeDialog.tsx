@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { FormField } from '@/components/FormField';
 import { FreshTotpDialog } from '@/components/FreshTotpDialog';
+import { ModalShell, actionsClass, dangerButtonClass, inputClass, secondaryButtonClass } from '@/components/ModalShell';
 
 export interface ReasonDialogCopy {
   title: string;
@@ -67,41 +68,23 @@ export function RevokeDialog({
   return (
     <>
       {open && !confirming && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-          <form
-            noValidate
-            role="dialog"
-            aria-modal="true"
-            aria-label={copy.title}
-            onSubmit={next}
-            className="w-full max-w-md space-y-4 rounded-xl border border-gray-200 bg-white p-6 text-gray-900 shadow-2xl dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
-          >
-            <h2 className="text-lg font-semibold">{copy.title}</h2>
-            <p className="text-sm text-gray-600 dark:text-gray-300">
-              {copy.description}
-            </p>
-            <FormField label={copy.reasonLabel} error={reasonError}>
-              {(p) => (
-                <textarea
-                  {...p}
-                  rows={3}
-                  maxLength={500}
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-800"
-                />
-              )}
-            </FormField>
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={close} className="rounded-md border px-3 py-2 text-sm">
-                Otkaži
-              </button>
-              <button type="submit" className="rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white">
-                Nastavi
-              </button>
-            </div>
-          </form>
-        </div>
+        <ModalShell label={copy.title} noValidate onSubmit={next}>
+          <h2>{copy.title}</h2>
+          <p className="text-soft text-sm">{copy.description}</p>
+          <FormField label={copy.reasonLabel} error={reasonError}>
+            {(p) => (
+              <textarea {...p} rows={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} className={inputClass} />
+            )}
+          </FormField>
+          <div className={actionsClass}>
+            <button type="button" onClick={close} className={secondaryButtonClass}>
+              Otkaži
+            </button>
+            <button type="submit" className={dangerButtonClass}>
+              Nastavi
+            </button>
+          </div>
+        </ModalShell>
       )}
       <FreshTotpDialog
         open={open && confirming}

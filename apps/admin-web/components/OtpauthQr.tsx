@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { copyText, selectElementText } from '@/lib/clipboard';
-import { ModalShell, primaryButtonClass, secondaryButtonClass, secretBoxClass } from '@/components/ModalShell';
+import { ModalShell, actionsClass, primaryButtonClass, secondaryButtonClass, secretBoxClass } from '@/components/ModalShell';
 import QRCode from 'qrcode';
 
 /**
@@ -63,8 +63,8 @@ export function OtpauthQr({ uri, onClose }: { uri: string; onClose: () => void }
 
   return (
     <ModalShell label="Podešavanje aplikacije za autentifikaciju">
-      <h2 className="text-lg font-semibold">Podešavanje aplikacije za autentifikaciju</h2>
-      <p role="note" className="text-sm font-medium text-amber-600 dark:text-amber-400">
+      <h2>Podešavanje aplikacije za autentifikaciju</h2>
+      <p role="note" className="text-sm font-medium text-amber-700 dark:text-amber-300">
         Prikazuje se samo jednom. Operater mora ovo da skenira ili prepiše pre zatvaranja prozora.
       </p>
       <div className="flex justify-center">
@@ -73,11 +73,11 @@ export function OtpauthQr({ uri, onClose }: { uri: string; onClose: () => void }
           // eslint-disable-next-line @next/next/no-img-element
           <img src={qr} alt="QR kod" width={224} height={224} className="rounded-md bg-white" />
         ) : qrFailed ? (
-          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+          <p role="alert" className="text-sm text-red-700 dark:text-red-300">
             QR kod nije napravljen. Operater može da prepiše adresu ispod.
           </p>
         ) : (
-          <div role="status" className="py-12 text-sm text-gray-500">
+          <div role="status" className="text-soft py-12 text-sm">
             Pravljenje QR koda...
           </div>
         )}
@@ -86,14 +86,14 @@ export function OtpauthQr({ uri, onClose }: { uri: string; onClose: () => void }
         {secret}
       </code>
       {copyFailed && (
-        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+        <p role="alert" className="text-sm text-red-700 dark:text-red-300">
           Kopiranje nije uspelo — označite tekst i kopirajte ručno (Ctrl+C)
         </p>
       )}
-      <p className="text-sm text-gray-600 dark:text-gray-400">
+      <p className="text-sm text-soft">
         Adresa sadrži tajni ključ za drugi faktor. Operater je unosi u aplikaciju za autentifikaciju ako ne može da skenira kod.
       </p>
-      <div className="flex justify-end gap-2 pt-2">
+      <div className={actionsClass}>
         <button type="button" onClick={copy} className={secondaryButtonClass}>
           {copied ? 'Kopirano' : 'Kopiraj'}
         </button>

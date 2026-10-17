@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/react';
+import { renderToString } from 'react-dom/server';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ThemeProvider } from '@/components/ThemeProvider';
 import { ThemeModeSwitch } from '@/components/ThemeModeSwitch';
@@ -40,5 +41,32 @@ describe('ThemeModeSwitch', () => {
     expect(screen.getByRole('radio', { name: 'Tamna tema' })).toHaveAttribute('aria-checked', 'true');
     expect(document.documentElement).toHaveAttribute('data-theme', 'dark');
     expect(window.localStorage.getItem('lg-theme')).toBe('dark');
+  });
+
+  // The provider reads the stored mode after mount, so the pill first sits at 'system' and then jumps to the stored
+  // mode. That jump must not be animated, or every page load shows the pill sliding across.
+  it('does not animate the pill from system to the stored mode on first load, only on later picks', async () => {
+    window.localStorage.setItem('lg-theme', 'dark');
+    render(
+      <ThemeProvider>
+        <ThemeModeSwitch />
+      </ThemeProvider>
+    );
+    const pill = document.querySelector('.seg-pill') as HTMLElement;
+    expect(pill.style.transform).toBe('translateX(200%)');
+    // Settled: animation is enabled for the next, user-driven, change.
+    await waitFor(() => expect(pill.style.transition).toBe(''));
+    await userEvent.click(screen.getByRole('radio', { name: 'Svetla tema' }));
+    expect(pill.style.transform).toBe('translateX(100%)');
+    expect(pill.style.transition).toBe('');
+  });
+
+  it('renders the pill without a transition in the server/first-client markup', () => {
+    const html = renderToString(
+      <ThemeProvider>
+        <ThemeModeSwitch />
+      </ThemeProvider>
+    );
+    expect(html).toContain('transition:none');
   });
 });

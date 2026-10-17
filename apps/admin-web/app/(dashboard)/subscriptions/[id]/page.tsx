@@ -1,8 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
 import DataState from '@/components/DataState';
 import StatusBadge from '@/components/StatusBadge';
 import { InstallationCreateDialog } from '@/components/InstallationCreateDialog';
@@ -31,10 +31,27 @@ function SubscriptionBody({ detail }: { detail: SubscriptionDetail }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [inviting, setInviting] = useState(false);
+  const action = useSearchParams().get('action');
+  const router = useRouter();
+  const pathname = usePathname();
   const canReadInstallations = can(me, 'installation.read');
   const installations = useSubscriptionInstallations(detail.id, canReadInstallations);
 
   const planName = plans.data?.items.find((p) => p.id === detail.planId)?.name;
+
+  // The dock's "Pozivnica" / "+ Instalacija" arrive as ?action=... . They open the same dialogs the buttons below
+  // open, but only for an operator who may (the dock hides them otherwise; a hand-typed URL must not bypass that),
+  // and the marker is dropped so a refresh does not reopen the dialog.
+  const mayInvite = can(me, 'subscription.write');
+  const mayCreate = can(me, 'installation.create');
+  useEffect(() => {
+    if (action !== 'invite' && action !== 'installation') return;
+    // `me` loads asynchronously; leave the marker in place until the permission can be judged.
+    if (!me) return;
+    if (action === 'invite' && mayInvite) setInviting(true);
+    if (action === 'installation' && mayCreate) setCreating(true);
+    router.replace(pathname);
+  }, [action, me, mayInvite, mayCreate, router, pathname]);
 
   async function save(values: SubscriptionInput) {
     setNotice(null);
@@ -61,7 +78,10 @@ function SubscriptionBody({ detail }: { detail: SubscriptionDetail }) {
         Period: {formatDate(detail.currentPeriodStart)} – {formatDate(detail.currentPeriodEnd)}
       </p>
       {notice && (
-        <p role="status" className="rounded-md border border-green-300 bg-green-50 p-3 text-sm text-green-800 dark:bg-green-900/30 dark:text-green-200">
+        <p
+          role="status"
+          className="rounded-md border border-green-300 bg-green-50 p-3 text-sm text-green-800 dark:bg-green-900/30 dark:text-green-200"
+        >
           {notice}
         </p>
       )}
@@ -135,10 +155,18 @@ function SubscriptionBody({ detail }: { detail: SubscriptionDetail }) {
                 <table className="w-full text-left text-sm">
                   <thead className="text-gray-500 dark:text-gray-400">
                     <tr>
-                      <th scope="col" className="p-3">Naziv</th>
-                      <th scope="col" className="p-3">Status</th>
-                      <th scope="col" className="p-3">Verzija</th>
-                      <th scope="col" className="p-3">Poslednji signal</th>
+                      <th scope="col" className="p-3">
+                        Naziv
+                      </th>
+                      <th scope="col" className="p-3">
+                        Status
+                      </th>
+                      <th scope="col" className="p-3">
+                        Verzija
+                      </th>
+                      <th scope="col" className="p-3">
+                        Poslednji signal
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -165,7 +193,11 @@ function SubscriptionBody({ detail }: { detail: SubscriptionDetail }) {
       )}
       {inviting && <OwnerInviteDialog subscriptionId={detail.id} onClose={() => setInviting(false)} />}
       {creating && product.data && (
-        <InstallationCreateDialog subscriptionId={detail.id} deliveryKinds={product.data.deliveryKinds} onClose={() => setCreating(false)} />
+        <InstallationCreateDialog
+          subscriptionId={detail.id}
+          deliveryKinds={product.data.deliveryKinds}
+          onClose={() => setCreating(false)}
+        />
       )}
     </>
   );
@@ -176,8 +208,19 @@ export default function SubscriptionPage() {
   const { data, isLoading, error, refetch } = useSubscription(id);
   return (
     <div className="space-y-6">
-      <DataState isLoading={isLoading} error={error} isEmpty={!data} emptyMessage="Pretplata nije pronađena." onRetry={() => void refetch()}>
-        {data && <SubscriptionBody detail={data} />}
+      <DataState
+        isLoading={isLoading}
+        error={error}
+        isEmpty={!data}
+        emptyMessage="Pretplata nije pronađena."
+        onRetry={() => void refetch()}
+      >
+        {/* useSearchParams needs a Suspense boundary for static rendering at build time. */}
+        {data && (
+          <Suspense fallback={null}>
+            <SubscriptionBody detail={data} />
+          </Suspense>
+        )}
       </DataState>
     </div>
   );

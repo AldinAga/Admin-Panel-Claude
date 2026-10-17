@@ -1,39 +1,77 @@
 'use client';
 
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type FormEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+
+const SIZE = { sm: 'max-w-sm', md: 'max-w-md', lg: 'max-w-lg' } as const;
 
 /**
- * Backdrop + card for modal dialogs.
+ * The one place a dialog's backdrop and glass card live. Every dialog in the panel renders through it.
  *
- * Why it spells the colours out: the shadcn-style tokens the older dialogs used (`bg-background`, `bg-muted`,
- * `bg-primary`) are not defined in tailwind.config.ts, so those classes generate no CSS and the card rendered
- * transparent with the page showing through. This uses the theme's real tokens (white / gray-900, light and dark).
- * Like the other dialogs, Escape does not close it; focus moves into the card on mount.
+ * - Portalled to <body>: a `position: fixed` element inside any ancestor with `backdrop-filter` or `transform`
+ *   (every `.glass` card has the former) is positioned against that ancestor, not the viewport, so a dialog opened
+ *   from inside a card would be clipped to it.
+ * - With `onSubmit` the card is a <form> (role dialog on the form, as the form dialogs always were), otherwise a div.
+ * - Escape does not close it, as before: several dialogs guard in-flight requests and one-time secrets.
+ * - Focus moves into the card on mount, but only when nothing inside already took it (a dialog's `autoFocus` input
+ *   runs first; stealing focus for the card would undo it).
+ * - The card is `.glass` + `.modal-card` (globals.css) and its content scrolls in an inner box, so the specular rim
+ *   stays put on a tall form.
  */
-export function ModalShell({ label, children }: { label: string; children: ReactNode }) {
-  const card = useRef<HTMLDivElement>(null);
+export function ModalShell({
+  label,
+  children,
+  size = 'md',
+  onSubmit,
+  noValidate,
+}: {
+  label: string;
+  children: ReactNode;
+  size?: keyof typeof SIZE;
+  onSubmit?: (event: FormEvent<HTMLFormElement>) => void;
+  noValidate?: boolean;
+}) {
+  const card = useRef<HTMLDivElement & HTMLFormElement>(null);
   useEffect(() => {
-    card.current?.focus();
+    const el = card.current;
+    if (el && !el.contains(document.activeElement)) el.focus();
   }, []);
 
-  return (
-    <div data-testid="modal-backdrop" className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-      <div
-        ref={card}
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-label={label}
-        className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-xl border border-gray-200 bg-white p-6 text-gray-900 shadow-2xl outline-none dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
-      >
-        {children}
-      </div>
-    </div>
+  // Dialogs only mount in response to client state, never during server rendering; this just keeps a stray server
+  // render from touching `document`.
+  if (typeof document === 'undefined') return null;
+
+  const className = `glass modal-card outline-none ${SIZE[size]}`;
+  const body = <div className="modal-scroll">{children}</div>;
+  return createPortal(
+    <div data-testid="modal-backdrop" className="modal-backdrop">
+      {onSubmit ? (
+        <form
+          ref={card}
+          tabIndex={-1}
+          role="dialog"
+          aria-modal="true"
+          aria-label={label}
+          noValidate={noValidate}
+          onSubmit={onSubmit}
+          className={className}
+        >
+          {body}
+        </form>
+      ) : (
+        <div ref={card} tabIndex={-1} role="dialog" aria-modal="true" aria-label={label} className={className}>
+          {body}
+        </div>
+      )}
+    </div>,
+    document.body
   );
 }
 
-export const secretBoxClass =
-  'block select-all break-all rounded-md border border-gray-200 bg-gray-100 px-3 py-2 font-mono text-sm text-gray-900 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100';
-export const secondaryButtonClass =
-  'rounded-md border border-gray-300 px-3 py-2 text-sm hover:bg-gray-100 dark:border-gray-600 dark:hover:bg-gray-800';
-export const primaryButtonClass = 'rounded-md bg-primary-600 px-3 py-2 text-sm font-medium text-white hover:bg-primary-700';
+export const secretBoxClass = 'secret-box';
+export const inputClass = 'glass-input';
+export const secondaryButtonClass = 'btn-glass';
+export const primaryButtonClass = 'btn-glass-primary';
+export const dangerButtonClass = 'btn-glass-danger';
+/** Where a dialog's action buttons sit. */
+export const actionsClass = 'flex justify-end gap-2';

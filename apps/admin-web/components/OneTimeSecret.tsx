@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { copyText, selectElementText } from '@/lib/clipboard';
-import { ModalShell, primaryButtonClass, secondaryButtonClass, secretBoxClass } from '@/components/ModalShell';
+import { ModalShell, actionsClass, primaryButtonClass, secondaryButtonClass, secretBoxClass } from '@/components/ModalShell';
 
 /**
  * Shows an activation code / service token / otpauth URL exactly once.
@@ -60,20 +60,20 @@ export function OneTimeSecret({
 
   return (
     <ModalShell label={label}>
-      <h2 className="text-lg font-semibold">{label}</h2>
-      <p role="note" className="text-sm font-medium text-amber-600 dark:text-amber-400">
+      <h2>{label}</h2>
+      <p role="note" className="text-sm font-medium text-amber-700 dark:text-amber-300">
         Prikazuje se samo jednom. Sačuvajte je pre zatvaranja prozora.
       </p>
       <code ref={box} className={secretBoxClass}>
         {format ? format(secret) : secret}
       </code>
       {copyFailed && (
-        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+        <p role="alert" className="text-sm text-red-700 dark:text-red-300">
           Kopiranje nije uspelo — označite tekst i kopirajte ručno (Ctrl+C)
         </p>
       )}
-      {note && <p className="text-sm text-gray-600 dark:text-gray-400">{note}</p>}
-      <div className="flex justify-end gap-2 pt-2">
+      {note && <p className="text-sm text-soft">{note}</p>}
+      <div className={actionsClass}>
         <button type="button" onClick={copy} className={secondaryButtonClass}>
           {copied ? 'Kopirano' : 'Kopiraj'}
         </button>

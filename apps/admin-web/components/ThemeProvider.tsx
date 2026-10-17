@@ -15,6 +15,8 @@ interface ThemeContextType {
   /** What is actually on screen: `system` already resolved to light or dark. */
   resolved: ResolvedTheme;
   setMode: (mode: ThemeMode) => void;
+  /** False until the stored mode has been read after mount; lets UI skip animating that first correction. */
+  ready: boolean;
   /** Kept for the legacy header toggle; same as `resolved`. */
   theme: ResolvedTheme;
   /** Flips the resolved theme into an explicit choice. */
@@ -29,11 +31,13 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   // <html> before paint, so there is no visible flash).
   const [mode, setModeState] = useState<ThemeMode>('system');
   const [resolved, setResolved] = useState<ResolvedTheme>('light');
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
     const stored = getStoredMode();
     setModeState(stored);
     setResolved(applyTheme(stored));
+    setReady(true);
   }, []);
 
   // Follow the OS live, but only while the user has not overridden it. The
@@ -58,7 +62,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, [setMode]);
 
   return (
-    <ThemeContext.Provider value={{ mode, resolved, setMode, theme: resolved, toggleTheme }}>
+    <ThemeContext.Provider value={{ mode, resolved, setMode, ready, theme: resolved, toggleTheme }}>
       {children}
     </ThemeContext.Provider>
   );

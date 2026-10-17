@@ -280,34 +280,12 @@ body {
   }
 
   /*
-   * Login card: glass card with a slowly rotating gradient border, used by the
-   * sign-in page.
+   * Login card: a .glass surface (class added in the page) that fades in. The old rotating gradient border lived on
+   * ::before, which .glass now uses for its specular rim, so the rim replaces it.
    */
   .login-card {
-    @apply admin-card relative p-8;
+    padding: 2rem;
     animation: login-card-in 0.55s var(--ease-out) both;
-  }
-  .login-card::before {
-    content: '';
-    position: absolute;
-    inset: -1px;
-    z-index: -1;
-    border-radius: inherit;
-    padding: 1px;
-    background: conic-gradient(
-      from var(--login-glow-angle, 0deg),
-      theme('colors.primary.400'),
-      theme('colors.fuchsia.400'),
-      theme('colors.primary.400')
-    );
-    -webkit-mask:
-      linear-gradient(#fff 0 0) content-box,
-      linear-gradient(#fff 0 0);
-    -webkit-mask-composite: xor;
-    mask-composite: exclude;
-    opacity: 0.55;
-    animation: login-glow-spin 7s linear infinite;
-    pointer-events: none;
   }
 
   .login-logo-glow {
@@ -326,7 +304,7 @@ body {
   }
 
   .login-input {
-    @apply w-full rounded-md border border-gray-300 bg-white/80 py-2 pl-10 pr-3 text-sm text-gray-900 shadow-sm transition-all duration-200 placeholder:text-gray-400 focus:-translate-y-0.5 focus:border-primary-400 focus:shadow-md focus:outline-none focus:ring-2 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-900/60 dark:text-white;
+    padding-left: 2.5rem;
   }
   .login-input-icon {
     @apply pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400 transition-colors;
@@ -596,22 +574,10 @@ body {
   }
 }
 
-@property --login-glow-angle {
-  syntax: '<angle>';
-  inherits: false;
-  initial-value: 0deg;
-}
-
 @keyframes login-card-in {
   from {
     opacity: 0;
     transform: translateY(14px) scale(0.97);
-  }
-}
-
-@keyframes login-glow-spin {
-  to {
-    --login-glow-angle: 360deg;
   }
 }
 
@@ -644,12 +610,8 @@ body {
   .login-card {
     animation: login-card-in var(--duration-fast) ease;
   }
-  .login-card::before,
   .login-logo-glow::after {
     animation: none;
-  }
-  .login-input:focus {
-    transform: none;
   }
   .login-submit:hover:not(:disabled),
   .login-submit:active:not(:disabled) {
@@ -683,5 +645,480 @@ body {
 @keyframes page-enter-fade {
   from {
     opacity: 0;
+  }
+}
+
+/*
+ * App shell (components/AppShell, DashboardSidebar, DashboardHeader, QuickActionsDock) and dialogs (ModalShell).
+ *
+ * Declared after the glass primitives on purpose: these rules override .glass's `position: relative`
+ * (sticky/fixed shell parts) and must win by order, not by specificity.
+ */
+:root {
+  /* Dialog surface. Much more opaque than --glass: a dialog carries codes and secrets that must stay legible. */
+  --modal: rgba(24, 30, 58, 0.8);
+  /* Text a notch softer than --text but still >= 4.5:1; --muted in the light theme is ~4.3:1, too faint for body copy. */
+  --text-soft: color-mix(in srgb, var(--text) 76%, transparent);
+}
+html:not(.dark) {
+  --modal: rgba(255, 255, 255, 0.86);
+}
+
+@layer components {
+  .text-soft {
+    color: var(--text-soft);
+  }
+
+  .shell {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    grid-template-columns: 250px minmax(0, 1fr);
+    gap: 22px;
+    padding: 22px;
+    min-height: 100vh;
+  }
+  /* Every grid child may shrink below its content, or a wide table pushes the page into horizontal scroll. */
+  .shell > *,
+  .shell-main > * {
+    min-width: 0;
+  }
+  .shell-main {
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+    min-width: 0;
+  }
+  /* Bottom room so the floating dock never covers the last row of a table. */
+  .shell-content {
+    min-width: 0;
+    padding-bottom: 110px;
+  }
+
+  .shell-side {
+    position: sticky;
+    top: 22px;
+    align-self: start;
+    z-index: 40;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    height: calc(100vh - 44px);
+    padding: 22px 16px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 10px 18px;
+    font-size: 17px;
+    font-weight: 700;
+  }
+  .brand-logo {
+    flex: none;
+    width: 34px;
+    height: 34px;
+    border-radius: 11px;
+    background: conic-gradient(from 210deg, #7c8cff, #ff5fa8, #2fe0c0, #7c8cff);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  }
+  .nav-link {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: 14px;
+    color: var(--text-soft);
+    font-weight: 500;
+    transition:
+      color 0.2s,
+      background-color 0.2s;
+  }
+  .nav-link:hover {
+    color: var(--text);
+    background: var(--row);
+  }
+  .nav-link-active,
+  .nav-link-active:hover {
+    color: var(--text);
+    background: var(--glass-strong);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  }
+
+  .shell-scrim {
+    display: none;
+  }
+
+  .topbar {
+    position: sticky;
+    top: 22px;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 14px 12px 22px;
+  }
+  .topbar-title {
+    flex: 1 1 220px;
+    min-width: 0;
+  }
+  .topbar-title-text {
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+  .topbar-sub {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+    color: var(--text-soft);
+  }
+  .topbar-actions {
+    display: flex;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: 12px;
+    margin-left: auto;
+  }
+  .search-pill {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 260px;
+    padding: 9px 14px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--glass);
+    color: var(--text-soft);
+    font: inherit;
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .search-pill .kbd {
+    margin-left: auto;
+  }
+  .kbd {
+    padding: 2px 7px;
+    border-radius: 7px;
+    background: var(--glass-strong);
+    font-size: 11px;
+    color: var(--text);
+  }
+  .avatar {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #5b6cff, #d8357e);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .icon-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 12px;
+    background: var(--glass);
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .icon-btn:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+  .menu-btn {
+    display: none;
+    flex: none;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    border: 0;
+    border-radius: 12px;
+    background: var(--glass);
+    color: var(--text);
+    cursor: pointer;
+  }
+
+  /* Floating quick actions. */
+  .dock {
+    position: fixed;
+    left: 50%;
+    bottom: 22px;
+    z-index: 30;
+    display: flex;
+    gap: 6px;
+    padding: 8px;
+    border-radius: 26px;
+    transform: translateX(-50%);
+  }
+  .dock-action {
+    padding: 10px 16px;
+    border-radius: 18px;
+    color: var(--text);
+    font-size: 13px;
+    white-space: nowrap;
+    text-align: center;
+  }
+  .dock-action:hover {
+    background: var(--row);
+  }
+  .dock-action-primary,
+  .dock-action-primary:hover {
+    background: linear-gradient(135deg, #4b5bf0, #8645f0);
+    color: #fff;
+    box-shadow:
+      0 8px 22px -8px rgba(124, 140, 255, 0.8),
+      inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  }
+
+  /* Dialogs: a dim layer plus one glass card. No backdrop-filter on the dim layer: a nested filter would make the
+     card's own blur sample only that (empty) layer instead of the page. */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: rgba(5, 8, 20, 0.5);
+  }
+  .modal-card {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-height: 90vh;
+    background: var(--modal);
+    color: var(--text);
+  }
+  /* The card itself never scrolls: its specular rim is positioned against it and would ride along with the content. */
+  .modal-scroll {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-height: 0;
+    padding: 24px;
+    overflow-y: auto;
+  }
+  .modal-scroll > :where(h2) {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+  }
+
+  /* Form controls on glass. Border is derived from the text colour so it is visible in both themes. */
+  .glass-input {
+    width: 100%;
+    padding: 8px 12px;
+    border: 1px solid color-mix(in srgb, var(--text) 24%, transparent);
+    border-radius: 12px;
+    background: var(--row);
+    color: var(--text);
+    font-size: 14px;
+    transition:
+      border-color 0.2s,
+      box-shadow 0.2s;
+  }
+  .glass-input::placeholder {
+    color: var(--muted);
+  }
+  .glass-input:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
+  }
+
+  /*
+   * Buttons. The primary gradient is a shade deeper than the prototype's (#6f7dff to #a35bff): white 13px text on
+   * the prototype's stops measures about 3.6:1, on these about 5:1.
+   */
+  .btn-glass,
+  .btn-glass-primary,
+  .btn-glass-danger {
+    padding: 8px 14px;
+    border: 1px solid transparent;
+    border-radius: 14px;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+      transform 0.45s var(--spring),
+      opacity 0.2s;
+  }
+  .btn-glass:active:not(:disabled),
+  .btn-glass-primary:active:not(:disabled),
+  .btn-glass-danger:active:not(:disabled) {
+    transform: scale(0.97);
+    transition-duration: 0.12s;
+  }
+  .btn-glass:disabled,
+  .btn-glass-primary:disabled,
+  .btn-glass-danger:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .btn-glass {
+    border-color: color-mix(in srgb, var(--text) 24%, transparent);
+    background: var(--row);
+    color: var(--text);
+  }
+  .btn-glass-primary {
+    background: linear-gradient(135deg, #4b5bf0, #8645f0);
+    color: #fff;
+    box-shadow:
+      0 8px 22px -10px rgba(124, 140, 255, 0.8),
+      inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  }
+  .btn-glass-danger {
+    background: linear-gradient(135deg, #d9254f, #b3163d);
+    color: #fff;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  }
+  .secret-box {
+    display: block;
+    padding: 8px 12px;
+    border: 1px solid color-mix(in srgb, var(--text) 24%, transparent);
+    border-radius: 12px;
+    background: var(--row);
+    color: var(--text);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
+}
+
+/* Tablet and below: the top bar wraps and the KPI grid (Task 3) goes to two columns. */
+@media (max-width: 1100px) {
+  .topbar {
+    flex-wrap: wrap;
+  }
+  .search-pill {
+    min-width: 0;
+    flex: 1;
+  }
+}
+
+/* Phone: the sidebar becomes a glass drawer opened from the menu button. */
+@media (max-width: 900px) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    padding: 12px;
+  }
+  .shell-main {
+    gap: 14px;
+  }
+  .shell-side {
+    position: fixed;
+    top: 12px;
+    left: 12px;
+    bottom: 12px;
+    width: min(280px, 80vw);
+    height: auto;
+    /* Over page content, so the drawer needs the denser glass to stay legible. */
+    background: var(--glass-strong);
+    transform: translateX(calc(-100% - 24px));
+    /* Hidden (not just off-screen) while closed so its links are not tab stops; visibility flips after the slide. */
+    visibility: hidden;
+    transition:
+      transform 0.45s var(--spring),
+      visibility 0s 0.45s;
+  }
+  .nav-open .shell-side {
+    transform: none;
+    visibility: visible;
+    transition-delay: 0s;
+  }
+  .nav-open .shell-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 35;
+    background: rgba(5, 8, 20, 0.35);
+  }
+  .menu-btn {
+    display: grid;
+  }
+  .topbar {
+    top: 12px;
+    gap: 10px;
+    padding: 12px;
+  }
+  .topbar-title-text {
+    font-size: 19px;
+  }
+  /* Own row beneath the title; the period selector (Task 3) joins it. */
+  .topbar-actions {
+    order: 5;
+    width: 100%;
+    justify-content: space-between;
+  }
+  .search-pill {
+    display: none;
+  }
+  .dock {
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    justify-content: space-between;
+    padding: 6px;
+    transform: none;
+  }
+  .dock-action {
+    flex: 1;
+    padding: 10px 8px;
+    font-size: 12px;
+  }
+  .shell-content {
+    padding-bottom: 120px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell-side,
+  .btn-glass,
+  .btn-glass-primary,
+  .btn-glass-danger {
+    transition: none;
+  }
+  .btn-glass:active:not(:disabled),
+  .btn-glass-primary:active:not(:disabled),
+  .btn-glass-danger:active:not(:disabled) {
+    transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .modal-backdrop {
+    background: Canvas;
+  }
+  .nav-link-active {
+    border: 1px solid Highlight;
+  }
+  .glass-input,
+  .btn-glass,
+  .btn-glass-primary,
+  .btn-glass-danger,
+  .secret-box,
+  .search-pill,
+  .icon-btn,
+  .menu-btn {
+    border: 1px solid ButtonText;
   }
 }

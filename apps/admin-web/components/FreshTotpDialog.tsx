@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { ModalShell, actionsClass, inputClass, primaryButtonClass, secondaryButtonClass } from '@/components/ModalShell';
 
 /**
  * Re-confirmation with a fresh TOTP code, shared by every action admin-api
@@ -57,51 +58,39 @@ export function FreshTotpDialog({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-      <form
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        onSubmit={submit}
-        className="w-full max-w-md space-y-4 rounded-xl border border-gray-200 bg-white p-6 text-gray-900 shadow-2xl dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
-      >
-        <h2 className="text-lg font-semibold">{title}</h2>
-        <div className="space-y-1">
-          <label htmlFor={inputId} className="block text-sm font-medium">
-            Kod iz aplikacije za autentifikaciju
-          </label>
-          <input
-            id={inputId}
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            autoFocus
-            maxLength={6}
-            value={code}
-            disabled={pending}
-            onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-            className="w-full rounded-md border px-3 py-2 tracking-widest"
-          />
-        </div>
-        {error && (
-          <p role="alert" className="text-sm text-red-600">
-            {error}
-          </p>
-        )}
-        <div className="flex justify-end gap-2">
-          {onCancel && (
-            <button type="button" onClick={onCancel} disabled={pending} className="rounded-md border px-3 py-2 text-sm">
-              Otkaži
-            </button>
-          )}
-          <button
-            type="submit"
-            disabled={pending || code.length !== 6}
-            className="rounded-md bg-primary-600 px-3 py-2 text-sm font-medium text-white hover:bg-primary-700 disabled:opacity-50"
-          >
-            Potvrdi
+    <ModalShell label={title} onSubmit={submit}>
+      <h2>{title}</h2>
+      <div className="space-y-1">
+        <label htmlFor={inputId} className="block text-sm font-medium">
+          Kod iz aplikacije za autentifikaciju
+        </label>
+        <input
+          id={inputId}
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          autoFocus
+          maxLength={6}
+          value={code}
+          disabled={pending}
+          onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+          className={`${inputClass} tracking-widest`}
+        />
+      </div>
+      {error && (
+        <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+          {error}
+        </p>
+      )}
+      <div className={actionsClass}>
+        {onCancel && (
+          <button type="button" onClick={onCancel} disabled={pending} className={secondaryButtonClass}>
+            Otkaži
           </button>
-        </div>
-      </form>
-    </div>
+        )}
+        <button type="submit" disabled={pending || code.length !== 6} className={primaryButtonClass}>
+          Potvrdi
+        </button>
+      </div>
+    </ModalShell>
   );
 }

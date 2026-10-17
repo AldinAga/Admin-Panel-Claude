@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import { FormField } from '@/components/FormField';
 import { FreshTotpDialog } from '@/components/FreshTotpDialog';
+import { ModalShell, actionsClass, inputClass, primaryButtonClass, secondaryButtonClass } from '@/components/ModalShell';
 import type { NewOperatorInput } from '@/hooks/useOperators';
 import { ApiError } from '@/lib/api';
 import { ROLE_KEYS, roleLabel } from '@/lib/role-labels';
@@ -17,7 +18,6 @@ type Props =
   | { operator: null; onSubmit: (input: NewOperatorInput, totp: string) => Promise<void>; onClose: () => void }
   | { operator: Operator; onSubmit: (changes: OperatorChanges, totp: string) => Promise<void>; onClose: () => void };
 
-const inputClass = 'w-full rounded-md border border-gray-300 px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-800';
 // Mirrors admin-api's own minimum; the API stays the authority, this only saves a round trip and a TOTP code.
 const MIN_PASSWORD_LENGTH = 12;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -99,80 +99,87 @@ export function OperatorForm(props: Props) {
   return (
     <>
       {!confirming && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-          <form
-            noValidate
-            role="dialog"
-            aria-modal="true"
-            aria-label={title}
-            onSubmit={next}
-            className="max-h-full w-full max-w-md space-y-4 overflow-y-auto rounded-xl border border-gray-200 bg-white p-6 text-gray-900 shadow-2xl dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
-          >
-            <h2 className="text-lg font-semibold">{title}</h2>
-            {editing ? (
-              <p className="text-sm text-gray-600 dark:text-gray-300">
-                {operator.displayName} ({operator.email})
-              </p>
-            ) : (
-              <>
-                <FormField label="E-pošta" error={errors.email}>
-                  {(p) => <input {...p} type="text" autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} className={inputClass} />}
-                </FormField>
-                <FormField label="Ime" error={errors.name}>
-                  {(p) => <input {...p} value={name} onChange={(e) => setName(e.target.value)} className={inputClass} />}
-                </FormField>
-                {/* Neither "temporary" nor "changed after the first login": the API has no password-change
-                    endpoint and the panel no such screen, so this password stays until that exists. */}
-                <FormField
-                  label="Lozinka"
-                  error={errors.password}
-                  hint={`Najmanje ${MIN_PASSWORD_LENGTH} znakova. Promena lozinke u panelu još ne postoji, pa operater ovu lozinku zadržava; predajte je bezbednim putem.`}
-                >
-                  {(p) => (
-                    <input {...p} type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} className={inputClass} />
-                  )}
-                </FormField>
-              </>
-            )}
-            <fieldset className="space-y-1">
-              <legend className="text-sm font-medium">Uloge</legend>
-              {offered.map((role) => (
-                <label key={role} className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={roles.includes(role)} onChange={() => toggleRole(role)} />
-                  {roleLabel(role)}
-                </label>
-              ))}
-              {errors.roles && (
-                <p role="alert" className="text-sm text-red-600">
-                  {errors.roles}
-                </p>
-              )}
-            </fieldset>
-            {editing && (
-              <FormField label="Status">
+        <ModalShell label={title} noValidate onSubmit={next}>
+          <h2>{title}</h2>
+          {editing ? (
+            <p className="text-soft text-sm">
+              {operator.displayName} ({operator.email})
+            </p>
+          ) : (
+            <>
+              <FormField label="E-pošta" error={errors.email}>
                 {(p) => (
-                  <select {...p} value={status} onChange={(e) => setStatus(e.target.value as 'active' | 'disabled')} className={inputClass}>
-                    <option value="active">Aktivan</option>
-                    <option value="disabled">Onemogućen</option>
-                  </select>
+                  <input
+                    {...p}
+                    type="text"
+                    autoComplete="off"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className={inputClass}
+                  />
                 )}
               </FormField>
-            )}
-            {(errors.form || formError) && (
-              <p role="alert" className="text-sm text-red-600">
-                {errors.form ?? formError}
+              <FormField label="Ime" error={errors.name}>
+                {(p) => <input {...p} value={name} onChange={(e) => setName(e.target.value)} className={inputClass} />}
+              </FormField>
+              {/* Neither "temporary" nor "changed after the first login": the API has no password-change
+                    endpoint and the panel no such screen, so this password stays until that exists. */}
+              <FormField
+                label="Lozinka"
+                error={errors.password}
+                hint={`Najmanje ${MIN_PASSWORD_LENGTH} znakova. Promena lozinke u panelu još ne postoji, pa operater ovu lozinku zadržava; predajte je bezbednim putem.`}
+              >
+                {(p) => (
+                  <input
+                    {...p}
+                    type="password"
+                    autoComplete="new-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className={inputClass}
+                  />
+                )}
+              </FormField>
+            </>
+          )}
+          <fieldset className="space-y-1">
+            <legend className="text-sm font-medium">Uloge</legend>
+            {offered.map((role) => (
+              <label key={role} className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={roles.includes(role)} onChange={() => toggleRole(role)} />
+                {roleLabel(role)}
+              </label>
+            ))}
+            {errors.roles && (
+              <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+                {errors.roles}
               </p>
             )}
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={onClose} className="rounded-md border px-3 py-2 text-sm">
-                Otkaži
-              </button>
-              <button type="submit" className="rounded-md bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700">
-                Nastavi
-              </button>
-            </div>
-          </form>
-        </div>
+          </fieldset>
+          {editing && (
+            <FormField label="Status">
+              {(p) => (
+                <select {...p} value={status} onChange={(e) => setStatus(e.target.value as 'active' | 'disabled')} className={inputClass}>
+                  <option value="active">Aktivan</option>
+                  <option value="disabled">Onemogućen</option>
+                </select>
+              )}
+            </FormField>
+          )}
+          {(errors.form || formError) && (
+            <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+              {errors.form ?? formError}
+            </p>
+          )}
+          <div className={actionsClass}>
+            <button type="button" onClick={onClose} className={secondaryButtonClass}>
+              Otkaži
+            </button>
+            <button type="submit" className={primaryButtonClass}>
+              Nastavi
+            </button>
+          </div>
+        </ModalShell>
       )}
       <FreshTotpDialog
         open={confirming}

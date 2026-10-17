@@ -7,6 +7,9 @@ import { z } from 'zod';
 import { apiRequest, ApiError } from '@/lib/api';
 import { safeNext } from '@/lib/safe-next';
 import { FormField } from '@/components/FormField';
+import { GlassBackdrop } from '@/components/glass/GlassBackdrop';
+import { GlassCard } from '@/components/glass/GlassCard';
+import { ThemeModeSwitch } from '@/components/ThemeModeSwitch';
 
 const TOTP_FORMAT = /^\d{6}$/;
 const loginResponseSchema = z.object({ expiresAt: z.string(), absoluteExpiresAt: z.string() });
@@ -49,14 +52,17 @@ function LoginForm() {
 
   return (
     <main className="relative flex min-h-screen items-center justify-center p-4">
-      <div className="mesh-bg" aria-hidden="true" />
-      <div className="login-card relative z-10 w-full max-w-md">
+      <GlassBackdrop />
+      <div className="absolute right-4 top-4 z-10">
+        <ThemeModeSwitch />
+      </div>
+      <GlassCard className="login-card relative z-10 w-full max-w-md">
         <div className="mb-6 flex flex-col items-center gap-3 text-center">
           <div className="login-logo-glow">
             <ShieldCheck className="h-6 w-6" />
           </div>
           <h1 className="text-xl font-semibold">Centralni admin</h1>
-          <p className="text-sm text-gray-600 dark:text-gray-400">Prijavite se da biste upravljali licencama.</p>
+          <p className="text-soft text-sm">Prijavite se da biste upravljali licencama.</p>
         </div>
 
         <form onSubmit={onSubmit} className="space-y-4" noValidate>
@@ -71,7 +77,7 @@ function LoginForm() {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="login-input"
+                  className="glass-input login-input"
                 />
               </div>
             )}
@@ -87,7 +93,7 @@ function LoginForm() {
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="login-input"
+                  className="glass-input login-input"
                 />
               </div>
             )}
@@ -109,28 +115,24 @@ function LoginForm() {
                     setTotp(e.target.value.replace(/\D/g, ''));
                     setTotpError(null);
                   }}
-                  className="login-input"
+                  className="glass-input login-input"
                 />
               </div>
             )}
           </FormField>
 
           {error && (
-            <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300">
+            <p role="alert" className="rounded-xl bg-red-500/15 px-3 py-2 text-sm text-red-800 dark:text-red-200">
               {error}
             </p>
           )}
 
-          <button
-            type="submit"
-            disabled={pending}
-            className="login-submit flex w-full items-center justify-center gap-2 rounded-md bg-primary-600 px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-60"
-          >
+          <button type="submit" disabled={pending} className="login-submit btn-glass-primary flex w-full items-center justify-center gap-2">
             {pending && <span className="btn-spinner" aria-hidden="true" />}
             {pending ? 'Prijavljivanje…' : 'Prijavi se'}
           </button>
         </form>
-      </div>
+      </GlassCard>
     </main>
   );
 }
