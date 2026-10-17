@@ -1,7 +1,7 @@
 import { THEME_STORAGE_KEY } from '@/lib/theme';
 
 /**
- * Applies the theme class to <html> BEFORE the first paint.
+ * Applies the theme to <html> BEFORE the first paint.
  *
  * This has to be an inline, render-blocking script rather than an effect: the
  * server has no way to know which theme this browser resolved to, so markup
@@ -9,25 +9,27 @@ import { THEME_STORAGE_KEY } from '@/lib/theme';
  * load would paint the default theme first and then snap to the real one — the
  * classic flash of wrong theme, at its worst for a user whose choice is dark.
  *
- * Deliberately duplicates (rather than imports) the resolution logic from
- * lib/theme.ts, because this string executes before any bundle has loaded. The
- * storage key is imported so the two cannot drift apart on the part that
- * actually has to match.
+ * Same rules as lib/theme.ts applyTheme: the `dark` class follows the RESOLVED
+ * theme (system → prefers-color-scheme), `data-theme` is set only for an
+ * explicit light/dark choice. Deliberately duplicated rather than imported,
+ * because this string executes before any bundle has loaded; the storage key
+ * is imported so the part that actually has to match cannot drift.
  */
 const script = `
 (function () {
   try {
     var stored = null;
     try { stored = window.localStorage.getItem('${THEME_STORAGE_KEY}'); } catch (e) {}
+    var explicit = stored === 'light' || stored === 'dark' ? stored : null;
     var theme =
-      stored === 'light' || stored === 'dark'
-        ? stored
-        : window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
-          ? 'dark'
-          : 'light';
+      explicit ||
+      (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+        ? 'dark'
+        : 'light');
     var root = document.documentElement;
-    root.classList.remove('light', 'dark');
-    root.classList.add(theme);
+    root.classList.toggle('dark', theme === 'dark');
+    if (explicit) root.setAttribute('data-theme', explicit);
+    else root.removeAttribute('data-theme');
     root.style.colorScheme = theme;
   } catch (e) {
     // Never let theming break the page: an unstyled-but-working panel beats a

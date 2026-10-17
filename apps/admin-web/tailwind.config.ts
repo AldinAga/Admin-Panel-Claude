@@ -18,7 +18,20 @@ const config: Config = {
         panel: '220ms',
       },
       colors: {
+        // Token-backed colours (globals.css). The older components used
+        // `bg-background` / `bg-muted` / `bg-primary` without these existing, so
+        // those classes generated nothing; they now resolve in both themes.
+        background: 'var(--bg-1)',
+        foreground: 'var(--text)',
+        muted: 'var(--muted)',
+        glass: 'var(--glass)',
+        'glass-strong': 'var(--glass-strong)',
+        ok: 'var(--ok)',
+        warn: 'var(--warn)',
+        danger: 'var(--danger)',
         primary: {
+          // `primary` alone = the theme accent; the numbered scale below stays for existing classes.
+          DEFAULT: 'var(--accent)',
           50: '#fdf4ff',
           100: '#fae8ff',
           200: '#f5d0fe',

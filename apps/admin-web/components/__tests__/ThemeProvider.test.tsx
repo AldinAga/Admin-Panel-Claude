@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
 
@@ -6,22 +6,145 @@ import { vi } from 'vitest';
 vi.mock('@/hooks/useMe', () => ({ useMe: () => ({ data: undefined }) }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => {} }) }));
 vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({ clear: () => {} }) }));
-import { ThemeProvider } from '@/components/ThemeProvider';
+import { ThemeProvider, useThemeMode } from '@/components/ThemeProvider';
 import DashboardHeader from '@/components/DashboardHeader';
 
-function stubSystemTheme(dark: boolean) {
+type Listener = (e: { matches: boolean }) => void;
+
+/**
+ * A controllable `prefers-color-scheme` stand-in. `setSystemDark` fires the same
+ * `change` event a real OS appearance switch does, so the tests can tell a
+ * provider that follows the system apart from one that read it once.
+ */
+function stubSystemTheme(initialDark: boolean) {
+  let dark = initialDark;
+  const listeners = new Set<Listener>();
   window.matchMedia = ((query: string) => ({
-    matches: dark && query.includes('dark'),
+    get matches() {
+      return dark && query.includes('dark');
+    },
     media: query,
-    addEventListener: () => {},
-    removeEventListener: () => {},
+    addEventListener: (_: string, l: Listener) => listeners.add(l),
+    removeEventListener: (_: string, l: Listener) => listeners.delete(l),
   })) as unknown as typeof window.matchMedia;
+  return {
+    setSystemDark(next: boolean) {
+      dark = next;
+      listeners.forEach((l) => l({ matches: next }));
+    },
+    listenerCount: () => listeners.size,
+  };
 }
 
-describe('theme switching', () => {
+function Probe() {
+  const { mode, resolved, setMode } = useThemeMode();
+  return (
+    <div>
+      <output data-testid="state">{`${mode}/${resolved}`}</output>
+      <button onClick={() => setMode('system')}>sys</button>
+      <button onClick={() => setMode('light')}>light</button>
+      <button onClick={() => setMode('dark')}>dark</button>
+    </div>
+  );
+}
+
+const root = () => document.documentElement;
+
+describe('theme mode', () => {
   beforeEach(() => {
     window.localStorage.clear();
-    document.documentElement.className = '';
+    root().className = '';
+    root().removeAttribute('data-theme');
+  });
+
+  it('defaults to system: no data-theme, class follows the OS', () => {
+    stubSystemTheme(true);
+    render(
+      <ThemeProvider>
+        <Probe />
+      </ThemeProvider>
+    );
+    expect(screen.getByTestId('state')).toHaveTextContent('system/dark');
+    expect(root()).toHaveClass('dark');
+    expect(root()).not.toHaveAttribute('data-theme');
+  });
+
+  it('light and dark set data-theme and are remembered under lg-theme; system clears it', async () => {
+    stubSystemTheme(false);
+    render(
+      <ThemeProvider>
+        <Probe />
+      </ThemeProvider>
+    );
+
+    await userEvent.click(screen.getByText('dark'));
+    expect(root()).toHaveAttribute('data-theme', 'dark');
+    expect(root()).toHaveClass('dark');
+    expect(window.localStorage.getItem('lg-theme')).toBe('dark');
+
+    await userEvent.click(screen.getByText('light'));
+    expect(root()).toHaveAttribute('data-theme', 'light');
+    expect(root()).not.toHaveClass('dark');
+    expect(window.localStorage.getItem('lg-theme')).toBe('light');
+
+    await userEvent.click(screen.getByText('sys'));
+    expect(root()).not.toHaveAttribute('data-theme');
+    expect(window.localStorage.getItem('lg-theme')).toBe('system');
+  });
+
+  it('restores a stored explicit choice on mount', () => {
+    stubSystemTheme(false);
+    window.localStorage.setItem('lg-theme', 'dark');
+    render(
+      <ThemeProvider>
+        <Probe />
+      </ThemeProvider>
+    );
+    expect(screen.getByTestId('state')).toHaveTextContent('dark/dark');
+    expect(root()).toHaveAttribute('data-theme', 'dark');
+  });
+
+  it('applies an OS theme change live while the mode is system', () => {
+    const os = stubSystemTheme(false);
+    render(
+      <ThemeProvider>
+        <Probe />
+      </ThemeProvider>
+    );
+    expect(root()).not.toHaveClass('dark');
+
+    act(() => os.setSystemDark(true));
+    expect(root()).toHaveClass('dark');
+    expect(screen.getByTestId('state')).toHaveTextContent('system/dark');
+    expect(root()).not.toHaveAttribute('data-theme');
+  });
+
+  it('ignores an OS theme change while an explicit mode is chosen', async () => {
+    const os = stubSystemTheme(false);
+    render(
+      <ThemeProvider>
+        <Probe />
+      </ThemeProvider>
+    );
+    await userEvent.click(screen.getByText('light'));
+    // The system listener must be detached, not merely ignored by a later check.
+    expect(os.listenerCount()).toBe(0);
+
+    act(() => os.setSystemDark(true));
+    expect(root()).not.toHaveClass('dark');
+    expect(screen.getByTestId('state')).toHaveTextContent('light/light');
+
+    await userEvent.click(screen.getByText('dark'));
+    act(() => os.setSystemDark(false));
+    expect(root()).toHaveClass('dark');
+  });
+});
+
+describe('header theme toggle (legacy button)', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    root().className = '';
+    root().removeAttribute('data-theme');
     stubSystemTheme(false);
   });
 
@@ -31,16 +154,15 @@ describe('theme switching', () => {
         <DashboardHeader />
       </ThemeProvider>
     );
-    expect(document.documentElement).not.toHaveClass('dark');
+    expect(root()).not.toHaveClass('dark');
 
     await userEvent.click(screen.getByRole('button', { name: 'Tamni način rada' }));
-    expect(document.documentElement).toHaveClass('dark');
-    expect(window.localStorage.getItem('theme')).toBe('dark');
+    expect(root()).toHaveClass('dark');
+    expect(window.localStorage.getItem('lg-theme')).toBe('dark');
 
     await userEvent.click(screen.getByRole('button', { name: 'Svetli način rada' }));
-    expect(document.documentElement).not.toHaveClass('dark');
-    expect(document.documentElement).toHaveClass('light');
-    expect(window.localStorage.getItem('theme')).toBe('light');
+    expect(root()).not.toHaveClass('dark');
+    expect(window.localStorage.getItem('lg-theme')).toBe('light');
   });
 
   it('starts dark when the OS prefers dark and nothing is stored', () => {
@@ -50,6 +172,6 @@ describe('theme switching', () => {
         <DashboardHeader />
       </ThemeProvider>
     );
-    expect(document.documentElement).toHaveClass('dark');
+    expect(root()).toHaveClass('dark');
   });
 });

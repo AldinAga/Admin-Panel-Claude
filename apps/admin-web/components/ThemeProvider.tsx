@@ -1,45 +1,74 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { applyTheme, persistTheme, resolveInitialTheme, type Theme } from '@/lib/theme';
+import {
+  DARK_QUERY,
+  applyTheme,
+  getStoredMode,
+  persistMode,
+  type ResolvedTheme,
+  type ThemeMode,
+} from '@/lib/theme';
 
 interface ThemeContextType {
-  theme: Theme;
-  setTheme: (theme: Theme) => void;
+  mode: ThemeMode;
+  /** What is actually on screen: `system` already resolved to light or dark. */
+  resolved: ResolvedTheme;
+  setMode: (mode: ThemeMode) => void;
+  /** Kept for the legacy header toggle; same as `resolved`. */
+  theme: ResolvedTheme;
+  /** Flips the resolved theme into an explicit choice. */
   toggleTheme: () => void;
 }
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  // Server and first client render agree on 'light'; the real choice is
-  // resolved after mount (theme-script.tsx has already put the right class on
+  // Server and first client render agree on 'system'/'light'; the real choice is
+  // read after mount (theme-script.tsx has already put the right class on
   // <html> before paint, so there is no visible flash).
-  const [theme, setThemeState] = useState<Theme>('light');
+  const [mode, setModeState] = useState<ThemeMode>('system');
+  const [resolved, setResolved] = useState<ResolvedTheme>('light');
 
   useEffect(() => {
-    const initial = resolveInitialTheme();
-    setThemeState(initial);
-    applyTheme(initial);
+    const stored = getStoredMode();
+    setModeState(stored);
+    setResolved(applyTheme(stored));
   }, []);
 
-  const setTheme = useCallback((next: Theme) => {
-    setThemeState(next);
-    applyTheme(next);
-    persistTheme(next);
+  // Follow the OS live, but only while the user has not overridden it. The
+  // listener is detached (not just ignored) for explicit modes, so a stale
+  // handler can never repaint over a chosen theme.
+  useEffect(() => {
+    if (mode !== 'system' || typeof window.matchMedia !== 'function') return;
+    const query = window.matchMedia(DARK_QUERY);
+    const onChange = () => setResolved(applyTheme('system'));
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+  }, [mode]);
+
+  const setMode = useCallback((next: ThemeMode) => {
+    setModeState(next);
+    setResolved(applyTheme(next));
+    persistMode(next);
   }, []);
 
   const toggleTheme = useCallback(() => {
-    setTheme(document.documentElement.classList.contains('dark') ? 'light' : 'dark');
-  }, [setTheme]);
+    setMode(document.documentElement.classList.contains('dark') ? 'light' : 'dark');
+  }, [setMode]);
 
   return (
-    <ThemeContext.Provider value={{ theme, setTheme, toggleTheme }}>{children}</ThemeContext.Provider>
+    <ThemeContext.Provider value={{ mode, resolved, setMode, theme: resolved, toggleTheme }}>
+      {children}
+    </ThemeContext.Provider>
   );
 }
 
-export function useTheme() {
+export function useThemeMode() {
   const context = useContext(ThemeContext);
-  if (!context) throw new Error('useTheme must be used within a ThemeProvider');
+  if (!context) throw new Error('useThemeMode must be used within a ThemeProvider');
   return context;
 }
+
+/** Legacy alias for callers that only need the resolved theme and a toggle. */
+export const useTheme = useThemeMode;

@@ -1,61 +1,70 @@
 /**
  * Theme resolution for the admin panel.
  *
- * Tailwind is configured with `darkMode: 'class'` (tailwind.config.js), so every
- * `dark:` utility in this app only activates when a `dark` class sits on an
- * ancestor of the markup — in practice `<html>`. That class is the single
- * source of truth: `globals.css` keys its `--foreground`/`--background`
- * variables off the same `.light`/`.dark` classes rather than off a
- * `prefers-color-scheme` media query, so the page chrome and the component
- * styling can never disagree about which theme is active.
+ * Three user-facing modes: `system` (follow the OS, the default), `light`, `dark`.
  *
- * Precedence: an explicit choice the user made (persisted here) wins; with no
- * stored choice we follow the OS preference.
+ * Two things are written to <html>, for two different consumers:
+ *  - the `dark` class, derived from the RESOLVED theme. Tailwind runs with
+ *    `darkMode: 'class'`, so every `dark:` utility in the app (and the token set
+ *    in globals.css) keys off it. This works for all three modes, including
+ *    `system`, where the class is computed from `prefers-color-scheme` and kept
+ *    current by ThemeProvider.
+ *  - `data-theme="light|dark"`, only when the user chose explicitly. Its absence
+ *    is the honest statement "no override, the OS decides" (and is what the
+ *    approved prototype does), which is useful for debugging and for any CSS
+ *    that wants to tell a chosen theme from an inherited one.
+ *
+ * The inline pre-hydration script (app/theme-script.tsx) duplicates this logic
+ * as a string, because it must run before any bundle loads; keep them in step.
  */
-export type Theme = 'light' | 'dark';
+export type ThemeMode = 'system' | 'light' | 'dark';
+export type ResolvedTheme = 'light' | 'dark';
 
-export const THEME_STORAGE_KEY = 'theme';
+/** Same key as the approved prototype. */
+export const THEME_STORAGE_KEY = 'lg-theme';
 
-/** Reads a previously persisted explicit choice, if any. */
-export function getStoredTheme(): Theme | null {
+export function isThemeMode(value: unknown): value is ThemeMode {
+  return value === 'system' || value === 'light' || value === 'dark';
+}
+
+/** Reads the remembered mode; `system` when nothing (valid) is stored. */
+export function getStoredMode(): ThemeMode {
   try {
     const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
-    return stored === 'light' || stored === 'dark' ? stored : null;
+    return isThemeMode(stored) ? stored : 'system';
   } catch {
-    // Private mode / blocked storage: fall back to the OS preference rather
-    // than failing to render.
-    return null;
+    // Private mode / blocked storage: follow the OS rather than failing to render.
+    return 'system';
   }
 }
 
-export function getSystemTheme(): Theme {
+export const DARK_QUERY = '(prefers-color-scheme: dark)';
+
+export function getSystemTheme(): ResolvedTheme {
   return typeof window !== 'undefined' &&
     typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-color-scheme: dark)').matches
+    window.matchMedia(DARK_QUERY).matches
     ? 'dark'
     : 'light';
 }
 
-/** The theme to start from: explicit choice first, OS preference otherwise. */
-export function resolveInitialTheme(): Theme {
-  return getStoredTheme() ?? getSystemTheme();
+export function resolveTheme(mode: ThemeMode): ResolvedTheme {
+  return mode === 'system' ? getSystemTheme() : mode;
 }
 
-/**
- * Puts the theme on `<html>`. Both classes are managed explicitly (rather than
- * only toggling `dark`) so the stylesheet can define `.light` and `.dark` as a
- * matched pair.
- */
-export function applyTheme(theme: Theme): void {
+export function applyTheme(mode: ThemeMode): ResolvedTheme {
+  const resolved = resolveTheme(mode);
   const root = document.documentElement;
-  root.classList.remove('light', 'dark');
-  root.classList.add(theme);
-  root.style.colorScheme = theme;
+  root.classList.toggle('dark', resolved === 'dark');
+  if (mode === 'system') root.removeAttribute('data-theme');
+  else root.setAttribute('data-theme', mode);
+  root.style.colorScheme = resolved;
+  return resolved;
 }
 
-export function persistTheme(theme: Theme): void {
+export function persistMode(mode: ThemeMode): void {
   try {
-    window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    window.localStorage.setItem(THEME_STORAGE_KEY, mode);
   } catch {
     // Nothing to do: the theme still applies for this page's lifetime.
   }

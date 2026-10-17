@@ -3,22 +3,69 @@
 @tailwind utilities;
 
 /*
- * The `.light`/`.dark` class on <html> is the ONLY thing that decides the
- * theme here, matching tailwind.config.js's `darkMode: 'class'`. Flipping these
- * variables from `@media (prefers-color-scheme: dark)` instead put them on a
+ * Design tokens, values from the approved prototype (docs/design/liquid-glass-mockup.html).
+ *
+ * The `dark` class on <html> is the ONLY thing that decides the theme here,
+ * matching tailwind.config.ts's `darkMode: 'class'`. Flipping these variables
+ * from `@media (prefers-color-scheme: dark)` instead would put them on a
  * different switch from every `dark:` utility in the app, which can only
- * disagree. The OS preference is still honoured — theme-script.tsx resolves it
- * into a class when the user has expressed no explicit choice.
+ * disagree. The class is the RESOLVED theme, so it is correct in all three
+ * modes (Sistem / Svetla / Tamna): ThemeProvider and theme-script.tsx compute it
+ * from `prefers-color-scheme` when the user has made no explicit choice.
+ *
+ * Dark is the base set; the light set is keyed off `html:not(.dark)` so that a
+ * page with no class at all (script blocked) degrades to a readable light theme
+ * rather than to half-defined tokens.
  */
-:root,
-.light {
-  --foreground: #171717;
-  --background: #ffffff;
+:root {
+  --bg-1: #0b1020;
+  --bg-2: #141a33;
+  --text: #eef1ff;
+  --muted: rgba(230, 236, 255, 0.62);
+  --glass: rgba(255, 255, 255, 0.08);
+  --glass-strong: rgba(255, 255, 255, 0.14);
+  --edge: rgba(255, 255, 255, 0.38);
+  --edge-soft: rgba(255, 255, 255, 0.08);
+  --accent: #7c8cff;
+  --ok: #3ddc97;
+  --warn: #ffb547;
+  --danger: #ff6b8a;
+  --shadow: 0 20px 50px -18px rgba(0, 0, 0, 0.55);
+  --blob-opacity: 0.28;
+  --blob-blend: normal;
+  --glare: rgba(255, 255, 255, 0.18);
+  --inset-top: rgba(255, 255, 255, 0.35);
+  --row: rgba(255, 255, 255, 0.04);
+
+  /* Pre-redesign names, still read by body and .mesh-bg. */
+  --foreground: var(--text);
+  --background: var(--bg-1);
 }
 
-.dark {
-  --foreground: #ededed;
-  --background: #0a0a0a;
+/*
+ * Light theme: white glass only reads when the scene behind it is coloured and
+ * the glass casts a tinted shadow; blobs multiply into the paper instead of glowing.
+ */
+html:not(.dark) {
+  --bg-1: #f3f5fc;
+  --bg-2: #e6eaf8;
+  --text: #141936;
+  --muted: rgba(20, 25, 54, 0.6);
+  --glass: rgba(255, 255, 255, 0.38);
+  --glass-strong: rgba(255, 255, 255, 0.62);
+  --edge: rgba(255, 255, 255, 1);
+  --edge-soft: rgba(90, 100, 170, 0.14);
+  --shadow: 0 24px 50px -24px rgba(60, 70, 140, 0.45), 0 2px 6px rgba(60, 70, 140, 0.08);
+  --blob-opacity: 0.38;
+  --blob-blend: multiply;
+  --glare: rgba(255, 255, 255, 0.75);
+  --inset-top: rgba(255, 255, 255, 0.95);
+  --row: rgba(255, 255, 255, 0.45);
+}
+
+/* Spring overshoot shared by the press, the sliding pills and the drawer. */
+:root {
+  --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 /*
@@ -42,8 +89,9 @@
 }
 
 body {
-  color: var(--foreground);
-  background: var(--background);
+  color: var(--text);
+  background: radial-gradient(1200px 800px at 10% -10%, var(--bg-2), var(--bg-1));
+  background-color: var(--bg-1);
   font-family:
     -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -315,6 +363,224 @@ body {
     border: 2px solid rgb(255 255 255 / 0.35);
     border-top-color: #fff;
     animation: btn-spin 700ms linear infinite;
+  }
+}
+
+/*
+ * Liquid glass primitives (components/glass/*, ThemeModeSwitch).
+ *
+ * In the components layer so Tailwind utilities on the same element (rounded-*,
+ * p-*) still win over the defaults here.
+ */
+@layer components {
+  /*
+   * Blobs behind the glass: liquid glass only reads when there is something vivid
+   * to refract. Muted (opacity .28 dark / .38 light, blur + desaturation) so they
+   * are ambient light, not decoration competing with content; in light mode they
+   * multiply into the paper instead of glowing. They drift slowly.
+   */
+  .glass-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    filter: blur(60px) saturate(70%);
+  }
+  .glass-blob {
+    position: absolute;
+    border-radius: 50%;
+    opacity: var(--blob-opacity);
+    mix-blend-mode: var(--blob-blend);
+    animation: glass-drift 22s ease-in-out infinite alternate;
+  }
+  .glass-blob-1 {
+    width: 520px;
+    height: 520px;
+    left: -120px;
+    top: 80px;
+    background: #5b6cff;
+  }
+  .glass-blob-2 {
+    width: 460px;
+    height: 460px;
+    right: -80px;
+    top: -60px;
+    background: #ff5fa8;
+    animation-duration: 26s;
+  }
+  .glass-blob-3 {
+    width: 420px;
+    height: 420px;
+    left: 40%;
+    bottom: -160px;
+    background: #2fe0c0;
+    animation-duration: 30s;
+  }
+
+  /*
+   * The glass material: vibrancy (saturate) + blur, a bright specular rim, an
+   * inner top highlight and a soft drop shadow.
+   */
+  .glass {
+    position: relative;
+    isolation: isolate;
+    border-radius: 26px;
+    background: var(--glass);
+    backdrop-filter: blur(22px) saturate(160%);
+    -webkit-backdrop-filter: blur(22px) saturate(160%);
+    box-shadow:
+      var(--shadow),
+      inset 0 1px 0 var(--inset-top),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+  }
+  /* Specular rim, brighter top-left like light hitting a curved edge. */
+  .glass::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1.2px;
+    pointer-events: none;
+    background: linear-gradient(
+      135deg,
+      var(--edge),
+      var(--edge-soft) 40%,
+      var(--edge-soft) 60%,
+      rgba(255, 255, 255, 0.28)
+    );
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+  }
+  /* Glare following the pointer (--mx/--my are published by GlassCard). */
+  .glass-interactive::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: 0;
+    background: radial-gradient(120px circle at var(--mx, 50%) var(--my, 0%), var(--glare), transparent 60%);
+    transition: opacity 0.3s;
+  }
+  .glass-interactive:hover::after {
+    opacity: 1;
+  }
+
+  /* Springy press: overshoots back on release, snaps down quickly on press. */
+  .spring-press {
+    transition: transform 0.45s var(--spring);
+    will-change: transform;
+  }
+  .spring-press:active {
+    transform: scale(0.97);
+    transition-duration: 0.12s;
+  }
+
+  /* Liquid segmented control; icon variant has fixed-width cells so the pill can be positioned by index. */
+  .seg {
+    position: relative;
+    display: inline-flex;
+    padding: 4px;
+    border-radius: 999px;
+    background: var(--glass);
+  }
+  .seg button {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    font-size: 13px;
+    padding: 7px 16px;
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  .seg button.on {
+    color: var(--text);
+  }
+  .seg-icons button {
+    width: 36px;
+    padding: 7px 0;
+  }
+  .seg-pill {
+    position: absolute;
+    top: 4px;
+    bottom: 4px;
+    left: 4px;
+    width: 36px;
+    border-radius: 999px;
+    background: var(--glass-strong);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.4),
+      0 4px 14px -6px rgba(0, 0, 0, 0.4);
+    transition: transform 0.5s var(--spring);
+  }
+}
+
+/* No backdrop-filter (older Firefox ESR): a see-through card would be unreadable over the blobs, so go more opaque. */
+@supports not (backdrop-filter: blur(1px)) {
+  .glass {
+    background: var(--glass-strong);
+  }
+}
+
+@keyframes glass-drift {
+  to {
+    transform: translate(60px, -40px) scale(1.08);
+  }
+}
+
+/*
+ * Reduced motion: no drifting blobs, no spring on press or on the sliding pill.
+ * Kept separate from the legacy block further down so each concern stays next
+ * to the rules it switches off.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .glass-blob {
+    animation: none;
+  }
+  .spring-press,
+  .seg-pill {
+    transition: none;
+  }
+  .spring-press:active {
+    transform: none;
+  }
+}
+
+/*
+ * Windows high contrast / forced colors: the palette is replaced by the user's,
+ * and translucent white-on-white glass would vanish. Give cards a solid system
+ * background and a real border, and drop the effects that only exist to paint.
+ */
+@media (forced-colors: active) {
+  .glass {
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+  }
+  .glass::before,
+  .glass::after,
+  .glass-backdrop {
+    display: none;
+  }
+  .seg {
+    border: 1px solid CanvasText;
+  }
+  .seg-pill {
+    background: Highlight;
+  }
+  .seg button.on {
+    color: HighlightText;
   }
 }
 

@@ -1,0 +1,62 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import ThemeScript from '../theme-script';
+
+/** Runs the pre-hydration script exactly as the browser would, against jsdom's <html>. */
+function runScript() {
+  const html = renderToStaticMarkup(<ThemeScript />);
+  const code = html.replace(/^<script>/, '').replace(/<\/script>$/, '');
+  // The markup is HTML-escaped by React only for attribute text; innerHTML is verbatim.
+  new Function(code)();
+}
+
+function stubSystem(dark: boolean) {
+  window.matchMedia = ((q: string) => ({
+    matches: dark && q.includes('dark'),
+    media: q,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  })) as unknown as typeof window.matchMedia;
+}
+
+const root = () => document.documentElement;
+
+describe('theme-script (pre-hydration)', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    root().className = '';
+    root().removeAttribute('data-theme');
+    root().style.colorScheme = '';
+  });
+
+  it('with nothing stored follows the OS and leaves data-theme absent', () => {
+    stubSystem(true);
+    runScript();
+    expect(root()).toHaveClass('dark');
+    expect(root()).not.toHaveAttribute('data-theme');
+    expect(root().style.colorScheme).toBe('dark');
+  });
+
+  it('treats stored "system" like nothing stored', () => {
+    stubSystem(false);
+    window.localStorage.setItem('lg-theme', 'system');
+    runScript();
+    expect(root()).not.toHaveClass('dark');
+    expect(root()).not.toHaveAttribute('data-theme');
+  });
+
+  it('an explicit stored choice wins over the OS and sets data-theme', () => {
+    stubSystem(true);
+    window.localStorage.setItem('lg-theme', 'light');
+    runScript();
+    expect(root()).not.toHaveClass('dark');
+    expect(root()).toHaveAttribute('data-theme', 'light');
+    expect(root().style.colorScheme).toBe('light');
+  });
+
+  it('ignores garbage in storage', () => {
+    stubSystem(false);
+    window.localStorage.setItem('lg-theme', 'purple');
+    runScript();
+    expect(root()).not.toHaveAttribute('data-theme');
+  });
+});
