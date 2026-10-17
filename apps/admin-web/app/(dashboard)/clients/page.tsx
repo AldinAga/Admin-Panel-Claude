@@ -91,16 +91,20 @@ function ClientsView() {
   const [creating, setCreating] = useState(false);
   const wantsNew = params.get('new') === '1';
 
-  // The dock's "+ Klijent" arrives as ?new=1. Open the same form the page's own button opens, then drop the marker
-  // so a refresh or the back button does not reopen it. The status filter is kept.
+  const mayCreate = can(me, 'client.write');
+
+  // The dock's "+ Klijent" arrives as ?new=1. Open the same form the page's own button opens, but only for an
+  // operator who may (a hand-typed URL must not bypass the dock's hiding), then drop the marker either way so a
+  // refresh or the back button does not reopen it. The status filter is kept. `me` loads asynchronously, so the
+  // marker stays in place until the permission can be judged.
   useEffect(() => {
-    if (!wantsNew) return;
-    setCreating(true);
-    const rest = new URLSearchParams(window.location.search);
+    if (!wantsNew || !me) return;
+    if (mayCreate) setCreating(true);
+    const rest = new URLSearchParams(params.toString());
     rest.delete('new');
     const query = rest.toString();
     router.replace(query ? `${pathname}?${query}` : pathname);
-  }, [wantsNew, router, pathname]);
+  }, [wantsNew, me, mayCreate, params, router, pathname]);
 
   // The filter lives in the URL so a link to a filtered view works. Anything but the two known values means "all".
   const raw = params.get('status');

@@ -76,6 +76,7 @@ export default function DashboardHeader({ onOpenSearch }: { onOpenSearch?: () =>
       <button
         type="button"
         className="menu-btn spring-press"
+        id="app-menu-button"
         aria-label="Meni"
         aria-controls="app-sidebar"
         aria-expanded={drawer.open}
@@ -93,7 +94,15 @@ export default function DashboardHeader({ onOpenSearch }: { onOpenSearch?: () =>
       </div>
 
       <div className="topbar-actions">
-        <button type="button" className="search-pill" aria-label="Pretraga klijenata, instalacija" onClick={onOpenSearch}>
+        <button
+          type="button"
+          className="search-pill"
+          aria-label="Pretraga klijenata, instalacija"
+          // Until the palette exists (Task 5) the control says so instead of announcing a function it lacks.
+          aria-disabled={onOpenSearch ? undefined : true}
+          title={onOpenSearch ? undefined : 'Uskoro'}
+          onClick={onOpenSearch}
+        >
           <Search className="h-4 w-4 flex-none" aria-hidden="true" />
           <span>Pretraga klijenata, instalacija…</span>
           <span className="kbd" aria-hidden="true">

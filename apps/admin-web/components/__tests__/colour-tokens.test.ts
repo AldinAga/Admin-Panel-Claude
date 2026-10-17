@@ -22,6 +22,25 @@ function sources(dir: string): string[] {
   });
 }
 
+const css = readFileSync(resolve(__dirname, '../../app/globals.css'), 'utf8');
+/** The declaration block of the first rule whose selector text is exactly `selector`. */
+const block = (selector: string) => {
+  const start = css.indexOf(`${selector} {`);
+  return start < 0 ? '' : css.slice(start, css.indexOf('}', start));
+};
+
+describe('stylesheet accessibility rules', () => {
+  it('placeholders use the readable --text-soft, not the faint --muted', () => {
+    expect(block('.glass-input::placeholder')).toContain('var(--text-soft)');
+    expect(block('.glass-input::placeholder')).not.toContain('--muted');
+  });
+
+  it('forced-colors gives nav links and dock actions a visible border', () => {
+    const forced = css.slice(css.indexOf('@media (forced-colors: active) {\n  .modal-backdrop'));
+    expect(forced).toMatch(/\.nav-link,\s*\.dock-action \{\s*border: 1px solid ButtonText;/);
+  });
+});
+
 describe('token colours', () => {
   it('are never used with an opacity modifier', () => {
     const offenders = ROOTS.flatMap(sources).filter((f) => FORBIDDEN.test(readFileSync(f, 'utf8')));

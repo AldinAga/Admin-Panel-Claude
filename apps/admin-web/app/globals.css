@@ -934,7 +934,7 @@ html:not(.dark) {
       box-shadow 0.2s;
   }
   .glass-input::placeholder {
-    color: var(--muted);
+    color: var(--text-soft);
   }
   .glass-input:focus {
     outline: none;
@@ -1108,8 +1108,16 @@ html:not(.dark) {
   .modal-backdrop {
     background: Canvas;
   }
-  .nav-link-active {
+  .nav-link.nav-link-active {
     border: 1px solid Highlight;
+  }
+  /* Every link needs an edge of its own: the translucent fills that normally mark them are replaced. */
+  .nav-link,
+  .dock-action {
+    border: 1px solid ButtonText;
+  }
+  .dock-action-primary {
+    border-color: Highlight;
   }
   .glass-input,
   .btn-glass,

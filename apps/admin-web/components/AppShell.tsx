@@ -21,11 +21,26 @@ export default function AppShell({ children }: { children: ReactNode }) {
     setNavOpen(false);
   }, [pathname]);
 
+  // Opening moves focus into the drawer (its first link), so a keyboard user is not left on a menu button that is
+  // now behind the scrim.
+  useEffect(() => {
+    if (navOpen) document.querySelector<HTMLElement>('#app-sidebar nav a')?.focus();
+  }, [navOpen]);
+
+  // Dismissing without navigating (Escape, scrim) hands focus back to the button that opened the drawer.
+  function dismiss() {
+    setNavOpen(false);
+    document.getElementById('app-menu-button')?.focus();
+  }
+
   // Escape closes the drawer. Only listening while it is open keeps the key free for everything else.
   useEffect(() => {
     if (!navOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setNavOpen(false);
+      if (e.key === 'Escape') {
+        setNavOpen(false);
+        document.getElementById('app-menu-button')?.focus();
+      }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -36,7 +51,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
       <GlassBackdrop />
       <div className={navOpen ? 'shell nav-open' : 'shell'}>
         {/* The scrim exists only while the drawer is open, and CSS shows it only at phone width. */}
-        {navOpen && <div className="shell-scrim" aria-hidden="true" onClick={() => setNavOpen(false)} />}
+        {navOpen && <div className="shell-scrim" aria-hidden="true" onClick={dismiss} />}
         <PermittedSidebar />
         <div className="shell-main">
           {/* Command palette hook (Task 5): pass `onOpenSearch` here once the palette exists. */}
