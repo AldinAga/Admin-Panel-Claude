@@ -124,6 +124,30 @@ curl -s -X POST http://localhost:4100/admin/v1/keys/rotate \
 TOTP kod je jednokratan: za rotaciju sačekajte sledeći kod (30 s) umesto da ponovite onaj
 iz prijave. Rotacija zahteva dozvolu `key.rotate` (uloga `owner`).
 
+### Staging na NAS-u: povezivanje POS-a kao deteta (jednom, ručno)
+
+Staging (`http://192.168.1.199:3100`, API `:4100`) i POS staging (projekat `claude-pos`) su dva
+odvojena compose projekta; vezu im daje tek operater, jer tokene izdaje samo ovaj sistem i
+prikazuje ih jednom. Dok to ne uradite, POS radi bez veze i to iskreno piše u svom logu.
+
+1. Prijavite se kao vlasnik (lozinka + TOTP). Ako `curl http://192.168.1.199:4100/v1/keys`
+   odgovara `503 no_key_set`, prvo uradite „Prva rotacija ključa“ iznad (bez ključa nema
+   potpisanih licenci, a POS gateway nema čime da ih proveri).
+2. Proizvodi → **Novi proizvod**: ključ `pos`, naziv „Ugostiteljski POS“, istek `hard_lock`,
+   vrste isporuke `hosted` i `on_prem`, trajanje licence i grace period ostaju podrazumevani.
+3. Na stranici proizvoda, odeljak **Servisni tokeni** → **Novi token**, dva puta:
+   uloga „Hostovani servis“ (`hosted_service`) i uloga „Izdavač proizvoda“ (`product_publisher`).
+   Token se prikazuje samo jednom; sačuvajte ga odmah u sledećem koraku.
+4. Upišite ih na NAS-u u `/volume1/ci/pos/staging.env` kao `CENTRAL_ADMIN_SERVICE_TOKEN`
+   (hostovani servis) i `CENTRAL_ADMIN_PUBLISHER_TOKEN` (izdavač). Tačne komande su u
+   POS repou, `infrastructure/nas/README.md`, odeljak „Prvo podešavanje“.
+5. Ponovo pokrenite deploy POS-a. Posle starta on objavljuje manifest modula (u proizvodu `pos`
+   se pojavljuju prekidači po modulu) i cloud-api počinje da čita feed pretplata.
+6. Na stranici proizvoda → **Novi plan** (izaberite module), pa Klijenti → klijent → **Nova
+   pretplata** (proizvod `pos`, taj plan). POS sam pravi restoran, a na stranici pretplate
+   **Pozivnica za vlasnika** daje kod koji važi 72 sata; vlasnik ga unosi na `/aktivacija`
+   (http://192.168.1.199:13001) i sam postavlja lozinku.
+
 ### Pokretanje servisa
 
 ```bash
