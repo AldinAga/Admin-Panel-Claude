@@ -1,5 +1,7 @@
-import { Controller, Get, Inject, Injectable, Module, UseGuards } from '@nestjs/common';
+import { Controller, Get, Inject, Injectable, Module, Query, UseGuards } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
+import { single } from '../common/pagination';
+import { DomainError } from '../common/errors';
 import { DB, Db } from '../db/database.module';
 import { OperatorAuthGuard } from '../operators/operator-auth.guard';
 import { OperatorsModule } from '../operators/operators.module';
@@ -14,6 +16,34 @@ export interface DashboardView {
   // STUCK_AFTER_ATTEMPTS times or more.
   outbox: { pending: number; stuck: number };
   keys: { activeKeyId: string | null; lastRotationAt: string | null };
+}
+
+export const TREND_DAYS = [7, 30] as const;
+export type TrendDays = (typeof TREND_DAYS)[number];
+
+export interface TrendTotals {
+  clientsActive: number;
+  subscriptionsLive: number;
+  installationsActive: number;
+}
+
+export interface TrendsView {
+  days: TrendDays;
+  // One point per UTC day, oldest first, the last being today.
+  series: { [K in keyof TrendTotals]: number[] };
+  // The same totals at the end of the day before the window, so a delta over the whole window is exact.
+  previous: TrendTotals;
+  byProduct: Array<{ productKey: string; name: string; live: number[] }>;
+}
+
+const invalidDays = () => new DomainError('validation_error', 'Parametar "days" mora biti 7 ili 30.', 400);
+
+export function parseTrendDays(raw: unknown): TrendDays {
+  const v = single('days', raw);
+  if (v === undefined) throw invalidDays();
+  if (v === '7') return 7;
+  if (v === '30') return 30;
+  throw invalidDays();
 }
 
 // One aggregate query per area (no per-row lookups), so the cost does not grow
@@ -77,6 +107,57 @@ export class DashboardService {
       },
     };
   }
+
+  // Daily history for the dashboard charts, rebuilt from created_at only. The schema keeps no status history,
+  // so each point counts the rows that exist by the end of that UTC day AND currently have the wanted status:
+  // a subscription cancelled yesterday disappears from the whole series, not just from yesterday on. That is
+  // the honest limit of the data; the last point always equals what GET /dashboard reports today.
+  // "Live" means trial, active or past_due (a suspended or cancelled subscription is not serving anyone).
+  async trends(days: TrendDays): Promise<TrendsView> {
+    // days + 1 points: the first one is the baseline (end of the day before the window).
+    // Day boundaries come from the database clock, like "silent" above.
+    const dayList = sql`
+      SELECT d::date AS day, ((d::date + 1)::timestamp AT TIME ZONE 'UTC') AS day_end
+      FROM generate_series((now() AT TIME ZONE 'UTC')::date - ${days}::int, (now() AT TIME ZONE 'UTC')::date, interval '1 day') d`;
+    const [totals, perProduct] = await Promise.all([
+      this.db.execute<{ clients: number; subs: number; installs: number }>(sql`
+        WITH days AS (${dayList})
+        SELECT (SELECT count(*) FROM client c WHERE c.status = 'active' AND c.created_at < days.day_end)::int AS clients,
+               (SELECT count(*) FROM subscription s WHERE s.status IN ('trial', 'active', 'past_due') AND s.created_at < days.day_end)::int AS subs,
+               (SELECT count(*) FROM installation i WHERE i.status = 'active' AND i.created_at < days.day_end)::int AS installs
+        FROM days ORDER BY days.day`),
+      // CROSS JOIN so a product with no subscriptions still gets a flat zero line instead of vanishing.
+      this.db.execute<{ product_key: string; name: string; live: number }>(sql`
+        WITH days AS (${dayList})
+        SELECT p.key AS product_key, p.name AS name, count(s.id)::int AS live
+        FROM product p CROSS JOIN days
+        LEFT JOIN subscription s ON s.product_id = p.id
+          AND s.status IN ('trial', 'active', 'past_due') AND s.created_at < days.day_end
+        GROUP BY p.id, p.key, p.name, days.day
+        ORDER BY p.key, days.day`),
+    ]);
+    const clients = totals.rows.map((r) => r.clients);
+    const subs = totals.rows.map((r) => r.subs);
+    const installs = totals.rows.map((r) => r.installs);
+
+    // Rows arrive grouped by product and ordered by day; the first point of each is the baseline.
+    const byKey = new Map<string, { productKey: string; name: string; live: number[] }>();
+    for (const r of perProduct.rows) {
+      const entry = byKey.get(r.product_key) ?? { productKey: r.product_key, name: r.name, live: [] };
+      entry.live.push(r.live);
+      byKey.set(r.product_key, entry);
+    }
+    return {
+      days,
+      series: {
+        clientsActive: clients.slice(1),
+        subscriptionsLive: subs.slice(1),
+        installationsActive: installs.slice(1),
+      },
+      previous: { clientsActive: clients[0], subscriptionsLive: subs[0], installationsActive: installs[0] },
+      byProduct: [...byKey.values()].map((p) => ({ ...p, live: p.live.slice(1) })),
+    };
+  }
 }
 
 // Every route must declare @RequirePermission (a unit test scans for it).
@@ -89,6 +170,13 @@ export class DashboardController {
   @RequirePermission('client.read')
   summary() {
     return this.dashboard.summary();
+  }
+
+  // Same permission as the summary: the trends are the same figures over time.
+  @Get('trends')
+  @RequirePermission('client.read')
+  trends(@Query() query: Record<string, unknown>) {
+    return this.dashboard.trends(parseTrendDays(query.days));
   }
 }
 

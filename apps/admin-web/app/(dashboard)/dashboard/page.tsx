@@ -1,138 +1,215 @@
 'use client';
 
 import Link from 'next/link';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import { AreaChart } from '@/components/dashboard/AreaChart';
+import { InstallationsList } from '@/components/dashboard/InstallationsList';
+import { KeyCard } from '@/components/dashboard/KeyCard';
+import { KpiCard, type KpiTrend } from '@/components/dashboard/KpiCard';
+import { PeriodSwitch, type Period } from '@/components/dashboard/PeriodSwitch';
+import { StatusRing } from '@/components/dashboard/StatusRing';
+import { GlassCard } from '@/components/glass/GlassCard';
 import DataState from '@/components/DataState';
 import { useDashboard } from '@/hooks/useDashboard';
+import { useDashboardTrends } from '@/hooks/useDashboardTrends';
 import { useMe } from '@/hooks/useMe';
-import { formatDateTime } from '@/lib/format';
+import { useRecentInstallations } from '@/hooks/useRecentInstallations';
+import type { DashboardTrends } from '@/lib/schemas';
 import { can } from '@/lib/permissions';
 
-function Card({ title, children }: { title: string; children: ReactNode }) {
+function Panel({ title, subtitle, children, className }: { title: string; subtitle?: string; children: ReactNode; className?: string }) {
   return (
-    <section
-      aria-label={title}
-      className="rounded-lg border border-gray-200 bg-white p-5 dark:border-gray-700 dark:bg-gray-800"
-    >
-      <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">{title}</h2>
+    <GlassCard as="section" aria-label={title} className={`panel ${className ?? ''}`}>
+      <h2>{title}</h2>
+      {subtitle && <p className="panel-sub">{subtitle}</p>}
       {children}
-    </section>
+    </GlassCard>
   );
 }
 
 /**
- * One figure. `warn` is exposed as data-tone so tests and styles key on a stable
- * attribute rather than on class names.
+ * "+3 za 7 dana" / "+1 u odnosu na juče" from the cumulative series. "Danas" has no hourly data behind it, so it
+ * compares today's total with yesterday's (the last two points of the 7-day series); 7 and 30 compare today with the
+ * day before the window began (`previous`), which makes the delta cover exactly 7 or 30 days of change.
  */
-function Stat({ label, value, warn = false, testId }: { label: string; value: number; warn?: boolean; testId?: string }) {
+function delta(period: Period, series: number[], previous: number): KpiTrend | undefined {
+  if (series.length === 0) return undefined;
+  const last = series[series.length - 1];
+  const from = period === 'today' ? series[series.length - 2] : previous;
+  if (from === undefined) return undefined;
+  const diff = last - from;
+  const span = period === 'today' ? 'u odnosu na juče' : `za ${period} dana`;
+  if (diff === 0) return { text: `bez promene ${span}`, direction: 'flat' };
+  return diff > 0 ? { text: `▲ +${diff} ${span}`, direction: 'up' } : { text: `▼ −${-diff} ${span}`, direction: 'down' };
+}
+
+function TrendsPanel({
+  trends,
+  isLoading,
+  error,
+}: {
+  trends: DashboardTrends | undefined;
+  isLoading: boolean;
+  error: unknown;
+}) {
+  if (error && !trends) {
+    return (
+      <p role="alert" className="chart-empty">
+        {error instanceof Error && error.message ? error.message : 'Istorija nije dostupna.'}
+      </p>
+    );
+  }
+  if (isLoading || !trends) return <p role="status" className="chart-empty">Učitavanje...</p>;
   return (
-    <div
-      data-testid={testId}
-      data-tone={warn ? 'warning' : 'normal'}
-      className={
-        warn
-          ? 'rounded-md border-2 border-amber-400 bg-amber-50 px-3 py-2 dark:border-amber-500 dark:bg-amber-900/30'
-          : 'px-3 py-2'
-      }
-    >
-      <div className={warn ? 'text-2xl font-bold text-amber-800 dark:text-amber-300' : 'text-2xl font-bold'}>{value}</div>
-      <div className="text-sm text-gray-600 dark:text-gray-400">{label}</div>
-    </div>
+    <AreaChart
+      label="Pretplate po proizvodu"
+      series={trends.byProduct.map((p) => ({ label: p.name, values: p.live }))}
+      xLabels={{ start: trends.days === 30 ? 'pre 29 dana' : 'pre 6 dana', end: 'danas' }}
+    />
   );
 }
 
 export default function DashboardPage() {
   const { data, isLoading, error, refetch } = useDashboard();
   const { data: me } = useMe();
+  // Danas compares with yesterday, which the 7-day series already contains; only 30 dana needs its own window.
+  const [period, setPeriod] = useState<Period>('today');
+  const trendsQuery = useDashboardTrends(period === '30' ? 30 : 7);
+  const trends = trendsQuery.data;
+  const installations = useRecentInstallations(can(me, 'installation.read'));
 
   return (
-    <div className="space-y-6">
-      <h1 className="admin-heading text-2xl font-bold">Kontrolna tabla</h1>
+    <div className="dash">
       <DataState isLoading={isLoading} error={error} isEmpty={!data} onRetry={() => void refetch()}>
         {data && (
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            <Card title="Klijenti">
-              <div className="flex gap-4">
-                <Stat label="Aktivni" value={data.clients.active} />
-                <Stat label="Arhivirani" value={data.clients.archived} />
-              </div>
-            </Card>
+          <>
+            <div className="dash-toolbar">
+              <PeriodSwitch value={period} onChange={setPeriod} />
+            </div>
 
-            <Card title="Instalacije">
-              <div className="grid grid-cols-2 gap-2">
-                <Stat label="Na čekanju" value={data.installations.pending} />
-                <Stat label="Aktivne" value={data.installations.active} />
-                <Stat label="Opozvane" value={data.installations.revoked} />
-                <Stat
-                  testId="installations-silent"
-                  label="utihnule preko 24 h"
-                  value={data.installations.silentOver24h}
-                  warn={data.installations.silentOver24h > 0}
+            <section className="kpis" aria-label="Ključni pokazatelji">
+              <KpiCard
+                testId="kpi-clients"
+                label="Aktivni klijenti"
+                value={data.clients.active}
+                trend={trends ? delta(period, trends.series.clientsActive, trends.previous.clientsActive) : undefined}
+                spark={trends?.series.clientsActive}
+                sparkColor="var(--series-1)"
+              />
+              <KpiCard
+                testId="kpi-subscriptions"
+                label="Pretplate u radu"
+                value={data.subscriptions.reduce((n, s) => n + s.trial + s.active + s.pastDue, 0)}
+                trend={trends ? delta(period, trends.series.subscriptionsLive, trends.previous.subscriptionsLive) : undefined}
+                spark={trends?.series.subscriptionsLive}
+                sparkColor="var(--series-2)"
+              />
+              <KpiCard
+                testId="kpi-installations"
+                label="Aktivne instalacije"
+                value={data.installations.active}
+                tone={data.installations.silentOver24h > 0 ? 'warning' : 'normal'}
+                trend={{
+                  testId: 'installations-silent',
+                  tone: data.installations.silentOver24h > 0 ? 'warning' : 'normal',
+                  direction: data.installations.silentOver24h > 0 ? 'down' : 'flat',
+                  text:
+                    data.installations.silentOver24h > 0
+                      ? `▼ ${data.installations.silentOver24h} utihnule preko 24 h`
+                      : 'nijedna utihnula preko 24 h',
+                }}
+                spark={trends?.series.installationsActive}
+                sparkColor="var(--series-3)"
+              />
+              <KpiCard
+                testId="kpi-outbox"
+                label="Red događaja"
+                value={data.outbox.pending}
+                tone={data.outbox.stuck > 0 ? 'warning' : 'normal'}
+                badge={
+                  <span className="badge" data-testid="outbox-stuck" data-tone={data.outbox.stuck > 0 ? 'warning' : 'normal'}>
+                    {data.outbox.stuck > 0 ? `${data.outbox.stuck} zaglavljen${data.outbox.stuck === 1 ? '' : 'ih'}` : 'nema zaglavljenih'}
+                  </span>
+                }
+                trend={{ text: 'na čekanju' }}
+                // Only operators who may act on the queue get a way into it; the API enforces this regardless.
+                action={
+                  can(me, 'outbox.manage') ? (
+                    <Link href="/outbox" className="kpi-link">
+                      Red događaja
+                    </Link>
+                  ) : undefined
+                }
+              />
+            </section>
+
+            <section className="row2">
+              <Panel
+                title="Pretplate po proizvodu"
+                subtitle={`Probne, aktivne i kasne s plaćanjem, ${period === '30' ? 'poslednjih 30 dana' : 'poslednjih 7 dana'}`}
+              >
+                <TrendsPanel trends={trends} isLoading={trendsQuery.isLoading} error={trendsQuery.error} />
+              </Panel>
+              <Panel title="Stanje pretplata" subtitle="Svi proizvodi">
+                <StatusRing
+                  parts={[
+                    { label: 'Aktivne', value: data.subscriptions.reduce((n, s) => n + s.active, 0), tone: 'ok' },
+                    { label: 'Probne', value: data.subscriptions.reduce((n, s) => n + s.trial, 0), tone: 'accent' },
+                    { label: 'Kasne s plaćanjem', value: data.subscriptions.reduce((n, s) => n + s.pastDue, 0), tone: 'warn' },
+                    { label: 'Suspendovane', value: data.subscriptions.reduce((n, s) => n + s.suspended, 0), tone: 'danger' },
+                  ]}
                 />
-              </div>
-            </Card>
+              </Panel>
+            </section>
 
-            <Card title="Red događaja">
-              <div className="flex gap-4">
-                <Stat label="Na čekanju" value={data.outbox.pending} />
-                <Stat testId="outbox-stuck" label="Zaglavljeni" value={data.outbox.stuck} warn={data.outbox.stuck > 0} />
-              </div>
-              {/* Only operators who may act on the queue get a way into it; the API enforces this regardless. */}
-              {can(me, 'outbox.manage') && (
-                <Link href="/outbox" className="mt-3 inline-block text-sm font-medium text-primary-600 hover:underline">
-                  Red događaja
-                </Link>
+            <section className="row2">
+              {can(me, 'installation.read') && (
+                <Panel title="Instalacije" subtitle="Najnovije, sa poslednjim kontaktom">
+                  {installations.isLoading ? (
+                    <p role="status" className="chart-empty">Učitavanje...</p>
+                  ) : installations.error ? (
+                    <p role="alert" className="chart-empty">Instalacije nisu učitane.</p>
+                  ) : (
+                    <InstallationsList items={installations.data?.items ?? []} />
+                  )}
+                </Panel>
               )}
-            </Card>
+              <Panel title="Ključ za potpisivanje" subtitle="Aktivni ključ licenci">
+                <KeyCard activeKeyId={data.keys.activeKeyId} lastRotationAt={data.keys.lastRotationAt} />
+              </Panel>
+            </section>
 
-            <Card title="Ključ za potpisivanje">
-              {data.keys.activeKeyId ? (
-                <dl className="space-y-1 text-sm">
-                  <div>
-                    <dt className="text-gray-500 dark:text-gray-400">Aktivni ključ</dt>
-                    <dd className="font-mono">{data.keys.activeKeyId}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-gray-500 dark:text-gray-400">Poslednja rotacija</dt>
-                    <dd>{formatDateTime(data.keys.lastRotationAt)}</dd>
-                  </div>
-                </dl>
+            <Panel title="Brojevi po proizvodu">
+              {data.subscriptions.length === 0 ? (
+                <p className="chart-empty">Nema pretplata.</p>
               ) : (
-                <p className="text-sm text-gray-600 dark:text-gray-400">Nema aktivnog ključa</p>
-              )}
-            </Card>
-
-            <div className="md:col-span-2 xl:col-span-2">
-              <Card title="Pretplate">
-                {data.subscriptions.length === 0 ? (
-                  <p className="text-sm text-gray-600 dark:text-gray-400">Nema pretplata.</p>
-                ) : (
-                  <table className="w-full text-sm">
+                <div className="table-scroll">
+                  <table className="dash-table">
                     <thead>
-                      <tr className="text-left text-gray-500 dark:text-gray-400">
-                        <th scope="col" className="py-1 pr-4">Proizvod</th>
-                        <th scope="col" className="py-1 pr-4">Probne</th>
-                        <th scope="col" className="py-1 pr-4">Aktivne</th>
-                        <th scope="col" className="py-1 pr-4">Neplaćene</th>
-                        <th scope="col" className="py-1">Suspendovane</th>
+                      <tr>
+                        <th scope="col">Proizvod</th>
+                        <th scope="col">Probne</th>
+                        <th scope="col">Aktivne</th>
+                        <th scope="col">Neplaćene</th>
+                        <th scope="col">Suspendovane</th>
                       </tr>
                     </thead>
                     <tbody>
                       {data.subscriptions.map((s) => (
-                        <tr key={s.productKey} className="border-t border-gray-100 dark:border-gray-700">
-                          <td className="py-1 pr-4 font-medium">{s.productKey}</td>
-                          <td className="py-1 pr-4">{s.trial}</td>
-                          <td className="py-1 pr-4">{s.active}</td>
-                          <td className="py-1 pr-4">{s.pastDue}</td>
-                          <td className="py-1">{s.suspended}</td>
+                        <tr key={s.productKey}>
+                          <td className="font-medium">{s.productKey}</td>
+                          <td>{s.trial}</td>
+                          <td>{s.active}</td>
+                          <td>{s.pastDue}</td>
+                          <td>{s.suspended}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
-                )}
-              </Card>
-            </div>
-          </div>
+                </div>
+              )}
+            </Panel>
+          </>
         )}
       </DataState>
     </div>

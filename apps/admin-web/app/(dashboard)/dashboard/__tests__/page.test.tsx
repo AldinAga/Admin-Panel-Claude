@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
-import type { Dashboard } from '@/lib/schemas';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { Dashboard, DashboardTrends } from '@/lib/schemas';
 import DashboardPage from '@/app/(dashboard)/dashboard/page';
 
-const base = {
+const base: Dashboard = {
   clients: { active: 17, archived: 4 },
   subscriptions: [
     { productKey: 'hotel', trial: 3, active: 21, pastDue: 5, suspended: 2 },
@@ -15,25 +15,65 @@ const base = {
   outbox: { pending: 11, stuck: 2 },
   keys: { activeKeyId: 'key-2026-10', lastRotationAt: '2026-09-15T08:30:00.000Z' },
 };
+const baseTrends = (days: 7 | 30): DashboardTrends => {
+  const ramp = (from: number, to: number) => Array.from({ length: days }, (_, i) => from + Math.round(((to - from) * i) / (days - 1)));
+  return {
+    days,
+    series: { clientsActive: ramp(10, 17), subscriptionsLive: ramp(50, 73), installationsActive: ramp(30, 42) },
+    previous: { clientsActive: 9, subscriptionsLive: 48, installationsActive: 29 },
+    byProduct: [
+      { productKey: 'hotel', name: 'Hotelski sistem', live: ramp(20, 29) },
+      { productKey: 'pos', name: 'Ugostiteljski POS', live: ramp(30, 44) },
+    ],
+  };
+};
+const emptyDashboard: Dashboard = {
+  clients: { active: 0, archived: 0 },
+  subscriptions: [],
+  installations: { pending: 0, active: 0, revoked: 0, silentOver24h: 0 },
+  outbox: { pending: 0, stuck: 0 },
+  keys: { activeKeyId: null, lastRotationAt: null },
+};
+const emptyTrends = (days: 7 | 30): DashboardTrends => ({
+  days,
+  series: {
+    clientsActive: Array(days).fill(0),
+    subscriptionsLive: Array(days).fill(0),
+    installationsActive: Array(days).fill(0),
+  },
+  previous: { clientsActive: 0, subscriptionsLive: 0, installationsActive: 0 },
+  byProduct: [],
+});
+const installationItems = [
+  { id: 'i1', subscriptionId: 's1', clientId: 'c1', clientName: 'Restoran Terazije', productKey: 'pos', kind: 'on_prem', name: 'Kasa 1', status: 'active', version: '1.0', releaseChannel: 'stable', lastHeartbeatAt: new Date(Date.now() - 2 * 60_000).toISOString(), createdAt: '2026-10-01T10:00:00.000Z', latestRevision: 1, latestValidUntil: null },
+  { id: 'i2', subscriptionId: 's2', clientId: 'c2', clientName: 'Bistro Dunav', productKey: 'pos', kind: 'on_prem', name: 'Kasa 2', status: 'active', version: '1.0', releaseChannel: 'stable', lastHeartbeatAt: new Date(Date.now() - 50 * 3_600_000).toISOString(), createdAt: '2026-09-01T10:00:00.000Z', latestRevision: 1, latestValidUntil: null },
+];
 const me = {
   id: 'o1',
   email: 'a@b.rs',
   name: 'A',
   roles: ['owner'],
-  permissions: ['outbox.manage'],
+  permissions: ['outbox.manage', 'installation.read'],
   expiresAt: new Date(Date.now() + 8 * 3600_000).toISOString(),
 };
 
 let dashboard: Dashboard;
+let trends: (days: 7 | 30) => DashboardTrends;
 let permissions: string[];
 let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   dashboard = base;
-  permissions = ['outbox.manage'];
+  trends = baseTrends;
+  permissions = ['outbox.manage', 'installation.read'];
   fetchMock = vi.fn().mockImplementation(async (url: string) => {
     if (url === '/api/auth/me') return new Response(JSON.stringify({ ...me, permissions }), { status: 200 });
     if (url === '/api/admin/dashboard') return new Response(JSON.stringify(dashboard), { status: 200 });
+    if (url === '/api/admin/dashboard/trends?days=7') return new Response(JSON.stringify(trends(7)), { status: 200 });
+    if (url === '/api/admin/dashboard/trends?days=30') return new Response(JSON.stringify(trends(30)), { status: 200 });
+    if (url.startsWith('/api/admin/installations')) {
+      return new Response(JSON.stringify({ items: installationItems, nextCursor: null }), { status: 200 });
+    }
     return new Response('{}', { status: 404 });
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -41,6 +81,8 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
 });
+
+const called = (url: string) => fetchMock.mock.calls.some(([u]) => u === url);
 
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -51,33 +93,55 @@ function renderPage() {
 }
 
 describe('DashboardPage', () => {
-  it('shows every figure from the response', async () => {
+  it('has no heading of its own: the shell top bar already carries the title', async () => {
     renderPage();
-    const clients = await screen.findByRole('region', { name: 'Klijenti' });
-    expect(within(clients).getByText('17')).toBeTruthy();
-    expect(within(clients).getByText('4')).toBeTruthy();
+    await screen.findByTestId('kpi-clients');
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+  });
 
-    const subs = screen.getByRole('region', { name: 'Pretplate' });
+  it('shows the KPI figures from the response', async () => {
+    renderPage();
+    const clients = await screen.findByTestId('kpi-clients');
+    expect(within(clients).getByText('17')).toBeTruthy();
+    // trial + active + past due across both products: 3+21+5 + 6+31+7
+    expect(within(screen.getByTestId('kpi-subscriptions')).getByText('73')).toBeTruthy();
+    expect(within(screen.getByTestId('kpi-installations')).getByText('42')).toBeTruthy();
+    expect(within(screen.getByTestId('kpi-outbox')).getByText('11')).toBeTruthy();
+  });
+
+  it('shows every subscription count per product in the table', async () => {
+    renderPage();
+    const subs = await screen.findByRole('region', { name: 'Brojevi po proizvodu' });
     const hotel = within(subs).getByRole('row', { name: /hotel/ });
     expect(within(hotel).getAllByRole('cell').map((c) => c.textContent)).toEqual(['hotel', '3', '21', '5', '2']);
     const pos = within(subs).getByRole('row', { name: /pos/ });
     expect(within(pos).getAllByRole('cell').map((c) => c.textContent)).toEqual(['pos', '6', '31', '7', '1']);
-
-    const inst = screen.getByRole('region', { name: 'Instalacije' });
-    for (const n of ['8', '42', '9', '3']) expect(within(inst).getByText(n)).toBeTruthy();
-
-    const outbox = screen.getByRole('region', { name: 'Red događaja' });
-    expect(within(outbox).getByText('11')).toBeTruthy();
-    expect(within(outbox).getByText('2')).toBeTruthy();
-
-    const keys = screen.getByRole('region', { name: 'Ključ za potpisivanje' });
-    expect(within(keys).getByText('key-2026-10')).toBeTruthy();
-    expect(within(keys).getByText('15.09.2026', { exact: false })).toBeTruthy();
   });
 
-  it('marks stuck events as a warning when there are some', async () => {
+  it('draws the status ring with its legend from the subscription totals', async () => {
+    renderPage();
+    const ring = await screen.findByRole('img', { name: /Stanje pretplata/ });
+    expect(ring.getAttribute('aria-label')).toContain('Aktivne 52');
+    expect(ring.getAttribute('aria-label')).toContain('Probne 9');
+    expect(ring.getAttribute('aria-label')).toContain('Kasne s plaćanjem 12');
+    expect(ring.getAttribute('aria-label')).toContain('Suspendovane 3');
+  });
+
+  it('draws one area chart series per product, described for assistive technology', async () => {
+    renderPage();
+    const chart = await screen.findByRole('img', { name: /Pretplate po proizvodu/ });
+    const label = chart.getAttribute('aria-label') ?? '';
+    expect(label).toContain('Hotelski sistem');
+    expect(label).toContain('Ugostiteljski POS');
+    expect(chart.querySelectorAll('path[data-series]').length).toBe(2);
+  });
+
+  it('marks stuck events and silent installations as warnings when there are some', async () => {
     renderPage();
     expect((await screen.findByTestId('outbox-stuck')).getAttribute('data-tone')).toBe('warning');
+    const silent = screen.getByTestId('installations-silent');
+    expect(silent.getAttribute('data-tone')).toBe('warning');
+    expect(silent.textContent).toContain('utihnule preko 24 h');
   });
 
   it('does not warn when nothing is stuck or silent', async () => {
@@ -87,11 +151,70 @@ describe('DashboardPage', () => {
     expect(screen.getByTestId('installations-silent').getAttribute('data-tone')).toBe('normal');
   });
 
-  it('emphasises silent installations', async () => {
+  it('a system with no clients, products or subscriptions says "Još nema podataka" instead of an empty chart', async () => {
+    dashboard = emptyDashboard;
+    trends = emptyTrends;
+    const { container } = renderPage();
+    const chartCard = await screen.findByRole('region', { name: 'Pretplate po proizvodu' });
+    await waitFor(() => expect(within(chartCard).getAllByText('Još nema podataka').length).toBeGreaterThan(0));
+    expect(screen.queryByRole('img', { name: /Pretplate po proizvodu/ })).toBeNull();
+    expect(screen.queryByRole('img', { name: /Stanje pretplata/ })).toBeNull();
+    const ringCard = screen.getByRole('region', { name: 'Stanje pretplata' });
+    expect(within(ringCard).getByText('Još nema podataka')).toBeTruthy();
+    // Nothing may degrade into NaN or Infinity anywhere on the page (empty axis, 0/0 ring slices, flat sparkline).
+    expect(container.textContent).not.toMatch(/NaN|Infinity|undefined/);
+    expect(container.innerHTML).not.toMatch(/NaN|Infinity/);
+    expect(within(screen.getByTestId('kpi-clients')).getByText('0')).toBeTruthy();
+  });
+
+  it('Danas compares today with yesterday, and every period asks the API for the matching window', async () => {
     renderPage();
-    const silent = await screen.findByTestId('installations-silent');
+    await screen.findByTestId('kpi-clients');
+    await waitFor(() => expect(called('/api/admin/dashboard/trends?days=7')).toBe(true));
+    // clientsActive: ...,16,17 -> +1 compared with yesterday
+    await waitFor(() => expect(within(screen.getByTestId('kpi-clients')).getByText(/\+1 u odnosu na juče/)).toBeTruthy());
+    expect(called('/api/admin/dashboard/trends?days=30')).toBe(false);
+
+    const group = screen.getByRole('radiogroup', { name: 'Period' });
+    fireEvent.click(within(group).getByRole('radio', { name: '30 dana' }));
+    await waitFor(() => expect(called('/api/admin/dashboard/trends?days=30')).toBe(true));
+    await waitFor(() => expect(within(screen.getByTestId('kpi-clients')).getByText(/\+8 za 30 dana/)).toBeTruthy());
+
+    fireEvent.click(within(group).getByRole('radio', { name: '7 dana' }));
+    await waitFor(() => expect(within(screen.getByTestId('kpi-clients')).getByText(/\+8 za 7 dana/)).toBeTruthy());
+    expect(within(group).getByRole('radio', { name: '7 dana' }).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('keeps showing the figures when the trends request fails, and says the history is unavailable', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/auth/me') return new Response(JSON.stringify({ ...me, permissions }), { status: 200 });
+      if (url === '/api/admin/dashboard') return new Response(JSON.stringify(dashboard), { status: 200 });
+      if (url.startsWith('/api/admin/installations')) return new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 });
+      return new Response(JSON.stringify({ code: 'boom', message: 'Istorija nije dostupna.' }), { status: 500 });
+    });
+    renderPage();
+    expect(within(await screen.findByTestId('kpi-clients')).getByText('17')).toBeTruthy();
+    expect(await screen.findByText('Istorija nije dostupna.')).toBeTruthy();
+  });
+
+  it('lists the newest installations with their last contact, for operators who may read them', async () => {
+    renderPage();
+    const card = await screen.findByRole('region', { name: 'Instalacije' });
+    await waitFor(() => expect(within(card).getByText('Restoran Terazije')).toBeTruthy());
+    expect(within(card).getByText('Bistro Dunav')).toBeTruthy();
+    const fresh = within(card).getByText('Restoran Terazije').closest('li')!;
+    const silent = within(card).getByText('Bistro Dunav').closest('li')!;
+    expect(fresh.getAttribute('data-tone')).toBe('ok');
     expect(silent.getAttribute('data-tone')).toBe('warning');
-    expect(silent.textContent).toContain('utihnule preko 24 h');
+  });
+
+  it('does not request the installation list without installation.read', async () => {
+    permissions = ['outbox.manage'];
+    renderPage();
+    await screen.findByTestId('kpi-clients');
+    await waitFor(() => expect(called('/api/auth/me')).toBe(true));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(fetchMock.mock.calls.some(([u]) => String(u).startsWith('/api/admin/installations'))).toBe(false);
   });
 
   it('links to the outbox for operators who can manage it', async () => {
@@ -105,7 +228,7 @@ describe('DashboardPage', () => {
     renderPage();
     await screen.findByTestId('outbox-stuck');
     // The permission arrives with its own request; wait until it has settled before asserting absence.
-    await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => u === '/api/auth/me')).toBe(true));
+    await waitFor(() => expect(called('/api/auth/me')).toBe(true));
     await new Promise((r) => setTimeout(r, 30));
     expect(screen.queryByRole('link', { name: /red događaja/i })).toBeNull();
   });
@@ -129,10 +252,19 @@ describe('DashboardPage', () => {
     expect(screen.queryByText('Zabranjeno.')).toBeNull();
   });
 
+  it('shows the active key, its last rotation and the age of the key', async () => {
+    renderPage();
+    const keys = await screen.findByRole('region', { name: 'Ključ za potpisivanje' });
+    expect(within(keys).getByText('key-2026-10')).toBeTruthy();
+    expect(within(keys).getByText('15.09.2026', { exact: false })).toBeTruthy();
+    expect(within(keys).getByRole('progressbar').getAttribute('aria-valuenow')).not.toBeNull();
+  });
+
   it('says so when no key was ever rotated', async () => {
     dashboard = { ...base, keys: { activeKeyId: null, lastRotationAt: null } };
     renderPage();
     const keys = await screen.findByRole('region', { name: 'Ključ za potpisivanje' });
     expect(within(keys).getByText('Nema aktivnog ključa')).toBeTruthy();
+    expect(within(keys).queryByRole('progressbar')).toBeNull();
   });
 });

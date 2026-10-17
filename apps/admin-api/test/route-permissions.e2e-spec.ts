@@ -45,6 +45,15 @@ describe('every /admin/v1 route is protected (central scan of the running app)',
     expect(names).toEqual(expect.arrayContaining(['ClientsController', 'ProductsController', 'PlansController', 'SubscriptionsController', 'OperatorsController', 'AuditController', 'AuthController', 'KeysAdminController', 'InstallationsAdminController', 'InstallationsRevokeController', 'InstallationsReadController', 'CatalogueController', 'DashboardController', 'SubscriptionsReadController', 'OutboxController', 'ServiceTokensController', 'OwnerInviteController']));
   });
 
+  it('the dashboard trends route is part of the scan and needs the same permission as the summary', () => {
+    const dashboard = adminControllers().find((c) => c.ctor.name === 'DashboardController')!;
+    const handlers = new Map(routeHandlers(dashboard.ctor));
+    expect([...handlers.keys()].sort()).toEqual(['summary', 'trends']);
+    expect(Reflect.getMetadata(PERMISSION_METADATA, handlers.get('trends')!)).toBe(
+      Reflect.getMetadata(PERMISSION_METADATA, handlers.get('summary')!),
+    );
+  });
+
   it('no route lacks @RequirePermission / @AnySession, and every protected one has the operator guard', () => {
     const missing: string[] = [];
     let routes = 0;

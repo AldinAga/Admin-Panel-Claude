@@ -262,6 +262,23 @@ silentOver24h }, outbox: { pending, stuck }, keys: { activeKeyId,
 lastRotationAt } }`. `silentOver24h` counts active installations with no
 heartbeat in 24 hours (or never).
 
+### GET /admin/v1/dashboard/trends
+
+`client.read` (same as the summary). Query `days` is required and must be `7` or `30`
+(anything else, a repeat or a missing value: `400 validation_error`). Response
+`{ days, series: { clientsActive, subscriptionsLive, installationsActive },
+previous: { clientsActive, subscriptionsLive, installationsActive }, byProduct: [{
+productKey, name, live }] }`. Every array has exactly `days` integers, oldest first,
+one per UTC day, the last being today; `previous` is the same totals at the end of
+the day before the window, so `last - previous` is the change over the window.
+"Live" subscriptions are `trial`, `active` and `past_due`. The schema keeps no
+status history, so a point counts rows created by the end of that day that have the
+wanted status NOW: a subscription cancelled yesterday leaves the whole series, and
+the last point always equals the live total of `GET /dashboard`. `byProduct` lists
+every product (a product nobody subscribed to is a flat zero line) ordered by key.
+The web "Danas" period uses the 7-day series and compares its last two points
+(today with yesterday); there is no hourly data.
+
 ### GET /admin/v1/audit
 
 `audit.read`. Newest first. Query: `entityType`, `entityId` (needs `entityType`,

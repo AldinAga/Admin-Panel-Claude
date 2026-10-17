@@ -1090,6 +1090,377 @@ html:not(.dark) {
   }
 }
 
+/*
+ * Dashboard (Task 3): KPI cards, charts, ring, lists. Series colours are tokens so the charts follow the theme;
+ * the light values are darker to keep 3:1 against the pale glass (graphics need 3:1, text 4.5:1).
+ */
+:root {
+  --series-1: #7c8cff;
+  --series-2: #2fe0c0;
+  --series-3: #ff5fa8;
+  --series-4: #ffb547;
+  --ok-text: var(--ok);
+  --warn-text: var(--warn);
+  --danger-text: var(--danger);
+}
+html:not(.dark) {
+  --series-1: #5163e6;
+  --series-2: #0f9d84;
+  --series-3: #d62f83;
+  --series-4: #c77700;
+  /* Status colours used as TEXT on pale glass need 4.5:1; the pastel dark-theme ones do not reach it. */
+  --ok-text: #0b6e48;
+  --warn-text: #8a4f00;
+  --danger-text: #a8203d;
+}
+
+@layer components {
+  .dash {
+    display: grid;
+    gap: 18px;
+    min-width: 0;
+  }
+  .dash > * {
+    min-width: 0;
+  }
+  .dash-toolbar {
+    display: flex;
+    justify-content: flex-end;
+  }
+  .seg-period button {
+    width: 84px;
+    padding: 7px 0;
+  }
+  .seg-period .seg-pill {
+    width: 84px;
+  }
+
+  .kpis {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 18px;
+  }
+  .kpi {
+    position: relative;
+    min-width: 0;
+    padding: 20px 22px;
+    overflow: hidden;
+  }
+  .kpi[data-tone='warning'] {
+    box-shadow: var(--shadow), inset 0 0 0 1px color-mix(in srgb, var(--warn) 55%, transparent);
+  }
+  .kpi-label {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--text-soft);
+  }
+  .kpi-value {
+    margin: 6px 0 2px;
+    font-size: 34px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+  }
+  .kpi-trend {
+    max-width: calc(100% - 118px);
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-soft);
+  }
+  .kpi-trend-up {
+    color: var(--ok-text, var(--ok));
+  }
+  .kpi-trend-down {
+    color: var(--danger-text, var(--danger));
+  }
+  .kpi-trend[data-tone='warning'] {
+    color: var(--warn-text, var(--warn));
+  }
+  .kpi-action {
+    margin-top: 8px;
+  }
+  .kpi-link {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .spark {
+    position: absolute;
+    right: 16px;
+    bottom: 16px;
+    width: 110px;
+    height: 40px;
+    opacity: 0.9;
+  }
+  .badge {
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--row);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-soft);
+  }
+  .badge[data-tone='warning'] {
+    background: color-mix(in srgb, var(--warn) 22%, transparent);
+    color: var(--warn-text, var(--warn));
+  }
+
+  .row2 {
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+    gap: 18px;
+  }
+  .row2 > :only-child {
+    grid-column: 1 / -1;
+  }
+  .panel {
+    min-width: 0;
+    padding: 22px;
+  }
+  .panel h2 {
+    margin: 0 0 4px;
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .panel-sub {
+    margin: 0;
+    font-size: 13px;
+    color: var(--text-soft);
+  }
+
+  .chart {
+    display: block;
+    width: 100%;
+    height: 220px;
+    margin-top: 12px;
+    overflow: visible;
+  }
+  .chart-axis {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 6px;
+    font-size: 12px;
+    color: var(--text-soft);
+  }
+  .chart-empty {
+    margin: 18px 0 6px;
+    padding: 28px 12px;
+    border-radius: 16px;
+    background: var(--row);
+    text-align: center;
+    font-size: 14px;
+    color: var(--text-soft);
+  }
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ring-wrap {
+    display: flex;
+    align-items: center;
+    gap: 22px;
+    margin-top: 14px;
+  }
+  .ring-svg {
+    flex: none;
+    transform: rotate(0deg);
+  }
+  .legend {
+    display: grid;
+    gap: 10px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 13.5px;
+  }
+  .legend-row {
+    grid-auto-flow: column;
+    justify-content: start;
+    gap: 22px;
+    margin-top: 12px;
+  }
+  .legend li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .legend-dot {
+    flex: none;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+  }
+
+  .list {
+    display: grid;
+    gap: 8px;
+    margin: 12px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .list li {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    padding: 10px 12px;
+    border-radius: 14px;
+    background: var(--row);
+  }
+  .list-link {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 500;
+  }
+  .list-link:hover {
+    text-decoration: underline;
+  }
+  .list-sub {
+    font-weight: 400;
+    color: var(--text-soft);
+  }
+  .list .right {
+    margin-left: auto;
+    flex: none;
+    font-size: 12.5px;
+    color: var(--text-soft);
+  }
+  .status-dot {
+    flex: none;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--ok);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--ok) 18%, transparent);
+  }
+  .status-dot-warning {
+    background: var(--warn);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--warn) 18%, transparent);
+  }
+  .status-dot-off {
+    background: var(--danger);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--danger) 18%, transparent);
+  }
+
+  .key-id {
+    margin: 14px 0 4px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 22px;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+  }
+  .key-sub,
+  .key-sub-value {
+    margin: 0;
+    font-size: 13px;
+    color: var(--text-soft);
+  }
+  .key-bar {
+    height: 8px;
+    margin-top: 14px;
+    border-radius: 999px;
+    background: var(--edge-soft);
+    overflow: hidden;
+  }
+  .key-bar > div {
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, var(--series-1), var(--series-3));
+  }
+  .key-bar[data-tone='warning'] > div {
+    background: var(--warn);
+  }
+  .key-bar + .key-sub {
+    margin-top: 8px;
+  }
+
+  .table-scroll {
+    margin-top: 10px;
+    overflow-x: auto;
+  }
+  .dash-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+  }
+  .dash-table th {
+    padding: 6px 16px 6px 0;
+    text-align: left;
+    font-weight: 500;
+    white-space: nowrap;
+    color: var(--text-soft);
+  }
+  .dash-table td {
+    padding: 8px 16px 8px 0;
+    border-top: 1px solid var(--edge-soft);
+  }
+}
+
+/* Same breakpoints as the shell: two KPI columns on tablets, one on the narrowest phones. */
+@media (max-width: 1100px) {
+  .kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .row2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 900px) {
+  .dash-toolbar {
+    justify-content: stretch;
+  }
+  .dash-toolbar .seg {
+    width: 100%;
+  }
+  .dash-toolbar .seg-period button {
+    flex: 1;
+    width: auto;
+  }
+  .dash-toolbar .seg-period .seg-pill {
+    width: calc((100% - 8px) / 3);
+  }
+  .kpi {
+    padding: 16px;
+  }
+  .kpi-value {
+    font-size: 28px;
+  }
+  .spark {
+    right: 12px;
+    bottom: 12px;
+    width: 70px;
+    height: 28px;
+  }
+  .kpi-trend {
+    max-width: calc(100% - 82px);
+  }
+  .chart {
+    height: 170px;
+  }
+  .ring-wrap {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .legend-row {
+    grid-auto-flow: row;
+    gap: 8px;
+  }
+}
+@media (max-width: 380px) {
+  .kpis {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .shell-side,
   .btn-glass,

@@ -2,7 +2,8 @@ import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { generateTotp } from '../../admin-api/src/operators/totp';
-import { E2E_OWNER } from './ports';
+import { seedSampleFleet } from '../../admin-api/test/sample-fleet';
+import { E2E_DATABASE_URL, E2E_OWNER } from './ports';
 
 /**
  * Visual evidence for the glass shell, not a behaviour test: it signs in against the real stack and saves
@@ -20,10 +21,11 @@ const SIZES = [
 ] as const;
 const SCHEMES = ['light', 'dark'] as const;
 
-async function shot(page: Page, name: string) {
+// The dashboard is taller than the viewport; its shots capture the whole page so the lower cards are evidenced too.
+async function shot(page: Page, name: string, fullPage = false) {
   // Let the entry animations (page fade, dialog) and the spring settle before the frame is taken.
   await page.waitForTimeout(900);
-  await page.screenshot({ path: resolve(OUT!, `${name}.png`), fullPage: false });
+  await page.screenshot({ path: resolve(OUT!, `${name}.png`), fullPage });
 }
 
 test('shell screenshots', async ({ page }) => {
@@ -51,6 +53,20 @@ test('shell screenshots', async ({ page }) => {
   await page.getByRole('button', { name: 'Prijavi se' }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
 
+  // The brand-new system first: no clients, products or subscriptions, so every chart must say "Još nema podataka".
+  for (const size of SIZES) {
+    for (const scheme of SCHEMES) {
+      await page.setViewportSize({ width: size.width, height: size.height });
+      await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+      await page.goto('/dashboard');
+      await expect(page.getByText('Još nema podataka').first()).toBeVisible();
+      await shot(page, `dashboard-empty-${size.name}-${scheme}`, true);
+    }
+  }
+
+  // Then a populated fleet written straight to the database, so the dashboard shows real rows and real trends.
+  await seedSampleFleet(E2E_DATABASE_URL);
+
   for (const size of SIZES) {
     for (const scheme of SCHEMES) {
       await page.setViewportSize({ width: size.width, height: size.height });
@@ -58,7 +74,9 @@ test('shell screenshots', async ({ page }) => {
 
       await page.goto('/dashboard');
       await expect(page.getByTestId('topbar-title')).toHaveText('Kontrolna tabla');
-      await shot(page, `dashboard-${size.name}-${scheme}`);
+      await expect(page.getByRole('img', { name: /Pretplate po proizvodu/ })).toBeVisible();
+      await expect(page.getByText('Picerija Dorćol').first()).toBeVisible();
+      await shot(page, `dashboard-${size.name}-${scheme}`, true);
 
       await page.goto('/clients');
       await expect(page.getByRole('navigation', { name: 'Brze akcije' })).toBeVisible();

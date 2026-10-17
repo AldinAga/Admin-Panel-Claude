@@ -47,6 +47,22 @@ export const dashboardSchema = z.object({
 });
 export type Dashboard = z.infer<typeof dashboardSchema>;
 
+/**
+ * `GET /admin/v1/dashboard/trends?days=7|30` (docs/admin-api.md). Every array has exactly `days` points, oldest first,
+ * the last being today (UTC); `previous` is the same totals the day before the window starts.
+ */
+export const dashboardTrendsSchema = z.object({
+  days: z.union([z.literal(7), z.literal(30)]),
+  series: z.object({
+    clientsActive: z.array(z.number()),
+    subscriptionsLive: z.array(z.number()),
+    installationsActive: z.array(z.number()),
+  }),
+  previous: z.object({ clientsActive: z.number(), subscriptionsLive: z.number(), installationsActive: z.number() }),
+  byProduct: z.array(z.object({ productKey: z.string(), name: z.string(), live: z.array(z.number()) })),
+});
+export type DashboardTrends = z.infer<typeof dashboardTrendsSchema>;
+
 /** One audit event. `before`/`after` are free-form snapshots, so they stay `unknown` and are only displayed. */
 export const auditEventSchema = z.object({
   id: z.union([z.string(), z.number()]),
