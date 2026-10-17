@@ -54,24 +54,33 @@ function fold(s: string): string {
 interface Found {
   clients: Client[];
   installations: InstallationListItem[];
+  /** True when some installation lookups failed: what is shown is then incomplete, and the palette says so. */
+  installationsFailed: boolean;
 }
 
 /**
  * Clients by name through the list endpoint's `q` filter. The installations list has no text filter, so installations
  * are those of the best-matching clients (filtered by `clientId`, which it does support) and carry their client's
- * name: what the palette shows is exactly what the endpoints returned, never a guess.
+ * name: what the palette shows is exactly what the endpoints returned, never a guess. Only a failure of the clients
+ * request fails the search; a failed installation lookup leaves the rest and is reported through `installationsFailed`.
  */
 async function searchFleet(term: string, withInstallations: boolean): Promise<Found> {
   const clients = await api('GET', `clients?q=${encodeURIComponent(term)}&limit=${CLIENT_LIMIT}`, { schema: clientPageSchema });
-  if (!withInstallations) return { clients: clients.items, installations: [] };
-  const pages = await Promise.all(
+  if (!withInstallations) return { clients: clients.items, installations: [], installationsFailed: false };
+  // allSettled: the clients are already in hand, so one failed installation lookup must not blank them.
+  const settled = await Promise.allSettled(
     clients.items
       .slice(0, INSTALLATION_CLIENTS)
       .map((c) =>
         api('GET', `installations?clientId=${encodeURIComponent(c.id)}&limit=${INSTALLATION_LIMIT}`, { schema: installationPageSchema })
       )
   );
-  return { clients: clients.items, installations: pages.flatMap((p) => p.items).slice(0, INSTALLATION_LIMIT) };
+  const pages = settled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+  return {
+    clients: clients.items,
+    installations: pages.flatMap((p) => p.items).slice(0, INSTALLATION_LIMIT),
+    installationsFailed: pages.length < settled.length,
+  };
 }
 
 /**
@@ -218,9 +227,12 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
       e.preventDefault();
       const step = e.key === 'ArrowDown' ? 1 : -1;
       setActive((current + step + entries.length) % entries.length);
-    } else if (e.key === 'Enter' && current >= 0) {
+    } else if (e.key === 'Enter') {
       e.preventDefault();
-      go(entries[current]!);
+      // While a search is pending the list on screen is about to change (and its first row is a shortcut that only
+      // happens to match the first letters). Opening it now would be opening something the operator never chose.
+      if (searching) return;
+      if (current >= 0) go(entries[current]!);
     }
   }
 
@@ -228,6 +240,7 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
 
   // Not "nothing" while `me` is still loading: the shortcuts are simply not known yet, and saying there are none
   // would be untrue.
+  const installationsMissing = !!found?.installationsFailed;
   const nothing = !!me && entries.length === 0 && !searching && !failed;
   const groups: { name: string; items: { entry: Entry; index: number }[] }[] = [];
   entries.forEach((entry, index) => {
@@ -312,9 +325,9 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
           ))}
         </div>
 
-        {/* One polite status line: searching, nothing found, or a note that only shortcuts matched. */}
+        {/* One polite status line: searching, nothing found, or that the installations part of the answer is missing. */}
         <p role="status" className="palette-status">
-          {searching ? 'Pretraga…' : nothing ? 'Nema rezultata' : ''}
+          {searching ? 'Pretraga…' : nothing ? 'Nema rezultata' : installationsMissing ? 'Instalacije trenutno nisu dostupne' : ''}
         </p>
         {failed && (
           <p role="alert" className="palette-error">

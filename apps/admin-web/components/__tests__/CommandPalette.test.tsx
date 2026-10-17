@@ -361,6 +361,53 @@ describe('search requests', () => {
     expect(input()).toHaveAttribute('aria-expanded', 'false');
   });
 
+  it('ignores Enter while a search is pending, in the debounce window and while the request is in flight', async () => {
+    let release: (r: Response) => void = () => {};
+    handler = (url) =>
+      url.pathname.endsWith('/clients') ? new Promise<Response>((res) => (release = res)) : json({ items: [], nextCursor: null });
+    renderPalette();
+    await ready();
+    // "ab" already matches a page shortcut ("Kontrolna tabla"), which Enter must not open on the operator's behalf.
+    await userEvent.type(input(), 'ab{Enter}');
+    expect(push).not.toHaveBeenCalled();
+    await waitFor(() => expect(calls.some((c) => c.startsWith('clients?q=ab'))).toBe(true));
+    await userEvent.keyboard('{Enter}');
+    expect(push).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toHaveTextContent('Pretraga…');
+    await act(async () => release(json({ items: [client('c9', 'Abaka')], nextCursor: null })));
+    await screen.findByRole('option', { name: 'Abaka' });
+    await userEvent.keyboard('{Enter}');
+    expect(push).toHaveBeenCalledWith('/clients/c9');
+  });
+
+  it('keeps the clients and says so when only the installations could not be loaded', async () => {
+    handler = (url) => (url.pathname.endsWith('/installations') ? json({ code: 'boom', message: 'x' }, 500) : fleet()(url));
+    renderPalette();
+    await ready();
+    await userEvent.type(input(), 'pic');
+    expect(await screen.findByRole('option', { name: 'Picerija Dorćol' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Instalacije trenutno nisu dostupne'));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /Kasa 1/ })).not.toBeInTheDocument();
+  });
+
+  it('shows what loaded when one of several installation lookups fails', async () => {
+    handler = (url) => {
+      if (url.pathname.endsWith('/clients')) {
+        return json({ items: [client('c1', 'Alfa'), client('c2', 'Alfa dva')], nextCursor: null });
+      }
+      return url.searchParams.get('clientId') === 'c2'
+        ? json({ code: 'boom', message: 'x' }, 500)
+        : json({ items: [installation('i1', 'c1', 'Alfa', 'Kasa 1')], nextCursor: null });
+    };
+    renderPalette();
+    await ready();
+    await userEvent.type(input(), 'alf');
+    expect(await screen.findByRole('option', { name: /Kasa 1/ })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Alfa dva' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Instalacije trenutno nisu dostupne'));
+  });
+
   it('says so when the search fails, and keeps the page shortcuts usable', async () => {
     handler = () => json({ code: 'boom', message: 'x' }, 500);
     renderPalette();
@@ -442,6 +489,28 @@ describe('stylesheet contract', () => {
   it('keeps the search button reachable on a phone, where there is no Ctrl K', () => {
     expect(css).not.toMatch(/\.search-pill \{\s*display: none/);
     expect(css).toMatch(/@media \(max-width: 900px\)[\s\S]*?\.search-pill > span \{[^}]*clip: rect/);
+  });
+
+  /** The text of the first `@media (max-width: <px>px)` block that declares `marker`. */
+  function mediaBlock(px: number, marker: string): string {
+    const head = `@media (max-width: ${px}px) {`;
+    let at = css.indexOf(head);
+    while (at >= 0) {
+      const body = css.slice(at, css.indexOf('\n}\n', at));
+      if (body.includes(marker)) return body;
+      at = css.indexOf(head, at + 1);
+    }
+    return '';
+  }
+
+  it('gives every phone touch target 44 px: search button, menu button, close button and result rows', () => {
+    const tablet = mediaBlock(900, '.search-pill {');
+    expect(tablet).toMatch(/\.search-pill \{[^}]*display: grid[^}]*width: 44px[^}]*height: 44px[^}]*padding: 0/);
+    expect(tablet).toMatch(/\.search-pill \{[^}]*place-items: center/);
+    const phone = mediaBlock(600, '.palette-close');
+    expect(phone).toMatch(/\.palette-close \{[^}]*width: 44px[^}]*height: 44px/);
+    expect(phone).toMatch(/\.palette-option \{[^}]*min-height: 44px/);
+    expect(css).toMatch(/\.menu-btn \{[^}]*width: 44px[^}]*height: 44px/);
   });
 
   it('keeps the card inside a 375 px screen', () => {

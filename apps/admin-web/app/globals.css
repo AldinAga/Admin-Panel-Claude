@@ -843,8 +843,8 @@ html:not(.dark) {
     display: none;
     flex: none;
     place-items: center;
-    width: 38px;
-    height: 38px;
+    width: 44px;
+    height: 44px;
     padding: 0;
     border: 0;
     border-radius: 12px;
@@ -1070,10 +1070,15 @@ html:not(.dark) {
     justify-content: space-between;
   }
   /* A phone has no Ctrl K, so the pill stays as the only way into the palette: icon only, label kept for readers. */
+  /* 44 px square: the minimum comfortable touch target. */
   .search-pill {
+    display: grid;
+    place-items: center;
     flex: none;
+    width: 44px;
+    height: 44px;
     min-width: 0;
-    padding: 9px;
+    padding: 0;
   }
   .search-pill > span {
     position: absolute;
@@ -1672,6 +1677,14 @@ html:not(.dark) {
   /* A phone has no keyboard shortcuts to advertise. */
   .palette-hint {
     display: none;
+  }
+  /* Touch targets of 44 px: the close button and every result row. */
+  .palette-close {
+    width: 44px;
+    height: 44px;
+  }
+  .palette-option {
+    min-height: 44px;
   }
 }
 
