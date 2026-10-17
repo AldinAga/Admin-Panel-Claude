@@ -108,17 +108,6 @@ describe('AppShell', () => {
     expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   });
 
-  it('has a search pill that advertises Ctrl K and is a harmless button until the palette is wired', async () => {
-    renderShell();
-    const search = screen.getByRole('button', { name: /pretraga/i });
-    expect(search).toHaveTextContent('Ctrl K');
-    // Not a live control yet: it must not announce a function it lacks.
-    expect(search).toHaveAttribute('aria-disabled', 'true');
-    expect(search).toHaveAttribute('title', 'Uskoro');
-    await userEvent.click(search);
-    expect(screen.getByText('sadržaj stranice')).toBeInTheDocument();
-  });
-
   it('moves focus to the first drawer link on open and back to the menu button on Escape', async () => {
     renderShell();
     const menu = screen.getByRole('button', { name: 'Meni' });

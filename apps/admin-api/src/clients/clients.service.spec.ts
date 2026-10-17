@@ -61,4 +61,45 @@ describe('ClientsService', () => {
     await expect(service.patch(c.id, {}, actor)).rejects.toMatchObject({ status: 422 });
     await expect(service.patch(c.id, { unknownField: 1 }, actor)).rejects.toMatchObject({ status: 422 });
   });
+  describe('list q filter', () => {
+    const names = (page: { items: { name: string }[] }) => page.items.map((i) => i.name).sort();
+
+    it('matches the name or the legal name, case-insensitively, as a substring', async () => {
+      await service.create({ name: 'Picerija Dorćol' }, actor);
+      await service.create({ name: 'Kafe Luna', legalName: 'Dorado d.o.o.' }, actor);
+      await service.create({ name: 'Bistro' }, actor);
+      expect(names(await service.list({ q: 'dor' }))).toEqual(['Kafe Luna', 'Picerija Dorćol']);
+      expect(names(await service.list({ q: 'BISTRO' }))).toEqual(['Bistro']);
+    });
+
+    it('treats % and _ as literal characters, not wildcards', async () => {
+      await service.create({ name: '100% Burger' }, actor);
+      await service.create({ name: 'Ab_cd' }, actor);
+      await service.create({ name: 'Abxcd' }, actor);
+      await service.create({ name: 'Back\\slash' }, actor);
+      expect(names(await service.list({ q: '%' }))).toEqual(['100% Burger']);
+      expect(names(await service.list({ q: 'b_c' }))).toEqual(['Ab_cd']);
+      expect(names(await service.list({ q: '\\' }))).toEqual(['Back\\slash']);
+    });
+
+    it('is parameterised: SQL in q is just text and matches nothing', async () => {
+      await service.create({ name: 'Kafe' }, actor);
+      expect((await service.list({ q: "'; DROP TABLE client; --" })).items).toEqual([]);
+      expect(await db.select().from(schema.client)).toHaveLength(1);
+    });
+
+    it('combines with the status filter', async () => {
+      await service.create({ name: 'Luna' }, actor);
+      await service.create({ name: 'Lunar', status: 'archived' }, actor);
+      await service.create({ name: 'Zora' }, actor);
+      expect(names(await service.list({ q: 'lun', status: 'active' }))).toEqual(['Luna']);
+    });
+
+    it('rejects a blank, repeated or over-long q', async () => {
+      await expect(service.list({ q: '' })).rejects.toMatchObject({ status: 400 });
+      await expect(service.list({ q: ['a', 'b'] })).rejects.toMatchObject({ status: 400 });
+      await expect(service.list({ q: 'x'.repeat(101) })).rejects.toMatchObject({ status: 400 });
+      expect((await service.list({ q: 'x'.repeat(100) })).items).toEqual([]);
+    });
+  });
 });

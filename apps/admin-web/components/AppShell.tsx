@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
+import CommandPalette from '@/components/CommandPalette';
 import DashboardHeader from '@/components/DashboardHeader';
 import { GlassBackdrop } from '@/components/glass/GlassBackdrop';
 import { NavDrawerProvider } from '@/components/NavDrawerContext';
@@ -14,6 +15,7 @@ import QuickActionsDock from '@/components/QuickActionsDock';
  */
 export default function AppShell({ children }: { children: ReactNode }) {
   const [navOpen, setNavOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const pathname = usePathname();
 
   // Following a link (any route change) puts the drawer away; otherwise it would stay over the new page.
@@ -46,6 +48,21 @@ export default function AppShell({ children }: { children: ReactNode }) {
     return () => document.removeEventListener('keydown', onKey);
   }, [navOpen]);
 
+  // Ctrl K / Cmd K toggles the command palette from anywhere, text fields included (a plain letter never does).
+  // preventDefault also keeps the browser's own Ctrl K (focus the address bar's search) from running.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== 'k') return;
+      e.preventDefault();
+      // Another dialog (a TOTP confirmation, a one-time secret) holds input the palette would bury, and a result
+      // chosen from it would navigate away from that dialog.
+      if (!paletteOpen && document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      setPaletteOpen(!paletteOpen);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [paletteOpen]);
+
   return (
     <NavDrawerProvider value={{ open: navOpen, setOpen: setNavOpen }}>
       <GlassBackdrop />
@@ -54,14 +71,14 @@ export default function AppShell({ children }: { children: ReactNode }) {
         {navOpen && <div className="shell-scrim" aria-hidden="true" onClick={dismiss} />}
         <PermittedSidebar />
         <div className="shell-main">
-          {/* Command palette hook (Task 5): pass `onOpenSearch` here once the palette exists. */}
-          <DashboardHeader />
+          <DashboardHeader onOpenSearch={() => setPaletteOpen(true)} />
           <main className="shell-content">
             <div className="page-enter">{children}</div>
           </main>
         </div>
       </div>
       <QuickActionsDock />
+      {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} />}
     </NavDrawerProvider>
   );
 }

@@ -1,8 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, ilike, or, sql } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service';
 import { DomainError } from '../common/errors';
-import { afterCursor, parseCursor, parseLimit, toPage } from '../common/pagination';
+import { afterCursor, parseCursor, parseLimit, single, toPage } from '../common/pagination';
 import {
   asRecord,
   listStatusFilter,
@@ -47,6 +47,8 @@ const FIELDS = [
 ] as const;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PIB = /^[0-9]{9}$/;
+// The command palette searches with this; a longer string is never a real name and only costs a scan.
+const MAX_SEARCH = 100;
 
 const view = (r: Row): ClientView => ({
   id: r.id,
@@ -68,6 +70,18 @@ function auditView(r: Row): Fields {
     status: r.status,
     notes: r.notes,
   };
+}
+
+// Free-text filter for the command palette. The value is bound as a parameter (never concatenated), and LIKE
+// metacharacters are escaped so a typed % or _ matches itself instead of turning into a wildcard. PostgreSQL's
+// default LIKE escape character is the backslash, so the backslash is escaped first.
+function searchPattern(raw: unknown): string | undefined {
+  const q = single('q', raw)?.trim();
+  if (q === undefined) return undefined;
+  if (q === '' || q.length > MAX_SEARCH) {
+    throw new DomainError('validation_error', `Parametar "q" mora imati od 1 do ${MAX_SEARCH} znakova.`, 400);
+  }
+  return `%${q.replace(/[\\%_]/g, '\\$&')}%`;
 }
 
 function pibOf(v: unknown): string | null {
@@ -126,12 +140,14 @@ export class ClientsService {
     const status = listStatusFilter(query);
     const limit = parseLimit(query.limit);
     const cursor = parseCursor(query.cursor);
+    const pattern = searchPattern(query.q);
     const rows = await this.db
       .select({ row: schema.client, ts: sql<string>`${schema.client.createdAt}::text` })
       .from(schema.client)
       .where(
         and(
           status ? eq(schema.client.status, status) : undefined,
+          pattern ? or(ilike(schema.client.name, pattern), ilike(schema.client.legalName, pattern)) : undefined,
           afterCursor(schema.client.createdAt, schema.client.id, cursor),
         ),
       )

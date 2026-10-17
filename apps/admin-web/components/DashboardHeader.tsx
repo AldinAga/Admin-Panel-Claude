@@ -41,8 +41,8 @@ function initials(name: string): string {
 }
 
 /**
- * @param onOpenSearch Hook for the command palette (Task 5). While it is absent the search pill is a harmless
- *   button: clicking changes nothing, and it does not pretend to search.
+ * @param onOpenSearch Opens the command palette (AppShell owns it, and Ctrl K opens it from anywhere). Optional only so
+ *   the bar can be rendered alone in tests; without it the pill has nothing to open.
  */
 export default function DashboardHeader({ onOpenSearch }: { onOpenSearch?: () => void }) {
   const { data: me } = useMe();
@@ -96,11 +96,11 @@ export default function DashboardHeader({ onOpenSearch }: { onOpenSearch?: () =>
       <div className="topbar-actions">
         <button
           type="button"
+          id="app-search-button"
           className="search-pill"
           aria-label="Pretraga klijenata, instalacija"
-          // Until the palette exists (Task 5) the control says so instead of announcing a function it lacks.
-          aria-disabled={onOpenSearch ? undefined : true}
-          title={onOpenSearch ? undefined : 'Uskoro'}
+          aria-haspopup="dialog"
+          aria-keyshortcuts="Control+K Meta+K"
           onClick={onOpenSearch}
         >
           <Search className="h-4 w-4 flex-none" aria-hidden="true" />

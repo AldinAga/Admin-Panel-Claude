@@ -123,6 +123,24 @@ test('shell screenshots', async ({ page }) => {
       await expect(page.getByRole('heading', { name: 'Planovi' })).toBeVisible();
       await shot(page, `product-detail-${size.name}-${scheme}`, true);
 
+      // The command palette: open on its shortcuts, then with live results. Two combinations are enough evidence
+      // (desktop light, phone dark); the phone one goes through the top bar button, as a phone has no Ctrl K.
+      if ((size.name === '1440' && scheme === 'light') || (size.name === '375' && scheme === 'dark')) {
+        await page.goto('/dashboard');
+        await expect(page.getByTestId('topbar-title')).toHaveText('Kontrolna tabla');
+        if (size.width > 900) await page.keyboard.press('Control+K');
+        else await page.getByRole('button', { name: /Pretraga/ }).click();
+        const palette = page.getByRole('dialog', { name: 'Komandna paleta' });
+        await expect(palette).toBeVisible();
+        await expect(palette.getByRole('option', { name: /Novi klijent/ })).toBeVisible();
+        await shot(page, `palette-open-${size.name}-${scheme}`);
+        await page.getByRole('combobox').fill('pic');
+        await expect(palette.getByRole('option', { name: 'Picerija Dorćol', exact: true })).toBeVisible();
+        await shot(page, `palette-results-${size.name}-${scheme}`);
+        await page.keyboard.press('Escape');
+        await expect(palette).toBeHidden();
+      }
+
       // Two dialogs, neither confirmed: the key-rotation question, then the TOTP step it leads to.
       await page.goto('/keys');
       await page.getByRole('button', { name: 'Rotiraj ključ' }).click();

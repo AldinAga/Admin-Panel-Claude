@@ -160,6 +160,13 @@ absolute deadline; the old token stops working at once. Response `200`:
 idle-expired, past the 24 h absolute deadline, already refreshed, or the operator
 is disabled). Not behind the login throttle.
 
+### GET /admin/v1/clients
+
+`client.read`. Query: `status` (`active` | `archived`), `q`, `limit`, `cursor`. Newest first.
+`q` (the command palette's search) is a case-insensitive substring match on `name` or
+`legalName`, 1 to 100 characters after trimming; `%`, `_` and the backslash match
+themselves, not as wildcards. A blank, repeated or over-long `q` is `400 validation_error`.
+
 ### GET /admin/v1/installations
 
 `installation.read`. Query: `clientId`, `subscriptionId`, `productId` (uuids),
