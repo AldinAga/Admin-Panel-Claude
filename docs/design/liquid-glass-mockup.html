@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="sr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Liquid glass prototip</title>
+<style>
+  :root {
+    --bg-1: #0b1020; --bg-2: #141a33;
+    --text: #eef1ff; --muted: rgba(230,236,255,.62);
+    --glass: rgba(255,255,255,.08); --glass-strong: rgba(255,255,255,.14);
+    --edge: rgba(255,255,255,.38); --edge-soft: rgba(255,255,255,.08);
+    --accent: #7c8cff; --ok: #3ddc97; --warn: #ffb547; --danger: #ff6b8a;
+    --shadow: 0 20px 50px -18px rgba(0,0,0,.55);
+    --blob-opacity: .28; --blob-blend: normal; --glare: rgba(255,255,255,.18);
+    --inset-top: rgba(255,255,255,.35); --row: rgba(255,255,255,.04);
+  }
+  /* Light theme: white glass only reads when the scene behind it is coloured and
+     the glass casts a tinted shadow; blobs multiply into the paper instead of glowing. */
+  :root[data-theme="light"] {
+    --bg-1: #f3f5fc; --bg-2: #e6eaf8; --text: #141936; --muted: rgba(20,25,54,.6);
+    --glass: rgba(255,255,255,.38); --glass-strong: rgba(255,255,255,.62);
+    --edge: rgba(255,255,255,1); --edge-soft: rgba(90,100,170,.14);
+    --shadow: 0 24px 50px -24px rgba(60,70,140,.45), 0 2px 6px rgba(60,70,140,.08);
+    --blob-opacity: .38; --blob-blend: multiply; --glare: rgba(255,255,255,.75);
+    --inset-top: rgba(255,255,255,.95); --row: rgba(255,255,255,.45);
+  }
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+    --bg-1: #f3f5fc; --bg-2: #e6eaf8; --text: #141936; --muted: rgba(20,25,54,.6);
+    --glass: rgba(255,255,255,.38); --glass-strong: rgba(255,255,255,.62);
+    --edge: rgba(255,255,255,1); --edge-soft: rgba(90,100,170,.14);
+    --shadow: 0 24px 50px -24px rgba(60,70,140,.45), 0 2px 6px rgba(60,70,140,.08);
+    --blob-opacity: .38; --blob-blend: multiply; --glare: rgba(255,255,255,.75);
+    --inset-top: rgba(255,255,255,.95); --row: rgba(255,255,255,.45);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    font: 15px/1.5 "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+    color: var(--text); background: radial-gradient(1200px 800px at 10% -10%, var(--bg-2), var(--bg-1));
+    overflow-x: hidden;
+  }
+  /* Colourful blobs behind the glass: liquid glass only reads when there is
+     something vivid to refract. They drift slowly. */
+  .blobs { position: fixed; inset: 0; z-index: 0; pointer-events: none; filter: blur(60px) saturate(70%); }
+  .blob { position: absolute; border-radius: 50%; opacity: var(--blob-opacity); mix-blend-mode: var(--blob-blend); animation: drift 22s ease-in-out infinite alternate; }
+  .b1 { width: 520px; height: 520px; left: -120px; top: 80px; background: #5b6cff; }
+  .b2 { width: 460px; height: 460px; right: -80px; top: -60px; background: #ff5fa8; animation-duration: 26s; }
+  .b3 { width: 420px; height: 420px; left: 40%; bottom: -160px; background: #2fe0c0; animation-duration: 30s; }
+  @keyframes drift { to { transform: translate(60px, -40px) scale(1.08); } }
+  @media (prefers-reduced-motion: reduce) { .blob { animation: none; } }
+
+  /* The glass material: vibrancy (saturate) + blur, a bright specular rim,
+     an inner top highlight and a soft drop shadow. A pointer-following glare
+     (--mx/--my) imitates light moving over the lens. */
+  .glass {
+    position: relative; border-radius: 26px; background: var(--glass);
+    backdrop-filter: blur(22px) saturate(160%); -webkit-backdrop-filter: blur(22px) saturate(160%);
+    box-shadow: var(--shadow), inset 0 1px 0 var(--inset-top), inset 0 -1px 0 rgba(255,255,255,.06);
+    isolation: isolate;
+  }
+  .glass::before { /* specular rim, brighter top-left like light hitting a curved edge */
+    content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.2px; pointer-events: none;
+    background: linear-gradient(135deg, var(--edge), var(--edge-soft) 40%, var(--edge-soft) 60%, rgba(255,255,255,.28));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor; mask-composite: exclude;
+  }
+  .glass::after { /* glare following the pointer */
+    content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0;
+    background: radial-gradient(120px circle at var(--mx, 50%) var(--my, 0%), var(--glare), transparent 60%);
+    transition: opacity .3s;
+  }
+  .glass:hover::after { opacity: 1; }
+  @supports not (backdrop-filter: blur(1px)) { .glass { background: var(--glass-strong); } }
+
+  .press { transition: transform .45s cubic-bezier(.34,1.56,.64,1); will-change: transform; }
+  .press:active { transform: scale(.97); transition-duration: .12s; }
+
+  .layout { position: relative; z-index: 1; display: grid; grid-template-columns: 250px 1fr; gap: 22px; padding: 22px; min-height: 100vh; }
+  aside { padding: 22px 16px; display: flex; flex-direction: column; gap: 6px; height: calc(100vh - 44px); position: sticky; top: 22px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; padding: 0 10px 18px; }
+  .logo { width: 34px; height: 34px; border-radius: 11px; background: conic-gradient(from 210deg, #7c8cff, #ff5fa8, #2fe0c0, #7c8cff); box-shadow: inset 0 1px 0 rgba(255,255,255,.6); }
+  .nav a { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 14px; color: var(--muted); text-decoration: none; font-weight: 500; }
+  .nav a.active { color: var(--text); background: var(--glass-strong); box-shadow: inset 0 1px 0 rgba(255,255,255,.3); }
+  .nav a:hover { color: var(--text); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; opacity: .7; }
+  .side-foot { margin-top: auto; padding: 12px; font-size: 13px; color: var(--muted); }
+
+  main { display: flex; flex-direction: column; gap: 22px; }
+  .topbar { display: flex; align-items: center; gap: 14px; padding: 12px 14px 12px 22px; }
+  .topbar h1 { margin: 0; font-size: 22px; letter-spacing: -.01em; }
+  .sub { color: var(--muted); font-size: 13px; }
+  .search { margin-left: auto; display: flex; align-items: center; gap: 8px; padding: 9px 14px; border-radius: 999px; background: var(--glass); min-width: 260px; color: var(--muted); }
+  .kbd { margin-left: auto; font-size: 11px; padding: 2px 7px; border-radius: 7px; background: var(--glass-strong); }
+  .avatar { width: 36px; height: 36px; border-radius: 50%; background: linear-gradient(135deg,#7c8cff,#ff5fa8); display: grid; place-items: center; font-weight: 700; font-size: 13px; }
+
+  /* Liquid segmented control: the selection pill slides with a spring. */
+  .seg { position: relative; display: inline-flex; padding: 4px; border-radius: 999px; background: var(--glass); }
+  .seg button { position: relative; z-index: 1; border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; padding: 7px 16px; border-radius: 999px; cursor: pointer; }
+  .seg button.on { color: var(--text); }
+  .seg-icons button { padding: 7px 10px; display: grid; place-items: center; }
+  .seg .pill { position: absolute; top: 4px; bottom: 4px; border-radius: 999px; background: var(--glass-strong); box-shadow: inset 0 1px 0 rgba(255,255,255,.4), 0 4px 14px -6px rgba(0,0,0,.4); transition: left .5s cubic-bezier(.34,1.56,.64,1), width .5s cubic-bezier(.34,1.56,.64,1); }
+
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; }
+  .kpi { padding: 20px 22px; }
+  .kpi .label { color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 8px; }
+  .kpi .value { font-size: 34px; font-weight: 700; letter-spacing: -.02em; margin: 6px 0 2px; font-variant-numeric: tabular-nums; }
+  .trend { font-size: 12.5px; font-weight: 600; }
+  .trend.up { color: var(--ok); } .trend.down { color: var(--danger); }
+  .spark { position: absolute; right: 16px; bottom: 16px; width: 110px; height: 40px; opacity: .9; }
+  .badge { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: rgba(255,181,71,.18); color: var(--warn); }
+
+  .row2 { display: grid; grid-template-columns: 1.6fr 1fr; gap: 18px; }
+  .panel { padding: 22px; }
+  .panel h2 { margin: 0 0 4px; font-size: 16px; }
+  .chart { width: 100%; height: 220px; margin-top: 12px; }
+
+  .ring-wrap { display: flex; align-items: center; gap: 22px; margin-top: 14px; }
+  .legend { display: grid; gap: 10px; font-size: 13.5px; }
+  .legend span { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; }
+
+  .row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 18px; }
+  .list { margin: 12px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+  .list li { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 14px; background: var(--row); }
+  .status { width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 4px rgba(61,220,151,.16); background: var(--ok); }
+  .status.warn { background: var(--warn); box-shadow: 0 0 0 4px rgba(255,181,71,.16); }
+  .status.off { background: var(--danger); box-shadow: 0 0 0 4px rgba(255,107,138,.16); }
+  .right { margin-left: auto; color: var(--muted); font-size: 12.5px; }
+
+  /* Liquid toggle: thumb stretches while travelling, like a drop of liquid. */
+  .toggle { position: relative; width: 52px; height: 30px; border-radius: 999px; background: rgba(255,255,255,.12); border: 0; cursor: pointer; flex: none; box-shadow: inset 0 1px 2px rgba(0,0,0,.25); transition: background .35s; }
+  .toggle.on { background: linear-gradient(135deg, #6f7dff, #3ddc97); }
+  .toggle i { position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 999px; background: rgba(255,255,255,.92); box-shadow: 0 2px 8px rgba(0,0,0,.35), inset 0 1px 0 #fff; transition: left .5s cubic-bezier(.34,1.56,.64,1), width .25s ease; }
+  .toggle.on i { left: 25px; }
+  .toggle.moving i { width: 32px; }
+  .module { display: flex; align-items: center; gap: 12px; padding: 9px 4px; border-bottom: 1px solid rgba(255,255,255,.06); }
+  .module:last-child { border-bottom: 0; }
+  .module small { display: block; color: var(--muted); font-size: 12px; }
+  .lock { font-size: 11px; color: var(--muted); padding: 2px 8px; border-radius: 999px; background: rgba(255,255,255,.06); }
+
+  .dock { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 5; display: flex; gap: 6px; padding: 8px; border-radius: 26px; }
+  .dock button { border: 0; font: inherit; font-size: 13px; color: var(--text); background: transparent; padding: 10px 16px; border-radius: 18px; cursor: pointer; }
+  .dock button.primary { background: linear-gradient(135deg, #6f7dff, #a35bff); box-shadow: 0 8px 22px -8px rgba(124,140,255,.8), inset 0 1px 0 rgba(255,255,255,.45); }
+  .note { font-size: 12px; color: var(--muted); text-align: center; padding: 6px 0 90px; }
+
+  main, .kpi, .panel { min-width: 0; }
+  .menu-btn { display: none; border: 0; background: var(--glass); color: var(--text); width: 38px; height: 38px; border-radius: 12px; cursor: pointer; place-items: center; flex: none; }
+  .scrim { display: none; }
+  @media (max-width: 1100px) {
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .row2, .row3 { grid-template-columns: minmax(0, 1fr); }
+    .search { min-width: 0; flex: 1; }
+    .topbar { flex-wrap: wrap; }
+  }
+  @media (max-width: 900px) {
+    .layout { grid-template-columns: minmax(0, 1fr); padding: 12px; gap: 14px; }
+    main { gap: 14px; }
+    /* Sidebar becomes a glass drawer opened from the menu button. */
+    aside.glass { position: fixed; top: 12px; left: 12px; bottom: 12px; height: auto; width: min(280px, 80vw); z-index: 20;
+            transform: translateX(calc(-100% - 24px)); transition: transform .45s cubic-bezier(.34,1.56,.64,1); }
+    body.nav-open aside.glass { transform: none; }
+    body.nav-open .scrim { display: block; position: fixed; inset: 0; z-index: 15; background: rgba(5,8,20,.35); }
+    .menu-btn { display: grid; }
+    .topbar { flex-wrap: wrap; gap: 10px; padding: 12px; }
+    .topbar h1 { font-size: 19px; }
+    .topbar .title { flex: 1; min-width: 0; }
+    .search { display: none; }
+    #seg { order: 5; width: 100%; justify-content: space-between; }
+    #seg button { flex: 1; }
+    .kpi { padding: 16px; }
+    .kpi .value { font-size: 28px; }
+    .spark { width: 70px; height: 28px; right: 12px; bottom: 12px; }
+    .panel { padding: 16px; }
+    .chart { height: 170px; }
+    .ring-wrap { flex-direction: column; align-items: flex-start; }
+    .dock { left: 12px; right: 12px; transform: none; justify-content: space-between; bottom: 12px; padding: 6px; }
+    .dock button { padding: 10px 8px; font-size: 12px; flex: 1; }
+    .note { padding-bottom: 110px; }
+  }
+  @media (max-width: 380px) { .kpis { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body>
+<div class="blobs"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div></div>
+
+<div class="scrim" id="scrim"></div>
+<div class="layout">
+  <aside class="glass">
+    <div class="brand"><div class="logo"></div>Centralni admin</div>
+    <nav class="nav">
+      <a class="active" href="#"><span class="dot"></span>Kontrolna tabla</a>
+      <a href="#"><span class="dot"></span>Klijenti</a>
+      <a href="#"><span class="dot"></span>Proizvodi</a>
+      <a href="#"><span class="dot"></span>Instalacije</a>
+      <a href="#"><span class="dot"></span>Ključevi</a>
+      <a href="#"><span class="dot"></span>Operateri</a>
+      <a href="#"><span class="dot"></span>Red događaja</a>
+      <a href="#"><span class="dot"></span>Audit</a>
+    </nav>
+    <div class="side-foot">Svi sistemi rade normalno<br><span style="color:var(--ok)">● 12 instalacija na vezi</span></div>
+  </aside>
+
+  <main>
+    <div class="glass topbar">
+      <button class="menu-btn press" id="menu" aria-label="Meni"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      <div class="title">
+        <h1>Kontrolna tabla</h1>
+        <div class="sub">Pregled svih proizvoda · ažurirano pre 5 s</div>
+      </div>
+      <div class="search">Pretraga klijenata, instalacija… <span class="kbd">Ctrl K</span></div>
+      <div class="seg" id="seg"><span class="pill"></span><button class="on">Danas</button><button>7 dana</button><button>30 dana</button></div>
+      <div class="seg seg-icons" id="theme" role="radiogroup" aria-label="Tema"><span class="pill"></span><button class="on" data-mode="system" title="Prati sistem" aria-label="Prati sistem"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></button><button data-mode="light" title="Svetla tema" aria-label="Svetla tema"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button><button data-mode="dark" title="Tamna tema" aria-label="Tamna tema"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button></div>
+      <div class="avatar">AP</div>
+    </div>
+
+    <section class="kpis">
+      <div class="glass kpi press"><div class="label">Aktivni klijenti</div><div class="value" data-count="48">0</div><div class="trend up">▲ 4 ovog meseca</div>
+        <svg class="spark" viewBox="0 0 110 40"><polyline fill="none" stroke="#7c8cff" stroke-width="2.4" stroke-linecap="round" points="0,32 15,28 30,30 45,22 60,24 75,15 90,17 110,6"/></svg></div>
+      <div class="glass kpi press"><div class="label">Aktivne pretplate</div><div class="value" data-count="61">0</div><div class="trend up">▲ 7 ovog meseca</div>
+        <svg class="spark" viewBox="0 0 110 40"><polyline fill="none" stroke="#2fe0c0" stroke-width="2.4" stroke-linecap="round" points="0,30 15,31 30,24 45,26 60,18 75,20 90,10 110,8"/></svg></div>
+      <div class="glass kpi press"><div class="label">Instalacije na vezi</div><div class="value" data-count="57">0</div><div class="trend down">▼ 2 utihnule &gt; 24 h</div>
+        <svg class="spark" viewBox="0 0 110 40"><polyline fill="none" stroke="#ff5fa8" stroke-width="2.4" stroke-linecap="round" points="0,12 15,14 30,10 45,16 60,14 75,20 90,18 110,22"/></svg></div>
+      <div class="glass kpi press"><div class="label">Red događaja <span class="badge">1 zaglavljen</span></div><div class="value" data-count="3">0</div><div class="trend">na čekanju</div>
+        <svg class="spark" viewBox="0 0 110 40"><polyline fill="none" stroke="#ffb547" stroke-width="2.4" stroke-linecap="round" points="0,20 15,22 30,18 45,26 60,20 75,24 90,16 110,20"/></svg></div>
+    </section>
+
+    <section class="row2">
+      <div class="glass panel">
+        <h2>Pretplate po proizvodu</h2><div class="sub">Aktivne i probne, poslednjih 30 dana</div>
+        <svg class="chart" viewBox="0 0 600 220" preserveAspectRatio="none">
+          <defs>
+            <linearGradient id="gA" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7c8cff" stop-opacity=".55"/><stop offset="1" stop-color="#7c8cff" stop-opacity="0"/></linearGradient>
+            <linearGradient id="gB" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2fe0c0" stop-opacity=".45"/><stop offset="1" stop-color="#2fe0c0" stop-opacity="0"/></linearGradient>
+          </defs>
+          <g stroke="rgba(255,255,255,.07)"><line x1="0" y1="55" x2="600" y2="55"/><line x1="0" y1="110" x2="600" y2="110"/><line x1="0" y1="165" x2="600" y2="165"/></g>
+          <path d="M0,170 C60,160 100,150 150,140 C210,128 250,132 300,110 C360,86 400,96 450,74 C500,56 550,58 600,40 L600,220 L0,220Z" fill="url(#gA)"/>
+          <path d="M0,170 C60,160 100,150 150,140 C210,128 250,132 300,110 C360,86 400,96 450,74 C500,56 550,58 600,40" fill="none" stroke="#7c8cff" stroke-width="3"/>
+          <path d="M0,200 C80,196 120,190 180,182 C240,174 280,178 330,166 C390,152 430,158 480,146 C530,136 560,138 600,128 L600,220 L0,220Z" fill="url(#gB)"/>
+          <path d="M0,200 C80,196 120,190 180,182 C240,174 280,178 330,166 C390,152 430,158 480,146 C530,136 560,138 600,128" fill="none" stroke="#2fe0c0" stroke-width="3"/>
+        </svg>
+        <div class="legend" style="grid-auto-flow:column;justify-content:start;gap:22px"><div><span style="background:#7c8cff"></span>Ugostiteljski POS</div><div><span style="background:#2fe0c0"></span>Hotelski sistem</div></div>
+      </div>
+      <div class="glass panel">
+        <h2>Stanje pretplata</h2><div class="sub">Svi proizvodi</div>
+        <div class="ring-wrap">
+          <svg width="150" height="150" viewBox="0 0 42 42">
+            <circle cx="21" cy="21" r="15.9" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="5"/>
+            <circle cx="21" cy="21" r="15.9" fill="none" stroke="#3ddc97" stroke-width="5" stroke-dasharray="72 28" stroke-dashoffset="25" stroke-linecap="round"/>
+            <circle cx="21" cy="21" r="15.9" fill="none" stroke="#7c8cff" stroke-width="5" stroke-dasharray="16 84" stroke-dashoffset="-47" stroke-linecap="round"/>
+            <circle cx="21" cy="21" r="15.9" fill="none" stroke="#ffb547" stroke-width="5" stroke-dasharray="8 92" stroke-dashoffset="-63" stroke-linecap="round"/>
+            <text x="21" y="22.5" text-anchor="middle" fill="currentColor" font-size="7" font-weight="700">61</text>
+          </svg>
+          <div class="legend"><div><span style="background:#3ddc97"></span>Aktivne 44</div><div><span style="background:#7c8cff"></span>Probne 10</div><div><span style="background:#ffb547"></span>Kasne s plaćanjem 5</div><div><span style="background:#ff6b8a"></span>Suspendovane 2</div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="row3">
+      <div class="glass panel">
+        <h2>Instalacije</h2><div class="sub">Poslednji kontakt</div>
+        <ul class="list">
+          <li><span class="status"></span>Restoran Terazije<span class="right">pre 2 min</span></li>
+          <li><span class="status"></span>Hotel Centar<span class="right">pre 4 min</span></li>
+          <li><span class="status warn"></span>Kafana Stari grad<span class="right">pre 3 h</span></li>
+          <li><span class="status off"></span>Bistro Dunav<span class="right">pre 2 dana</span></li>
+        </ul>
+      </div>
+      <div class="glass panel">
+        <h2>Moduli — Restoran Terazije</h2><div class="sub">Uključi ili isključi bez odlaska na pretplatu</div>
+        <div style="margin-top:8px">
+          <div class="module"><div>Kasa<small>orders, payments</small></div><span class="lock" style="margin-left:auto">jezgro</span></div>
+          <div class="module"><div>Kuhinja (KDS)<small>production</small></div><button class="toggle on" style="margin-left:auto" aria-label="Kuhinja"><i></i></button></div>
+          <div class="module"><div>Zalihe<small>inventory</small></div><button class="toggle" style="margin-left:auto" aria-label="Zalihe"><i></i></button></div>
+          <div class="module"><div>Dostava<small>delivery</small></div><button class="toggle on" style="margin-left:auto" aria-label="Dostava"><i></i></button></div>
+        </div>
+      </div>
+      <div class="glass panel">
+        <h2>Ključ za potpis</h2><div class="sub">Aktivan od 17.10.2026.</div>
+        <div style="font-size:28px;font-weight:700;margin:14px 0 4px">sig-…NVSEX6</div>
+        <div class="sub">Sledeća rotacija preporučena za 83 dana</div>
+        <div style="height:8px;border-radius:999px;background:rgba(255,255,255,.08);margin-top:14px;overflow:hidden"><div style="width:8%;height:100%;border-radius:inherit;background:linear-gradient(90deg,#7c8cff,#ff5fa8)"></div></div>
+      </div>
+    </section>
+    <div class="note">Prototip izgleda — brojevi su primer, ne pravi podaci.</div>
+  </main>
+</div>
+
+<div class="glass dock">
+  <button class="press">＋ Klijent</button>
+  <button class="press">＋ Pretplata</button>
+  <button class="press">Pozivnica</button>
+  <button class="press primary">＋ Instalacija</button>
+</div>
+
+<script>
+  // Pointer-following glare on every glass surface.
+  document.querySelectorAll('.glass').forEach((el) => {
+    el.addEventListener('pointermove', (e) => {
+      const r = el.getBoundingClientRect();
+      el.style.setProperty('--mx', (e.clientX - r.left) + 'px');
+      el.style.setProperty('--my', (e.clientY - r.top) + 'px');
+    });
+  });
+  // Mobile drawer.
+  const toggleNav = (open) => document.body.classList.toggle("nav-open", open);
+  document.getElementById("menu").addEventListener("click", () => toggleNav(true));
+  document.getElementById("scrim").addEventListener("click", () => toggleNav(false));
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") toggleNav(false); });
+  // Count-up numbers.
+  document.querySelectorAll('[data-count]').forEach((el) => {
+    const end = +el.dataset.count, t0 = performance.now();
+    const step = (t) => { const p = Math.min(1, (t - t0) / 900); el.textContent = Math.round(end * (1 - Math.pow(1 - p, 3))); if (p < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  });
+  // Segmented control pill.
+  const seg = document.getElementById('seg'), pill = seg.querySelector('.pill');
+  const place = (b) => { pill.style.left = b.offsetLeft + 'px'; pill.style.width = b.offsetWidth + 'px'; };
+  seg.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { seg.querySelector('.on').classList.remove('on'); b.classList.add('on'); place(b); }));
+  requestAnimationFrame(() => place(seg.querySelector('.on')));
+  // Liquid toggles.
+  document.querySelectorAll('.toggle').forEach((t) => t.addEventListener('click', () => {
+    t.classList.add('moving'); t.classList.toggle('on'); setTimeout(() => t.classList.remove('moving'), 260);
+  }));
+  // Theme: Sistem follows the OS (no data-theme), Svetla/Tamna override it; remembered per browser.
+  const theme = document.getElementById("theme"), tpill = theme.querySelector(".pill");
+  const tplace = (b) => { tpill.style.left = b.offsetLeft + "px"; tpill.style.width = b.offsetWidth + "px"; };
+  const apply = (mode) => {
+    if (mode === "system") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = mode;
+    theme.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.mode === mode));
+    tplace(theme.querySelector("button.on"));
+    try { localStorage.setItem("lg-theme", mode); } catch (e) {}
+  };
+  theme.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => apply(b.dataset.mode)));
+  let saved = "system"; try { saved = localStorage.getItem("lg-theme") || "system"; } catch (e) {}
+  requestAnimationFrame(() => apply(saved));
+</script>
+</body>
+</html>
