@@ -122,6 +122,7 @@ describe('Pozivnica za vlasnika on the subscription page', () => {
   it('sends the e-mail with a fresh TOTP and shows the code once, grouped 4+4+4, valid 72 h', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
     const { emailDialog } = await startInvite();
     // Nothing is sent before the second factor is proved.
     expect(calls('POST', '/api/admin/subscriptions/s-1/owner-invite')).toHaveLength(0);

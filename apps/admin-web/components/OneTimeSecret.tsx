@@ -1,6 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { copyText, selectElementText } from '@/lib/clipboard';
+import { ModalShell, primaryButtonClass, secondaryButtonClass, secretBoxClass } from '@/components/ModalShell';
 
 /**
  * Shows an activation code / service token / otpauth URL exactly once.
@@ -30,15 +32,24 @@ export function OneTimeSecret({
 }) {
   const [secret, setSecret] = useState<string | null>(value);
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const box = useRef<HTMLElement | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(() => () => clearTimeout(timer.current), []);
 
   if (secret === null) return null;
 
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(secret as string);
-      setCopied(true);
-    } catch {
-      setCopied(false);
+    const ok = await copyText(secret as string);
+    setCopied(ok);
+    setCopyFailed(!ok);
+    clearTimeout(timer.current);
+    if (ok) {
+      timer.current = setTimeout(() => setCopied(false), 1500);
+    } else {
+      // Leave the text selected so Ctrl+C finishes the job.
+      selectElementText(box.current);
     }
   }
 
@@ -48,23 +59,28 @@ export function OneTimeSecret({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div role="dialog" aria-modal="true" aria-label={label} className="w-full max-w-lg space-y-4 rounded-lg bg-background p-6 shadow-lg">
-        <h2 className="text-lg font-semibold">{label}</h2>
-        <p role="note" className="text-sm font-medium text-amber-600">
-          Prikazuje se samo jednom. Sačuvajte je pre zatvaranja prozora.
+    <ModalShell label={label}>
+      <h2 className="text-lg font-semibold">{label}</h2>
+      <p role="note" className="text-sm font-medium text-amber-600 dark:text-amber-400">
+        Prikazuje se samo jednom. Sačuvajte je pre zatvaranja prozora.
+      </p>
+      <code ref={box} className={secretBoxClass}>
+        {format ? format(secret) : secret}
+      </code>
+      {copyFailed && (
+        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+          Kopiranje nije uspelo — označite tekst i kopirajte ručno (Ctrl+C)
         </p>
-        <code className="block break-all rounded-md bg-muted px-3 py-2 text-sm">{format ? format(secret) : secret}</code>
-        {note && <p className="text-sm text-muted-foreground">{note}</p>}
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={copy} className="rounded-md border px-3 py-2 text-sm">
-            {copied ? 'Kopirano' : 'Kopiraj'}
-          </button>
-          <button type="button" onClick={close} className="rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground">
-            Zatvori
-          </button>
-        </div>
+      )}
+      {note && <p className="text-sm text-gray-600 dark:text-gray-400">{note}</p>}
+      <div className="flex justify-end gap-2 pt-2">
+        <button type="button" onClick={copy} className={secondaryButtonClass}>
+          {copied ? 'Kopirano' : 'Kopiraj'}
+        </button>
+        <button type="button" onClick={close} className={primaryButtonClass}>
+          Zatvori
+        </button>
       </div>
-    </div>
+    </ModalShell>
   );
 }

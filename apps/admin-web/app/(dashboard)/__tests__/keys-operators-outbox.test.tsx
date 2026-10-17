@@ -296,6 +296,7 @@ describe('OperatorsPage', () => {
   it('creates the operator behind a fresh TOTP and shows the QR and address once, leaving no trace in any cache', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
     const { qc, dialog } = await fillNew();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Nastavi' }));
     const totp = await totpDialog('Potvrda izmene operatera');

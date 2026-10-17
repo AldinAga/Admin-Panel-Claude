@@ -290,6 +290,7 @@ describe('Nova instalacija on the subscription page', () => {
   it('shows the activation code once, grouped 5+5, copies it as issued, and leaves no trace in any cache', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
     const { qc, dialog } = await createOne();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Napravi instalaciju' }));
 

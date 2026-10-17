@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { copyText, selectElementText } from '@/lib/clipboard';
+import { ModalShell, primaryButtonClass, secondaryButtonClass, secretBoxClass } from '@/components/ModalShell';
 import QRCode from 'qrcode';
 
 /**
@@ -16,6 +18,11 @@ export function OtpauthQr({ uri, onClose }: { uri: string; onClose: () => void }
   const [qr, setQr] = useState<string | null>(null);
   const [qrFailed, setQrFailed] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const box = useRef<HTMLElement | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(() => () => clearTimeout(timer.current), []);
 
   useEffect(() => {
     if (secret === null) return;
@@ -36,11 +43,15 @@ export function OtpauthQr({ uri, onClose }: { uri: string; onClose: () => void }
   if (secret === null) return null;
 
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(secret as string);
-      setCopied(true);
-    } catch {
-      setCopied(false);
+    const ok = await copyText(secret as string);
+    setCopied(ok);
+    setCopyFailed(!ok);
+    clearTimeout(timer.current);
+    if (ok) {
+      timer.current = setTimeout(() => setCopied(false), 1500);
+    } else {
+      // Leave the text selected so Ctrl+C finishes the job.
+      selectElementText(box.current);
     }
   }
 
@@ -51,46 +62,46 @@ export function OtpauthQr({ uri, onClose }: { uri: string; onClose: () => void }
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Podešavanje aplikacije za autentifikaciju"
-        className="w-full max-w-lg space-y-4 rounded-lg bg-background p-6 shadow-lg"
-      >
-        <h2 className="text-lg font-semibold">Podešavanje aplikacije za autentifikaciju</h2>
-        <p role="note" className="text-sm font-medium text-amber-600">
-          Prikazuje se samo jednom. Operater mora ovo da skenira ili prepiše pre zatvaranja prozora.
-        </p>
-        <div className="flex justify-center">
-          {qr ? (
-            // A data URL, not a remote image: the secret never leaves the browser.
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={qr} alt="QR kod" width={224} height={224} className="rounded-md bg-white" />
-          ) : qrFailed ? (
-            <p role="alert" className="text-sm text-red-600">
-              QR kod nije napravljen. Operater može da prepiše adresu ispod.
-            </p>
-          ) : (
-            <div role="status" className="py-12 text-sm text-gray-500">
-              Pravljenje QR koda...
-            </div>
-          )}
-        </div>
-        <code className="block break-all rounded-md bg-muted px-3 py-2 text-sm">{secret}</code>
-        <p className="text-sm text-muted-foreground">
-          Adresa sadrži tajni ključ za drugi faktor. Operater je unosi u aplikaciju za autentifikaciju ako ne može da skenira kod.
-        </p>
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={copy} className="rounded-md border px-3 py-2 text-sm">
-            {copied ? 'Kopirano' : 'Kopiraj'}
-          </button>
-          <button type="button" onClick={close} className="rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground">
-            Zatvori
-          </button>
-        </div>
+    <ModalShell label="Podešavanje aplikacije za autentifikaciju">
+      <h2 className="text-lg font-semibold">Podešavanje aplikacije za autentifikaciju</h2>
+      <p role="note" className="text-sm font-medium text-amber-600 dark:text-amber-400">
+        Prikazuje se samo jednom. Operater mora ovo da skenira ili prepiše pre zatvaranja prozora.
+      </p>
+      <div className="flex justify-center">
+        {qr ? (
+          // A data URL, not a remote image: the secret never leaves the browser.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={qr} alt="QR kod" width={224} height={224} className="rounded-md bg-white" />
+        ) : qrFailed ? (
+          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+            QR kod nije napravljen. Operater može da prepiše adresu ispod.
+          </p>
+        ) : (
+          <div role="status" className="py-12 text-sm text-gray-500">
+            Pravljenje QR koda...
+          </div>
+        )}
       </div>
-    </div>
+      <code ref={box} className={secretBoxClass}>
+        {secret}
+      </code>
+      {copyFailed && (
+        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+          Kopiranje nije uspelo — označite tekst i kopirajte ručno (Ctrl+C)
+        </p>
+      )}
+      <p className="text-sm text-gray-600 dark:text-gray-400">
+        Adresa sadrži tajni ključ za drugi faktor. Operater je unosi u aplikaciju za autentifikaciju ako ne može da skenira kod.
+      </p>
+      <div className="flex justify-end gap-2 pt-2">
+        <button type="button" onClick={copy} className={secondaryButtonClass}>
+          {copied ? 'Kopirano' : 'Kopiraj'}
+        </button>
+        <button type="button" onClick={close} className={primaryButtonClass}>
+          Zatvori
+        </button>
+      </div>
+    </ModalShell>
   );
 }
 
