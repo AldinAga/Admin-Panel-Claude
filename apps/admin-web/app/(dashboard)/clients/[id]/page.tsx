@@ -7,17 +7,12 @@ import ClientForm from '@/components/ClientForm';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import DataState from '@/components/DataState';
 import StatusBadge from '@/components/StatusBadge';
-import {
-  RELATED_LIMIT,
-  useClient,
-  useClientInstallations,
-  useClientSubscriptions,
-  useUpdateClient,
-} from '@/hooks/useClients';
+import { RELATED_LIMIT, useClient, useClientInstallations, useClientSubscriptions, useUpdateClient } from '@/hooks/useClients';
 import { useMe } from '@/hooks/useMe';
 import { formatDate, formatDateTime } from '@/lib/format';
 import { can } from '@/lib/permissions';
 import type { Client } from '@/lib/schemas';
+import { GlassCard } from '@/components/glass/GlassCard';
 
 const DETAILS: [string, keyof Client][] = [
   ['Pravno lice', 'legalName'],
@@ -29,25 +24,19 @@ const DETAILS: [string, keyof Client][] = [
   ['Beleške', 'notes'],
 ];
 
-const card = 'rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800';
-const th = 'p-3';
-
 function MoreNote({ nextCursor }: { nextCursor: string | null }) {
   if (nextCursor === null) return null;
-  return <p className="px-3 pb-3 text-xs text-gray-500">Prikazano je prvih {RELATED_LIMIT} stavki.</p>;
+  return <p className="table-note">Prikazano je prvih {RELATED_LIMIT} stavki.</p>;
 }
 
 function Subscriptions({ clientId, canWrite }: { clientId: string; canWrite: boolean }) {
   const { data, isLoading, error, refetch } = useClientSubscriptions(clientId);
   return (
-    <section className={card}>
-      <div className="mb-2 flex items-center justify-between">
-        <h2 className="text-lg font-semibold">Pretplate</h2>
+    <GlassCard as="section" className="card-pad">
+      <div className="card-head">
+        <h2 className="card-title">Pretplate</h2>
         {canWrite && (
-          <Link
-            href={`/clients/${clientId}/subscriptions/new`}
-            className="rounded bg-primary-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-primary-700"
-          >
+          <Link href={`/clients/${clientId}/subscriptions/new`} className="btn-glass-primary btn-sm">
             Nova pretplata
           </Link>
         )}
@@ -60,29 +49,29 @@ function Subscriptions({ clientId, canWrite }: { clientId: string; canWrite: boo
         onRetry={() => void refetch()}
       >
         {data && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="text-gray-500 dark:text-gray-400">
+          <div className="data-scroll">
+            <table className="data-table">
+              <thead>
                 <tr>
-                  <th scope="col" className={th}>Pretplata</th>
-                  <th scope="col" className={th}>Status</th>
-                  <th scope="col" className={th}>Period do</th>
-                  <th scope="col" className={th}>Instalacije</th>
+                  <th scope="col">Pretplata</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Period do</th>
+                  <th scope="col">Instalacije</th>
                 </tr>
               </thead>
               <tbody>
                 {data.items.map((s) => (
-                  <tr key={s.id} className="border-t border-gray-100 dark:border-gray-700">
-                    <td className="p-3 font-medium">
-                      <Link href={`/subscriptions/${s.id}`} className="text-primary-600 hover:underline">
+                  <tr key={s.id}>
+                    <td className="font-medium">
+                      <Link href={`/subscriptions/${s.id}`} className="link-accent">
                         {s.productKey} · {s.planName}
                       </Link>
                     </td>
-                    <td className="p-3">
+                    <td>
                       <StatusBadge status={s.status} />
                     </td>
-                    <td className="p-3">{formatDate(s.currentPeriodEnd)}</td>
-                    <td className="p-3">{s.installationCount}</td>
+                    <td>{formatDate(s.currentPeriodEnd)}</td>
+                    <td>{s.installationCount}</td>
                   </tr>
                 ))}
               </tbody>
@@ -91,15 +80,15 @@ function Subscriptions({ clientId, canWrite }: { clientId: string; canWrite: boo
           </div>
         )}
       </DataState>
-    </section>
+    </GlassCard>
   );
 }
 
 function Installations({ clientId }: { clientId: string }) {
   const { data, isLoading, error, refetch } = useClientInstallations(clientId);
   return (
-    <section className={card}>
-      <h2 className="mb-2 text-lg font-semibold">Instalacije</h2>
+    <GlassCard as="section" className="card-pad">
+      <h2 className="card-title">Instalacije</h2>
       <DataState
         isLoading={isLoading}
         error={error}
@@ -108,31 +97,31 @@ function Installations({ clientId }: { clientId: string }) {
         onRetry={() => void refetch()}
       >
         {data && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="text-gray-500 dark:text-gray-400">
+          <div className="data-scroll">
+            <table className="data-table">
+              <thead>
                 <tr>
-                  <th scope="col" className={th}>Naziv</th>
-                  <th scope="col" className={th}>Proizvod</th>
-                  <th scope="col" className={th}>Status</th>
-                  <th scope="col" className={th}>Verzija</th>
-                  <th scope="col" className={th}>Poslednji signal</th>
+                  <th scope="col">Naziv</th>
+                  <th scope="col">Proizvod</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Verzija</th>
+                  <th scope="col">Poslednji signal</th>
                 </tr>
               </thead>
               <tbody>
                 {data.items.map((i) => (
-                  <tr key={i.id} className="border-t border-gray-100 dark:border-gray-700">
-                    <td className="p-3 font-medium">
-                      <Link href={`/installations/${i.id}`} className="text-primary-600 hover:underline">
+                  <tr key={i.id}>
+                    <td className="font-medium">
+                      <Link href={`/installations/${i.id}`} className="link-accent">
                         {i.name ?? i.id}
                       </Link>
                     </td>
-                    <td className="p-3">{i.productKey}</td>
-                    <td className="p-3">
+                    <td>{i.productKey}</td>
+                    <td>
                       <StatusBadge status={i.status} />
                     </td>
-                    <td className="p-3">{i.version ?? '—'}</td>
-                    <td className="p-3">{formatDateTime(i.lastHeartbeatAt)}</td>
+                    <td>{i.version ?? '—'}</td>
+                    <td>{formatDateTime(i.lastHeartbeatAt)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -141,7 +130,7 @@ function Installations({ clientId }: { clientId: string }) {
           </div>
         )}
       </DataState>
-    </section>
+    </GlassCard>
   );
 }
 
@@ -156,22 +145,22 @@ export default function ClientDetailPage() {
   const canWrite = can(me, 'client.write');
 
   return (
-    <div className="space-y-6">
+    <div className="page">
       <DataState isLoading={isLoading} error={error} isEmpty={!client} emptyMessage="Klijent nije pronađen." onRetry={() => void refetch()}>
         {client && (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="page-head">
               <div className="flex items-center gap-3">
-                <h1 className="admin-heading text-2xl font-bold">{client.name}</h1>
+                <h1 className="page-title">{client.name}</h1>
                 <StatusBadge status={client.status} />
               </div>
               {canWrite && !editing && (
                 <div className="flex gap-2">
-                  <button type="button" onClick={() => setEditing(true)} className="rounded-md border px-3 py-1.5 text-sm">
+                  <button type="button" onClick={() => setEditing(true)} className="btn-glass btn-sm">
                     Izmeni
                   </button>
                   {client.status !== 'archived' && (
-                    <button type="button" onClick={() => setArchiving(true)} className="rounded-md border border-red-300 px-3 py-1.5 text-sm text-red-700">
+                    <button type="button" onClick={() => setArchiving(true)} className="btn-glass btn-glass-outline-danger btn-sm">
                       Arhiviraj
                     </button>
                   )}
@@ -179,7 +168,7 @@ export default function ClientDetailPage() {
               )}
             </div>
             {archiveError && (
-              <p role="alert" className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:bg-red-900/30 dark:text-red-200">
+              <p role="alert" className="notice notice-danger">
                 {archiveError}
               </p>
             )}
@@ -194,14 +183,14 @@ export default function ClientDetailPage() {
                 onCancel={() => setEditing(false)}
               />
             ) : (
-              <dl className={`${card} grid gap-3 text-sm sm:grid-cols-2`}>
+              <GlassCard as="dl" className="card-pad detail-list sm:grid-cols-2">
                 {DETAILS.map(([label, key]) => (
                   <div key={key}>
-                    <dt className="text-gray-500 dark:text-gray-400">{label}</dt>
-                    <dd className="whitespace-pre-wrap break-words">{client[key] ?? '—'}</dd>
+                    <dt>{label}</dt>
+                    <dd className="whitespace-pre-wrap">{client[key] ?? '—'}</dd>
                   </div>
                 ))}
-              </dl>
+              </GlassCard>
             )}
             <Subscriptions clientId={client.id} canWrite={can(me, 'subscription.write') && client.status !== 'archived'} />
             <Installations clientId={client.id} />

@@ -10,6 +10,7 @@ import { useMe } from '@/hooks/useMe';
 import { ApiError } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 import { can } from '@/lib/permissions';
+import { GlassCard } from '@/components/glass/GlassCard';
 
 type Step = 'idle' | 'confirm' | 'totp';
 
@@ -39,9 +40,9 @@ export default function KeysPage() {
 
   const th = 'p-3';
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="admin-heading text-2xl font-bold">Ključevi</h1>
+    <div className="page">
+      <div className="page-head">
+        <h1 className="page-title">Ključevi</h1>
         {can(me, 'key.rotate') && !error && (
           <button
             type="button"
@@ -49,18 +50,18 @@ export default function KeysPage() {
               setNotice(null);
               setStep('confirm');
             }}
-            className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700"
+            className="btn-glass-primary"
           >
             Rotiraj ključ
           </button>
         )}
       </div>
       {notice && (
-        <p role="status" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-900/30 dark:text-amber-200">
+        <p role="status" className="notice notice-warn">
           {notice}
         </p>
       )}
-      <div className="rounded-lg border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
+      <GlassCard className="table-card">
         <DataState
           isLoading={isLoading}
           error={error}
@@ -69,38 +70,36 @@ export default function KeysPage() {
           onRetry={() => void refetch()}
         >
           {data && (
-            <div className="overflow-x-auto">
-              <table aria-label="Ključevi" className="w-full text-left text-sm">
-                <thead className="text-gray-500 dark:text-gray-400">
+            <div className="data-scroll">
+              <table aria-label="Ključevi" className="data-table">
+                <thead>
                   <tr>
-                    <th scope="col" className={th}>Ključ</th>
-                    <th scope="col" className={th}>Status</th>
-                    <th scope="col" className={th}>Aktivan od</th>
-                    <th scope="col" className={th}>Aktivan do</th>
-                    <th scope="col" className={th}>Povlačenje</th>
+                    <th scope="col">Ključ</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Aktivan od</th>
+                    <th scope="col">Aktivan do</th>
+                    <th scope="col">Povlačenje</th>
                   </tr>
                 </thead>
                 <tbody>
                   {data.keys.map((k) => (
-                    <tr key={k.keyId} className="border-t border-gray-100 dark:border-gray-700">
-                      <td className="p-3 font-mono text-xs">{k.keyId}</td>
-                      <td className="p-3">
+                    <tr key={k.keyId}>
+                      <td className="font-mono text-xs">{k.keyId}</td>
+                      <td>
                         <StatusBadge status={k.status} />
                       </td>
-                      <td className="p-3">{formatDateTime(k.activeFrom)}</td>
-                      <td className="p-3">{formatDateTime(k.activeUntil)}</td>
-                      <td className="p-3">{formatDateTime(k.retireAfter)}</td>
+                      <td>{formatDateTime(k.activeFrom)}</td>
+                      <td>{formatDateTime(k.activeUntil)}</td>
+                      <td>{formatDateTime(k.retireAfter)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-              <p className="border-t border-gray-100 p-3 text-xs text-gray-500 dark:border-gray-700 dark:text-gray-400">
-                Poslednji objavljeni skup ključeva: {formatDateTime(data.latestKeySetIssuedAt)}
-              </p>
+              <p className="table-note">Poslednji objavljeni skup ključeva: {formatDateTime(data.latestKeySetIssuedAt)}</p>
             </div>
           )}
         </DataState>
-      </div>
+      </GlassCard>
       <ConfirmDialog
         open={step === 'confirm'}
         title="Rotacija ključa"
@@ -109,9 +108,8 @@ export default function KeysPage() {
           <div className="space-y-2">
             <p>Pravi se novi ključ za potpisivanje licenci. Od trenutka rotacije nove licence se potpisuju novim ključem.</p>
             <p>
-              Dosadašnji ključ prestaje da potpisuje, ali ostaje u skupu pouzdanih ključeva do roka povlačenja (najduži
-              zakup plus odloženje među proizvodima, najviše 90 dana), pa već izdate licence ostaju važeće. Posle toga
-              se povlači.
+              Dosadašnji ključ prestaje da potpisuje, ali ostaje u skupu pouzdanih ključeva do roka povlačenja (najduži zakup plus odloženje
+              među proizvodima, najviše 90 dana), pa već izdate licence ostaju važeće. Posle toga se povlači.
             </p>
             <p>Rotacija se ne može poništiti i traži ponovnu potvrdu kodom.</p>
           </div>

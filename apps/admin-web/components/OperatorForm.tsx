@@ -151,7 +151,7 @@ export function OperatorForm(props: Props) {
               </label>
             ))}
             {errors.roles && (
-              <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+              <p role="alert" className="text-sm text-error">
                 {errors.roles}
               </p>
             )}
@@ -167,7 +167,7 @@ export function OperatorForm(props: Props) {
             </FormField>
           )}
           {(errors.form || formError) && (
-            <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+            <p role="alert" className="text-sm text-error">
               {errors.form ?? formError}
             </p>
           )}

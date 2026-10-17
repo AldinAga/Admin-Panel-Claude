@@ -6,6 +6,8 @@ import DataState from '@/components/DataState';
 import Pagination from '@/components/Pagination';
 import { useAudit } from '@/hooks/useAudit';
 import { formatDateTime } from '@/lib/format';
+import { inputClass } from '@/components/ModalShell';
+import { GlassCard } from '@/components/glass/GlassCard';
 
 function stringify(value: unknown): string {
   return value === null || value === undefined ? '—' : JSON.stringify(value);
@@ -19,7 +21,7 @@ function AuditList({ entityType, entityId }: { entityType: string; entityId: str
   const { data, isLoading, error, refetch, isFetching } = useAudit({ entityType, entityId }, cursor);
 
   return (
-    <div className="rounded-lg border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
+    <GlassCard className="table-card">
       <DataState
         isLoading={isLoading}
         error={error}
@@ -28,35 +30,35 @@ function AuditList({ entityType, entityId }: { entityType: string; entityId: str
         onRetry={() => void refetch()}
       >
         {data && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="text-gray-500 dark:text-gray-400">
+          <div className="data-scroll">
+            <table className="data-table">
+              <thead>
                 <tr>
-                  <th scope="col" className="p-3">Vreme</th>
-                  <th scope="col" className="p-3">Akter</th>
-                  <th scope="col" className="p-3">Akcija</th>
-                  <th scope="col" className="p-3">Entitet</th>
-                  <th scope="col" className="p-3">Pre</th>
-                  <th scope="col" className="p-3">Posle</th>
-                  <th scope="col" className="p-3">IP</th>
+                  <th scope="col">Vreme</th>
+                  <th scope="col">Akter</th>
+                  <th scope="col">Akcija</th>
+                  <th scope="col">Entitet</th>
+                  <th scope="col">Pre</th>
+                  <th scope="col">Posle</th>
+                  <th scope="col">IP</th>
                 </tr>
               </thead>
               <tbody>
                 {data.items.map((e) => (
-                  <tr key={e.id} className="border-t border-gray-100 align-top dark:border-gray-700">
-                    <td className="whitespace-nowrap p-3">{formatDateTime(e.createdAt)}</td>
-                    <td className="p-3">
+                  <tr key={e.id} className="align-top">
+                    <td className="whitespace-nowrap">{formatDateTime(e.createdAt)}</td>
+                    <td>
                       {e.actorType}
                       {e.actorId ? ` · ${e.actorId}` : ''}
                     </td>
-                    <td className="p-3 font-medium">{e.action}</td>
-                    <td className="p-3">
+                    <td className="font-medium">{e.action}</td>
+                    <td>
                       <div>{e.entityType}</div>
-                      <div className="font-mono text-xs text-gray-500 dark:text-gray-400">{e.entityId ?? '—'}</div>
+                      <div className="font-mono text-xs text-soft">{e.entityId ?? '—'}</div>
                     </td>
-                    <td className="max-w-xs break-words p-3 font-mono text-xs">{stringify(e.before)}</td>
-                    <td className="max-w-xs break-words p-3 font-mono text-xs">{stringify(e.after)}</td>
-                    <td className="p-3">{e.ip ?? '—'}</td>
+                    <td className="max-w-xs break-words font-mono text-xs">{stringify(e.before)}</td>
+                    <td className="max-w-xs break-words font-mono text-xs">{stringify(e.after)}</td>
+                    <td>{e.ip ?? '—'}</td>
                   </tr>
                 ))}
               </tbody>
@@ -72,7 +74,7 @@ function AuditList({ entityType, entityId }: { entityType: string; entityId: str
         onNext={(next) => setCursors((c) => [...c, next])}
         onPrevious={() => setCursors((c) => c.slice(0, -1))}
       />
-    </div>
+    </GlassCard>
   );
 }
 
@@ -87,7 +89,6 @@ function FilterForm({
 }) {
   const [typeInput, setTypeInput] = useState(entityType);
   const [idInput, setIdInput] = useState(entityId);
-  const inputClass = 'rounded border border-gray-300 px-3 py-1.5 text-sm dark:border-gray-600 dark:bg-gray-800';
 
   return (
     <form
@@ -98,14 +99,14 @@ function FilterForm({
       className="flex flex-wrap items-end gap-3"
     >
       <label className="text-sm">
-        <span className="mb-1 block text-gray-600 dark:text-gray-400">Tip entiteta</span>
+        <span className="field-label">Tip entiteta</span>
         <input value={typeInput} onChange={(e) => setTypeInput(e.target.value)} className={inputClass} />
       </label>
       <label className="text-sm">
-        <span className="mb-1 block text-gray-600 dark:text-gray-400">ID entiteta</span>
+        <span className="field-label">ID entiteta</span>
         <input value={idInput} onChange={(e) => setIdInput(e.target.value)} className={inputClass} />
       </label>
-      <button type="submit" className="rounded bg-primary-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-primary-700">
+      <button type="submit" className="btn-glass-primary">
         Primeni filter
       </button>
     </form>
@@ -143,8 +144,8 @@ function AuditView() {
 
 export default function AuditPage() {
   return (
-    <div className="space-y-6">
-      <h1 className="admin-heading text-2xl font-bold">Audit</h1>
+    <div className="page">
+      <h1 className="page-title">Audit</h1>
       {/* useSearchParams needs a Suspense boundary for static rendering at build time. */}
       <Suspense fallback={null}>
         <AuditView />

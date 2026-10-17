@@ -20,6 +20,14 @@ const SIZES = [
   { name: '375', width: 375, height: 812 },
 ] as const;
 const SCHEMES = ['light', 'dark'] as const;
+// [path, screenshot name]. Clients is already shot above with its own name.
+const PAGES: [string, string][] = [
+  ['/products', 'products'],
+  ['/keys', 'keys'],
+  ['/operators', 'operators'],
+  ['/outbox', 'outbox'],
+  ['/audit', 'audit'],
+];
 
 // The dashboard is taller than the viewport; its shots capture the whole page so the lower cards are evidenced too.
 async function shot(page: Page, name: string, fullPage = false) {
@@ -90,6 +98,31 @@ test('shell screenshots', async ({ page }) => {
         await expect(page.getByRole('button', { name: 'Meni' })).toHaveAttribute('aria-expanded', 'false');
       }
 
+      // Every other page, fully captured: tables, detail cards, the keys/operators/queue/audit lists.
+      for (const [path, name] of PAGES) {
+        await page.goto(path);
+        await expect(page.getByRole('navigation', { name: 'Brze akcije' })).toBeVisible();
+        // Wait for the list to settle: rows, or the honest empty state.
+        await expect(page.locator('.data-table, .empty-state').first()).toBeVisible();
+        await shot(page, `${name}-${size.name}-${scheme}`, true);
+        // Review Focus 3: no sideways scroll of the PAGE at this width; wide tables scroll inside their card.
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        expect(overflow, `${name} widens the page at ${size.name}`).toBeLessThanOrEqual(0);
+      }
+
+      // Detail pages reached the way an operator reaches them: through the first row of the list.
+      await page.goto('/clients');
+      await page.locator('table a[href^="/clients/"]').first().click();
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+      await shot(page, `client-detail-${size.name}-${scheme}`, true);
+      await page.locator('table a[href^="/subscriptions/"]').first().click();
+      await expect(page.getByRole('button', { name: 'Sačuvaj' })).toBeVisible();
+      await shot(page, `subscription-detail-${size.name}-${scheme}`, true);
+      await page.goto('/products');
+      await page.locator('table a[href^="/products/"]').first().click();
+      await expect(page.getByRole('heading', { name: 'Planovi' })).toBeVisible();
+      await shot(page, `product-detail-${size.name}-${scheme}`, true);
+
       // Two dialogs, neither confirmed: the key-rotation question, then the TOTP step it leads to.
       await page.goto('/keys');
       await page.getByRole('button', { name: 'Rotiraj ključ' }).click();
@@ -100,6 +133,20 @@ test('shell screenshots', async ({ page }) => {
       await expect(page.getByRole('dialog', { name: 'Potvrda rotacije ključa' })).toBeVisible();
       await shot(page, `dialog-totp-${size.name}-${scheme}`);
       await page.getByRole('dialog', { name: 'Potvrda rotacije ključa' }).getByRole('button', { name: 'Otkaži' }).click();
+    }
+  }
+
+  // Review Focus 3 at every width the plan names: the PAGE never scrolls sideways (a wide table scrolls in its card).
+  const WIDTHS = [360, 375, 768, 1024, 1440];
+  const ALL = ['/dashboard', '/clients', '/products', '/keys', '/operators', '/outbox', '/audit'];
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const path of ALL) {
+      await page.goto(path);
+      await expect(page.getByRole('navigation', { name: 'Brze akcije' })).toBeVisible();
+      await page.waitForTimeout(250);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow, `${path} widens the page at ${width}px`).toBeLessThanOrEqual(0);
     }
   }
 });

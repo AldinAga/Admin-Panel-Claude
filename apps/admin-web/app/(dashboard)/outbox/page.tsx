@@ -10,6 +10,7 @@ import { ApiError } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 import { can } from '@/lib/permissions';
 import type { OutboxEvent } from '@/lib/schemas';
+import { GlassCard } from '@/components/glass/GlassCard';
 
 const DISCARD_COPY: ReasonDialogCopy = {
   title: 'Odbacivanje događaja',
@@ -51,9 +52,9 @@ export default function OutboxPage() {
 
   const th = 'p-3';
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="admin-heading text-2xl font-bold">Red događaja</h1>
+    <div className="page">
+      <div className="page-head">
+        <h1 className="page-title">Red događaja</h1>
         <label className="flex items-center gap-2 text-sm">
           <input
             type="checkbox"
@@ -67,11 +68,11 @@ export default function OutboxPage() {
         </label>
       </div>
       {notice && (
-        <p role="status" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-900/30 dark:text-amber-200">
+        <p role="status" className="notice notice-warn">
           {notice}
         </p>
       )}
-      <div className="rounded-lg border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
+      <GlassCard className="table-card">
         <DataState
           isLoading={isLoading}
           error={error}
@@ -80,29 +81,29 @@ export default function OutboxPage() {
           onRetry={() => void refetch()}
         >
           {data && (
-            <div className="overflow-x-auto">
-              <table aria-label="Red događaja" className="w-full text-left text-sm">
-                <thead className="text-gray-500 dark:text-gray-400">
+            <div className="data-scroll">
+              <table aria-label="Red događaja" className="data-table">
+                <thead>
                   <tr>
-                    <th scope="col" className={th}>Vrsta</th>
-                    <th scope="col" className={th}>Pokušaji</th>
-                    <th scope="col" className={th}>Poslednja greška</th>
-                    <th scope="col" className={th}>Poslednji pokušaj</th>
-                    <th scope="col" className={th}>Napravljen</th>
-                    <th scope="col" className={th}>
+                    <th scope="col">Vrsta</th>
+                    <th scope="col">Pokušaji</th>
+                    <th scope="col">Poslednja greška</th>
+                    <th scope="col">Poslednji pokušaj</th>
+                    <th scope="col">Napravljen</th>
+                    <th scope="col">
                       <span className="sr-only">Akcije</span>
                     </th>
                   </tr>
                 </thead>
                 <tbody>
                   {data.items.map((e) => (
-                    <tr key={e.seq} className="border-t border-gray-100 align-top dark:border-gray-700">
-                      <td className="p-3 font-medium">{e.kind}</td>
-                      <td className="p-3">{e.attempts}</td>
-                      <td className="max-w-xs break-words p-3">{e.lastError ?? '—'}</td>
-                      <td className="whitespace-nowrap p-3">{formatDateTime(e.lastAttemptAt)}</td>
-                      <td className="whitespace-nowrap p-3">{formatDateTime(e.createdAt)}</td>
-                      <td className="p-3 text-right">
+                    <tr key={e.seq} className="align-top">
+                      <td className="font-medium">{e.kind}</td>
+                      <td>{e.attempts}</td>
+                      <td className="max-w-xs break-words">{e.lastError ?? '—'}</td>
+                      <td className="whitespace-nowrap">{formatDateTime(e.lastAttemptAt)}</td>
+                      <td className="whitespace-nowrap">{formatDateTime(e.createdAt)}</td>
+                      <td className="text-right">
                         {canManage && (
                           <button
                             type="button"
@@ -111,7 +112,7 @@ export default function OutboxPage() {
                               setNotice(null);
                               setDiscarding(e);
                             }}
-                            className="rounded-md border border-red-300 px-3 py-1 text-sm text-red-700"
+                            className="btn-glass btn-glass-outline-danger btn-sm"
                           >
                             Odbaci
                           </button>
@@ -132,7 +133,7 @@ export default function OutboxPage() {
           onNext={(next) => setCursors((c) => [...c, next])}
           onPrevious={() => setCursors((c) => c.slice(0, -1))}
         />
-      </div>
+      </GlassCard>
       <RevokeDialog open={discarding !== null} copy={DISCARD_COPY} onRevoke={discard} onClose={() => setDiscarding(null)} />
     </div>
   );

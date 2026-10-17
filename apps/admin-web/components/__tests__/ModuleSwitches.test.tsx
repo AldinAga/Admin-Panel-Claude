@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { ModuleSwitches } from '@/components/ModuleSwitches';
 import type { Catalogue } from '@/lib/schemas';
 
@@ -145,5 +145,36 @@ describe('ModuleSwitches', () => {
   it('locked disables every switch', () => {
     render(<Harness locked initial={['orders']} />);
     for (const s of screen.getAllByRole('switch')) expect(s).toBeDisabled();
+  });
+
+  describe('liquid toggle', () => {
+    it('is drawn as the prototype toggle: a .toggle button holding a .toggle-knob, .on when the module is On', () => {
+      render(<Harness initial={['orders']} />);
+      expect(sw('orders')).toHaveClass('toggle', 'on');
+      expect(sw('kds')).toHaveClass('toggle');
+      expect(sw('kds')).not.toHaveClass('on');
+      expect(sw('orders').querySelector('.toggle-knob')).not.toBeNull();
+    });
+
+    it('stretches the knob while it travels (.moving) and settles afterwards', () => {
+      vi.useFakeTimers();
+      try {
+        render(<Harness />);
+        fireEvent.click(sw('orders'));
+        expect(sw('orders')).toHaveClass('on', 'moving');
+        act(() => {
+          vi.advanceTimersByTime(400);
+        });
+        expect(sw('orders')).not.toHaveClass('moving');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('does not stretch a switch that refused to move', () => {
+      render(<Harness initial={['bump', 'kds', 'orders']} />);
+      fireEvent.click(sw('kds'));
+      expect(sw('kds')).not.toHaveClass('moving');
+    });
   });
 });

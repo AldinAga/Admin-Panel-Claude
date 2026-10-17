@@ -16,6 +16,8 @@ export interface KpiCardProps {
   label: string;
   value: number;
   trend?: KpiTrend;
+  /** True while the trend is still on its way: keeps an empty row where it will appear, so the card does not grow. */
+  trendPending?: boolean;
   spark?: number[];
   /** CSS colour (a token) for the sparkline. */
   sparkColor?: string;
@@ -76,7 +78,7 @@ function canAnimate(): boolean {
 }
 
 /** One headline figure: label, counted-up value, trend line, warning badge and a sparkline in the corner. */
-export function KpiCard({ label, value, trend, spark, sparkColor, tone = 'normal', badge, action, testId }: KpiCardProps) {
+export function KpiCard({ label, value, trend, trendPending, spark, sparkColor, tone = 'normal', badge, action, testId }: KpiCardProps) {
   const shown = useCountUp(value);
   return (
     <GlassCard interactive className="kpi" data-testid={testId} data-tone={tone}>
@@ -88,14 +90,11 @@ export function KpiCard({ label, value, trend, spark, sparkColor, tone = 'normal
         {shown}
       </div>
       {trend && (
-        <div
-          className={TREND_CLASS[trend.direction ?? 'flat']}
-          data-tone={trend.tone ?? 'normal'}
-          data-testid={trend.testId}
-        >
+        <div className={TREND_CLASS[trend.direction ?? 'flat']} data-tone={trend.tone ?? 'normal'} data-testid={trend.testId}>
           {trend.text}
         </div>
       )}
+      {!trend && trendPending && <div className="kpi-trend kpi-trend-pending" data-testid="kpi-trend-pending" aria-hidden="true" />}
       {action && <div className="kpi-action">{action}</div>}
       {spark && <Sparkline values={spark} color={sparkColor} />}
     </GlassCard>

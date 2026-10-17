@@ -61,14 +61,14 @@ export function OneTimeSecret({
   return (
     <ModalShell label={label}>
       <h2>{label}</h2>
-      <p role="note" className="text-sm font-medium text-amber-700 dark:text-amber-300">
+      <p role="note" className="text-sm font-medium text-warn-strong">
         Prikazuje se samo jednom. Sačuvajte je pre zatvaranja prozora.
       </p>
       <code ref={box} className={secretBoxClass}>
         {format ? format(secret) : secret}
       </code>
       {copyFailed && (
-        <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+        <p role="alert" className="text-sm text-error">
           Kopiranje nije uspelo — označite tekst i kopirajte ručno (Ctrl+C)
         </p>
       )}

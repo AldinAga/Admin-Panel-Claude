@@ -1,7 +1,13 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Catalogue } from '@/lib/schemas';
+
+/** Whole class names, written out: Tailwind finds classes by scanning source text, and a name assembled from pieces is invisible to it. */
+function switchClass(isOn: boolean, isMoving: boolean): string {
+  if (isOn) return isMoving ? 'toggle on moving' : 'toggle on';
+  return isMoving ? 'toggle moving' : 'toggle';
+}
 
 /**
  * One On/Off switch per module of a product, driven by its catalogue (SubscriptionForm; PlanForm keeps the
@@ -31,6 +37,21 @@ export function ModuleSwitches({
   locked?: boolean;
 }) {
   const [warning, setWarning] = useState<string | null>(null);
+  // The switch whose knob is travelling right now (it stretches while it does, see .toggle.moving in globals.css).
+  const [moving, setMoving] = useState<string | null>(null);
+  const settle = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (settle.current) clearTimeout(settle.current);
+    },
+    [],
+  );
+  // Only called once a change was actually emitted: a refused switch does not move, so it must not stretch either.
+  function travel(key: string) {
+    setMoving(key);
+    if (settle.current) clearTimeout(settle.current);
+    settle.current = setTimeout(() => setMoving(null), 260);
+  }
   const byKey = new Map(catalogue.modules.map((m) => [m.key, m]));
   const label = (key: string) => byKey.get(key)?.name ?? key;
   const grandfathered = new Set(previous ?? []);
@@ -38,8 +59,7 @@ export function ModuleSwitches({
   const offered = catalogue.modules.filter((m) => !m.deprecated || m.core || grandfathered.has(m.key));
 
   // Why a module is on: the switched-on modules that depend on it.
-  const neededBy = (key: string) =>
-    catalogue.modules.filter((m) => on.has(m.key) && m.dependsOn.includes(key)).map((m) => m.name);
+  const neededBy = (key: string) => catalogue.modules.filter((m) => on.has(m.key) && m.dependsOn.includes(key)).map((m) => m.name);
 
   function toggle(key: string, turnOn: boolean) {
     const mod = byKey.get(key);
@@ -78,6 +98,7 @@ export function ModuleSwitches({
         return;
       }
       onChange([...next].sort());
+      travel(key);
       return;
     }
     const dependents = neededBy(key);
@@ -86,17 +107,18 @@ export function ModuleSwitches({
       return;
     }
     onChange(value.filter((k) => k !== key));
+    travel(key);
   }
 
   return (
-    <fieldset className="space-y-2">
+    <fieldset className="space-y-2 min-w-0">
       <legend className="mb-1 text-sm font-medium">Moduli</legend>
       {warning && (
-        <p role="alert" className="rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">
+        <p role="alert" className="notice notice-warn">
           {warning}
         </p>
       )}
-      <ul className="divide-y divide-gray-200 rounded-md border border-gray-200 dark:divide-gray-700 dark:border-gray-700">
+      <ul className="module-list">
         {offered.map((m) => {
           const isOn = on.has(m.key);
           const planOnly = !m.core && !m.remoteToggle;
@@ -105,23 +127,23 @@ export function ModuleSwitches({
           const nameId = `module-switch-${m.key}-name`;
           const descId = `module-switch-${m.key}-desc`;
           return (
-            <li key={m.key} className="flex items-start justify-between gap-4 p-3 text-sm">
+            <li key={m.key} className="module-row">
               <div className="min-w-0">
                 <span id={nameId} className="font-medium">
                   {m.name}
                 </span>
-                {m.core && <span className="ml-2 text-xs text-gray-500">jezgro</span>}
-                {planOnly && <span className="ml-2 text-xs text-gray-500">menja se samo kroz plan</span>}
-                {m.deprecated && !m.core && <span className="ml-2 text-xs text-amber-700">povučen</span>}
-                {reasons.length > 0 && <span className="ml-2 text-xs text-gray-500">uključen jer ga traži {reasons.join(', ')}</span>}
+                {m.core && <span className="ml-2 text-xs text-soft">jezgro</span>}
+                {planOnly && <span className="ml-2 text-xs text-soft">menja se samo kroz plan</span>}
+                {m.deprecated && !m.core && <span className="ml-2 text-xs text-warn-strong">povučen</span>}
+                {reasons.length > 0 && <span className="ml-2 text-xs text-soft">uključen jer ga traži {reasons.join(', ')}</span>}
                 {m.description && (
-                  <p id={descId} className="text-xs text-gray-500">
+                  <p id={descId} className="text-xs text-soft">
                     {m.description}
                   </p>
                 )}
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                <span className="text-xs text-gray-600 dark:text-gray-300">{isOn ? 'Uključen' : 'Isključen'}</span>
+                <span className="text-xs text-soft">{isOn ? 'Uključen' : 'Isključen'}</span>
                 <button
                   type="button"
                   role="switch"
@@ -130,14 +152,9 @@ export function ModuleSwitches({
                   aria-describedby={m.description ? descId : undefined}
                   disabled={disabled}
                   onClick={() => toggle(m.key, !isOn)}
-                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors disabled:opacity-60 ${
-                    isOn ? 'bg-primary-600' : 'bg-gray-300 dark:bg-gray-600'
-                  }`}
+                  className={switchClass(isOn, moving === m.key)}
                 >
-                  <span
-                    aria-hidden="true"
-                    className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${isOn ? 'translate-x-5' : 'translate-x-0.5'}`}
-                  />
+                  <span aria-hidden="true" className="toggle-knob" />
                 </button>
               </div>
             </li>

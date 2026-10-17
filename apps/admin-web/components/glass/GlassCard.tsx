@@ -1,12 +1,15 @@
 'use client';
 
-import type { ElementType, HTMLAttributes, PointerEvent } from 'react';
+import type { ElementType, FormEventHandler, HTMLAttributes, PointerEvent } from 'react';
 
-export type GlassCardProps = HTMLAttributes<HTMLElement> & {
+export type GlassCardProps = Omit<HTMLAttributes<HTMLElement>, 'onSubmit'> & {
   /** Element to render; a card is a `div` unless it carries its own semantics. */
   as?: ElementType;
   /** Adds the pointer-following glare (and its hover reveal). */
   interactive?: boolean;
+  /** Only meaningful with `as="form"`: the card is then the form itself, so its fields sit directly on the glass. */
+  onSubmit?: FormEventHandler<HTMLFormElement>;
+  noValidate?: boolean;
 };
 
 /**
@@ -17,13 +20,7 @@ export type GlassCardProps = HTMLAttributes<HTMLElement> & {
  * The glare is opt-in rather than on every card: a pointermove handler on every
  * static panel is wasted work on a page with dozens of them.
  */
-export function GlassCard({
-  as: Tag = 'div',
-  interactive = false,
-  className,
-  onPointerMove,
-  ...rest
-}: GlassCardProps) {
+export function GlassCard({ as: Tag = 'div', interactive = false, className, onPointerMove, ...rest }: GlassCardProps) {
   function track(e: PointerEvent<HTMLElement>) {
     const el = e.currentTarget;
     const r = el.getBoundingClientRect();

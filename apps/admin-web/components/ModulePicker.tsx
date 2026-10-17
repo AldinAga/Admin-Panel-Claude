@@ -32,8 +32,7 @@ export function ModulePicker({
   const offered = catalogue.modules.filter((m) => !m.deprecated || m.core || grandfathered.has(m.key));
 
   // Why each checked module is on: the checked modules that depend on it.
-  const neededBy = (key: string) =>
-    catalogue.modules.filter((m) => checked.has(m.key) && m.dependsOn.includes(key)).map((m) => m.name);
+  const neededBy = (key: string) => catalogue.modules.filter((m) => checked.has(m.key) && m.dependsOn.includes(key)).map((m) => m.name);
 
   function toggle(key: string, on: boolean) {
     // Defence in depth: the checkbox is disabled, but a core module must never be reported as a change.
@@ -56,9 +55,7 @@ export function ModulePicker({
       };
       visit(key);
       if (blocked.size > 0) {
-        setWarning(
-          `Modul „${label(key)}“ se ne može dodati: zavisi od povučenog modula ${[...blocked].map(label).join(', ')}.`
-        );
+        setWarning(`Modul „${label(key)}“ se ne može dodati: zavisi od povučenog modula ${[...blocked].map(label).join(', ')}.`);
         return;
       }
       onChange([...next].sort());
@@ -76,7 +73,7 @@ export function ModulePicker({
     <fieldset className="space-y-2">
       <legend className="mb-1 text-sm font-medium">Moduli</legend>
       {warning && (
-        <p role="alert" className="rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">
+        <p role="alert" className="notice notice-warn">
           {warning}
         </p>
       )}
@@ -86,18 +83,13 @@ export function ModulePicker({
           return (
             <li key={m.key} className="text-sm">
               <label className="inline-flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={checked.has(m.key)}
-                  disabled={m.core}
-                  onChange={(e) => toggle(m.key, e.target.checked)}
-                />
+                <input type="checkbox" checked={checked.has(m.key)} disabled={m.core} onChange={(e) => toggle(m.key, e.target.checked)} />
                 <span>{m.name}</span>
               </label>
-              {m.core && <span className="ml-2 text-xs text-gray-500">osnovni</span>}
-              {m.deprecated && !m.core && <span className="ml-2 text-xs text-amber-700">povučen</span>}
-              {reasons.length > 0 && <span className="ml-2 text-xs text-gray-500">potreban za {reasons.join(', ')}</span>}
-              {m.description && <p className="ml-6 text-xs text-gray-500">{m.description}</p>}
+              {m.core && <span className="ml-2 text-xs text-soft">osnovni</span>}
+              {m.deprecated && !m.core && <span className="ml-2 text-xs text-warn-strong">povučen</span>}
+              {reasons.length > 0 && <span className="ml-2 text-xs text-soft">potreban za {reasons.join(', ')}</span>}
+              {m.description && <p className="ml-6 text-xs text-soft">{m.description}</p>}
             </li>
           );
         })}

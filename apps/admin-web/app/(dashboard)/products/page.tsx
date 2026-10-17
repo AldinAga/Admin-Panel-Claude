@@ -11,6 +11,7 @@ import { useCreateProduct, useProducts, type ProductStatusFilter } from '@/hooks
 import { useMe } from '@/hooks/useMe';
 import { formatDate } from '@/lib/format';
 import { can } from '@/lib/permissions';
+import { GlassCard } from '@/components/glass/GlassCard';
 
 const KIND_LABEL: Record<string, string> = { on_prem: 'Na lokaciji', hosted: 'Hostovano' };
 
@@ -21,7 +22,7 @@ function ProductList({ status }: { status: ProductStatusFilter }) {
   const { data, isLoading, error, refetch, isFetching } = useProducts(status, cursor);
 
   return (
-    <div className="rounded-lg border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
+    <GlassCard className="table-card">
       <DataState
         isLoading={isLoading}
         error={error}
@@ -30,31 +31,31 @@ function ProductList({ status }: { status: ProductStatusFilter }) {
         onRetry={() => void refetch()}
       >
         {data && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="text-gray-500 dark:text-gray-400">
+          <div className="data-scroll">
+            <table className="data-table">
+              <thead>
                 <tr>
-                  <th scope="col" className="p-3">Naziv</th>
-                  <th scope="col" className="p-3">Ključ</th>
-                  <th scope="col" className="p-3">Isporuka</th>
-                  <th scope="col" className="p-3">Status</th>
-                  <th scope="col" className="p-3">Kreiran</th>
+                  <th scope="col">Naziv</th>
+                  <th scope="col">Ključ</th>
+                  <th scope="col">Isporuka</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Kreiran</th>
                 </tr>
               </thead>
               <tbody>
                 {data.items.map((p) => (
-                  <tr key={p.id} className="border-t border-gray-100 dark:border-gray-700">
-                    <td className="p-3 font-medium">
-                      <Link href={`/products/${p.id}`} className="text-primary-600 hover:underline">
+                  <tr key={p.id}>
+                    <td className="font-medium">
+                      <Link href={`/products/${p.id}`} className="link-accent">
                         {p.name}
                       </Link>
                     </td>
-                    <td className="p-3 font-mono text-xs">{p.key}</td>
-                    <td className="p-3">{p.deliveryKinds.map((k) => KIND_LABEL[k] ?? k).join(', ')}</td>
-                    <td className="p-3">
+                    <td className="font-mono text-xs">{p.key}</td>
+                    <td>{p.deliveryKinds.map((k) => KIND_LABEL[k] ?? k).join(', ')}</td>
+                    <td>
                       <StatusBadge status={p.status} />
                     </td>
-                    <td className="p-3">{formatDate(p.createdAt)}</td>
+                    <td>{formatDate(p.createdAt)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -70,7 +71,7 @@ function ProductList({ status }: { status: ProductStatusFilter }) {
         onNext={(next) => setCursors((c) => [...c, next])}
         onPrevious={() => setCursors((c) => c.slice(0, -1))}
       />
-    </div>
+    </GlassCard>
   );
 }
 
@@ -92,25 +93,17 @@ function ProductsView() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      <div className="toolbar">
         <label className="text-sm">
-          <span className="mb-1 block text-gray-600 dark:text-gray-400">Status</span>
-          <select
-            value={status}
-            onChange={(e) => setStatus(e.target.value)}
-            className="rounded border border-gray-300 px-3 py-1.5 text-sm dark:border-gray-600 dark:bg-gray-800"
-          >
+          <span className="field-label">Status</span>
+          <select value={status} onChange={(e) => setStatus(e.target.value)} className="glass-input glass-input-inline">
             <option value="">Svi</option>
             <option value="active">Aktivni</option>
             <option value="archived">Arhivirani</option>
           </select>
         </label>
         {can(me, 'product.write') && !creating && (
-          <button
-            type="button"
-            onClick={() => setCreating(true)}
-            className="rounded bg-primary-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-primary-700"
-          >
+          <button type="button" onClick={() => setCreating(true)} className="btn-glass-primary">
             Novi proizvod
           </button>
         )}
@@ -132,8 +125,8 @@ function ProductsView() {
 
 export default function ProductsPage() {
   return (
-    <div className="space-y-6">
-      <h1 className="admin-heading text-2xl font-bold">Proizvodi</h1>
+    <div className="page">
+      <h1 className="page-title">Proizvodi</h1>
       {/* useSearchParams needs a Suspense boundary for static rendering at build time. */}
       <Suspense fallback={null}>
         <ProductsView />

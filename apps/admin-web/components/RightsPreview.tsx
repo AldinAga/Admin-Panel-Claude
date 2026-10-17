@@ -118,21 +118,21 @@ export function RightsPreview({
   };
 
   return (
-    <section aria-label="Pregled prava" className="space-y-2 rounded-lg border border-gray-200 p-4 text-sm dark:border-gray-700">
+    <section aria-label="Pregled prava" className="inset-panel space-y-2 text-sm">
       <h3 className="font-medium">Pregled prava pre čuvanja</h3>
-      {state.kind === 'idle' && <p className="text-gray-500">Izaberite plan da biste videli prava.</p>}
+      {state.kind === 'idle' && <p className="text-soft">Izaberite plan da biste videli prava.</p>}
       {state.kind === 'pending' && (
-        <p role="status" className="text-gray-500">
+        <p role="status" className="text-soft">
           Proveravam prava…
         </p>
       )}
       {state.kind === 'error' && (
-        <p role="alert" className="rounded-md border border-red-300 bg-red-50 p-2 text-red-800 dark:bg-red-900/30 dark:text-red-200">
+        <p role="alert" className="notice notice-danger">
           {state.message}
         </p>
       )}
       {state.kind === 'refused' && (
-        <div role="alert" className="rounded-md border border-red-300 bg-red-50 p-2 text-red-800 dark:bg-red-900/30 dark:text-red-200">
+        <div role="alert" className="notice notice-danger">
           <p className="font-medium">Izmena se ne može sačuvati.</p>
           {refusalReason(state.code, state.detail).headline && <p>{refusalReason(state.code, state.detail).headline}</p>}
           {state.detail && state.detail !== refusalReason(state.code, state.detail).headline && <p>{state.detail}</p>}
@@ -141,9 +141,7 @@ export function RightsPreview({
       {state.kind === 'ok' && (
         <div className="space-y-1">
           {state.result.grantDrifted && (
-            <p className="text-amber-700 dark:text-amber-300">
-              Katalog se promenio od izdavanja: trenutna prava su prikazana iz sačuvanih podataka.
-            </p>
+            <p className="text-warn-strong">Katalog se promenio od izdavanja: trenutna prava su prikazana iz sačuvanih podataka.</p>
           )}
           <p>Dodati moduli: {state.result.added.length ? state.result.added.map(moduleName).join(', ') : '—'}</p>
           <p>Uklonjeni moduli: {state.result.removed.length ? state.result.removed.map(moduleName).join(', ') : '—'}</p>

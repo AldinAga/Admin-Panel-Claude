@@ -7,6 +7,7 @@ import { ApiError } from '@/lib/api';
 import { toMinor } from '@/lib/money';
 import type { PlanInput } from '@/hooks/useProducts';
 import type { Catalogue, LimitValue, Plan } from '@/lib/schemas';
+import { inputClass } from '@/components/ModalShell';
 
 // Which field an API error code belongs to. Anything else (module_dependency, unknown_limit, ...) is shown
 // as a form-level alert with the message exactly as received, so a new server-side code is not swallowed.
@@ -18,8 +19,6 @@ const INSTALLATIONS = 'installations';
 const DEFAULT_INSTALLATIONS = 1;
 const LIMIT_REQUIRED = 'Unesite broj ili označite Neograničeno.';
 const LIMIT_NOT_WHOLE = 'Limit mora biti ceo broj.';
-const inputClass =
-  'w-full rounded-md border border-gray-300 px-3 py-2 text-sm disabled:opacity-60 dark:border-gray-600 dark:bg-gray-800';
 
 interface LimitDraft {
   text: string;
@@ -71,8 +70,8 @@ export function PlanForm({
         const stored = initial?.limits[l.key];
         if (l.key === INSTALLATIONS && !has) return [l.key, { text: String(DEFAULT_INSTALLATIONS), unlimited: false }];
         return [l.key, { text: has && stored !== null ? String(stored) : '', unlimited: has && stored === null }];
-      })
-    )
+      }),
+    ),
   );
   // Limits the form has no input for (a type the catalogue dropped) are
   // carried through untouched: PATCH replaces the whole map, so omitting them would silently delete them.
@@ -138,9 +137,9 @@ export function PlanForm({
   }
 
   return (
-    <form onSubmit={submit} noValidate className="space-y-4 rounded-lg border border-gray-200 p-4 dark:border-gray-700">
+    <form onSubmit={submit} noValidate className="inset-panel space-y-4">
       {formError && (
-        <p role="alert" className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:bg-red-900/30 dark:text-red-200">
+        <p role="alert" className="notice notice-danger">
           {formError}
         </p>
       )}
@@ -253,15 +252,11 @@ export function PlanForm({
 
       <div className="flex justify-end gap-2">
         {onCancel && (
-          <button type="button" onClick={onCancel} disabled={pending} className="rounded-md border px-3 py-2 text-sm">
+          <button type="button" onClick={onCancel} disabled={pending} className="btn-glass">
             Otkaži
           </button>
         )}
-        <button
-          type="submit"
-          disabled={pending}
-          className="rounded-md bg-primary-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
-        >
+        <button type="submit" disabled={pending} className="btn-glass-primary">
           {submitLabel}
         </button>
       </div>

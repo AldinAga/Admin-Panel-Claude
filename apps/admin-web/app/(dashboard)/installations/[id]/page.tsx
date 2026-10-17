@@ -13,9 +13,7 @@ import { formatDateTime } from '@/lib/format';
 import { can } from '@/lib/permissions';
 import { statusLabel } from '@/lib/status-labels';
 import type { InstallationDetail } from '@/lib/schemas';
-
-const card = 'rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800';
-const th = 'p-3';
+import { GlassCard } from '@/components/glass/GlassCard';
 
 const KIND_LABEL: Record<string, string> = { on_prem: 'Lokalna instalacija', hosted: 'Hostovana usluga' };
 
@@ -61,78 +59,78 @@ function InstallationBody({ detail }: { detail: InstallationDetail }) {
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="page-head">
         <div className="flex items-center gap-3">
-          <h1 className="admin-heading text-2xl font-bold">{detail.name ?? detail.id}</h1>
+          <h1 className="page-title">{detail.name ?? detail.id}</h1>
           <StatusBadge status={detail.status} />
         </div>
         <div className="flex items-center gap-4">
-          <Link href={`/clients/${detail.clientId}`} className="text-sm text-primary-600 hover:underline">
+          <Link href={`/clients/${detail.clientId}`} className="text-sm link-accent">
             {detail.clientName}
           </Link>
-          <Link href={`/subscriptions/${detail.subscriptionId}`} className="text-sm text-primary-600 hover:underline">
+          <Link href={`/subscriptions/${detail.subscriptionId}`} className="text-sm link-accent">
             Pretplata
           </Link>
           {canRevoke && (
-            <button type="button" onClick={() => setRevoking(true)} className="rounded-md border border-red-300 px-3 py-1.5 text-sm text-red-700">
+            <button type="button" onClick={() => setRevoking(true)} className="btn-glass btn-glass-outline-danger btn-sm">
               Opozovi
             </button>
           )}
         </div>
       </div>
       {notice && (
-        <p role="status" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-900/30 dark:text-amber-200">
+        <p role="status" className="notice notice-warn">
           {notice}
         </p>
       )}
       {detail.activationCodeActive && (
-        <p role="note" className="rounded-md border border-blue-300 bg-blue-50 p-3 text-sm text-blue-900 dark:bg-blue-900/30 dark:text-blue-200">
+        <p role="note" className="notice notice-info">
           Aktivacioni kod je aktivan
         </p>
       )}
-      <section className={card}>
-        <dl className="grid gap-4 sm:grid-cols-3">
+      <GlassCard as="section" className="card-pad">
+        <dl className="detail-list sm:grid-cols-3">
           {fields.map(([label, value]) => (
             <div key={label}>
-              <dt className="text-xs text-gray-500 dark:text-gray-400">{label}</dt>
-              <dd className="text-sm font-medium">{value}</dd>
+              <dt>{label}</dt>
+              <dd className="font-medium">{value}</dd>
             </div>
           ))}
         </dl>
-      </section>
-      <section className={card}>
-        <h2 className="mb-2 text-lg font-semibold">Licence</h2>
+      </GlassCard>
+      <GlassCard as="section" className="card-pad">
+        <h2 className="card-title">Licence</h2>
         {licenses.length === 0 ? (
-          <p className="text-sm text-gray-500 dark:text-gray-400">Instalacija još nema izdatih licenci.</p>
+          <p className="text-sm text-soft">Instalacija još nema izdatih licenci.</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table aria-label="Licence" className="w-full text-left text-sm">
-              <thead className="text-gray-500 dark:text-gray-400">
+          <div className="data-scroll">
+            <table aria-label="Licence" className="data-table">
+              <thead>
                 <tr>
-                  <th scope="col" className={th}>Revizija</th>
-                  <th scope="col" className={th}>Izdata</th>
-                  <th scope="col" className={th}>Važi do</th>
-                  <th scope="col" className={th}>Ključ</th>
-                  <th scope="col" className={th}>Status pretplate</th>
-                  <th scope="col" className={th}>Moduli</th>
+                  <th scope="col">Revizija</th>
+                  <th scope="col">Izdata</th>
+                  <th scope="col">Važi do</th>
+                  <th scope="col">Ključ</th>
+                  <th scope="col">Status pretplate</th>
+                  <th scope="col">Moduli</th>
                 </tr>
               </thead>
               <tbody>
                 {licenses.map((l) => (
-                  <tr key={l.revision} className="border-t border-gray-100 dark:border-gray-700">
-                    <td className="p-3 font-medium">{l.revision}</td>
-                    <td className="p-3">{formatDateTime(l.issuedAt)}</td>
-                    <td className="p-3">{formatDateTime(l.validUntil)}</td>
-                    <td className="p-3">{l.keyId}</td>
-                    <td className="p-3">{asStatus(l.subscriptionStatus)}</td>
-                    <td className="p-3">{asModules(l.modules)}</td>
+                  <tr key={l.revision}>
+                    <td className="font-medium">{l.revision}</td>
+                    <td>{formatDateTime(l.issuedAt)}</td>
+                    <td>{formatDateTime(l.validUntil)}</td>
+                    <td>{l.keyId}</td>
+                    <td>{asStatus(l.subscriptionStatus)}</td>
+                    <td>{asModules(l.modules)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
-      </section>
+      </GlassCard>
       <RevokeDialog open={revoking} onRevoke={revoke} onClose={() => setRevoking(false)} />
     </>
   );
@@ -142,8 +140,14 @@ export default function InstallationPage() {
   const { id } = useParams<{ id: string }>();
   const { data, isLoading, error, refetch } = useInstallation(id);
   return (
-    <div className="space-y-6">
-      <DataState isLoading={isLoading} error={error} isEmpty={!data} emptyMessage="Instalacija nije pronađena." onRetry={() => void refetch()}>
+    <div className="page">
+      <DataState
+        isLoading={isLoading}
+        error={error}
+        isEmpty={!data}
+        emptyMessage="Instalacija nije pronađena."
+        onRetry={() => void refetch()}
+      >
         {data && <InstallationBody detail={data} />}
       </DataState>
     </div>

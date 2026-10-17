@@ -9,6 +9,7 @@ import { ApiError } from '@/lib/api';
 import { statusLabel } from '@/lib/status-labels';
 import type { SubscriptionInput } from '@/hooks/useSubscriptions';
 import type { Catalogue, LimitValue, Plan, SubscriptionDetail } from '@/lib/schemas';
+import { inputClass } from '@/components/ModalShell';
 
 // Which field an API error code belongs to. Anything else (module_dependency, unknown_limit, ...) is shown
 // as a form-level alert with the message exactly as received, so a new server-side code is not swallowed.
@@ -23,8 +24,6 @@ const ERROR_CODE_FIELD: Record<string, string> = {
 const INSTALLATIONS = 'installations';
 const DEFAULT_INSTALLATIONS = 1;
 const STATUSES = ['trial', 'active', 'past_due', 'suspended', 'cancelled'] as const;
-const inputClass =
-  'w-full rounded-md border border-gray-300 px-3 py-2 text-sm disabled:opacity-60 dark:border-gray-600 dark:bg-gray-800';
 const LIMIT_MESSAGE = 'Limit mora biti ceo broj ili prazno polje (važi limit plana).';
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -97,9 +96,7 @@ export function SubscriptionForm({
 
   // The switches' value is the effective non-core module set; extra/removed are derived from it against the plan
   // at submit time, so a plan change can keep the operator's own additions and removals.
-  const [modules, setModules] = useState<string[]>(
-    () => subscription?.effective.modules.filter((k) => !coreKeys.has(k)) ?? [],
-  );
+  const [modules, setModules] = useState<string[]>(() => subscription?.effective.modules.filter((k) => !coreKeys.has(k)) ?? []);
 
   const currentPlan = subscription ? planById.get(subscription.planId) : undefined;
   const overrides = subscription?.limitOverrides ?? {};
@@ -147,7 +144,8 @@ export function SubscriptionForm({
       if (!d) continue;
       const text = d.text.trim();
       if (d.unlimited) value[l.key] = null;
-      else if (text === '') continue; // no override: the plan's value applies
+      else if (text === '')
+        continue; // no override: the plan's value applies
       else if (/^\d+$/.test(text) && Number.isSafeInteger(Number(text))) value[l.key] = Number(text);
       else return { badKey: l.key };
     }
@@ -228,7 +226,8 @@ export function SubscriptionForm({
       limitOverrides: draftOverrides.value,
       status,
       // An untouched date goes back as the stored timestamp: the date input cannot show its time of day.
-      currentPeriodStart: subscription && start === dateOf(subscription.currentPeriodStart) ? subscription.currentPeriodStart : toIso(start),
+      currentPeriodStart:
+        subscription && start === dateOf(subscription.currentPeriodStart) ? subscription.currentPeriodStart : toIso(start),
       currentPeriodEnd: subscription && end === dateOf(subscription.currentPeriodEnd) ? subscription.currentPeriodEnd : toIso(end),
     };
     // Cancelling is terminal (the API refuses every later change), so it is confirmed first.
@@ -243,14 +242,10 @@ export function SubscriptionForm({
   const canSave = !locked && !pending && preview.kind === 'ok';
 
   return (
-    <form onSubmit={submit} noValidate className="space-y-4 rounded-lg border border-gray-200 p-4 dark:border-gray-700">
-      {cancelled && (
-        <p className="rounded-md border border-gray-300 bg-gray-50 p-3 text-sm dark:border-gray-600 dark:bg-gray-800">
-          Otkazana pretplata je samo za čitanje.
-        </p>
-      )}
+    <form onSubmit={submit} noValidate className="space-y-4">
+      {cancelled && <p className="notice">Otkazana pretplata je samo za čitanje.</p>}
       {formError && (
-        <p role="alert" className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:bg-red-900/30 dark:text-red-200">
+        <p role="alert" className="notice notice-danger">
           {formError}
         </p>
       )}
@@ -308,14 +303,26 @@ export function SubscriptionForm({
           </FormField>
         </div>
 
-        <ModuleSwitches catalogue={catalogue} value={modules} onChange={setModules} previous={subscription?.effective.modules} locked={locked} />
+        <ModuleSwitches
+          catalogue={catalogue}
+          value={modules}
+          onChange={setModules}
+          previous={subscription?.effective.modules}
+          locked={locked}
+        />
 
         <fieldset className="space-y-2">
           <legend className="mb-1 text-sm font-medium">Limiti</legend>
           <div className="grid gap-4 sm:grid-cols-2">
             {limitTypes.map((l) => {
               const draft = limitDrafts[l.key] ?? { text: '', unlimited: false };
-              const planValue = selectedPlan ? (l.key in selectedPlan.limits ? selectedPlan.limits[l.key] : l.key === INSTALLATIONS ? DEFAULT_INSTALLATIONS : undefined) : undefined;
+              const planValue = selectedPlan
+                ? l.key in selectedPlan.limits
+                  ? selectedPlan.limits[l.key]
+                  : l.key === INSTALLATIONS
+                    ? DEFAULT_INSTALLATIONS
+                    : undefined
+                : undefined;
               const label = l.unit ? `${l.name} (${l.unit})` : l.name;
               const set = (next: LimitDraft) => {
                 setLimitDrafts((d) => ({ ...d, [l.key]: next }));
@@ -325,7 +332,9 @@ export function SubscriptionForm({
                 <div key={l.key} className="space-y-1">
                   <FormField
                     label={label}
-                    error={errorFor(`limit:${l.key}`) ?? (!('value' in draftOverrides) && draftOverrides.badKey === l.key ? LIMIT_MESSAGE : null)}
+                    error={
+                      errorFor(`limit:${l.key}`) ?? (!('value' in draftOverrides) && draftOverrides.badKey === l.key ? LIMIT_MESSAGE : null)
+                    }
                     hint={selectedPlan ? `Prazno = važi limit plana (${formatLimit(planValue)})` : 'Prazno = važi limit plana'}
                   >
                     {(p) => (
@@ -360,15 +369,11 @@ export function SubscriptionForm({
       {!locked && (
         <div className="flex justify-end gap-2">
           {onCancel && (
-            <button type="button" onClick={onCancel} disabled={pending} className="rounded-md border px-3 py-2 text-sm">
+            <button type="button" onClick={onCancel} disabled={pending} className="btn-glass">
               Otkaži
             </button>
           )}
-          <button
-            type="submit"
-            disabled={!canSave}
-            className="rounded-md bg-primary-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
-          >
+          <button type="submit" disabled={!canSave} className="btn-glass-primary">
             {submitLabel}
           </button>
         </div>

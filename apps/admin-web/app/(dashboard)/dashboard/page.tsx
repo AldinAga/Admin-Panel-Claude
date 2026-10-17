@@ -43,15 +43,7 @@ function delta(period: Period, days: number, series: number[], previous: number)
   return diff > 0 ? { text: `▲ +${diff} ${span}`, direction: 'up' } : { text: `▼ −${-diff} ${span}`, direction: 'down' };
 }
 
-function TrendsPanel({
-  trends,
-  isLoading,
-  error,
-}: {
-  trends: DashboardTrends | undefined;
-  isLoading: boolean;
-  error: unknown;
-}) {
+function TrendsPanel({ trends, isLoading, error }: { trends: DashboardTrends | undefined; isLoading: boolean; error: unknown }) {
   if (error && !trends) {
     return (
       <p role="alert" className="chart-empty">
@@ -59,15 +51,27 @@ function TrendsPanel({
       </p>
     );
   }
-  if (isLoading || !trends) return <p role="status" className="chart-empty">Učitavanje...</p>;
+  if (isLoading || !trends)
+    return (
+      <p role="status" className="chart-empty chart-loading">
+        Učitavanje...
+      </p>
+    );
   return (
     <>
-    <AreaChart
-      label="Pretplate po proizvodu"
-      series={trends.byProduct.map((p) => ({ key: p.productKey, label: p.name, values: p.live }))}
-      xLabels={{ start: trends.days === 30 ? 'pre 29 dana' : 'pre 6 dana', end: 'danas' }}
-    />
-    <p className="chart-note">Istorija se računa iz datuma kreiranja</p>
+      <AreaChart
+        label="Pretplate po proizvodu"
+        series={trends.byProduct.map((p) => ({
+          key: p.productKey,
+          label: p.name,
+          values: p.live,
+        }))}
+        xLabels={{
+          start: trends.days === 30 ? 'pre 29 dana' : 'pre 6 dana',
+          end: 'danas',
+        }}
+      />
+      <p className="chart-note">Istorija se računa iz datuma kreiranja</p>
     </>
   );
 }
@@ -98,6 +102,7 @@ export default function DashboardPage() {
                 value={data.clients.active}
                 trend={trends ? delta(period, trends.days, trends.series.clientsActive, trends.previous.clientsActive) : undefined}
                 spark={trends?.series.clientsActive}
+                trendPending={trendsQuery.isLoading}
                 sparkColor="var(--series-1)"
               />
               <KpiCard
@@ -106,6 +111,7 @@ export default function DashboardPage() {
                 value={data.subscriptions.reduce((n, s) => n + s.trial + s.active + s.pastDue, 0)}
                 trend={trends ? delta(period, trends.days, trends.series.subscriptionsLive, trends.previous.subscriptionsLive) : undefined}
                 spark={trends?.series.subscriptionsLive}
+                trendPending={trendsQuery.isLoading}
                 sparkColor="var(--series-2)"
               />
               <KpiCard
@@ -157,10 +163,26 @@ export default function DashboardPage() {
               <Panel title="Stanje pretplata" subtitle="Svi proizvodi">
                 <StatusRing
                   parts={[
-                    { label: 'Aktivne', value: data.subscriptions.reduce((n, s) => n + s.active, 0), tone: 'ok' },
-                    { label: 'Probne', value: data.subscriptions.reduce((n, s) => n + s.trial, 0), tone: 'accent' },
-                    { label: 'Kasne s plaćanjem', value: data.subscriptions.reduce((n, s) => n + s.pastDue, 0), tone: 'warn' },
-                    { label: 'Suspendovane', value: data.subscriptions.reduce((n, s) => n + s.suspended, 0), tone: 'danger' },
+                    {
+                      label: 'Aktivne',
+                      value: data.subscriptions.reduce((n, s) => n + s.active, 0),
+                      tone: 'ok',
+                    },
+                    {
+                      label: 'Probne',
+                      value: data.subscriptions.reduce((n, s) => n + s.trial, 0),
+                      tone: 'accent',
+                    },
+                    {
+                      label: 'Kasne s plaćanjem',
+                      value: data.subscriptions.reduce((n, s) => n + s.pastDue, 0),
+                      tone: 'warn',
+                    },
+                    {
+                      label: 'Suspendovane',
+                      value: data.subscriptions.reduce((n, s) => n + s.suspended, 0),
+                      tone: 'danger',
+                    },
                   ]}
                 />
               </Panel>
@@ -170,9 +192,13 @@ export default function DashboardPage() {
               {can(me, 'installation.read') && (
                 <Panel title="Instalacije" subtitle="Najnovije, sa poslednjim kontaktom">
                   {installations.isLoading ? (
-                    <p role="status" className="chart-empty">Učitavanje...</p>
+                    <p role="status" className="chart-empty">
+                      Učitavanje...
+                    </p>
                   ) : installations.error ? (
-                    <p role="alert" className="chart-empty">Instalacije nisu učitane.</p>
+                    <p role="alert" className="chart-empty">
+                      Instalacije nisu učitane.
+                    </p>
                   ) : (
                     <InstallationsList items={installations.data?.items ?? []} />
                   )}

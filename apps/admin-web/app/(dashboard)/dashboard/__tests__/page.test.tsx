@@ -45,8 +45,38 @@ const emptyTrends = (days: 7 | 30): DashboardTrends => ({
   byProduct: [],
 });
 const installationItems = [
-  { id: 'i1', subscriptionId: 's1', clientId: 'c1', clientName: 'Restoran Terazije', productKey: 'pos', kind: 'on_prem', name: 'Kasa 1', status: 'active', version: '1.0', releaseChannel: 'stable', lastHeartbeatAt: new Date(Date.now() - 2 * 60_000).toISOString(), createdAt: '2026-10-01T10:00:00.000Z', latestRevision: 1, latestValidUntil: null },
-  { id: 'i2', subscriptionId: 's2', clientId: 'c2', clientName: 'Bistro Dunav', productKey: 'pos', kind: 'on_prem', name: 'Kasa 2', status: 'active', version: '1.0', releaseChannel: 'stable', lastHeartbeatAt: new Date(Date.now() - 50 * 3_600_000).toISOString(), createdAt: '2026-09-01T10:00:00.000Z', latestRevision: 1, latestValidUntil: null },
+  {
+    id: 'i1',
+    subscriptionId: 's1',
+    clientId: 'c1',
+    clientName: 'Restoran Terazije',
+    productKey: 'pos',
+    kind: 'on_prem',
+    name: 'Kasa 1',
+    status: 'active',
+    version: '1.0',
+    releaseChannel: 'stable',
+    lastHeartbeatAt: new Date(Date.now() - 2 * 60_000).toISOString(),
+    createdAt: '2026-10-01T10:00:00.000Z',
+    latestRevision: 1,
+    latestValidUntil: null,
+  },
+  {
+    id: 'i2',
+    subscriptionId: 's2',
+    clientId: 'c2',
+    clientName: 'Bistro Dunav',
+    productKey: 'pos',
+    kind: 'on_prem',
+    name: 'Kasa 2',
+    status: 'active',
+    version: '1.0',
+    releaseChannel: 'stable',
+    lastHeartbeatAt: new Date(Date.now() - 50 * 3_600_000).toISOString(),
+    createdAt: '2026-09-01T10:00:00.000Z',
+    latestRevision: 1,
+    latestValidUntil: null,
+  },
 ];
 const me = {
   id: 'o1',
@@ -86,9 +116,7 @@ const called = (url: string) => fetchMock.mock.calls.some(([u]) => u === url);
 
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
-  );
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   return render(<DashboardPage />, { wrapper });
 }
 
@@ -113,9 +141,17 @@ describe('DashboardPage', () => {
     renderPage();
     const subs = await screen.findByRole('region', { name: 'Brojevi po proizvodu' });
     const hotel = within(subs).getByRole('row', { name: /hotel/ });
-    expect(within(hotel).getAllByRole('cell').map((c) => c.textContent)).toEqual(['hotel', '3', '21', '5', '2']);
+    expect(
+      within(hotel)
+        .getAllByRole('cell')
+        .map((c) => c.textContent),
+    ).toEqual(['hotel', '3', '21', '5', '2']);
     const pos = within(subs).getByRole('row', { name: /pos/ });
-    expect(within(pos).getAllByRole('cell').map((c) => c.textContent)).toEqual(['pos', '6', '31', '7', '1']);
+    expect(
+      within(pos)
+        .getAllByRole('cell')
+        .map((c) => c.textContent),
+    ).toEqual(['pos', '6', '31', '7', '1']);
   });
 
   it('draws the status ring with its legend from the subscription totals', async () => {
@@ -188,6 +224,28 @@ describe('DashboardPage', () => {
     release();
     await waitFor(() => expect(within(screen.getByTestId('kpi-clients')).getByText(/\+8 za 30 dana/)).toBeTruthy());
     expect(screen.getByText(/poslednjih 30 dana/)).toBeTruthy();
+  });
+
+  it('reserves the chart and the KPI trend row while the 30-day window loads, so nothing jumps when it arrives', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const original = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/admin/dashboard/trends?days=30') await gate;
+      return original(url);
+    });
+    const { container } = renderPage();
+    await waitFor(() => expect(within(screen.getByTestId('kpi-clients')).getByText(/u odnosu na juče/)).toBeTruthy());
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Period' })).getByRole('radio', { name: '30 dana' }));
+    await waitFor(() => expect(called('/api/admin/dashboard/trends?days=30')).toBe(true));
+    // The chart card's placeholder is the size of the chart (CSS min-height on .chart-loading, pinned in page-layout.test.ts)...
+    expect(container.querySelector('.chart-loading[role="status"]')).not.toBeNull();
+    // ...and the KPI cards keep an empty trend row instead of growing by one line later.
+    const pending = within(screen.getByTestId('kpi-clients')).getByTestId('kpi-trend-pending');
+    expect(pending.getAttribute('aria-hidden')).toBe('true');
+    expect(pending.textContent?.trim()).toBe('');
+    release();
+    await waitFor(() => expect(within(screen.getByTestId('kpi-clients')).queryByTestId('kpi-trend-pending')).toBeNull());
   });
 
   it('says in words, not only in colour, that an installation is silent', async () => {
@@ -266,7 +324,7 @@ describe('DashboardPage', () => {
   it('shows the API error message as received', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: 'boom', message: 'Baza nije dostupna.' }), { status: 500 }))
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: 'boom', message: 'Baza nije dostupna.' }), { status: 500 })),
     );
     renderPage();
     expect(await screen.findByText('Baza nije dostupna.')).toBeTruthy();
@@ -275,7 +333,7 @@ describe('DashboardPage', () => {
   it('says "Nemate dozvolu" for a 403 instead of the raw message', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: 'forbidden', message: 'Zabranjeno.' }), { status: 403 }))
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: 'forbidden', message: 'Zabranjeno.' }), { status: 403 })),
     );
     renderPage();
     expect(await screen.findByText('Nemate dozvolu')).toBeTruthy();

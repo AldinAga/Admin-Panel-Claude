@@ -1261,6 +1261,16 @@ html:not(.dark) {
     font-size: 14px;
     color: var(--text-soft);
   }
+  /* The loading placeholder is as tall as the chart it stands in for (220px chart + axis), so the card does not jump. */
+  .chart-loading {
+    display: grid;
+    min-height: 240px;
+    place-items: center;
+    margin-top: 12px;
+  }
+  .kpi-trend-pending {
+    min-height: 19px;
+  }
   .tabular {
     font-variant-numeric: tabular-nums;
   }
@@ -1501,5 +1511,435 @@ html:not(.dark) {
   .icon-btn,
   .menu-btn {
     border: 1px solid ButtonText;
+  }
+}
+
+/*
+ * Pages (Task 4): every screen under app/(dashboard) except the dashboard. Tables, forms, notices, badges, the pager
+ * and the liquid switch. Declared last so a page-level rule wins over the shell/dashboard rules by order.
+ *
+ * Class names are written out in full wherever they are used (never assembled from template strings): Tailwind scans
+ * source text for class names, and a name built at runtime is invisible to it.
+ */
+:root {
+  /* Link colour: the pastel accent is only ~2.5:1 on pale glass, so links get their own token. */
+  --link: #aab4ff;
+}
+html:not(.dark) {
+  --link: #3a49c9;
+}
+html {
+  color-scheme: dark;
+}
+html:not(.dark) {
+  color-scheme: light;
+}
+/* Native checkboxes and radios follow the theme accent. */
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--accent);
+}
+
+@layer components {
+  .page {
+    display: grid;
+    gap: 18px;
+    min-width: 0;
+  }
+  .page > * {
+    min-width: 0;
+  }
+  .page-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .page-title {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    overflow-wrap: anywhere;
+  }
+  .page-sub {
+    margin: 0;
+    font-size: 13px;
+    color: var(--text-soft);
+  }
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .field-label {
+    display: block;
+    margin-bottom: 4px;
+    font-size: 13px;
+    color: var(--text-soft);
+  }
+
+  /* Card padding for content cards; table cards pad their cells instead. */
+  .card-pad {
+    padding: 20px 22px;
+  }
+  .card-title {
+    margin: 0 0 8px;
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 8px;
+  }
+  .card-head .card-title {
+    margin: 0;
+  }
+  /* A tinted panel inside a card (an inline form, a preview). */
+  .inset-panel {
+    padding: 16px;
+    border-radius: 18px;
+    background: var(--row);
+  }
+
+  /* Tables: the card clips to its radius, the scroller inside it scrolls sideways, the table has a floor width. */
+  .table-card {
+    min-width: 0;
+    overflow: hidden;
+  }
+  .data-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .data-table {
+    width: 100%;
+    min-width: 560px;
+    border-collapse: collapse;
+    font-size: 14px;
+    text-align: left;
+  }
+  .data-table th {
+    padding: 12px 14px;
+    font-weight: 500;
+    white-space: nowrap;
+    color: var(--text-soft);
+  }
+  .data-table td {
+    padding: 12px 14px;
+    border-top: 1px solid var(--edge-soft);
+  }
+  .data-table tbody tr:hover {
+    background: var(--row);
+  }
+  .data-table .num {
+    text-align: right;
+  }
+  /* A card that holds a table plus a heading and still wants the table edge to edge. */
+  .table-card > .card-head,
+  .table-card > .card-title {
+    padding: 16px 22px 0;
+  }
+
+  .link-accent {
+    color: var(--link);
+    font-weight: 500;
+  }
+  .link-accent:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  .text-error {
+    color: var(--danger-text, var(--danger));
+  }
+  .text-warn-strong {
+    color: var(--warn-text, var(--warn));
+  }
+  .text-ok-strong {
+    color: var(--ok-text, var(--ok));
+  }
+
+  /* Messages. The wording carries the meaning; the tint is only reinforcement. */
+  .notice {
+    --tone: var(--text);
+    padding: 12px 14px;
+    border: 1px solid color-mix(in srgb, var(--tone) 50%, transparent);
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--tone) 14%, var(--glass-strong));
+    color: var(--text);
+    font-size: 14px;
+  }
+  .notice-warn {
+    --tone: var(--warn);
+  }
+  .notice-danger {
+    --tone: var(--danger);
+  }
+  .notice-ok {
+    --tone: var(--ok);
+  }
+  .notice-info {
+    --tone: var(--accent);
+  }
+  /* A table card has no padding of its own, so a message directly inside it needs room. */
+  .table-card > .notice {
+    margin: 16px;
+  }
+  .notice-title {
+    margin: 0;
+    font-weight: 700;
+  }
+  .notice-title + p {
+    margin: 4px 0 0;
+    font-size: 14px;
+  }
+
+  .empty-state {
+    margin: 0;
+    padding: 44px 16px;
+    text-align: center;
+    color: var(--text-soft);
+  }
+  .state-loading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 44px 16px;
+    color: var(--text-soft);
+  }
+  .spinner {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: 3px solid var(--edge-soft);
+    border-top-color: var(--accent);
+    animation: btn-spin 700ms linear infinite;
+  }
+
+  .pager {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 12px 16px;
+    border-top: 1px solid var(--edge-soft);
+  }
+  .table-note {
+    margin: 0;
+    padding: 10px 16px 14px;
+    border-top: 1px solid var(--edge-soft);
+    font-size: 12px;
+    color: var(--text-soft);
+  }
+
+  /* Status badge: words first, tone second; the dot repeats the word's meaning in shape, not only in colour. */
+  .status-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--row);
+    color: var(--text-soft);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .status-badge::before {
+    content: '';
+    flex: none;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .status-badge[data-tone='good'] {
+    background: color-mix(in srgb, var(--ok) 20%, transparent);
+    color: var(--ok-text, var(--ok));
+  }
+  .status-badge[data-tone='warn'] {
+    background: color-mix(in srgb, var(--warn) 22%, transparent);
+    color: var(--warn-text, var(--warn));
+  }
+  .status-badge[data-tone='bad'] {
+    background: color-mix(in srgb, var(--danger) 20%, transparent);
+    color: var(--danger-text, var(--danger));
+  }
+  .chip {
+    display: inline-block;
+    margin: 0 4px 2px 0;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: var(--row);
+    font-size: 12px;
+  }
+
+  .detail-list {
+    display: grid;
+    gap: 14px 18px;
+    margin: 0;
+    font-size: 14px;
+  }
+  .detail-list dt {
+    font-size: 13px;
+    color: var(--text-soft);
+  }
+  .detail-list dd {
+    margin: 2px 0 0;
+    overflow-wrap: anywhere;
+  }
+
+  /* Buttons: the Task 2 set, plus the pieces pages need (links styled as buttons, small, outlined danger). */
+  .btn-glass,
+  .btn-glass-primary,
+  .btn-glass-danger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    text-decoration: none;
+  }
+  .btn-sm {
+    padding: 5px 11px;
+    font-size: 13px;
+  }
+  .btn-glass-outline-danger {
+    border-color: color-mix(in srgb, var(--danger) 60%, transparent);
+    color: var(--danger-text, var(--danger));
+  }
+  .glass-input-inline {
+    width: auto;
+  }
+  /* Native option lists ignore the page's colours in some browsers; give them the theme's. */
+  .glass-input option {
+    background: var(--bg-2);
+    color: var(--text);
+  }
+
+  /*
+   * Liquid switch (from the prototype): the knob stretches while it travels, like a drop of liquid, and springs
+   * into place. The label beside it ("Uključen" / "Isključen") says the state in words; the knob position says
+   * it in shape.
+   */
+  .toggle {
+    position: relative;
+    flex: none;
+    width: 52px;
+    height: 30px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--text) 24%, transparent);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+    cursor: pointer;
+    transition: background 0.35s;
+  }
+  .toggle.on {
+    background: linear-gradient(135deg, #4b5bf0, #1c9f6b);
+  }
+  .toggle:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+  .toggle-knob {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 24px;
+    height: 24px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.95);
+    box-shadow:
+      0 2px 8px rgba(0, 0, 0, 0.35),
+      inset 0 1px 0 #fff;
+    transition:
+      left 0.5s var(--spring),
+      width 0.25s ease;
+  }
+  .toggle.on .toggle-knob {
+    left: 25px;
+  }
+  .toggle.moving .toggle-knob {
+    width: 32px;
+  }
+  .toggle.on.moving .toggle-knob {
+    left: 17px;
+  }
+  .module-list {
+    display: grid;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .module-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 12px 14px;
+    border-radius: 16px;
+    background: var(--row);
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 900px) {
+  .card-pad {
+    padding: 16px;
+  }
+  .table-card > .card-head,
+  .table-card > .card-title {
+    padding: 14px 16px 0;
+  }
+  .pager {
+    justify-content: space-between;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toggle,
+  .toggle-knob {
+    transition: none;
+  }
+  /* Still says "working", without rotation. */
+  .spinner {
+    animation: btn-spinner-pulse 1s ease infinite;
+  }
+  .toggle-knob {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .toggle {
+    border: 1px solid ButtonText;
+    background: Canvas;
+  }
+  .toggle.on {
+    background: Highlight;
+  }
+  .toggle-knob {
+    background: ButtonText;
+  }
+  .toggle.on .toggle-knob {
+    background: HighlightText;
+  }
+  .status-badge,
+  .chip,
+  .notice {
+    border: 1px solid CanvasText;
+  }
+  .notice {
+    background: Canvas;
   }
 }

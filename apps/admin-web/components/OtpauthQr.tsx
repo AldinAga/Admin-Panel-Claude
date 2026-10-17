@@ -33,7 +33,7 @@ export function OtpauthQr({ uri, onClose }: { uri: string; onClose: () => void }
       },
       () => {
         if (!cancelled) setQrFailed(true);
-      }
+      },
     );
     return () => {
       cancelled = true;
@@ -64,7 +64,7 @@ export function OtpauthQr({ uri, onClose }: { uri: string; onClose: () => void }
   return (
     <ModalShell label="Podešavanje aplikacije za autentifikaciju">
       <h2>Podešavanje aplikacije za autentifikaciju</h2>
-      <p role="note" className="text-sm font-medium text-amber-700 dark:text-amber-300">
+      <p role="note" className="text-sm font-medium text-warn-strong">
         Prikazuje se samo jednom. Operater mora ovo da skenira ili prepiše pre zatvaranja prozora.
       </p>
       <div className="flex justify-center">
@@ -73,7 +73,7 @@ export function OtpauthQr({ uri, onClose }: { uri: string; onClose: () => void }
           // eslint-disable-next-line @next/next/no-img-element
           <img src={qr} alt="QR kod" width={224} height={224} className="rounded-md bg-white" />
         ) : qrFailed ? (
-          <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+          <p role="alert" className="text-sm text-error">
             QR kod nije napravljen. Operater može da prepiše adresu ispod.
           </p>
         ) : (
@@ -86,7 +86,7 @@ export function OtpauthQr({ uri, onClose }: { uri: string; onClose: () => void }
         {secret}
       </code>
       {copyFailed && (
-        <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+        <p role="alert" className="text-sm text-error">
           Kopiranje nije uspelo — označite tekst i kopirajte ručno (Ctrl+C)
         </p>
       )}

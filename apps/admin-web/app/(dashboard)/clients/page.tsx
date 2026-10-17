@@ -11,6 +11,7 @@ import { useClients, useCreateClient, type ClientStatusFilter } from '@/hooks/us
 import { useMe } from '@/hooks/useMe';
 import { formatDate } from '@/lib/format';
 import { can } from '@/lib/permissions';
+import { GlassCard } from '@/components/glass/GlassCard';
 
 function ClientList({ status }: { status: ClientStatusFilter }) {
   // Page 1 has no cursor; the component is remounted (keyed on the filter) when the filter changes, which resets this history.
@@ -19,7 +20,7 @@ function ClientList({ status }: { status: ClientStatusFilter }) {
   const { data, isLoading, error, refetch, isFetching } = useClients(status, cursor);
 
   return (
-    <div className="rounded-lg border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
+    <GlassCard className="table-card">
       <DataState
         isLoading={isLoading}
         error={error}
@@ -28,41 +29,31 @@ function ClientList({ status }: { status: ClientStatusFilter }) {
         onRetry={() => void refetch()}
       >
         {data && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="text-gray-500 dark:text-gray-400">
+          <div className="data-scroll">
+            <table className="data-table">
+              <thead>
                 <tr>
-                  <th scope="col" className="p-3">
-                    Naziv
-                  </th>
-                  <th scope="col" className="p-3">
-                    PIB
-                  </th>
-                  <th scope="col" className="p-3">
-                    E-pošta
-                  </th>
-                  <th scope="col" className="p-3">
-                    Status
-                  </th>
-                  <th scope="col" className="p-3">
-                    Kreiran
-                  </th>
+                  <th scope="col">Naziv</th>
+                  <th scope="col">PIB</th>
+                  <th scope="col">E-pošta</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Kreiran</th>
                 </tr>
               </thead>
               <tbody>
                 {data.items.map((c) => (
-                  <tr key={c.id} className="border-t border-gray-100 dark:border-gray-700">
-                    <td className="p-3 font-medium">
-                      <Link href={`/clients/${c.id}`} className="text-primary-600 hover:underline">
+                  <tr key={c.id}>
+                    <td className="font-medium">
+                      <Link href={`/clients/${c.id}`} className="link-accent">
                         {c.name}
                       </Link>
                     </td>
-                    <td className="p-3">{c.pib ?? '—'}</td>
-                    <td className="p-3">{c.contactEmail ?? '—'}</td>
-                    <td className="p-3">
+                    <td>{c.pib ?? '—'}</td>
+                    <td>{c.contactEmail ?? '—'}</td>
+                    <td>
                       <StatusBadge status={c.status} />
                     </td>
-                    <td className="p-3">{formatDate(c.createdAt)}</td>
+                    <td>{formatDate(c.createdAt)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -78,7 +69,7 @@ function ClientList({ status }: { status: ClientStatusFilter }) {
         onNext={(next) => setCursors((c) => [...c, next])}
         onPrevious={() => setCursors((c) => c.slice(0, -1))}
       />
-    </div>
+    </GlassCard>
   );
 }
 
@@ -116,25 +107,17 @@ function ClientsView() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      <div className="toolbar">
         <label className="text-sm">
-          <span className="mb-1 block text-gray-600 dark:text-gray-400">Status</span>
-          <select
-            value={status}
-            onChange={(e) => setStatus(e.target.value)}
-            className="rounded border border-gray-300 px-3 py-1.5 text-sm dark:border-gray-600 dark:bg-gray-800"
-          >
+          <span className="field-label">Status</span>
+          <select value={status} onChange={(e) => setStatus(e.target.value)} className="glass-input glass-input-inline">
             <option value="">Svi</option>
             <option value="active">Aktivni</option>
             <option value="archived">Arhivirani</option>
           </select>
         </label>
         {can(me, 'client.write') && !creating && (
-          <button
-            type="button"
-            onClick={() => setCreating(true)}
-            className="rounded bg-primary-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-primary-700"
-          >
+          <button type="button" onClick={() => setCreating(true)} className="btn-glass-primary">
             Novi klijent
           </button>
         )}
@@ -156,8 +139,8 @@ function ClientsView() {
 
 export default function ClientsPage() {
   return (
-    <div className="space-y-6">
-      <h1 className="admin-heading text-2xl font-bold">Klijenti</h1>
+    <div className="page">
+      <h1 className="page-title">Klijenti</h1>
       {/* useSearchParams needs a Suspense boundary for static rendering at build time. */}
       <Suspense fallback={null}>
         <ClientsView />

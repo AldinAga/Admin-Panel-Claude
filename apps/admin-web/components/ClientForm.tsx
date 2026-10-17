@@ -5,6 +5,8 @@ import { FormField } from '@/components/FormField';
 import { ApiError } from '@/lib/api';
 import type { ClientInput } from '@/hooks/useClients';
 import type { Client } from '@/lib/schemas';
+import { inputClass } from '@/components/ModalShell';
+import { GlassCard } from '@/components/glass/GlassCard';
 
 type FieldKey = 'name' | 'legalName' | 'pib' | 'registrationNumber' | 'address' | 'contactEmail' | 'sefId' | 'notes';
 
@@ -24,8 +26,6 @@ const EMPTY: Record<FieldKey, string> = {
   sefId: '',
   notes: '',
 };
-
-const inputClass = 'w-full rounded-md border border-gray-300 px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-800';
 
 export function ClientForm({
   initial,
@@ -51,7 +51,7 @@ export function ClientForm({
           sefId: initial.sefId ?? '',
           notes: initial.notes ?? '',
         }
-      : EMPTY
+      : EMPTY,
   );
   const [fieldError, setFieldError] = useState<{ field: FieldKey; message: string } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -99,9 +99,9 @@ export function ClientForm({
   }
 
   return (
-    <form onSubmit={submit} noValidate className="space-y-4 rounded-lg border border-gray-200 p-4 dark:border-gray-700">
+    <GlassCard as="form" onSubmit={submit} noValidate className="card-pad space-y-4">
       {formError && (
-        <p role="alert" className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:bg-red-900/30 dark:text-red-200">
+        <p role="alert" className="notice notice-danger">
           {formError}
         </p>
       )}
@@ -135,19 +135,15 @@ export function ClientForm({
       </FormField>
       <div className="flex justify-end gap-2">
         {onCancel && (
-          <button type="button" onClick={onCancel} disabled={pending} className="rounded-md border px-3 py-2 text-sm">
+          <button type="button" onClick={onCancel} disabled={pending} className="btn-glass">
             Otkaži
           </button>
         )}
-        <button
-          type="submit"
-          disabled={pending}
-          className="rounded-md bg-primary-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
-        >
+        <button type="submit" disabled={pending} className="btn-glass-primary">
           {submitLabel}
         </button>
       </div>
-    </form>
+    </GlassCard>
   );
 }
 

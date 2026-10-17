@@ -5,6 +5,8 @@ import { FormField } from '@/components/FormField';
 import { ApiError } from '@/lib/api';
 import type { ProductInput } from '@/hooks/useProducts';
 import type { Product } from '@/lib/schemas';
+import { inputClass } from '@/components/ModalShell';
+import { GlassCard } from '@/components/glass/GlassCard';
 
 type FieldKey = 'key' | 'name' | 'leaseDays' | 'graceDays' | 'deliveryKinds';
 
@@ -19,8 +21,6 @@ const DELIVERY_KINDS = [
   { value: 'on_prem', label: 'Na lokaciji klijenta' },
   { value: 'hosted', label: 'Hostovano' },
 ];
-
-const inputClass = 'w-full rounded-md border border-gray-300 px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-800';
 
 export function ProductForm({
   initial,
@@ -97,9 +97,9 @@ export function ProductForm({
   }
 
   return (
-    <form onSubmit={submit} noValidate className="space-y-4 rounded-lg border border-gray-200 p-4 dark:border-gray-700">
+    <GlassCard as="form" onSubmit={submit} noValidate className="card-pad space-y-4">
       {formError && (
-        <p role="alert" className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:bg-red-900/30 dark:text-red-200">
+        <p role="alert" className="notice notice-danger">
           {formError}
         </p>
       )}
@@ -187,26 +187,22 @@ export function ProductForm({
           </label>
         ))}
         {errorFor('deliveryKinds') && (
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="text-sm text-error">
             {errorFor('deliveryKinds')}
           </p>
         )}
       </fieldset>
       <div className="flex justify-end gap-2">
         {onCancel && (
-          <button type="button" onClick={onCancel} disabled={pending} className="rounded-md border px-3 py-2 text-sm">
+          <button type="button" onClick={onCancel} disabled={pending} className="btn-glass">
             Otkaži
           </button>
         )}
-        <button
-          type="submit"
-          disabled={pending}
-          className="rounded-md bg-primary-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
-        >
+        <button type="submit" disabled={pending} className="btn-glass-primary">
           {submitLabel}
         </button>
       </div>
-    </form>
+    </GlassCard>
   );
 }
 

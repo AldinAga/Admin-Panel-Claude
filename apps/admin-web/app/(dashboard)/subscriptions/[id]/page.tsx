@@ -16,8 +16,7 @@ import { useSubscription, useUpdateSubscription, type SubscriptionInput } from '
 import { formatDate, formatDateTime } from '@/lib/format';
 import { can } from '@/lib/permissions';
 import type { SubscriptionDetail } from '@/lib/schemas';
-
-const card = 'rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800';
+import { GlassCard } from '@/components/glass/GlassCard';
 
 function SubscriptionBody({ detail }: { detail: SubscriptionDetail }) {
   const { data: me } = useMe();
@@ -62,26 +61,23 @@ function SubscriptionBody({ detail }: { detail: SubscriptionDetail }) {
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="page-head">
         <div className="flex items-center gap-3">
-          <h1 className="admin-heading text-2xl font-bold">
+          <h1 className="page-title">
             {product.data?.name ?? 'Pretplata'}
             {planName ? ` · ${planName}` : ''}
           </h1>
           <StatusBadge status={detail.status} />
         </div>
-        <Link href={`/clients/${detail.clientId}`} className="text-sm text-primary-600 hover:underline">
+        <Link href={`/clients/${detail.clientId}`} className="text-sm link-accent">
           {client.data?.name ?? 'Klijent'}
         </Link>
       </div>
-      <p className="text-sm text-gray-500 dark:text-gray-400">
+      <p className="text-sm text-soft">
         Period: {formatDate(detail.currentPeriodStart)} – {formatDate(detail.currentPeriodEnd)}
       </p>
       {notice && (
-        <p
-          role="status"
-          className="rounded-md border border-green-300 bg-green-50 p-3 text-sm text-green-800 dark:bg-green-900/30 dark:text-green-200"
-        >
+        <p role="status" className="notice notice-ok">
           {notice}
         </p>
       )}
@@ -95,7 +91,7 @@ function SubscriptionBody({ detail }: { detail: SubscriptionDetail }) {
         }}
       >
         {catalogue.data && plans.data && (
-          <section className={card}>
+          <GlassCard as="section" className="card-pad">
             <SubscriptionForm
               key={`${detail.id}:${saves}`}
               catalogue={catalogue.data}
@@ -106,39 +102,28 @@ function SubscriptionBody({ detail }: { detail: SubscriptionDetail }) {
               submitLabel="Sačuvaj"
               onSubmit={save}
             />
-          </section>
+          </GlassCard>
         )}
       </DataState>
       {can(me, 'subscription.write') && (
-        <section className={card}>
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        <GlassCard as="section" className="card-pad">
+          <div className="page-head">
             <div>
-              <h2 className="text-lg font-semibold">Vlasnik lokala</h2>
-              <p className="text-sm text-gray-500 dark:text-gray-400">
-                Jednokratna pozivnica kojom vlasnik sam postavlja pristup. Važi 72 sata.
-              </p>
+              <h2 className="card-title">Vlasnik lokala</h2>
+              <p className="text-sm text-soft">Jednokratna pozivnica kojom vlasnik sam postavlja pristup. Važi 72 sata.</p>
             </div>
-            <button
-              type="button"
-              onClick={() => setInviting(true)}
-              className="rounded bg-primary-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-primary-700"
-            >
+            <button type="button" onClick={() => setInviting(true)} className="btn-glass-primary btn-sm">
               Pozivnica za vlasnika
             </button>
           </div>
-        </section>
+        </GlassCard>
       )}
       {canReadInstallations && (
-        <section className={card}>
-          <div className="mb-2 flex items-center justify-between">
-            <h2 className="text-lg font-semibold">Instalacije</h2>
+        <GlassCard as="section" className="card-pad">
+          <div className="card-head">
+            <h2 className="card-title">Instalacije</h2>
             {can(me, 'installation.create') && (
-              <button
-                type="button"
-                disabled={!product.data}
-                onClick={() => setCreating(true)}
-                className="rounded bg-primary-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-primary-700 disabled:opacity-50"
-              >
+              <button type="button" disabled={!product.data} onClick={() => setCreating(true)} className="btn-glass-primary btn-sm">
                 Nova instalacija
               </button>
             )}
@@ -151,37 +136,29 @@ function SubscriptionBody({ detail }: { detail: SubscriptionDetail }) {
             onRetry={() => void installations.refetch()}
           >
             {installations.data && (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="text-gray-500 dark:text-gray-400">
+              <div className="data-scroll">
+                <table className="data-table">
+                  <thead>
                     <tr>
-                      <th scope="col" className="p-3">
-                        Naziv
-                      </th>
-                      <th scope="col" className="p-3">
-                        Status
-                      </th>
-                      <th scope="col" className="p-3">
-                        Verzija
-                      </th>
-                      <th scope="col" className="p-3">
-                        Poslednji signal
-                      </th>
+                      <th scope="col">Naziv</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Verzija</th>
+                      <th scope="col">Poslednji signal</th>
                     </tr>
                   </thead>
                   <tbody>
                     {installations.data.items.map((i) => (
-                      <tr key={i.id} className="border-t border-gray-100 dark:border-gray-700">
-                        <td className="p-3 font-medium">
-                          <Link href={`/installations/${i.id}`} className="text-primary-600 hover:underline">
+                      <tr key={i.id}>
+                        <td className="font-medium">
+                          <Link href={`/installations/${i.id}`} className="link-accent">
                             {i.name ?? i.id}
                           </Link>
                         </td>
-                        <td className="p-3">
+                        <td>
                           <StatusBadge status={i.status} />
                         </td>
-                        <td className="p-3">{i.version ?? '—'}</td>
-                        <td className="p-3">{formatDateTime(i.lastHeartbeatAt)}</td>
+                        <td>{i.version ?? '—'}</td>
+                        <td>{formatDateTime(i.lastHeartbeatAt)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -189,7 +166,7 @@ function SubscriptionBody({ detail }: { detail: SubscriptionDetail }) {
               </div>
             )}
           </DataState>
-        </section>
+        </GlassCard>
       )}
       {inviting && <OwnerInviteDialog subscriptionId={detail.id} onClose={() => setInviting(false)} />}
       {creating && product.data && (
@@ -207,7 +184,7 @@ export default function SubscriptionPage() {
   const { id } = useParams<{ id: string }>();
   const { data, isLoading, error, refetch } = useSubscription(id);
   return (
-    <div className="space-y-6">
+    <div className="page">
       <DataState
         isLoading={isLoading}
         error={error}

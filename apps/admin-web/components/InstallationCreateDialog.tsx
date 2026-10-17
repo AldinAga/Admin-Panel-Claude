@@ -89,7 +89,7 @@ export function InstallationCreateDialog({
         {(p) => <input {...p} value={name} maxLength={200} onChange={(e) => setName(e.target.value)} className={inputClass} />}
       </FormField>
       {error && (
-        <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+        <p role="alert" className="text-sm text-error">
           {error}
         </p>
       )}

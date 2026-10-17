@@ -27,10 +27,8 @@ import { formatDate, formatDateTime } from '@/lib/format';
 import { formatRsd } from '@/lib/money';
 import { can } from '@/lib/permissions';
 import type { Catalogue, CreatedServiceToken, Plan, Product, ServiceToken } from '@/lib/schemas';
-
-const card = 'rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800';
-const th = 'p-3';
-const inputClass = 'w-full rounded-md border border-gray-300 px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-800';
+import { inputClass } from '@/components/ModalShell';
+import { GlassCard } from '@/components/glass/GlassCard';
 
 const EXPIRY_LABEL: Record<string, string> = { hard_lock: 'Zaključavanje', safe_mode: 'Siguran režim' };
 const KIND_LABEL: Record<string, string> = { on_prem: 'Na lokaciji klijenta', hosted: 'Hostovano' };
@@ -53,36 +51,34 @@ function Details({ product }: { product: Product }) {
     ['Kreiran', formatDate(product.createdAt)],
   ];
   return (
-    <dl className={`${card} grid gap-3 text-sm sm:grid-cols-2`}>
+    <GlassCard as="dl" className="card-pad detail-list sm:grid-cols-2">
       {rows.map(([label, value]) => (
         <div key={label}>
-          <dt className="text-gray-500 dark:text-gray-400">{label}</dt>
+          <dt>{label}</dt>
           <dd>{value}</dd>
         </div>
       ))}
-    </dl>
+    </GlassCard>
   );
 }
 
 function CatalogueCard({ catalogue }: { catalogue: Catalogue }) {
   return (
-    <section className={card}>
-      <h2 className="mb-2 text-lg font-semibold">Katalog</h2>
+    <GlassCard as="section" className="card-pad">
+      <h2 className="card-title">Katalog</h2>
       <div className="grid gap-4 text-sm sm:grid-cols-2">
         <div>
           <h3 className="mb-1 font-medium">Moduli</h3>
           {catalogue.modules.length === 0 ? (
-            <p className="text-gray-500">Manifest još nije objavljen.</p>
+            <p className="text-soft">Manifest još nije objavljen.</p>
           ) : (
             <ul className="space-y-1">
               {catalogue.modules.map((m) => (
                 <li key={m.key}>
-                  {m.name} <span className="font-mono text-xs text-gray-500">{m.key}</span>
-                  {m.core && <span className="ml-2 text-xs text-gray-500">osnovni</span>}
-                  {m.deprecated && <span className="ml-2 text-xs text-amber-700">povučen</span>}
-                  {m.dependsOn.length > 0 && (
-                    <span className="ml-2 text-xs text-gray-500">zavisi od {m.dependsOn.join(', ')}</span>
-                  )}
+                  {m.name} <span className="font-mono text-xs text-soft">{m.key}</span>
+                  {m.core && <span className="ml-2 text-xs text-soft">osnovni</span>}
+                  {m.deprecated && <span className="ml-2 text-xs text-warn-strong">povučen</span>}
+                  {m.dependsOn.length > 0 && <span className="ml-2 text-xs text-soft">zavisi od {m.dependsOn.join(', ')}</span>}
                 </li>
               ))}
             </ul>
@@ -91,37 +87,47 @@ function CatalogueCard({ catalogue }: { catalogue: Catalogue }) {
         <div>
           <h3 className="mb-1 font-medium">Tipovi limita</h3>
           {catalogue.limitTypes.length === 0 ? (
-            <p className="text-gray-500">Nema tipova limita.</p>
+            <p className="text-soft">Nema tipova limita.</p>
           ) : (
             <ul className="space-y-1">
               {catalogue.limitTypes.map((l) => (
                 <li key={l.key}>
                   {l.name}
                   {l.unit ? ` (${l.unit})` : ''}
-                  {l.deprecated && <span className="ml-2 text-xs text-amber-700">povučen</span>}
+                  {l.deprecated && <span className="ml-2 text-xs text-warn-strong">povučen</span>}
                 </li>
               ))}
             </ul>
           )}
           <h3 className="mb-1 mt-3 font-medium">Poslednji manifesti</h3>
           {catalogue.manifests.length === 0 ? (
-            <p className="text-gray-500">Nema objavljenih manifesta.</p>
+            <p className="text-soft">Nema objavljenih manifesta.</p>
           ) : (
             <ul className="space-y-1">
               {catalogue.manifests.slice(0, 5).map((m) => (
                 <li key={m.version}>
-                  {m.version} <span className="text-xs text-gray-500">{formatDateTime(m.publishedAt)}</span>
+                  {m.version} <span className="text-xs text-soft">{formatDateTime(m.publishedAt)}</span>
                 </li>
               ))}
             </ul>
           )}
         </div>
       </div>
-    </section>
+    </GlassCard>
   );
 }
 
-function Plans({ productId, catalogue, canWrite, archived }: { productId: string; catalogue: Catalogue | undefined; canWrite: boolean; archived: boolean }) {
+function Plans({
+  productId,
+  catalogue,
+  canWrite,
+  archived,
+}: {
+  productId: string;
+  catalogue: Catalogue | undefined;
+  canWrite: boolean;
+  archived: boolean;
+}) {
   const { data, isLoading, error, refetch } = usePlans(productId);
   const create = useCreatePlan(productId);
   const [creating, setCreating] = useState(false);
@@ -130,11 +136,11 @@ function Plans({ productId, catalogue, canWrite, archived }: { productId: string
   const canCreate = canWrite && !archived && !!catalogue;
 
   return (
-    <section className={card}>
-      <div className="mb-2 flex items-center justify-between">
-        <h2 className="text-lg font-semibold">Planovi</h2>
+    <GlassCard as="section" className="card-pad">
+      <div className="card-head">
+        <h2 className="card-title">Planovi</h2>
         {canCreate && !creating && !editing && (
-          <button type="button" onClick={() => setCreating(true)} className="rounded bg-primary-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-primary-700">
+          <button type="button" onClick={() => setCreating(true)} className="btn-glass-primary btn-sm">
             Novi plan
           </button>
         )}
@@ -165,31 +171,34 @@ function Plans({ productId, catalogue, canWrite, archived }: { productId: string
         onRetry={() => void refetch()}
       >
         {data && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="text-gray-500 dark:text-gray-400">
+          <div className="data-scroll">
+            <table className="data-table">
+              <thead>
                 <tr>
-                  <th scope="col" className={th}>Naziv</th>
-                  <th scope="col" className={th}>Cena</th>
-                  <th scope="col" className={th}>Moduli</th>
-                  <th scope="col" className={th}>Probni dani</th>
-                  <th scope="col" className={th}>Status</th>
-                  <th scope="col" className={th}><span className="sr-only">Akcije</span></th>
+                  <th scope="col">Naziv</th>
+                  <th scope="col">Cena</th>
+                  <th scope="col">Moduli</th>
+                  <th scope="col">Probni dani</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">
+                    <span className="sr-only">Akcije</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
                 {data.items.map((pl) => (
-                  <tr key={pl.id} className="border-t border-gray-100 dark:border-gray-700">
-                    <td className="p-3 font-medium">{pl.name}</td>
-                    <td className="p-3">
-                      {formatPrice(pl.priceMinor, pl.currency)} <span className="text-xs text-gray-500">{PERIOD_LABEL[pl.period] ?? pl.period}</span>
+                  <tr key={pl.id}>
+                    <td className="font-medium">{pl.name}</td>
+                    <td>
+                      {formatPrice(pl.priceMinor, pl.currency)}{' '}
+                      <span className="text-xs text-soft">{PERIOD_LABEL[pl.period] ?? pl.period}</span>
                     </td>
-                    <td className="p-3">{pl.modules.length}</td>
-                    <td className="p-3">{pl.trialDays}</td>
-                    <td className="p-3">
+                    <td>{pl.modules.length}</td>
+                    <td>{pl.trialDays}</td>
+                    <td>
                       <StatusBadge status={pl.active ? 'active' : 'archived'} />
                     </td>
-                    <td className="p-3 text-right">
+                    <td className="text-right">
                       {canWrite && catalogue && (
                         <button
                           type="button"
@@ -198,7 +207,7 @@ function Plans({ productId, catalogue, canWrite, archived }: { productId: string
                             setCreating(false);
                             setEditing(pl);
                           }}
-                          className="rounded-md border px-2 py-1 text-xs"
+                          className="btn-glass btn-sm"
                         >
                           Izmeni
                         </button>
@@ -208,11 +217,11 @@ function Plans({ productId, catalogue, canWrite, archived }: { productId: string
                 ))}
               </tbody>
             </table>
-            {data.nextCursor !== null && <p className="px-3 pb-3 text-xs text-gray-500">Prikazano je prvih {PLANS_LIMIT} planova.</p>}
+            {data.nextCursor !== null && <p className="table-note">Prikazano je prvih {PLANS_LIMIT} planova.</p>}
           </div>
         )}
       </DataState>
-    </section>
+    </GlassCard>
   );
 }
 
@@ -243,11 +252,11 @@ function ServiceTokens({ productId }: { productId: string }) {
   const [created, setCreated] = useState<CreatedServiceToken | null>(null);
 
   return (
-    <section className={card}>
-      <div className="mb-2 flex items-center justify-between">
-        <h2 className="text-lg font-semibold">Servisni tokeni</h2>
+    <GlassCard as="section" className="card-pad">
+      <div className="card-head">
+        <h2 className="card-title">Servisni tokeni</h2>
         {!draft && (
-          <button type="button" onClick={() => setDraft({ role: 'product_publisher', name: '' })} className="rounded bg-primary-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-primary-700">
+          <button type="button" onClick={() => setDraft({ role: 'product_publisher', name: '' })} className="btn-glass-primary btn-sm">
             Novi token
           </button>
         )}
@@ -255,7 +264,7 @@ function ServiceTokens({ productId }: { productId: string }) {
       {draft && (
         <form
           noValidate
-          className="mb-4 grid gap-4 rounded-lg border border-gray-200 p-4 sm:grid-cols-2 dark:border-gray-700"
+          className="inset-panel mb-4 grid gap-4 sm:grid-cols-2"
           onSubmit={(e) => {
             e.preventDefault();
             if (!draft.name.trim()) return setFormError('Naziv tokena je obavezan.');
@@ -265,51 +274,86 @@ function ServiceTokens({ productId }: { productId: string }) {
         >
           <FormField label="Uloga">
             {(p) => (
-              <select {...p} value={draft.role} onChange={(e) => setDraft({ ...draft, role: e.target.value as ServiceTokenRole })} className={inputClass}>
+              <select
+                {...p}
+                value={draft.role}
+                onChange={(e) => setDraft({ ...draft, role: e.target.value as ServiceTokenRole })}
+                className={inputClass}
+              >
                 {(Object.keys(ROLE_LABEL) as ServiceTokenRole[]).map((r) => (
-                  <option key={r} value={r}>{ROLE_LABEL[r]}</option>
+                  <option key={r} value={r}>
+                    {ROLE_LABEL[r]}
+                  </option>
                 ))}
               </select>
             )}
           </FormField>
           <FormField label="Naziv tokena" error={formError}>
-            {(p) => <input {...p} value={draft.name} maxLength={100} onChange={(e) => setDraft({ ...draft, name: e.target.value })} className={inputClass} />}
+            {(p) => (
+              <input
+                {...p}
+                value={draft.name}
+                maxLength={100}
+                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                className={inputClass}
+              />
+            )}
           </FormField>
           <div className="flex justify-end gap-2 sm:col-span-2">
-            <button type="button" onClick={() => { setDraft(null); setFormError(null); }} className="rounded-md border px-3 py-2 text-sm">
+            <button
+              type="button"
+              onClick={() => {
+                setDraft(null);
+                setFormError(null);
+              }}
+              className="btn-glass"
+            >
               Otkaži
             </button>
-            <button type="submit" className="rounded-md bg-primary-600 px-4 py-2 text-sm font-medium text-white">
+            <button type="submit" className="btn-glass-primary">
               Napravi token
             </button>
           </div>
         </form>
       )}
-      <DataState isLoading={isLoading} error={error} isEmpty={!data || data.items.length === 0} emptyMessage="Proizvod nema servisnih tokena." onRetry={() => void refetch()}>
+      <DataState
+        isLoading={isLoading}
+        error={error}
+        isEmpty={!data || data.items.length === 0}
+        emptyMessage="Proizvod nema servisnih tokena."
+        onRetry={() => void refetch()}
+      >
         {data && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="text-gray-500 dark:text-gray-400">
+          <div className="data-scroll">
+            <table className="data-table">
+              <thead>
                 <tr>
-                  <th scope="col" className={th}>Naziv</th>
-                  <th scope="col" className={th}>Uloga</th>
-                  <th scope="col" className={th}>Kreiran</th>
-                  <th scope="col" className={th}>Status</th>
-                  <th scope="col" className={th}><span className="sr-only">Akcije</span></th>
+                  <th scope="col">Naziv</th>
+                  <th scope="col">Uloga</th>
+                  <th scope="col">Kreiran</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">
+                    <span className="sr-only">Akcije</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
                 {data.items.map((t) => (
-                  <tr key={t.id} className="border-t border-gray-100 dark:border-gray-700">
-                    <td className="p-3 font-medium">{t.name}</td>
-                    <td className="p-3">{ROLE_LABEL[t.role as ServiceTokenRole] ?? t.role}</td>
-                    <td className="p-3">{formatDateTime(t.createdAt)}</td>
-                    <td className="p-3">
+                  <tr key={t.id}>
+                    <td className="font-medium">{t.name}</td>
+                    <td>{ROLE_LABEL[t.role as ServiceTokenRole] ?? t.role}</td>
+                    <td>{formatDateTime(t.createdAt)}</td>
+                    <td>
                       <StatusBadge status={t.revokedAt ? 'revoked' : 'active'} />
                     </td>
-                    <td className="p-3 text-right">
+                    <td className="text-right">
                       {!t.revokedAt && (
-                        <button type="button" aria-label={`Opozovi token ${t.name}`} onClick={() => setRevoking(t)} className="rounded-md border border-red-300 px-2 py-1 text-xs text-red-700">
+                        <button
+                          type="button"
+                          aria-label={`Opozovi token ${t.name}`}
+                          onClick={() => setRevoking(t)}
+                          className="btn-glass btn-glass-outline-danger btn-sm"
+                        >
                           Opozovi
                         </button>
                       )}
@@ -345,7 +389,7 @@ function ServiceTokens({ productId }: { productId: string }) {
           setRevoking(null);
         }}
       />
-    </section>
+    </GlassCard>
   );
 }
 
@@ -361,22 +405,28 @@ export default function ProductDetailPage() {
   const canWrite = can(me, 'product.write');
 
   return (
-    <div className="space-y-6">
-      <DataState isLoading={isLoading} error={error} isEmpty={!product} emptyMessage="Proizvod nije pronađen." onRetry={() => void refetch()}>
+    <div className="page">
+      <DataState
+        isLoading={isLoading}
+        error={error}
+        isEmpty={!product}
+        emptyMessage="Proizvod nije pronađen."
+        onRetry={() => void refetch()}
+      >
         {product && (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="page-head">
               <div className="flex items-center gap-3">
-                <h1 className="admin-heading text-2xl font-bold">{product.name}</h1>
+                <h1 className="page-title">{product.name}</h1>
                 <StatusBadge status={product.status} />
               </div>
               {canWrite && !editing && (
                 <div className="flex gap-2">
-                  <button type="button" onClick={() => setEditing(true)} className="rounded-md border px-3 py-1.5 text-sm">
+                  <button type="button" onClick={() => setEditing(true)} className="btn-glass btn-sm">
                     Izmeni
                   </button>
                   {product.status !== 'archived' && (
-                    <button type="button" onClick={() => setArchiving(true)} className="rounded-md border border-red-300 px-3 py-1.5 text-sm text-red-700">
+                    <button type="button" onClick={() => setArchiving(true)} className="btn-glass btn-glass-outline-danger btn-sm">
                       Arhiviraj
                     </button>
                   )}
@@ -384,7 +434,7 @@ export default function ProductDetailPage() {
               )}
             </div>
             {archiveError && (
-              <p role="alert" className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:bg-red-900/30 dark:text-red-200">
+              <p role="alert" className="notice notice-danger">
                 {archiveError}
               </p>
             )}
@@ -403,7 +453,12 @@ export default function ProductDetailPage() {
             )}
             {catalogue.data && <CatalogueCard catalogue={catalogue.data} />}
             {can(me, 'plan.read') && (
-              <Plans productId={product.id} catalogue={catalogue.data} canWrite={can(me, 'plan.write')} archived={product.status === 'archived'} />
+              <Plans
+                productId={product.id}
+                catalogue={catalogue.data}
+                canWrite={can(me, 'plan.write')}
+                archived={product.status === 'archived'}
+              />
             )}
             {can(me, 'service_token.manage') && <ServiceTokens productId={product.id} />}
             <ConfirmDialog

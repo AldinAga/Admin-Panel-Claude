@@ -11,6 +11,7 @@ import { formatDateTime } from '@/lib/format';
 import { can } from '@/lib/permissions';
 import { roleLabel } from '@/lib/role-labels';
 import type { CreatedOperator, Operator } from '@/lib/schemas';
+import { GlassCard } from '@/components/glass/GlassCard';
 
 const STATUS_LABEL: Record<string, string> = { active: 'Aktivan', disabled: 'Onemogućen' };
 
@@ -29,9 +30,9 @@ export default function OperatorsPage() {
   const th = 'p-3';
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="admin-heading text-2xl font-bold">Operateri</h1>
+    <div className="page">
+      <div className="page-head">
+        <h1 className="page-title">Operateri</h1>
         {canManage && !error && (
           <button
             type="button"
@@ -39,18 +40,18 @@ export default function OperatorsPage() {
               setNotice(null);
               setForm({ operator: null });
             }}
-            className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700"
+            className="btn-glass-primary"
           >
             Novi operater
           </button>
         )}
       </div>
       {notice && (
-        <p role="status" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-900/30 dark:text-amber-200">
+        <p role="status" className="notice notice-warn">
           {notice}
         </p>
       )}
-      <div className="rounded-lg border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
+      <GlassCard className="table-card">
         <DataState
           isLoading={isLoading}
           error={error}
@@ -59,35 +60,35 @@ export default function OperatorsPage() {
           onRetry={() => void refetch()}
         >
           {data && (
-            <div className="overflow-x-auto">
-              <table aria-label="Operateri" className="w-full text-left text-sm">
-                <thead className="text-gray-500 dark:text-gray-400">
+            <div className="data-scroll">
+              <table aria-label="Operateri" className="data-table">
+                <thead>
                   <tr>
-                    <th scope="col" className={th}>E-pošta</th>
-                    <th scope="col" className={th}>Ime</th>
-                    <th scope="col" className={th}>Uloge</th>
-                    <th scope="col" className={th}>Status</th>
-                    <th scope="col" className={th}>Poslednja prijava</th>
-                    <th scope="col" className={th}>
+                    <th scope="col">E-pošta</th>
+                    <th scope="col">Ime</th>
+                    <th scope="col">Uloge</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Poslednja prijava</th>
+                    <th scope="col">
                       <span className="sr-only">Akcije</span>
                     </th>
                   </tr>
                 </thead>
                 <tbody>
                   {data.items.map((o) => (
-                    <tr key={o.id} className="border-t border-gray-100 dark:border-gray-700">
-                      <td className="p-3">{o.email}</td>
-                      <td className="p-3">{o.displayName}</td>
-                      <td className="p-3">
+                    <tr key={o.id}>
+                      <td>{o.email}</td>
+                      <td>{o.displayName}</td>
+                      <td>
                         {o.roles.map((r) => (
-                          <span key={r} className="mr-1 inline-block rounded-full bg-gray-100 px-2 py-0.5 text-xs dark:bg-gray-700">
+                          <span key={r} className="chip">
                             {roleLabel(r)}
                           </span>
                         ))}
                       </td>
-                      <td className="p-3">{STATUS_LABEL[o.status] ?? o.status}</td>
-                      <td className="p-3">{formatDateTime(o.lastLoginAt)}</td>
-                      <td className="p-3 text-right">
+                      <td>{STATUS_LABEL[o.status] ?? o.status}</td>
+                      <td>{formatDateTime(o.lastLoginAt)}</td>
+                      <td className="text-right">
                         {canManage && (
                           <button
                             type="button"
@@ -96,7 +97,7 @@ export default function OperatorsPage() {
                               setNotice(null);
                               setForm({ operator: o });
                             }}
-                            className="rounded-md border px-3 py-1 text-sm"
+                            className="btn-glass btn-sm"
                           >
                             Izmeni
                           </button>
@@ -117,7 +118,7 @@ export default function OperatorsPage() {
           onNext={(next) => setCursors((c) => [...c, next])}
           onPrevious={() => setCursors((c) => c.slice(0, -1))}
         />
-      </div>
+      </GlassCard>
       {form && form.operator === null && (
         <OperatorForm
           operator={null}
