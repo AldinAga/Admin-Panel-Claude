@@ -32,13 +32,13 @@ function Panel({ title, subtitle, children, className }: { title: string; subtit
  * compares today's total with yesterday's (the last two points of the 7-day series); 7 and 30 compare today with the
  * day before the window began (`previous`), which makes the delta cover exactly 7 or 30 days of change.
  */
-function delta(period: Period, series: number[], previous: number): KpiTrend | undefined {
+function delta(period: Period, days: number, series: number[], previous: number): KpiTrend | undefined {
   if (series.length === 0) return undefined;
   const last = series[series.length - 1];
   const from = period === 'today' ? series[series.length - 2] : previous;
   if (from === undefined) return undefined;
   const diff = last - from;
-  const span = period === 'today' ? 'u odnosu na juče' : `za ${period} dana`;
+  const span = period === 'today' ? 'u odnosu na juče' : `za ${days} dana`;
   if (diff === 0) return { text: `bez promene ${span}`, direction: 'flat' };
   return diff > 0 ? { text: `▲ +${diff} ${span}`, direction: 'up' } : { text: `▼ −${-diff} ${span}`, direction: 'down' };
 }
@@ -61,11 +61,14 @@ function TrendsPanel({
   }
   if (isLoading || !trends) return <p role="status" className="chart-empty">Učitavanje...</p>;
   return (
+    <>
     <AreaChart
       label="Pretplate po proizvodu"
-      series={trends.byProduct.map((p) => ({ label: p.name, values: p.live }))}
+      series={trends.byProduct.map((p) => ({ key: p.productKey, label: p.name, values: p.live }))}
       xLabels={{ start: trends.days === 30 ? 'pre 29 dana' : 'pre 6 dana', end: 'danas' }}
     />
+    <p className="chart-note">Istorija se računa iz datuma kreiranja</p>
+    </>
   );
 }
 
@@ -75,6 +78,7 @@ export default function DashboardPage() {
   // Danas compares with yesterday, which the 7-day series already contains; only 30 dana needs its own window.
   const [period, setPeriod] = useState<Period>('today');
   const trendsQuery = useDashboardTrends(period === '30' ? 30 : 7);
+  // Without placeholder data a window switch shows loading, never the previous window under the new label.
   const trends = trendsQuery.data;
   const installations = useRecentInstallations(can(me, 'installation.read'));
 
@@ -92,7 +96,7 @@ export default function DashboardPage() {
                 testId="kpi-clients"
                 label="Aktivni klijenti"
                 value={data.clients.active}
-                trend={trends ? delta(period, trends.series.clientsActive, trends.previous.clientsActive) : undefined}
+                trend={trends ? delta(period, trends.days, trends.series.clientsActive, trends.previous.clientsActive) : undefined}
                 spark={trends?.series.clientsActive}
                 sparkColor="var(--series-1)"
               />
@@ -100,7 +104,7 @@ export default function DashboardPage() {
                 testId="kpi-subscriptions"
                 label="Pretplate u radu"
                 value={data.subscriptions.reduce((n, s) => n + s.trial + s.active + s.pastDue, 0)}
-                trend={trends ? delta(period, trends.series.subscriptionsLive, trends.previous.subscriptionsLive) : undefined}
+                trend={trends ? delta(period, trends.days, trends.series.subscriptionsLive, trends.previous.subscriptionsLive) : undefined}
                 spark={trends?.series.subscriptionsLive}
                 sparkColor="var(--series-2)"
               />
@@ -146,7 +150,7 @@ export default function DashboardPage() {
             <section className="row2">
               <Panel
                 title="Pretplate po proizvodu"
-                subtitle={`Probne, aktivne i kasne s plaćanjem, ${period === '30' ? 'poslednjih 30 dana' : 'poslednjih 7 dana'}`}
+                subtitle={`Probne, aktivne i kasne s plaćanjem${trends ? `, poslednjih ${trends.days} dana` : ''}`}
               >
                 <TrendsPanel trends={trends} isLoading={trendsQuery.isLoading} error={trendsQuery.error} />
               </Panel>

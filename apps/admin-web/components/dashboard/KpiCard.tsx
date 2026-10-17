@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { GlassCard } from '@/components/glass/GlassCard';
 import { Sparkline } from '@/components/dashboard/Sparkline';
 
@@ -43,6 +43,9 @@ const COUNT_UP_MS = 800;
  */
 function useCountUp(target: number): number {
   const [shown, setShown] = useState<number>(() => (canAnimate() ? 0 : target));
+  // Where the last animation stopped, so a refetch counts on from there instead of replaying from zero.
+  const shownRef = useRef(shown);
+  shownRef.current = shown;
 
   useEffect(() => {
     if (!canAnimate()) {
@@ -50,7 +53,7 @@ function useCountUp(target: number): number {
       return;
     }
     let frame = 0;
-    const from = 0;
+    const from = shownRef.current;
     // Start from the first frame's own timestamp: rAF timestamps and performance.now() can differ in origin.
     let start: number | null = null;
     const tick = (now: number) => {

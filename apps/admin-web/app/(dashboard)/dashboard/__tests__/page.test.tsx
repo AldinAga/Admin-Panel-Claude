@@ -167,6 +167,36 @@ describe('DashboardPage', () => {
     expect(within(screen.getByTestId('kpi-clients')).getByText('0')).toBeTruthy();
   });
 
+  it('never shows 30 dana wording over 7-day numbers while the 30-day response is still on its way', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const original = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/admin/dashboard/trends?days=30') await gate;
+      return original(url);
+    });
+    const { container } = renderPage();
+    await waitFor(() => expect(within(screen.getByTestId('kpi-clients')).getByText(/u odnosu na juče/)).toBeTruthy());
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Period' })).getByRole('radio', { name: '30 dana' }));
+    await waitFor(() => expect(called('/api/admin/dashboard/trends?days=30')).toBe(true));
+    // The period control itself says "30 dana"; no delta, subtitle or chart may until the data is there.
+    expect(screen.queryByText(/za 30 dana/)).toBeNull();
+    expect(screen.queryByText(/poslednjih 30 dana/)).toBeNull();
+    expect(screen.queryByText(/u odnosu na juče/)).toBeNull();
+    expect(screen.queryByText(/za 7 dana/)).toBeNull();
+    expect(container.querySelector('path[data-series]')).toBeNull();
+    release();
+    await waitFor(() => expect(within(screen.getByTestId('kpi-clients')).getByText(/\+8 za 30 dana/)).toBeTruthy());
+    expect(screen.getByText(/poslednjih 30 dana/)).toBeTruthy();
+  });
+
+  it('says in words, not only in colour, that an installation is silent', async () => {
+    renderPage();
+    const card = await screen.findByRole('region', { name: 'Instalacije' });
+    await waitFor(() => expect(within(card).getByText('Bistro Dunav').closest('li')!.textContent).toContain('utihnula'));
+    expect(within(card).getByText('Restoran Terazije').closest('li')!.textContent).not.toContain('utihnula');
+  });
+
   it('Danas compares today with yesterday, and every period asks the API for the matching window', async () => {
     renderPage();
     await screen.findByTestId('kpi-clients');

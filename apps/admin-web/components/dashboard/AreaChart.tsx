@@ -3,6 +3,8 @@
 import { useId } from 'react';
 
 export interface AreaSeries {
+  /** Stable identity (e.g. the product key); labels can repeat, keys cannot. Defaults to the label. */
+  key?: string;
   label: string;
   values: number[];
   /** CSS colour; defaults to the series palette tokens (--series-1 ...). */
@@ -61,7 +63,7 @@ export function AreaChart({ series, label = 'Grafikon', xLabels, emptyMessage = 
       <svg className="chart" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={name}>
         <defs>
           {series.map((s, i) => (
-            <linearGradient key={s.label} id={`${gradientBase}-${i}`} x1="0" y1="0" x2="0" y2="1">
+            <linearGradient key={s.key ?? s.label} id={`${gradientBase}-${i}`} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0" stopColor={s.color ?? paletteColor(i)} stopOpacity=".5" />
               <stop offset="1" stopColor={s.color ?? paletteColor(i)} stopOpacity="0" />
             </linearGradient>
@@ -75,7 +77,7 @@ export function AreaChart({ series, label = 'Grafikon', xLabels, emptyMessage = 
         {series.map((s, i) => {
           const d = line(s.values);
           return (
-            <g key={s.label}>
+            <g key={s.key ?? s.label}>
               <path d={`${d} L${x(s.values.length - 1).toFixed(1)},${H} L0,${H}Z`} fill={`url(#${gradientBase}-${i})`} />
               <path
                 data-series={s.label}
@@ -98,7 +100,7 @@ export function AreaChart({ series, label = 'Grafikon', xLabels, emptyMessage = 
       </div>
       <ul className="legend legend-row" aria-hidden="true">
         {series.map((s, i) => (
-          <li key={s.label}>
+          <li key={s.key ?? s.label}>
             <span className="legend-dot" style={{ background: s.color ?? paletteColor(i) }} />
             {s.label} <b className="tabular">{s.values[s.values.length - 1]}</b>
           </li>

@@ -25,7 +25,9 @@ export function installationTone(i: Pick<InstallationListItem, 'status' | 'lastH
 function contact(i: InstallationListItem): string {
   if (i.status === 'revoked') return 'opozvana';
   if (i.status === 'pending') return 'čeka aktivaciju';
-  return i.lastHeartbeatAt ? formatRelative(i.lastHeartbeatAt) : 'bez kontakta';
+  const base = i.lastHeartbeatAt ? formatRelative(i.lastHeartbeatAt) : 'bez kontakta';
+  // The colour alone must not carry "silent": say it in words too.
+  return installationTone(i) === 'warning' ? `${base} · utihnula` : base;
 }
 
 /** The newest installations, each with a status dot (green fresh, amber silent/pending, red revoked) and last contact. */

@@ -18,7 +18,6 @@ export function KeyCard({ activeKeyId, lastRotationAt }: { activeKeyId: string |
 
   const age = lastRotationAt ? ageInDays(lastRotationAt, Date.now()) : null;
   const pct = age === null ? 0 : Math.min(100, Math.round((age / ROTATION_REFERENCE_DAYS) * 100));
-  const overdue = age !== null && age >= ROTATION_REFERENCE_DAYS;
 
   return (
     <div>
@@ -38,7 +37,6 @@ export function KeyCard({ activeKeyId, lastRotationAt }: { activeKeyId: string |
             aria-valuemax={ROTATION_REFERENCE_DAYS}
             aria-valuenow={Math.min(age, ROTATION_REFERENCE_DAYS)}
             aria-valuetext={`${age} dana od poslednje rotacije`}
-            data-tone={overdue ? 'warning' : 'normal'}
           >
             <div style={{ width: `${pct}%` }} />
           </div>
