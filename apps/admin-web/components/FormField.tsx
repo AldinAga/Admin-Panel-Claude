@@ -31,7 +31,7 @@ export function FormField({
         {label}
       </label>
       {children({ id, ...(error ? { 'aria-invalid': true as const, 'aria-describedby': errorId } : {}) })}
-      {hint && !error && <p className="text-xs text-muted-foreground">{hint}</p>}
+      {hint && !error && <p className="text-xs text-gray-600 dark:text-gray-400">{hint}</p>}
       {error && (
         <p id={errorId} role="alert" className="text-sm text-red-600">
           {error}

@@ -56,7 +56,7 @@ function LoginForm() {
             <ShieldCheck className="h-6 w-6" />
           </div>
           <h1 className="text-xl font-semibold">Centralni admin</h1>
-          <p className="text-sm text-muted-foreground">Prijavite se da biste upravljali licencama.</p>
+          <p className="text-sm text-gray-600 dark:text-gray-400">Prijavite se da biste upravljali licencama.</p>
         </div>
 
         <form onSubmit={onSubmit} className="space-y-4" noValidate>

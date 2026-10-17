@@ -41,7 +41,7 @@ export default function DashboardHeader() {
         {me && (
           <div className="text-right leading-tight">
             <p className="text-sm font-medium">{me.name}</p>
-            <p className="text-xs text-muted-foreground">{me.roles.map(roleLabel).join(', ')}</p>
+            <p className="text-xs text-gray-600 dark:text-gray-400">{me.roles.map(roleLabel).join(', ')}</p>
           </div>
         )}
         {logoutError && (

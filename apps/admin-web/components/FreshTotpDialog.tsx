@@ -57,13 +57,13 @@ export function FreshTotpDialog({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
       <form
         role="dialog"
         aria-modal="true"
         aria-label={title}
         onSubmit={submit}
-        className="w-full max-w-md space-y-4 rounded-lg bg-background p-6 shadow-lg"
+        className="w-full max-w-md space-y-4 rounded-xl border border-gray-200 bg-white p-6 text-gray-900 shadow-2xl dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
       >
         <h2 className="text-lg font-semibold">{title}</h2>
         <div className="space-y-1">
@@ -96,7 +96,7 @@ export function FreshTotpDialog({
           <button
             type="submit"
             disabled={pending || code.length !== 6}
-            className="rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-50"
+            className="rounded-md bg-primary-600 px-3 py-2 text-sm font-medium text-white hover:bg-primary-700 disabled:opacity-50"
           >
             Potvrdi
           </button>
