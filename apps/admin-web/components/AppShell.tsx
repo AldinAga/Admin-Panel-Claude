@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
 import CommandPalette from '@/components/CommandPalette';
 import DashboardHeader from '@/components/DashboardHeader';
@@ -8,6 +8,9 @@ import { GlassBackdrop } from '@/components/glass/GlassBackdrop';
 import { NavDrawerProvider } from '@/components/NavDrawerContext';
 import PermittedSidebar from '@/components/PermittedSidebar';
 import QuickActionsDock from '@/components/QuickActionsDock';
+
+/** The width below which globals.css turns the sidebar into an off-canvas drawer; keep the two in step. */
+const PHONE_QUERY = '(max-width: 900px)';
 
 /**
  * Everything around a dashboard page: backdrop, sidebar (a drawer on phones), top bar, content, quick-action dock.
@@ -29,20 +32,35 @@ export default function AppShell({ children }: { children: ReactNode }) {
     if (navOpen) document.querySelector<HTMLElement>('#app-sidebar nav a')?.focus();
   }, [navOpen]);
 
-  // Dismissing without navigating (Escape, scrim) hands focus back to the button that opened the drawer.
-  function dismiss() {
-    setNavOpen(false);
+  // The sidebar is only a drawer at phone width; there, while it is open, the page behind it is made inert.
+  const [phone, setPhone] = useState(false);
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const query = window.matchMedia(PHONE_QUERY);
+    const sync = () => setPhone(query.matches);
+    sync();
+    query.addEventListener?.('change', sync);
+    return () => query.removeEventListener?.('change', sync);
+  }, []);
+
+  // Dismissing without navigating (Escape, scrim) hands focus back to the button that opened the drawer. The menu
+  // button sits inside the part that is inert while the drawer is open, so focus can only move once it has re-rendered.
+  const returnFocus = useRef(false);
+  useEffect(() => {
+    if (navOpen || !returnFocus.current) return;
+    returnFocus.current = false;
     document.getElementById('app-menu-button')?.focus();
+  }, [navOpen]);
+  function dismiss() {
+    returnFocus.current = true;
+    setNavOpen(false);
   }
 
   // Escape closes the drawer. Only listening while it is open keeps the key free for everything else.
   useEffect(() => {
     if (!navOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setNavOpen(false);
-        document.getElementById('app-menu-button')?.focus();
-      }
+      if (e.key === 'Escape') dismiss();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -70,7 +88,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
         {/* The scrim exists only while the drawer is open, and CSS shows it only at phone width. */}
         {navOpen && <div className="shell-scrim" aria-hidden="true" onClick={dismiss} />}
         <PermittedSidebar />
-        <div className="shell-main">
+        <div className="shell-main" inert={navOpen && phone}>
           <DashboardHeader onOpenSearch={() => setPaletteOpen(true)} />
           <main className="shell-content">
             <div className="page-enter">{children}</div>

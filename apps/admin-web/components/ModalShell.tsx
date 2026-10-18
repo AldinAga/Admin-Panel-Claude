@@ -1,7 +1,9 @@
 'use client';
 
-import { useEffect, useRef, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+
+const FOCUSABLE = 'a[href], button, input:not([type="hidden"]), select, textarea, [tabindex]';
 
 const SIZE = { sm: 'max-w-sm', md: 'max-w-md', lg: 'max-w-lg' } as const;
 
@@ -32,10 +34,40 @@ export function ModalShell({
   noValidate?: boolean;
 }) {
   const card = useRef<HTMLDivElement & HTMLFormElement>(null);
+  // What had focus when the dialog opened, captured during the first render (before the effect below moves focus),
+  // the same way CommandPalette does it.
+  const [opener] = useState<Element | null>(() => (typeof document === 'undefined' ? null : document.activeElement));
   useEffect(() => {
     const el = card.current;
     if (el && !el.contains(document.activeElement)) el.focus();
-  }, []);
+    return () => {
+      // Back to the control that opened it, unless that is gone (or was only the page body).
+      if (opener && opener !== document.body && document.contains(opener)) (opener as HTMLElement).focus();
+    };
+  }, [opener]);
+
+  // Tab stays inside the card: from the last control it wraps to the first, and Shift+Tab the other way round. The
+  // card itself (tabIndex -1, where focus lands when nothing inside took it) enters at either end.
+  function trapTab(event: KeyboardEvent<HTMLElement>) {
+    if (event.key !== 'Tab') return;
+    const el = card.current;
+    if (!el) return;
+    const stops = [...el.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((s) => !s.hasAttribute('disabled') && s.tabIndex >= 0);
+    if (stops.length === 0) {
+      event.preventDefault();
+      return;
+    }
+    const first = stops[0]!;
+    const last = stops[stops.length - 1]!;
+    const active = document.activeElement;
+    if (event.shiftKey && (active === first || active === el)) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && (active === last || active === el)) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
 
   // Dialogs only mount in response to client state, never during server rendering; this just keeps a stray server
   // render from touching `document`.
@@ -54,12 +86,13 @@ export function ModalShell({
           aria-label={label}
           noValidate={noValidate}
           onSubmit={onSubmit}
+          onKeyDown={trapTab}
           className={className}
         >
           {body}
         </form>
       ) : (
-        <div ref={card} tabIndex={-1} role="dialog" aria-modal="true" aria-label={label} className={className}>
+        <div ref={card} tabIndex={-1} role="dialog" aria-modal="true" aria-label={label} onKeyDown={trapTab} className={className}>
           {body}
         </div>
       )}

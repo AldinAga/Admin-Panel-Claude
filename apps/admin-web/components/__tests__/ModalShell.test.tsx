@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -124,5 +124,78 @@ describe('theme change while a TOTP dialog is open', () => {
     expect(screen.getByRole('dialog', { name: 'Potvrda' })).toBeInTheDocument();
     expect(screen.getByLabelText(/kod iz aplikacije/i)).toHaveValue('4567');
     expect(onCancel).not.toHaveBeenCalled();
+  });
+});
+
+describe('ModalShell keyboard focus', () => {
+  function Harness() {
+    const [open, setOpen] = useState(false);
+    return (
+      <>
+        <button type="button" onClick={() => setOpen(true)}>
+          Otvori
+        </button>
+        {open && (
+          <ModalShell label="Probni dijalog">
+            <button type="button">Prvi</button>
+            <input aria-label="Polje" />
+            <button type="button" onClick={() => setOpen(false)}>
+              Zatvori
+            </button>
+          </ModalShell>
+        )}
+      </>
+    );
+  }
+
+  it('keeps Tab inside the dialog: from the last control it wraps to the first', async () => {
+    const user = userEvent.setup();
+    render(wrap(<Harness />));
+    await user.click(screen.getByRole('button', { name: 'Otvori' }));
+    screen.getByRole('button', { name: 'Zatvori' }).focus();
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Prvi' })).toHaveFocus();
+  });
+
+  it('keeps Shift+Tab inside the dialog: from the first control it wraps to the last', async () => {
+    const user = userEvent.setup();
+    render(wrap(<Harness />));
+    await user.click(screen.getByRole('button', { name: 'Otvori' }));
+    screen.getByRole('button', { name: 'Prvi' }).focus();
+    await user.tab({ shift: true });
+    expect(screen.getByRole('button', { name: 'Zatvori' })).toHaveFocus();
+  });
+
+  it('enters the dialog from the card itself, in either direction', async () => {
+    const user = userEvent.setup();
+    render(wrap(<Harness />));
+    await user.click(screen.getByRole('button', { name: 'Otvori' }));
+    const card = screen.getByRole('dialog', { name: 'Probni dijalog' });
+    card.focus();
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Prvi' })).toHaveFocus();
+    card.focus();
+    await user.tab({ shift: true });
+    expect(screen.getByRole('button', { name: 'Zatvori' })).toHaveFocus();
+  });
+
+  it('does not touch Tab between two controls in the middle', async () => {
+    const user = userEvent.setup();
+    render(wrap(<Harness />));
+    await user.click(screen.getByRole('button', { name: 'Otvori' }));
+    screen.getByRole('button', { name: 'Prvi' }).focus();
+    await user.tab();
+    expect(screen.getByLabelText('Polje')).toHaveFocus();
+  });
+
+  it('gives focus back to the control that opened it when it closes', async () => {
+    const user = userEvent.setup();
+    render(wrap(<Harness />));
+    const opener = screen.getByRole('button', { name: 'Otvori' });
+    await user.click(opener);
+    expect(opener).not.toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Zatvori' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(opener).toHaveFocus();
   });
 });

@@ -125,3 +125,41 @@ describe('AppShell', () => {
     expect(menu).toHaveFocus();
   });
 });
+
+describe('AppShell drawer isolation (phone width)', () => {
+  function phone(matches: boolean) {
+    window.matchMedia = ((q: string) => ({
+      matches: q.includes('max-width: 900px') ? matches : false,
+      media: q,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })) as unknown as typeof window.matchMedia;
+  }
+  const main = (c: HTMLElement) => c.querySelector('.shell-main') as HTMLElement;
+
+  it('makes the page behind the open drawer inert, so Tab and a screen reader stay in the drawer', async () => {
+    phone(true);
+    const { container } = renderShell();
+    expect(main(container)).not.toHaveAttribute('inert');
+    await userEvent.click(screen.getByRole('button', { name: 'Meni' }));
+    expect(main(container)).toHaveAttribute('inert');
+    await userEvent.keyboard('{Escape}');
+    expect(main(container)).not.toHaveAttribute('inert');
+  });
+
+  it('still hands focus back to the menu button, which sits inside the part that was inert', async () => {
+    phone(true);
+    renderShell();
+    const menu = screen.getByRole('button', { name: 'Meni' });
+    await userEvent.click(menu);
+    await userEvent.keyboard('{Escape}');
+    expect(menu).toHaveFocus();
+  });
+
+  it('does not make anything inert at desktop width, where the sidebar is not a drawer', async () => {
+    phone(false);
+    const { container } = renderShell();
+    await userEvent.click(screen.getByRole('button', { name: 'Meni' }));
+    expect(main(container)).not.toHaveAttribute('inert');
+  });
+});
