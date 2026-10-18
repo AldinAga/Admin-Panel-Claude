@@ -1,4 +1,9 @@
 .git
+.npmrc
+**/.env
+**/.env.*
+**/.keys*
+**/coverage
 .superpowers
 docs/design
 **/test-results
