@@ -27,14 +27,39 @@ export function isThemeMode(value: unknown): value is ThemeMode {
   return value === 'system' || value === 'light' || value === 'dark';
 }
 
-/** Reads the remembered mode; `system` when nothing (valid) is stored. */
+/** The key the panel used before the redesign; read once, then removed (see getStoredMode). */
+const LEGACY_THEME_KEY = 'theme';
+
+/**
+ * Reads the remembered mode; `system` when nothing (valid) is stored.
+ *
+ * Also migrates the pre-redesign `theme` key: a valid value there is copied to `lg-theme` unless the operator has
+ * already chosen under the new key, and the old key is removed either way so this happens once.
+ */
 export function getStoredMode(): ThemeMode {
   try {
     const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
-    return isThemeMode(stored) ? stored : 'system';
+    if (isThemeMode(stored)) {
+      dropLegacyKey();
+      return stored;
+    }
+    const legacy = window.localStorage.getItem(LEGACY_THEME_KEY);
+    if (legacy === null) return 'system';
+    dropLegacyKey();
+    if (!isThemeMode(legacy)) return 'system';
+    persistMode(legacy);
+    return legacy;
   } catch {
     // Private mode / blocked storage: follow the OS rather than failing to render.
     return 'system';
+  }
+}
+
+function dropLegacyKey(): void {
+  try {
+    window.localStorage.removeItem(LEGACY_THEME_KEY);
+  } catch {
+    // A blocked store has nothing to migrate.
   }
 }
 
