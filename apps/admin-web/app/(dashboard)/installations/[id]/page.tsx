@@ -141,6 +141,8 @@ export default function InstallationPage() {
   const { data, isLoading, error, refetch } = useInstallation(id);
   return (
     <div className="page">
+      {/* The record's own h1 exists only once loaded; until then, and on error, a hidden one keeps the outline. */}
+      {!data && <h1 className="page-title-sr">Instalacija</h1>}
       <DataState
         isLoading={isLoading}
         error={error}

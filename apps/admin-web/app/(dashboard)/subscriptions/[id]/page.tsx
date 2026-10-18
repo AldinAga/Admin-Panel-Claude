@@ -185,6 +185,8 @@ export default function SubscriptionPage() {
   const { data, isLoading, error, refetch } = useSubscription(id);
   return (
     <div className="page">
+      {/* The record's own h1 exists only once loaded; until then, and on error, a hidden one keeps the outline. */}
+      {!data && <h1 className="page-title-sr">Pretplata</h1>}
       <DataState
         isLoading={isLoading}
         error={error}

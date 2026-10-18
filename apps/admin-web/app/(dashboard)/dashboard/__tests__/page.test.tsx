@@ -121,10 +121,21 @@ function renderPage() {
 }
 
 describe('DashboardPage', () => {
-  it('has no heading of its own: the shell top bar already carries the title', async () => {
+  it('has exactly one h1, visually hidden because the shell top bar already shows the title', async () => {
+    renderPage();
+    // Present from the first render, before the figures arrive.
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    await screen.findByTestId('kpi-clients');
+    const h1 = screen.getAllByRole('heading', { level: 1 });
+    expect(h1).toHaveLength(1);
+    expect(h1[0]).toHaveTextContent('Kontrolna tabla');
+    expect(h1[0]).toHaveClass('page-title-sr');
+  });
+
+  it('says in the footnote that the history is counted per UTC day', async () => {
     renderPage();
     await screen.findByTestId('kpi-clients');
-    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+    expect(await screen.findByText(/dani po UTC vremenu/)).toBeTruthy();
   });
 
   it('shows the KPI figures from the response', async () => {

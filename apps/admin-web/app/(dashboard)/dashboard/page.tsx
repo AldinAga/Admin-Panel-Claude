@@ -71,7 +71,7 @@ function TrendsPanel({ trends, isLoading, error }: { trends: DashboardTrends | u
           end: 'danas',
         }}
       />
-      <p className="chart-note">Istorija se računa iz datuma kreiranja</p>
+      <p className="chart-note">Istorija se računa iz datuma kreiranja; dani po UTC vremenu.</p>
     </>
   );
 }
@@ -88,6 +88,8 @@ export default function DashboardPage() {
 
   return (
     <div className="dash">
+      {/* The top bar shows this title too, so the heading is visually hidden; it is the page's one h1, present while loading. */}
+      <h1 className="page-title-sr">Kontrolna tabla</h1>
       <DataState isLoading={isLoading} error={error} isEmpty={!data} onRetry={() => void refetch()}>
         {data && (
           <>

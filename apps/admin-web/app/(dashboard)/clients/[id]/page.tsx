@@ -146,6 +146,8 @@ export default function ClientDetailPage() {
 
   return (
     <div className="page">
+      {/* The record's own h1 (its name) exists only once loaded; until then, and on error, a hidden one keeps the outline. */}
+      {!client && <h1 className="page-title-sr">Klijent</h1>}
       <DataState isLoading={isLoading} error={error} isEmpty={!client} emptyMessage="Klijent nije pronađen." onRetry={() => void refetch()}>
         {client && (
           <>
