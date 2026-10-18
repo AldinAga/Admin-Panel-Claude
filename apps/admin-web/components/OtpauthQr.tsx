@@ -33,7 +33,7 @@ export function OtpauthQr({ uri, onClose }: { uri: string; onClose: () => void }
       },
       () => {
         if (!cancelled) setQrFailed(true);
-      },
+      }
     );
     return () => {
       cancelled = true;

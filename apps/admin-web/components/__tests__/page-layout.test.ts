@@ -89,7 +89,8 @@ describe('liquid switch contrast (WCAG 1.4.11, 3:1 for a control boundary)', () 
   // knob and the surface, so an Off switch was nearly invisible. The light theme therefore carries its own,
   // stronger wash. Dark was fine and keeps the base rule.
   const lightToken = (name: string) => new RegExp(`html:not\\(\\.dark\\) \\{[^}]*${name}: (#[0-9a-f]{6})`, 'i').exec(css)?.[1] ?? '';
-  const lightTrack = /html:not\(\.dark\) \.toggle:not\(\.on\) \{[^}]*background: color-mix\(in srgb, var\(--text\) (\d+)%, transparent\)/.exec(css);
+  const lightTrack =
+    /html:not\(\.dark\) \.toggle:not\(\.on\) \{[^}]*background: color-mix\(in srgb, var\(--text\) (\d+)%, transparent\)/.exec(css);
 
   it('has a light-theme off track rule', () => {
     expect(lightTrack, 'no `html:not(.dark) .toggle` rule with a --text colour-mix background').not.toBeNull();

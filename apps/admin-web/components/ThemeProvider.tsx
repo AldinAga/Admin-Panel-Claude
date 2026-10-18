@@ -1,14 +1,7 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import {
-  DARK_QUERY,
-  applyTheme,
-  getStoredMode,
-  persistMode,
-  type ResolvedTheme,
-  type ThemeMode,
-} from '@/lib/theme';
+import { DARK_QUERY, applyTheme, getStoredMode, persistMode, type ResolvedTheme, type ThemeMode } from '@/lib/theme';
 
 interface ThemeContextType {
   mode: ThemeMode;
@@ -61,11 +54,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     setMode(document.documentElement.classList.contains('dark') ? 'light' : 'dark');
   }, [setMode]);
 
-  return (
-    <ThemeContext.Provider value={{ mode, resolved, setMode, ready, theme: resolved, toggleTheme }}>
-      {children}
-    </ThemeContext.Provider>
-  );
+  return <ThemeContext.Provider value={{ mode, resolved, setMode, ready, theme: resolved, toggleTheme }}>{children}</ThemeContext.Provider>;
 }
 
 export function useThemeMode() {

@@ -51,7 +51,7 @@ export function ClientForm({
           sefId: initial.sefId ?? '',
           notes: initial.notes ?? '',
         }
-      : EMPTY,
+      : EMPTY
   );
   const [fieldError, setFieldError] = useState<{ field: FieldKey; message: string } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);

@@ -71,7 +71,15 @@ describe('AreaChart', () => {
   });
 
   it('summarises every series in the accessible name', () => {
-    render(<AreaChart label="Pretplate" series={[{ label: 'Hotel', values: [1, 2, 5] }, { label: 'POS', values: [0, 1, 1] }]} />);
+    render(
+      <AreaChart
+        label="Pretplate"
+        series={[
+          { label: 'Hotel', values: [1, 2, 5] },
+          { label: 'POS', values: [0, 1, 1] },
+        ]}
+      />
+    );
     const name = screen.getByRole('img').getAttribute('aria-label')!;
     expect(name).toContain('Hotel');
     expect(name).toContain('od 1 do 5');

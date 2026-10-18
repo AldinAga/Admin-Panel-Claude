@@ -111,8 +111,8 @@ export function SubscriptionForm({
         const has = l.key in overrides;
         const v = overrides[l.key];
         return [l.key, { text: has && v !== null ? String(v) : '', unlimited: has && v === null }];
-      }),
-    ),
+      })
+    )
   );
   // Overrides on a limit the form has no input for (a type the catalogue dropped) are carried through untouched.
   const shownKeys = new Set(limitTypes.map((l) => l.key));

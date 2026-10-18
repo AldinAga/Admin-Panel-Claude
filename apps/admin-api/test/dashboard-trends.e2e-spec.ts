@@ -48,7 +48,10 @@ describe('GET /admin/v1/dashboard/trends (e2e)', () => {
   const start = new Date(Date.UTC(2026, 0, 1));
 
   async function product(key: string) {
-    const [p] = await db.insert(schema.product).values({ key, name: `Name ${key}` }).returning();
+    const [p] = await db
+      .insert(schema.product)
+      .values({ key, name: `Name ${key}` })
+      .returning();
     const [plan] = await db
       .insert(schema.plan)
       .values({ productId: p.id, name: 'Std', modules: [], limits: {}, priceMinor: 1, currency: 'RSD', period: 'month' })
@@ -94,8 +97,14 @@ describe('GET /admin/v1/dashboard/trends (e2e)', () => {
     const s2 = await seedInstallation(db, (await sub(b.id, pos, 'trial', noonDaysAgo(2))).id, 'active');
     await seedInstallation(db, (await sub(a.id, hotel, 'cancelled', noonDaysAgo(8))).id, 'pending');
     // seedInstallation stamps "now"; move the two active ones to the days the test means.
-    await db.update(schema.installation).set({ createdAt: noonDaysAgo(6) }).where(eq(schema.installation.id, s1));
-    await db.update(schema.installation).set({ createdAt: noonDaysAgo(0) }).where(eq(schema.installation.id, s2));
+    await db
+      .update(schema.installation)
+      .set({ createdAt: noonDaysAgo(6) })
+      .where(eq(schema.installation.id, s1));
+    await db
+      .update(schema.installation)
+      .set({ createdAt: noonDaysAgo(0) })
+      .where(eq(schema.installation.id, s2));
 
     const res = await get('?days=7');
     expect(res.status).toBe(200);
@@ -155,9 +164,13 @@ describe('GET /admin/v1/dashboard/trends (e2e)', () => {
     await http().get('/admin/v1/dashboard/trends?days=7').expect(401);
     const op = await seedOperator(db, { email: 'nobody@example.com', roles: [] });
     const token = await loginToken(app, op);
-    const res = await http().get('/admin/v1/dashboard/trends?days=7').set({ Authorization: `Bearer ${token}` });
+    const res = await http()
+      .get('/admin/v1/dashboard/trends?days=7')
+      .set({ Authorization: `Bearer ${token}` });
     expect(res.status).toBe(403);
-    const summary = await http().get('/admin/v1/dashboard').set({ Authorization: `Bearer ${token}` });
+    const summary = await http()
+      .get('/admin/v1/dashboard')
+      .set({ Authorization: `Bearer ${token}` });
     expect(summary.status).toBe(403);
     for (const role of ['owner', 'sales', 'support', 'finance', 'readonly']) {
       expect((await get('?days=7', role)).status).toBe(200);

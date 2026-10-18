@@ -34,17 +34,7 @@ export interface ClientView {
 type Row = typeof schema.client.$inferSelect;
 type Fields = Omit<ClientView, 'id' | 'createdAt'>;
 
-const FIELDS = [
-  'name',
-  'legalName',
-  'pib',
-  'registrationNumber',
-  'address',
-  'contactEmail',
-  'sefId',
-  'notes',
-  'status',
-] as const;
+const FIELDS = ['name', 'legalName', 'pib', 'registrationNumber', 'address', 'contactEmail', 'sefId', 'notes', 'status'] as const;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PIB = /^[0-9]{9}$/;
 // The command palette searches with this; a longer string is never a real name and only costs a scan.

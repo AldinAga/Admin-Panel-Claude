@@ -44,7 +44,7 @@ export function ModuleSwitches({
     () => () => {
       if (settle.current) clearTimeout(settle.current);
     },
-    [],
+    []
   );
   // Only called once a change was actually emitted: a refused switch does not move, so it must not stretch either.
   function travel(key: string) {
@@ -93,7 +93,7 @@ export function ModuleSwitches({
       }
       if (planOnly.size > 0) {
         setWarning(
-          `Modul „${label(key)}“ se ne može uključiti: zavisi od modula ${[...planOnly].map(label).join(', ')} koji se menja samo kroz plan.`,
+          `Modul „${label(key)}“ se ne može uključiti: zavisi od modula ${[...planOnly].map(label).join(', ')} koji se menja samo kroz plan.`
         );
         return;
       }

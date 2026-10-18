@@ -54,9 +54,7 @@ export function AreaChart({ series, label = 'Grafikon', xLabels, emptyMessage = 
       .join(' ');
   }
 
-  const name = `${label}: ${series
-    .map((s) => `${s.label} od ${s.values[0]} do ${s.values[s.values.length - 1]}`)
-    .join('; ')}`;
+  const name = `${label}: ${series.map((s) => `${s.label} od ${s.values[0]} do ${s.values[s.values.length - 1]}`).join('; ')}`;
 
   return (
     <div className="area-chart">

@@ -12,22 +12,20 @@ beforeEach(() => {
   pathname = '/dashboard';
   vi.stubGlobal(
     'fetch',
-    vi
-      .fn()
-      .mockImplementation(
-        async () =>
-          new Response(
-            JSON.stringify({
-              id: 'o',
-              email: 'o@x',
-              name: 'O',
-              roles: [],
-              permissions,
-              expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
-            }),
-            { status: 200 }
-          )
-      )
+    vi.fn().mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            id: 'o',
+            email: 'o@x',
+            name: 'O',
+            roles: [],
+            permissions,
+            expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+          }),
+          { status: 200 }
+        )
+    )
   );
 });
 afterEach(() => {

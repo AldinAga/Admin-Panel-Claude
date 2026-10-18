@@ -3,12 +3,7 @@ import { ModulesContainer } from '@nestjs/core';
 import { INestApplication } from '@nestjs/common';
 import { OperatorAuthGuard } from '../src/operators/operator-auth.guard';
 import { AuthController } from '../src/operators/auth.controller';
-import {
-  ANY_SESSION_METADATA,
-  PERMISSION_METADATA,
-  routeHandlers,
-  routesWithoutGuard,
-} from '../src/operators/permissions';
+import { ANY_SESSION_METADATA, PERMISSION_METADATA, routeHandlers, routesWithoutGuard } from '../src/operators/permissions';
 import { createTestApp } from './app-harness';
 
 // Routes deliberately reachable without a session. Each needs a reason here;
@@ -42,7 +37,27 @@ describe('every /admin/v1 route is protected (central scan of the running app)',
 
   it('finds the controllers (an empty walk would pass vacuously)', () => {
     const names = adminControllers().map((c) => c.ctor.name);
-    expect(names).toEqual(expect.arrayContaining(['ClientsController', 'ProductsController', 'PlansController', 'SubscriptionsController', 'OperatorsController', 'AuditController', 'AuthController', 'KeysAdminController', 'InstallationsAdminController', 'InstallationsRevokeController', 'InstallationsReadController', 'CatalogueController', 'DashboardController', 'SubscriptionsReadController', 'OutboxController', 'ServiceTokensController', 'OwnerInviteController']));
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'ClientsController',
+        'ProductsController',
+        'PlansController',
+        'SubscriptionsController',
+        'OperatorsController',
+        'AuditController',
+        'AuthController',
+        'KeysAdminController',
+        'InstallationsAdminController',
+        'InstallationsRevokeController',
+        'InstallationsReadController',
+        'CatalogueController',
+        'DashboardController',
+        'SubscriptionsReadController',
+        'OutboxController',
+        'ServiceTokensController',
+        'OwnerInviteController',
+      ]),
+    );
   });
 
   it('the dashboard trends route is part of the scan and needs the same permission as the summary', () => {
@@ -63,8 +78,7 @@ describe('every /admin/v1 route is protected (central scan of the running app)',
         const id = `${ctor.name}.${name}`;
         if (PUBLIC_ROUTES.has(id)) continue;
         const declared =
-          Reflect.getMetadata(PERMISSION_METADATA, fn) !== undefined ||
-          Reflect.getMetadata(ANY_SESSION_METADATA, fn) === true;
+          Reflect.getMetadata(PERMISSION_METADATA, fn) !== undefined || Reflect.getMetadata(ANY_SESSION_METADATA, fn) === true;
         if (!declared) missing.push(`${id} declares no permission`);
         if (routesWithoutGuard(ctor, OperatorAuthGuard).includes(name)) missing.push(`${id} has no OperatorAuthGuard`);
       }

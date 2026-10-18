@@ -80,7 +80,11 @@ export function ThemeModeSwitch() {
 
   return (
     <div role="radiogroup" aria-label="Tema" className="seg seg-icons" onKeyDown={onKeyDown}>
-      <span className="seg-pill" aria-hidden="true" style={{ transform: `translateX(${index * 100}%)`, transition: animate ? undefined : 'none' }} />
+      <span
+        className="seg-pill"
+        aria-hidden="true"
+        style={{ transform: `translateX(${index * 100}%)`, transition: animate ? undefined : 'none' }}
+      />
       {OPTIONS.map((o) => (
         <button
           key={o.mode}

@@ -144,13 +144,13 @@ describe('DashboardPage', () => {
     expect(
       within(hotel)
         .getAllByRole('cell')
-        .map((c) => c.textContent),
+        .map((c) => c.textContent)
     ).toEqual(['hotel', '3', '21', '5', '2']);
     const pos = within(subs).getByRole('row', { name: /pos/ });
     expect(
       within(pos)
         .getAllByRole('cell')
-        .map((c) => c.textContent),
+        .map((c) => c.textContent)
     ).toEqual(['pos', '6', '31', '7', '1']);
   });
 
@@ -324,7 +324,7 @@ describe('DashboardPage', () => {
   it('shows the API error message as received', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: 'boom', message: 'Baza nije dostupna.' }), { status: 500 })),
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: 'boom', message: 'Baza nije dostupna.' }), { status: 500 }))
     );
     renderPage();
     expect(await screen.findByText('Baza nije dostupna.')).toBeTruthy();
@@ -333,7 +333,7 @@ describe('DashboardPage', () => {
   it('says "Nemate dozvolu" for a 403 instead of the raw message', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: 'forbidden', message: 'Zabranjeno.' }), { status: 403 })),
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: 'forbidden', message: 'Zabranjeno.' }), { status: 403 }))
     );
     renderPage();
     expect(await screen.findByText('Nemate dozvolu')).toBeTruthy();

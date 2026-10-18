@@ -70,8 +70,8 @@ export function PlanForm({
         const stored = initial?.limits[l.key];
         if (l.key === INSTALLATIONS && !has) return [l.key, { text: String(DEFAULT_INSTALLATIONS), unlimited: false }];
         return [l.key, { text: has && stored !== null ? String(stored) : '', unlimited: has && stored === null }];
-      }),
-    ),
+      })
+    )
   );
   // Limits the form has no input for (a type the catalogue dropped) are
   // carried through untouched: PATCH replaces the whole map, so omitting them would silently delete them.

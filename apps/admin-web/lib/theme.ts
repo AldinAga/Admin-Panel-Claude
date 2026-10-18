@@ -41,9 +41,7 @@ export function getStoredMode(): ThemeMode {
 export const DARK_QUERY = '(prefers-color-scheme: dark)';
 
 export function getSystemTheme(): ResolvedTheme {
-  return typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia(DARK_QUERY).matches
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(DARK_QUERY).matches
     ? 'dark'
     : 'light';
 }

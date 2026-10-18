@@ -22,7 +22,11 @@ function mediaBlock(query: string): string {
 
 describe('GlassCard', () => {
   it('carries the glass class and merges the caller classes', () => {
-    render(<GlassCard className="p-4" data-testid="c">x</GlassCard>);
+    render(
+      <GlassCard className="p-4" data-testid="c">
+        x
+      </GlassCard>
+    );
     const el = screen.getByTestId('c');
     expect(el).toHaveClass('glass');
     expect(el).toHaveClass('p-4');
@@ -30,12 +34,20 @@ describe('GlassCard', () => {
   });
 
   it('renders as the requested element', () => {
-    render(<GlassCard as="section" data-testid="c">x</GlassCard>);
+    render(
+      <GlassCard as="section" data-testid="c">
+        x
+      </GlassCard>
+    );
     expect(screen.getByTestId('c').tagName).toBe('SECTION');
   });
 
   it('interactive cards track the pointer for the glare', () => {
-    render(<GlassCard interactive data-testid="c">x</GlassCard>);
+    render(
+      <GlassCard interactive data-testid="c">
+        x
+      </GlassCard>
+    );
     const el = screen.getByTestId('c');
     expect(el).toHaveClass('glass-interactive');
     el.getBoundingClientRect = () => ({ left: 10, top: 20, width: 100, height: 100 }) as DOMRect;
@@ -62,14 +74,37 @@ describe('GlassBackdrop / SpringPress', () => {
   });
 
   it('SpringPress wraps its child behavior with the spring class', () => {
-    render(<SpringPress as="button" type="button">go</SpringPress>);
+    render(
+      <SpringPress as="button" type="button">
+        go
+      </SpringPress>
+    );
     expect(screen.getByRole('button', { name: 'go' })).toHaveClass('spring-press');
   });
 });
 
 describe('globals.css contract', () => {
   it('defines the prototype tokens for dark (:root) and light (html:not(.dark))', () => {
-    for (const t of ['bg-1', 'bg-2', 'text', 'muted', 'glass', 'glass-strong', 'edge', 'edge-soft', 'accent', 'ok', 'warn', 'danger', 'shadow', 'blob-opacity', 'blob-blend', 'glare', 'inset-top', 'row']) {
+    for (const t of [
+      'bg-1',
+      'bg-2',
+      'text',
+      'muted',
+      'glass',
+      'glass-strong',
+      'edge',
+      'edge-soft',
+      'accent',
+      'ok',
+      'warn',
+      'danger',
+      'shadow',
+      'blob-opacity',
+      'blob-blend',
+      'glare',
+      'inset-top',
+      'row',
+    ]) {
       expect(css).toContain(`--${t}:`);
     }
     expect(css).toMatch(/html:not\(\.dark\)\s*\{/);

@@ -29,7 +29,11 @@ describe('DashboardSidebar', () => {
   it('renders only the items it is given, so permissions can filter them later', () => {
     render(<DashboardSidebar items={[{ label: 'Audit', href: '/audit', icon: Users }]} />);
     const nav = screen.getByRole('navigation', { name: 'Glavna navigacija' });
-    expect(within(nav).getAllByRole('link').map((a) => a.textContent)).toEqual(['Audit']);
+    expect(
+      within(nav)
+        .getAllByRole('link')
+        .map((a) => a.textContent)
+    ).toEqual(['Audit']);
   });
 
   it('is a glass card, not the pre-redesign panel', () => {

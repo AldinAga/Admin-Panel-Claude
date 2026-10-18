@@ -111,7 +111,7 @@ beforeEach(() => {
     vi.fn().mockImplementation(async (url: string) => {
       const path = String(url).split('?')[0];
       return new Response(JSON.stringify(BODIES[path] ?? { items: [], nextCursor: null }), { status: 200 });
-    }),
+    })
   );
 });
 afterEach(() => {
@@ -167,7 +167,7 @@ describe('empty and failed states', () => {
   it('a failed list is an alert drawn as a notice, not a flat red box', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockImplementation(async () => new Response(JSON.stringify({ message: 'Servis nije dostupan' }), { status: 500 })),
+      vi.fn().mockImplementation(async () => new Response(JSON.stringify({ message: 'Servis nije dostupan' }), { status: 500 }))
     );
     const { container } = renderPage(<ClientsPage />);
     const alert = await screen.findByRole('alert');

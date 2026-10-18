@@ -33,12 +33,60 @@ export async function seedSampleFleet(connectionString: string): Promise<void> {
     // way ManifestsService.publish leaves it: one manifest row (which carries the descriptions) plus one
     // product_module row per module.
     const modules = [
-      { key: 'base', name: 'Osnovna kasa', description: 'Računi, artikli i smene. Uvek uključeno.', dependsOn: [] as string[], core: true, remote: false, deprecated: false },
-      { key: 'orders', name: 'Porudžbine', description: 'Porudžbine po stolovima i za poneti.', dependsOn: [] as string[], core: false, remote: true, deprecated: false },
-      { key: 'kds', name: 'Kuhinjski ekran', description: 'Prikaz porudžbina u kuhinji i na šanku.', dependsOn: ['orders'], core: false, remote: true, deprecated: false },
-      { key: 'loyalty', name: 'Program lojalnosti', description: 'Bodovi i popusti za stalne goste.', dependsOn: [] as string[], core: false, remote: true, deprecated: false },
-      { key: 'fiscal', name: 'Fiskalizacija', description: 'Povezivanje sa fiskalnim uređajem.', dependsOn: [] as string[], core: false, remote: false, deprecated: false },
-      { key: 'legacy_reports', name: 'Stari izveštaji', description: 'Zamenjeni novim izveštajima.', dependsOn: [] as string[], core: false, remote: true, deprecated: true },
+      {
+        key: 'base',
+        name: 'Osnovna kasa',
+        description: 'Računi, artikli i smene. Uvek uključeno.',
+        dependsOn: [] as string[],
+        core: true,
+        remote: false,
+        deprecated: false,
+      },
+      {
+        key: 'orders',
+        name: 'Porudžbine',
+        description: 'Porudžbine po stolovima i za poneti.',
+        dependsOn: [] as string[],
+        core: false,
+        remote: true,
+        deprecated: false,
+      },
+      {
+        key: 'kds',
+        name: 'Kuhinjski ekran',
+        description: 'Prikaz porudžbina u kuhinji i na šanku.',
+        dependsOn: ['orders'],
+        core: false,
+        remote: true,
+        deprecated: false,
+      },
+      {
+        key: 'loyalty',
+        name: 'Program lojalnosti',
+        description: 'Bodovi i popusti za stalne goste.',
+        dependsOn: [] as string[],
+        core: false,
+        remote: true,
+        deprecated: false,
+      },
+      {
+        key: 'fiscal',
+        name: 'Fiskalizacija',
+        description: 'Povezivanje sa fiskalnim uređajem.',
+        dependsOn: [] as string[],
+        core: false,
+        remote: false,
+        deprecated: false,
+      },
+      {
+        key: 'legacy_reports',
+        name: 'Stari izveštaji',
+        description: 'Zamenjeni novim izveštajima.',
+        dependsOn: [] as string[],
+        core: false,
+        remote: true,
+        deprecated: true,
+      },
     ];
     await pool.query('INSERT INTO product_manifest (product_id, version, content) VALUES ($1, $2, $3)', [
       pos,
@@ -64,7 +112,9 @@ export async function seedSampleFleet(connectionString: string): Promise<void> {
     ];
     const subs: string[] = [];
     for (const [i, [name, age]] of clients.entries()) {
-      const client = (await pool.query<{ id: string }>('INSERT INTO client (name, created_at) VALUES ($1, $2) RETURNING id', [name, day(age)])).rows[0].id;
+      const client = (
+        await pool.query<{ id: string }>('INSERT INTO client (name, created_at) VALUES ($1, $2) RETURNING id', [name, day(age)])
+      ).rows[0].id;
       const isHotel = name.startsWith('Hotel');
       const status = i === 4 ? 'trial' : i === 2 ? 'past_due' : 'active';
       subs.push(
