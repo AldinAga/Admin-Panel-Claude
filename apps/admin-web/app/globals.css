@@ -1089,16 +1089,21 @@ html:not(.dark) {
     white-space: nowrap;
   }
   .dock {
-    left: 12px;
-    right: 12px;
-    bottom: 12px;
+    /* Safe insets keep the glass clear of a notch and the home indicator in landscape / on tall phones. */
+    left: max(12px, env(safe-area-inset-left));
+    right: max(12px, env(safe-area-inset-right));
+    bottom: max(12px, env(safe-area-inset-bottom));
     justify-content: space-between;
+    gap: 2px;
     padding: 6px;
     transform: none;
   }
   .dock-action {
-    flex: 1;
-    padding: 10px 8px;
+    flex: 1 1 auto;
+    /* Four labels do not fit a 360 px phone at their natural width; let them shrink instead of the last pill
+       running into (and past) the dock's edge. */
+    min-width: 0;
+    padding: 10px 4px;
     font-size: 12px;
   }
   .shell-content {
@@ -1753,6 +1758,23 @@ input[type='radio'] {
     letter-spacing: -0.01em;
     overflow-wrap: anywhere;
   }
+  /* The top bar already shows the section title, so a list page's own h1 is visually hidden (still the page's one
+     accessible heading). Not display:none, which would drop it from the outline. */
+  .page-title-sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  /* With the title out of the flow the lone action would slide to the start of the row. */
+  .page-head > .page-title-sr + * {
+    margin-left: auto;
+  }
   .page-sub {
     margin: 0;
     font-size: 13px;
@@ -2035,6 +2057,11 @@ input[type='radio'] {
   }
   .toggle.on {
     background: linear-gradient(135deg, #4b5bf0, #1c9f6b);
+  }
+  /* The pale light glass made the 24% wash about 1.5:1 against the knob and the surface; 50% reaches 3:1 for both
+     (pinned in page-layout.test.ts). :not(.on) keeps the On gradient above winning on specificity. */
+  html:not(.dark) .toggle:not(.on) {
+    background: color-mix(in srgb, var(--text) 50%, transparent);
   }
   .toggle:disabled {
     opacity: 0.55;

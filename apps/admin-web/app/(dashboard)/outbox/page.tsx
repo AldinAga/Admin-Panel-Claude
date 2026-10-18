@@ -54,7 +54,7 @@ export default function OutboxPage() {
   return (
     <div className="page">
       <div className="page-head">
-        <h1 className="page-title">Red događaja</h1>
+        <h1 className="page-title-sr">Red događaja</h1>
         <label className="flex items-center gap-2 text-sm">
           <input
             type="checkbox"

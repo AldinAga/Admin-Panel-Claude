@@ -118,6 +118,14 @@ test('shell screenshots', async ({ page }) => {
       await page.locator('table a[href^="/subscriptions/"]').first().click();
       await expect(page.getByRole('button', { name: 'Sačuvaj' })).toBeVisible();
       await shot(page, `subscription-detail-${size.name}-${scheme}`, true);
+      // The liquid switches, close up: On (plan modules), Off, and the locked core / plan-only ones. Nothing is clicked or saved.
+      const moduleGroup = page.getByRole('group', { name: 'Moduli' });
+      await expect(page.getByRole('switch', { name: 'Kuhinjski ekran' })).toBeVisible();
+      await expect(page.getByRole('switch', { name: 'Porudžbine' })).toBeChecked();
+      await expect(page.getByRole('switch', { name: 'Program lojalnosti' })).not.toBeChecked();
+      await moduleGroup.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(900);
+      await moduleGroup.screenshot({ path: resolve(OUT!, `modules-${size.name}-${scheme}.png`) });
       await page.goto('/products');
       await page.locator('table a[href^="/products/"]').first().click();
       await expect(page.getByRole('heading', { name: 'Planovi' })).toBeVisible();
@@ -165,6 +173,21 @@ test('shell screenshots', async ({ page }) => {
       await page.waitForTimeout(250);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow, `${path} widens the page at ${width}px`).toBeLessThanOrEqual(0);
+      // The dock: every pill inside the glass with room to spare on the right (the last one used to run into the
+      // edge at 375 px), and no label clipped by a pill that shrank.
+      const dock = await page.evaluate(() => {
+        const box = document.querySelector('.dock')!.getBoundingClientRect();
+        const actions = [...document.querySelectorAll<HTMLElement>('.dock-action')];
+        const last = actions[actions.length - 1].getBoundingClientRect();
+        return {
+          gapRight: box.right - last.right,
+          clipped: actions.filter((a) => a.scrollWidth > a.clientWidth + 1).map((a) => a.textContent),
+          offscreen: box.right > document.documentElement.clientWidth || box.left < 0,
+        };
+      });
+      expect(dock.gapRight, `dock's last pill touches the edge at ${width}px on ${path}`).toBeGreaterThanOrEqual(4);
+      expect(dock.clipped, `dock labels clipped at ${width}px on ${path}`).toEqual([]);
+      expect(dock.offscreen, `dock leaves the viewport at ${width}px on ${path}`).toBe(false);
     }
   }
 });

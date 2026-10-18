@@ -177,4 +177,37 @@ describe('ModuleSwitches', () => {
       expect(sw('kds')).not.toHaveClass('moving');
     });
   });
+
+  describe('the handler guard behind the disabled attribute', () => {
+    // A disabled <button> never receives a click, so clicking it proves only the attribute. The guard in toggle() is
+    // the second line of defence (a stale DOM, a future change that drops `disabled`), so these tests call the
+    // handler React attached to the button directly, the way a click on an enabled one would.
+    function clickHandler(el: HTMLElement): () => void {
+      const key = Object.keys(el).find((k) => k.startsWith('__reactProps'));
+      const props = (key ? (el as unknown as Record<string, { onClick?: () => void }>)[key] : undefined) ?? {};
+      if (!props.onClick) throw new Error('the switch has no onClick handler to call');
+      return props.onClick;
+    }
+
+    it('never reports a change for a core module, even when its switch is clicked through', () => {
+      const onChange = vi.fn();
+      render(<Harness onChange={onChange} />);
+      expect(sw('base')).toBeDisabled();
+      act(() => clickHandler(sw('base'))());
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it('never reports a change for a plan-only (remoteToggle=false) module, in either state', () => {
+      const onChange = vi.fn();
+      const { unmount } = render(<Harness onChange={onChange} />);
+      expect(sw('fixed')).toBeDisabled();
+      act(() => clickHandler(sw('fixed'))());
+      expect(onChange).not.toHaveBeenCalled();
+      unmount();
+      // The same module already On (granted by the plan): switching it Off here is refused as well.
+      render(<Harness initial={['fixed']} onChange={onChange} />);
+      act(() => clickHandler(sw('fixed'))());
+      expect(onChange).not.toHaveBeenCalled();
+    });
+  });
 });

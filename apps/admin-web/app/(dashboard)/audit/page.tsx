@@ -145,7 +145,7 @@ function AuditView() {
 export default function AuditPage() {
   return (
     <div className="page">
-      <h1 className="page-title">Audit</h1>
+      <h1 className="page-title-sr">Audit</h1>
       {/* useSearchParams needs a Suspense boundary for static rendering at build time. */}
       <Suspense fallback={null}>
         <AuditView />

@@ -42,7 +42,7 @@ export default function KeysPage() {
   return (
     <div className="page">
       <div className="page-head">
-        <h1 className="page-title">Ključevi</h1>
+        <h1 className="page-title-sr">Ključevi</h1>
         {can(me, 'key.rotate') && !error && (
           <button
             type="button"

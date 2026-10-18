@@ -126,7 +126,7 @@ function ProductsView() {
 export default function ProductsPage() {
   return (
     <div className="page">
-      <h1 className="page-title">Proizvodi</h1>
+      <h1 className="page-title-sr">Proizvodi</h1>
       {/* useSearchParams needs a Suspense boundary for static rendering at build time. */}
       <Suspense fallback={null}>
         <ProductsView />

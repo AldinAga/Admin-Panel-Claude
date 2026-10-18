@@ -16,17 +16,42 @@ export async function seedSampleFleet(connectionString: string): Promise<void> {
   try {
     const product = async (key: string, name: string) =>
       (await pool.query<{ id: string }>('INSERT INTO product (key, name) VALUES ($1, $2) RETURNING id', [key, name])).rows[0].id;
-    const plan = async (productId: string) =>
+    const plan = async (productId: string, modules: string[]) =>
       (
         await pool.query<{ id: string }>(
           `INSERT INTO plan (product_id, name, modules, limits, price_minor, currency, period)
-           VALUES ($1, 'Standard', '{}', '{}', 1000, 'RSD', 'month') RETURNING id`,
-          [productId],
+           VALUES ($1, 'Standard', $2::text[], '{}', 1000, 'RSD', 'month') RETURNING id`,
+          [productId, modules],
         )
       ).rows[0].id;
     const pos = await product('pos', 'Ugostiteljski POS');
     const hotel = await product('hotel', 'Hotelski sistem');
-    const plans = { pos: await plan(pos), hotel: await plan(hotel) };
+    const plans = { pos: await plan(pos, ['base', 'orders', 'fiscal']), hotel: await plan(hotel, []) };
+
+    // A published catalogue for the POS, so the subscription form shows real module switches (the liquid toggle):
+    // a locked core module, a dependency chain (kds needs orders), a plan-only module and a retired one. Written the
+    // way ManifestsService.publish leaves it: one manifest row (which carries the descriptions) plus one
+    // product_module row per module.
+    const modules = [
+      { key: 'base', name: 'Osnovna kasa', description: 'Računi, artikli i smene. Uvek uključeno.', dependsOn: [] as string[], core: true, remote: false, deprecated: false },
+      { key: 'orders', name: 'Porudžbine', description: 'Porudžbine po stolovima i za poneti.', dependsOn: [] as string[], core: false, remote: true, deprecated: false },
+      { key: 'kds', name: 'Kuhinjski ekran', description: 'Prikaz porudžbina u kuhinji i na šanku.', dependsOn: ['orders'], core: false, remote: true, deprecated: false },
+      { key: 'loyalty', name: 'Program lojalnosti', description: 'Bodovi i popusti za stalne goste.', dependsOn: [] as string[], core: false, remote: true, deprecated: false },
+      { key: 'fiscal', name: 'Fiskalizacija', description: 'Povezivanje sa fiskalnim uređajem.', dependsOn: [] as string[], core: false, remote: false, deprecated: false },
+      { key: 'legacy_reports', name: 'Stari izveštaji', description: 'Zamenjeni novim izveštajima.', dependsOn: [] as string[], core: false, remote: true, deprecated: true },
+    ];
+    await pool.query('INSERT INTO product_manifest (product_id, version, content) VALUES ($1, $2, $3)', [
+      pos,
+      '1.0.0',
+      JSON.stringify({ version: '1.0.0', modules: modules.map((m) => ({ key: m.key, name: m.name, description: m.description })) }),
+    ]);
+    for (const m of modules) {
+      await pool.query(
+        `INSERT INTO product_module (product_id, key, name, depends_on, core, remote_toggle, deprecated)
+         VALUES ($1, $2, $3, $4::text[], $5, $6, $7)`,
+        [pos, m.key, m.name, m.dependsOn, m.core, m.remote, m.deprecated],
+      );
+    }
 
     const clients: Array<[string, number]> = [
       ['Restoran Terazije', 24],

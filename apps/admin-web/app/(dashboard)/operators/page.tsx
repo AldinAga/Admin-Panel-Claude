@@ -32,7 +32,7 @@ export default function OperatorsPage() {
   return (
     <div className="page">
       <div className="page-head">
-        <h1 className="page-title">Operateri</h1>
+        <h1 className="page-title-sr">Operateri</h1>
         {canManage && !error && (
           <button
             type="button"

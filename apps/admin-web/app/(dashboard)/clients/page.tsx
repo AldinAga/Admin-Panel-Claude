@@ -140,7 +140,7 @@ function ClientsView() {
 export default function ClientsPage() {
   return (
     <div className="page">
-      <h1 className="page-title">Klijenti</h1>
+      <h1 className="page-title-sr">Klijenti</h1>
       {/* useSearchParams needs a Suspense boundary for static rendering at build time. */}
       <Suspense fallback={null}>
         <ClientsView />
