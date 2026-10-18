@@ -37,7 +37,7 @@
   --inset-top: rgba(255, 255, 255, 0.35);
   --row: rgba(255, 255, 255, 0.04);
 
-  /* Pre-redesign names, still read by body and .mesh-bg. */
+  /* Pre-redesign names, still read by body. */
   --foreground: var(--text);
   --background: var(--bg-1);
 }
@@ -202,75 +202,6 @@ body {
       opacity: 0;
       transform: translateY(6px);
     }
-  }
-
-  /*
-   * Mesh-gradient backdrop: a handful of large, softly-blurred colour blobs fixed
-   * behind the whole app. On its own it would be a distraction; it exists to give
-   * the glass panels (.glass-panel, .admin-card below) something translucent to
-   * actually show through -- glassmorphism over a flat single-colour background
-   * is indistinguishable from a flat single-colour background. Opacity is low and
-   * blur is heavy so it reads as ambient light, not as decoration competing with
-   * content; --mesh-* variables carry the same colours in both themes; only their
-   * opacity drops in dark mode; where the strength differs.
-   */
-  .mesh-bg {
-    position: fixed;
-    inset: 0;
-    z-index: 0;
-    overflow: hidden;
-    pointer-events: none;
-    background: var(--background);
-  }
-  .mesh-bg::before,
-  .mesh-bg::after {
-    content: '';
-    position: absolute;
-    width: 60vmax;
-    height: 60vmax;
-    border-radius: 50%;
-    filter: blur(120px);
-  }
-  .mesh-bg::before {
-    top: -20vmax;
-    left: -10vmax;
-    background: radial-gradient(circle, theme('colors.primary.400') 0%, transparent 70%);
-    opacity: 0.22;
-  }
-  .mesh-bg::after {
-    bottom: -25vmax;
-    right: -15vmax;
-    background: radial-gradient(circle, theme('colors.fuchsia.400') 0%, transparent 70%);
-    opacity: 0.16;
-  }
-  .dark .mesh-bg::before {
-    opacity: 0.14;
-  }
-  .dark .mesh-bg::after {
-    opacity: 0.1;
-  }
-
-  /* Frosted-glass chrome (sidebar, header) -- sits above .mesh-bg's blobs. */
-  .glass-panel {
-    @apply bg-white/70 dark:bg-gray-900/60 backdrop-blur-xl border-white/60 dark:border-white/10;
-  }
-
-  /*
-   * Shared surface for cards, tables and forms: a translucent glass panel with a
-   * gradient sheen. Callers add their own padding/layout utilities alongside it.
-   */
-  .admin-card {
-    @apply rounded-xl border border-white/60 dark:border-white/10 bg-white/75 dark:bg-gray-800/60 backdrop-blur-xl shadow-lg shadow-gray-900/5 dark:shadow-black/20;
-  }
-
-  /* Gradient page-title treatment. */
-  .admin-heading {
-    @apply bg-gradient-to-r from-primary-700 via-fuchsia-600 to-primary-500 bg-clip-text text-transparent dark:from-primary-300 dark:via-fuchsia-300 dark:to-primary-500;
-  }
-
-  /* Primary call-to-action button -- gradient fill instead of a flat bg-primary-600. */
-  .btn-primary {
-    @apply rounded-lg bg-gradient-to-b from-primary-500 to-primary-700 px-4 py-2 text-sm font-medium text-white shadow-md shadow-primary-900/25 transition hover:from-primary-400 hover:to-primary-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 disabled:opacity-50;
   }
 
   /* Icon chip -- the little rounded-square backdrop behind a Lucide nav/brand icon. */
@@ -522,6 +453,17 @@ body {
   }
   .spring-press:active {
     transform: none;
+  }
+}
+
+/*
+ * The drifting blobs make the compositor re-blur the whole backdrop behind roughly a dozen backdrop-filter cards
+ * every frame. A mouse-driven desktop can afford that; a touch device, a phone-width window and a user who asked for
+ * less transparency should not pay for it. The blobs stay where they start.
+ */
+@media (hover: none), (max-width: 900px), (prefers-reduced-transparency: reduce) {
+  .glass-blob {
+    animation: none;
   }
 }
 
@@ -864,6 +806,9 @@ html:not(.dark) {
     color: var(--text);
     font-size: 13px;
     white-space: nowrap;
+    /* A pill that has to shrink (phone) truncates its label instead of spilling out of the glass. */
+    overflow: hidden;
+    text-overflow: ellipsis;
     text-align: center;
   }
   .dock-action:hover {
@@ -942,6 +887,12 @@ html:not(.dark) {
   .btn-glass,
   .btn-glass-primary,
   .btn-glass-danger {
+    /* inline-flex so a link styled as a button (and a button with an icon) lines its content up the same way. */
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    text-decoration: none;
     padding: 8px 14px;
     border: 1px solid transparent;
     border-radius: 14px;
@@ -1012,16 +963,17 @@ html:not(.dark) {
   .shell {
     grid-template-columns: minmax(0, 1fr);
     gap: 14px;
-    padding: 12px;
+    /* viewport-fit=cover (app/layout.tsx) lets the page reach under a notch; on a desktop the insets are 0. */
+    padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 12px max(12px, env(safe-area-inset-left));
   }
   .shell-main {
     gap: 14px;
   }
   .shell-side {
     position: fixed;
-    top: 12px;
-    left: 12px;
-    bottom: 12px;
+    top: max(12px, env(safe-area-inset-top));
+    left: max(12px, env(safe-area-inset-left));
+    bottom: max(12px, env(safe-area-inset-bottom));
     width: min(280px, 80vw);
     height: auto;
     /* Over page content, so the drawer needs the denser glass to stay legible. */
@@ -1629,8 +1581,7 @@ html:not(.dark) {
     font-size: 12px;
     color: var(--text-soft);
   }
-  .palette-status,
-  .palette-error {
+  .palette-status {
     margin: 0;
     padding: 0 18px;
     font-size: 13px;
@@ -1641,8 +1592,9 @@ html:not(.dark) {
     padding-bottom: 14px;
   }
   .palette-error {
-    padding-top: 10px;
-    padding-bottom: 10px;
+    margin: 0;
+    padding: 10px 18px;
+    font-size: 13px;
     color: var(--danger-text, var(--danger));
   }
   .palette-hint {
@@ -2005,16 +1957,7 @@ input[type='radio'] {
     overflow-wrap: anywhere;
   }
 
-  /* Buttons: the Task 2 set, plus the pieces pages need (links styled as buttons, small, outlined danger). */
-  .btn-glass,
-  .btn-glass-primary,
-  .btn-glass-danger {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    text-decoration: none;
-  }
+  /* Small and outlined-danger buttons; links styled as buttons get their layout from the shared button rule. */
   .btn-sm {
     padding: 5px 11px;
     font-size: 13px;
@@ -2126,9 +2069,6 @@ input[type='radio'] {
   /* Still says "working", without rotation. */
   .spinner {
     animation: btn-spinner-pulse 1s ease infinite;
-  }
-  .toggle-knob {
-    transition: none;
   }
 }
 

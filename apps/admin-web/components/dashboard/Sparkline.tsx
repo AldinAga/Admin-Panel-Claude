@@ -1,9 +1,14 @@
+import { memo } from 'react';
+
 /**
  * Tiny trend line for a KPI card. Decorative (the trend text next to it carries the meaning), so it is hidden
  * from assistive technology. It draws nothing when the series says nothing: fewer than two points, or all zero
  * (a brand-new system) — a flat line at the bottom would read as "measured, and nothing happened".
+ *
+ * Memoised on the series' contents: the KPI cards re-render on every frame of their count-up, and the page hands
+ * each sparkline a freshly sliced array, so a plain reference check would never skip the redraw.
  */
-export function Sparkline({ values, color = 'var(--accent)' }: { values: number[]; color?: string }) {
+function SparklineImpl({ values, color = 'var(--accent)' }: { values: number[]; color?: string }) {
   if (values.length < 2 || values.every((v) => v === 0)) return null;
 
   const W = 110;
@@ -29,3 +34,8 @@ export function Sparkline({ values, color = 'var(--accent)' }: { values: number[
     </svg>
   );
 }
+
+export const Sparkline = memo(
+  SparklineImpl,
+  (a, b) => a.color === b.color && a.values.length === b.values.length && a.values.every((v, i) => v === b.values[i])
+);

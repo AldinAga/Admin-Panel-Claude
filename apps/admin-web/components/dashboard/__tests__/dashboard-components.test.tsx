@@ -109,3 +109,9 @@ describe('StatusRing', () => {
     expect(screen.getByText('4')).toBeTruthy();
   });
 });
+
+describe('Sparkline rendering cost', () => {
+  it('is memoised: the dashboard re-renders on every count-up frame and a KPI line does not change with it', () => {
+    expect((Sparkline as unknown as { $$typeof: symbol }).$$typeof).toBe(Symbol.for('react.memo'));
+  });
+});

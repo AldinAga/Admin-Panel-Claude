@@ -123,7 +123,7 @@ describe('quick-action dock on a phone', () => {
 describe('one visible title per page', () => {
   // The top bar already names the section; a list page repeating it as a visible h1 said the same word twice in
   // a row. The h1 stays in the outline (the page's one accessible heading) but is visually hidden on those pages.
-  const LIST_PAGES = ['audit', 'clients', 'keys', 'operators', 'outbox', 'products'];
+  const LIST_PAGES = ['audit', 'clients', 'dashboard', 'keys', 'operators', 'outbox', 'products'];
 
   it('the visually hidden title class clips instead of using display:none, so the heading stays accessible', () => {
     const r = rule('.page-title-sr');
@@ -141,5 +141,49 @@ describe('one visible title per page', () => {
 
   it('an action sitting next to a hidden title stays at the end of its row', () => {
     expect(rule('.page-head > .page-title-sr + *')).toMatch(/margin-left: auto/);
+  });
+});
+
+describe('cost of the glass on small or low-power screens', () => {
+  it('stops the drifting blobs on touch, phone width and reduced transparency (about a dozen backdrop-filter layers sit on them)', () => {
+    const at = css.indexOf('@media (hover: none), (max-width: 900px), (prefers-reduced-transparency: reduce) {');
+    expect(at, 'no media block for touch / phone / reduced transparency').toBeGreaterThanOrEqual(0);
+    const block = css.slice(at, css.indexOf('\n}\n', at));
+    expect(block).toMatch(/\.glass-blob \{[^}]*animation: none/);
+    // It has to come after the rule that starts the animation, or the later declaration would not win.
+    expect(at).toBeGreaterThan(css.indexOf('animation: glass-drift'));
+  });
+
+  it('still lets the blobs drift for a mouse on a desktop screen', () => {
+    expect(rule('.glass-blob')).toMatch(/animation: glass-drift/);
+  });
+});
+
+describe('dock labels', () => {
+  it('truncate with an ellipsis rather than spilling out of their pill', () => {
+    const r = rule('.dock-action');
+    expect(r).toMatch(/overflow: hidden/);
+    expect(r).toMatch(/text-overflow: ellipsis/);
+    expect(r).toMatch(/white-space: nowrap/);
+  });
+});
+
+describe('legacy stylesheet', () => {
+  it.each(['.mesh-bg', '.glass-panel', '.admin-card', '.admin-heading', '.btn-primary'])('no longer defines the unused %s', (cls) => {
+    const escaped = cls.replace('.', '\\.');
+    expect(css).not.toMatch(new RegExp(`${escaped}[\\s,{:]`));
+  });
+
+  it('declares the palette error and the button layout once each', () => {
+    expect(css.match(/\n {2}\.palette-error \{/g) ?? []).toHaveLength(1);
+    // The inline-flex button layout lives in the one shared button rule, not in a second block further down.
+    expect(css.match(/display: inline-flex;[^}]*text-decoration: none/g) ?? []).toHaveLength(1);
+    expect(rule('.btn-glass,\n  .btn-glass-primary,\n  .btn-glass-danger')).toMatch(/display: inline-flex/);
+  });
+
+  it('switches the liquid knob off for reduced motion in one place', () => {
+    const start = css.lastIndexOf('@media (prefers-reduced-motion: reduce)');
+    const reduced = css.slice(start, css.indexOf('\n}\n', start));
+    expect(reduced.match(/\.toggle-knob/g) ?? []).toHaveLength(1);
   });
 });
