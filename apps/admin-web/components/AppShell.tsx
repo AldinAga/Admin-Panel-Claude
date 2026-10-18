@@ -95,7 +95,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
           </main>
         </div>
       </div>
-      <QuickActionsDock />
+      <QuickActionsDock inert={navOpen && phone} />
       {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} />}
     </NavDrawerProvider>
   );

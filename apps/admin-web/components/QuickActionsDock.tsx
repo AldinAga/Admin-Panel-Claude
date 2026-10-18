@@ -43,7 +43,8 @@ function actionsFor(pathname: string | null): DockAction[] {
   ];
 }
 
-export default function QuickActionsDock() {
+/** @param inert True while the phone drawer is open: the dock sits outside .shell-main, so it is made inert separately. */
+export default function QuickActionsDock({ inert = false }: { inert?: boolean }) {
   const { data: me } = useMe();
   const pathname = usePathname();
   // Hidden until `me` is known (like the sidebar's gated items) and entirely absent when nothing is permitted,
@@ -52,7 +53,7 @@ export default function QuickActionsDock() {
   if (actions.length === 0) return null;
 
   return (
-    <GlassCard as="nav" className="dock" aria-label="Brze akcije">
+    <GlassCard as="nav" className="dock" aria-label="Brze akcije" inert={inert}>
       {actions.map((a) => (
         <Link key={a.label} href={a.href} className={`dock-action spring-press${a.primary ? ' dock-action-primary' : ''}`}>
           {a.label}

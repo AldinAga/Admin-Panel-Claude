@@ -163,3 +163,25 @@ describe('AppShell drawer isolation (phone width)', () => {
     expect(main(container)).not.toHaveAttribute('inert');
   });
 });
+
+describe('AppShell drawer isolation: the quick-action dock', () => {
+  function phone() {
+    window.matchMedia = ((q: string) => ({
+      matches: q.includes('max-width: 900px'),
+      media: q,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })) as unknown as typeof window.matchMedia;
+  }
+
+  it('is inert too while the phone drawer is open, so Tab cannot reach it behind the scrim', async () => {
+    phone();
+    renderShell();
+    const dock = await screen.findByRole('navigation', { name: 'Brze akcije' });
+    expect(dock).not.toHaveAttribute('inert');
+    await userEvent.click(screen.getByRole('button', { name: 'Meni' }));
+    expect(dock).toHaveAttribute('inert');
+    await userEvent.keyboard('{Escape}');
+    expect(dock).not.toHaveAttribute('inert');
+  });
+});

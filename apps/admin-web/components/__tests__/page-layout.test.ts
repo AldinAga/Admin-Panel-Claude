@@ -187,3 +187,13 @@ describe('legacy stylesheet', () => {
     expect(reduced.match(/\.toggle-knob/g) ?? []).toHaveLength(1);
   });
 });
+
+describe('safe-area insets on the desktop shell', () => {
+  it('pads every side with max(22px, env(safe-area-inset-*)), so a landscape phone wider than 900px clears the notch', () => {
+    const shell = /\n {2}\.shell \{[^}]*\}/.exec(css)?.[0] ?? '';
+    expect(shell).toContain('grid-template-columns: 250px');
+    for (const side of ['top', 'right', 'bottom', 'left']) {
+      expect(shell).toContain(`max(22px, env(safe-area-inset-${side}))`);
+    }
+  });
+});

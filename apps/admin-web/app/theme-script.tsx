@@ -19,7 +19,12 @@ const script = `
 (function () {
   try {
     var stored = null;
-    try { stored = window.localStorage.getItem('${THEME_STORAGE_KEY}'); } catch (e) {}
+    try {
+      stored = window.localStorage.getItem('${THEME_STORAGE_KEY}');
+      // Before the redesign the choice lived under "theme"; until lib/theme.ts migrates it, honour it here so an
+      // upgraded browser does not paint the system theme first. lg-theme, even "system", always wins.
+      if (stored === null) stored = window.localStorage.getItem('theme');
+    } catch (e) {}
     var explicit = stored === 'light' || stored === 'dark' ? stored : null;
     var theme =
       explicit ||

@@ -610,7 +610,9 @@ html:not(.dark) {
     display: grid;
     grid-template-columns: 250px minmax(0, 1fr);
     gap: 22px;
-    padding: 22px;
+    /* A landscape phone is wider than the 900px drawer breakpoint but still has a notch; on a desktop the insets are 0. */
+    padding: max(22px, env(safe-area-inset-top)) max(22px, env(safe-area-inset-right)) max(22px, env(safe-area-inset-bottom))
+      max(22px, env(safe-area-inset-left));
     min-height: 100vh;
   }
   /* Every grid child may shrink below its content, or a wide table pushes the page into horizontal scroll. */
