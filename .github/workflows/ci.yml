@@ -1,0 +1,71 @@
+# CI for the Admin Panel, run on the owner's NAS self-hosted runner
+# (labels: self-hosted, nas). GitHub-hosted runners cannot reach the LAN-only
+# Verdaccio registry (http://192.168.1.199:4873) that serves @platform/*.
+#
+# The runner container mounts the registry .npmrc as ~/.npmrc, so `pnpm install`
+# needs no token here and none must ever be written into this repo.
+#
+# Databases: no service containers (the runner has no Docker socket, and every
+# throwaway container e-mails the owner when it stops). Each run creates its own
+# database on the NAS's long-running postgres-test-claude and drops it at the end.
+# apps/admin-api/test/db-harness.ts refuses any database name not ending in
+# `_test`, and creates the database itself if missing - the name below honours both.
+name: CI
+
+on:
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: 20
+  PNPM_VERSION: 9.6.0
+
+jobs:
+  test:
+    name: Typecheck and tests
+    runs-on: [self-hosted, nas]
+    timeout-minutes: 30
+    env:
+      PGHOST: postgres-test-claude
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      DATABASE_URL: postgresql://postgres:postgres@postgres-test-claude:5432/admin_ci_${{ github.run_id }}_${{ github.run_attempt }}_test
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install
+        run: pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      # admin-api and admin-worker use Jest with maxWorkers 1 and share this one
+      # per-run database; admin-web uses Vitest. `pnpm test` runs them in sequence
+      # (--workspace-concurrency=1) so the database is never used in parallel.
+      - name: Test
+        run: pnpm test
+
+      - name: Drop per-run database
+        if: always()
+        run: psql -d postgres -c "DROP DATABASE IF EXISTS \"${DATABASE_URL##*/}\" WITH (FORCE)"
+
+  # The Playwright suite (`pnpm test:e2e`) is intentionally not wired up yet: it
+  # builds admin-api, admin-worker and admin-web and starts servers on fixed ports,
+  # which needs port isolation before it can share a runner with the POS browser
+  # job. Add it as a separate job once those ports are configurable.
