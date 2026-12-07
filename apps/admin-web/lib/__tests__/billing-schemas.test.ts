@@ -7,6 +7,7 @@ import {
   invoicePageSchema,
   paymentPageSchema,
   postExactResultSchema,
+  retryDeliveryBodySchema,
 } from '@/lib/schemas';
 import { statusLabel } from '@/lib/status-labels';
 
@@ -115,9 +116,22 @@ describe('billing wire contract schemas', () => {
       ['posted', 'Proknjižena'], ['reversed', 'Poništena'], ['unmatched', 'Nepovezana'], ['suggested', 'Predlog'], ['ignored', 'Zanemarena'],
       ['duplicate', 'Duplikat'], ['manual', 'Ručno'], ['bank_import', 'Izvod'], ['sef_not_configured', 'SEF nije konfigurisan'],
       ['pdf_not_configured', 'PDF nije podešen'], ['email_not_configured', 'E-pošta nije podešena'],
-      ['outcome_unknown', 'Ishod nepoznat, proverite u SEF-u'], ['pdf_unavailable', 'PDF nije dostupan'],
+      ['outcome_unknown', 'Ishod nepoznat, proverite u SEF-u'], ['pdf_unavailable', 'PDF nije dostupan'], ['provider_error', 'Greška dobavljača'],
     ];
     expect(codes.length).toBeGreaterThanOrEqual(23);
     for (const [code, label] of codes) expect([code, statusLabel(code)]).toEqual([code, label]);
+  });
+});
+
+describe('retryDeliveryBodySchema', () => {
+  it('accepts a channel alone and a channel with the duplicate-risk confirmation', () => {
+    expect(retryDeliveryBodySchema.parse({ channel: 'sef' })).toEqual({ channel: 'sef' });
+    expect(retryDeliveryBodySchema.parse({ channel: 'sef', confirmDuplicateRisk: true })).toEqual({ channel: 'sef', confirmDuplicateRisk: true });
+  });
+
+  it('refuses an unknown channel and a confirmation that is not exactly true', () => {
+    expect(retryDeliveryBodySchema.safeParse({ channel: 'sms' }).success).toBe(false);
+    expect(retryDeliveryBodySchema.safeParse({ channel: 'sef', confirmDuplicateRisk: false }).success).toBe(false);
+    expect(retryDeliveryBodySchema.safeParse({ channel: 'sef', confirmDuplicateRisk: 'yes' }).success).toBe(false);
   });
 });

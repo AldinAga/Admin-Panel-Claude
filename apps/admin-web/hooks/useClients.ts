@@ -34,6 +34,17 @@ export function useClients(status: ClientStatusFilter, cursor?: string) {
   });
 }
 
+/** Server-side name search over active clients, so a client past the first page is still found. */
+export function useClientSearch(q: string) {
+  const term = q.trim();
+  return useQuery({
+    queryKey: ['clients', 'search', term],
+    queryFn: () => api('GET', `clients?status=active&q=${encodeURIComponent(term)}`, { schema: clientPageSchema }),
+    enabled: term !== '',
+    placeholderData: keepPreviousData,
+  });
+}
+
 export function useClient(id: string) {
   return useQuery({
     queryKey: ['clients', 'detail', id],

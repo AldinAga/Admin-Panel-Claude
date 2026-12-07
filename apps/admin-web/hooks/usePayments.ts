@@ -2,6 +2,7 @@
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { invalidateBilling } from '@/lib/billing-keys';
 import { invoicePageSchema, paymentPageSchema, paymentSchema } from '@/lib/schemas';
 
 export type PaymentStatusFilter = 'posted' | 'reversed' | '';
@@ -46,18 +47,13 @@ export function useOpenInvoices(clientId: string) {
   });
 }
 
-// A payment moves invoices, subscriptions and bank lines, so every list that shows them is refreshed.
-function invalidateBilling(queryClient: ReturnType<typeof useQueryClient>) {
-  for (const key of ['payments', 'invoices', 'subscriptions', 'bank-imports', 'bank-lines', 'billing-summary']) {
-    void queryClient.invalidateQueries({ queryKey: [key] });
-  }
-}
-
 export function useCreatePayment() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: PaymentInput) => api('POST', 'payments', { body: input, schema: paymentSchema }),
-    onSuccess: () => invalidateBilling(queryClient),
+    onSuccess: () => {
+      void invalidateBilling(queryClient);
+    },
   });
 }
 

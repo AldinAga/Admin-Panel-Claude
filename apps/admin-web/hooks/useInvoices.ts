@@ -2,7 +2,8 @@
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { invoiceDetailSchema, invoicePageSchema } from '@/lib/schemas';
+import { invalidateBilling } from '@/lib/billing-keys';
+import { invoiceDetailSchema, invoicePageSchema, retryDeliveryBodySchema, type RetryDeliveryBody } from '@/lib/schemas';
 
 export interface InvoiceFilters {
   clientId: string;
@@ -22,9 +23,12 @@ export function invoiceQuery(filters: InvoiceFilters, cursor?: string, limit?: n
   return params.toString();
 }
 
-/** `12202600042` -> `97 12-202600042` (model 97, control digits, then the invoice number's digits). */
+/** Payment-reference model; the API stores the reference without it and the payer types it in its own field. */
+export const REFERENCE_MODEL = '97';
+
+/** `12202600042` -> `12-202600042` (control digits, then the invoice number's digits), without the model. */
 export function formatReference(reference: string): string {
-  return `97 ${reference.slice(0, 2)}-${reference.slice(2)}`;
+  return `${reference.slice(0, 2)}-${reference.slice(2)}`;
 }
 
 export function useInvoices(filters: InvoiceFilters, cursor?: string) {
@@ -43,10 +47,10 @@ export function useInvoice(id: string) {
   });
 }
 
-/** Billing numbers on the client card come from invoices too, so every write refreshes both prefixes. */
+/** Billing numbers on the client card come from invoices too, so every write refreshes the same set a payment does. */
 function useRefreshBilling() {
   const queryClient = useQueryClient();
-  return () => Promise.all([queryClient.invalidateQueries({ queryKey: ['invoices'] }), queryClient.invalidateQueries({ queryKey: ['billing'] })]);
+  return () => invalidateBilling(queryClient);
 }
 
 export function useCreateInvoice() {
@@ -70,8 +74,8 @@ export function useVoidInvoice(id: string) {
 export function useRetryDelivery(id: string) {
   const refresh = useRefreshBilling();
   return useMutation({
-    mutationFn: (channel: 'sef' | 'pdf' | 'email') =>
-      api('POST', `invoices/${encodeURIComponent(id)}/retry-delivery`, { body: { channel }, schema: invoiceDetailSchema }),
+    mutationFn: (body: RetryDeliveryBody) =>
+      api('POST', `invoices/${encodeURIComponent(id)}/retry-delivery`, { body: retryDeliveryBodySchema.parse(body), schema: invoiceDetailSchema }),
     onSuccess: refresh,
   });
 }
