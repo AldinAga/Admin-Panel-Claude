@@ -166,7 +166,7 @@ describe('release targets (e2e)', () => {
     expect(await targets()).toHaveLength(0);
   });
 
-  it('two concurrent POSTs for the same installation leave one row', async () => {
+  it('two concurrent POSTs for the same installation leave one row (unique index plus upsert; the scope lock itself is not proven here)', async () => {
     const i = await inst();
     const r1 = await addRelease(i.seed.productId, '1.5.0');
     const r2 = await addRelease(i.seed.productId, '1.6.0');
