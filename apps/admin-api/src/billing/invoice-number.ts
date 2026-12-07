@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import { DomainError } from '../common/errors';
 import type { Tx } from '../db/database.module';
 
 // B6: one counter row per Belgrade calendar year. The upsert locks the row until the caller's
@@ -11,6 +12,7 @@ export async function nextInvoiceNumber(tx: Tx): Promise<{ number: string; year:
     RETURNING c.year, c.last`);
   const { year, last } = rows[0];
   // The reference is 11 digits (2 control + YYYYNNNNN); a sixth digit would break invoice.reference's CHECK.
-  if (last > 99_999) throw new Error(`Invoice counter exhausted for ${year}`);
+  // A defined 409 instead of a 500; the rolled-back transaction gives the counter value back. Needs a new reference format to go on.
+  if (last > 99_999) throw new DomainError('invoice_number_exhausted', `Brojevi faktura za ${year}. su iskorišćeni (najviše 99999).`, 409);
   return { number: `${year}-${String(last).padStart(5, '0')}`, year };
 }

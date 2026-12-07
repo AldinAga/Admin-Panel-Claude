@@ -50,6 +50,9 @@ describe('nextInvoiceNumber (real PG)', () => {
   it('refuses a sixth digit instead of producing a reference the table would reject', async () => {
     const y = await belgradeYear();
     await db.execute(sql`INSERT INTO invoice_number_counter (year, last) VALUES (${y}, 99999)`);
-    await expect(withTransaction(db, (tx) => nextInvoiceNumber(tx))).rejects.toThrow(/exhausted/);
+    await expect(withTransaction(db, (tx) => nextInvoiceNumber(tx))).rejects.toMatchObject({ code: 'invoice_number_exhausted', status: 409 });
+    // The failed attempt rolled back: the counter still stands at 99999.
+    const { rows } = await db.execute<{ last: number }>(sql`SELECT last FROM invoice_number_counter WHERE year = ${y}`);
+    expect(rows).toEqual([{ last: 99999 }]);
   });
 });
