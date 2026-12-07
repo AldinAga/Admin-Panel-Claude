@@ -36,6 +36,7 @@ let fetchMock: ReturnType<typeof vi.fn>;
 let permissions: string[];
 let listResponse: () => Response;
 let linesResponse: () => Response;
+let ignoreResponse: () => Response;
 let suggestedPages: { items: unknown[]; nextCursor: string | null }[];
 let postExactResult: { posted: number; failed: { lineId: string; code: string }[] };
 const posts = (suffix: string) => fetchMock.mock.calls.filter(([u, init]) => String(u).endsWith(suffix) && init?.method === 'POST');
@@ -59,6 +60,7 @@ beforeEach(() => {
     { items: [line(1, { status: 'suggested', suggestedInvoice: suggestion, matchExact: true }), line(3, { status: 'suggested', suggestedInvoice: suggestion, matchExact: true, amountMinor: 120000 })], nextCursor: null },
   ];
   postExactResult = { posted: 2, failed: [{ lineId: 'l-3', code: 'over_allocation' }] };
+  ignoreResponse = () => json(line(3, { status: 'ignored' }));
   fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
     const u = new URL(url, 'http://x');
     const method = init?.method ?? 'GET';
@@ -71,7 +73,7 @@ beforeEach(() => {
     if (u.pathname === '/api/admin/bank-imports/imp-1/post-exact') {
       return json(postExactResult);
     }
-    if (u.pathname === '/api/admin/bank-imports/imp-1/lines/l-3/ignore') return json(line(3, { status: 'ignored' }));
+    if (u.pathname === '/api/admin/bank-imports/imp-1/lines/l-3/ignore') return ignoreResponse();
     if (u.pathname === '/api/auth/me') return json({ id: 'o', email: 'o@x', name: 'O', roles: [], permissions, expiresAt: '2099-01-01T00:00:00.000Z' });
     if (u.pathname === '/api/admin/clients') return json({ items: [], nextCursor: null });
     return json({ code: 'not_found', message: 'nema' }, 404);
@@ -183,6 +185,19 @@ describe('BankImportDetailPage', () => {
     expect(posts('/lines/l-3/ignore').length).toBe(0);
     fireEvent.click(await screen.findByRole('button', { name: 'Potvrdi' }));
     await waitFor(() => expect(posts('/lines/l-3/ignore').length).toBe(1));
+  });
+
+  it('reloads the lines after the server refuses an ignore because the line is no longer open', async () => {
+    ignoreResponse = () => json({ code: 'line_not_open', message: 'Stavka više nije otvorena.' }, 409);
+    renderWith(<BankImportDetailPage />);
+    await screen.findByText('Uplatilac 1');
+    const loads = () => fetchMock.mock.calls.filter(([u, init]) => String(u).includes('/bank-imports/imp-1/lines') && (init?.method ?? 'GET') === 'GET').length;
+    const before = loads();
+    const buttons = await screen.findAllByRole('button', { name: 'Zanemari' });
+    fireEvent.click(buttons[buttons.length - 1]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Potvrdi' }));
+    expect(await screen.findByText('Stavka više nije otvorena.')).toBeTruthy();
+    await waitFor(() => expect(loads()).toBeGreaterThan(before));
   });
 
   it('opens the post dialog for a suggested line', async () => {

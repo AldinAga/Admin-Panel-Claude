@@ -39,9 +39,10 @@ export function useBankLines(importId: string, status: BankLineStatusFilter, cur
   });
 }
 
-const ALL_PAGE = 200;
-// 5000 CSV rows at most (the server cap), so this many pages is more than any import can have.
-const MAX_PAGES = 40;
+// The server clamps a page to 100 lines and an import to 5000 CSV rows, so 50 pages is the most there can be;
+// 100 is a guard against a cursor that never ends, not a limit an import can reach.
+const ALL_PAGE = 100;
+const MAX_PAGES = 100;
 
 /** Every suggested line of the import, all pages: post-exact acts on the whole import, not on the page on screen. */
 export async function fetchSuggestedLines(importId: string): Promise<BankLine[]> {
@@ -63,9 +64,12 @@ export function useBankLineActions(importId: string) {
   const base = `bank-imports/${encodeURIComponent(importId)}`;
   return {
     async ignore(lineId: string) {
-      const line = await api('POST', `${base}/lines/${encodeURIComponent(lineId)}/ignore`, { schema: bankLineSchema });
-      invalidateBilling(queryClient);
-      return line;
+      try {
+        return await api('POST', `${base}/lines/${encodeURIComponent(lineId)}/ignore`, { schema: bankLineSchema });
+      } finally {
+        // Also after line_not_open: another operator may have acted on the line, so the row on screen is stale.
+        void invalidateBilling(queryClient);
+      }
     },
     async post(lineId: string, body: { clientId: string; allocations: { invoiceId: string; amountMinor: number }[] }) {
       try {
