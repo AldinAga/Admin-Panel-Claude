@@ -48,8 +48,10 @@ describe('POST /v1/heartbeat, phase 3 (e2e)', () => {
   };
   const rowsOf = (id: string) => db.select().from(schema.heartbeat).where(eq(schema.heartbeat.installationId, id));
   const installationOf = async (id: string) => (await db.select().from(schema.installation).where(eq(schema.installation.id, id)))[0];
+  // A counter, not the clock: two manifests published in the same millisecond must not share a version.
+  let manifestSeq = 0;
   const publishMetricTypes = (productId: string, metricTypes: unknown[], createdAt = new Date()) =>
-    db.insert(schema.productManifest).values({ productId, version: `1.0.${Date.now() % 100000}`, content: { metric_types: metricTypes }, createdAt });
+    db.insert(schema.productManifest).values({ productId, version: `1.0.${++manifestSeq}`, content: { metric_types: metricTypes }, createdAt });
 
   // Review Focus 1: a gateway deployed before phase 3 sends exactly this.
   it('a bare {version} heartbeat gives 200 with the old fields intact and the new ones at their defaults', async () => {
@@ -80,8 +82,10 @@ describe('POST /v1/heartbeat, phase 3 (e2e)', () => {
       await tx.execute(sql`UPDATE installation SET silent_since = clock_timestamp() WHERE id = ${i.installationId}`);
     });
     expect(((await pending) as { status: number }).status).toBe(200);
-    const row = await installationOf(i.installationId);
-    expect(row.lastHeartbeatAt!.getTime()).toBeGreaterThan(row.silentSince!.getTime());
+    // Compared in SQL at microsecond precision, like the worker's recovery check: a JS Date
+    // truncates to milliseconds, and a beat woken by the commit can land in the same millisecond.
+    const { rows } = await db.execute(sql`SELECT last_heartbeat_at > silent_since AS later FROM installation WHERE id = ${i.installationId}`);
+    expect(rows).toEqual([{ later: true }]);
   });
 
   it('a full body writes one heartbeat row with every field and updates the installation', async () => {
