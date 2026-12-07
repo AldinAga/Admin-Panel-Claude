@@ -19,12 +19,14 @@ export const THROTTLER = {
   hostedIp: 'hosted-ip',
   publisher: 'publisher',
   publisherIp: 'publisher-ip',
+  crash: 'crash',
 } as const;
 
 export const INSTALLATION_LIMIT = 120;
 export const KEYS_LIMIT = 60;
 export const HOSTED_LIMIT = 600;
 export const PUBLISHER_LIMIT = 60;
+export const CRASH_REPORT_LIMIT = 30;
 // Per-address backstop on the three surfaces whose main bucket is keyed on a value
 // the caller chooses (an installation id, a bearer token): rotating those mints
 // a fresh bucket per request, so only the address bounds the total.
@@ -107,5 +109,13 @@ export class HostedThrottlerGuard extends NamedThrottlerGuard {
 @Injectable()
 export class PublisherThrottlerGuard extends NamedThrottlerGuard {
   protected readonly throttlerNames = [THROTTLER.publisher, THROTTLER.publisherIp];
+  protected readonly message = V1_MESSAGE;
+}
+
+// Crash reports get their own per-installation bucket (a crash loop must not
+// starve heartbeats), but share the installation IP backstop on purpose.
+@Injectable()
+export class CrashReportThrottlerGuard extends NamedThrottlerGuard {
+  protected readonly throttlerNames = [THROTTLER.crash, THROTTLER.installationIp];
   protected readonly message = V1_MESSAGE;
 }

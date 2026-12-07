@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { installationTracker, tokenTracker } from './rate-limit';
+import { loginThrottlers } from '../operators/login-throttle';
 
 const TOKEN = `pk_${'A'.repeat(43)}`;
 const ID = '3f2b8a0e-1c4d-4e5f-8a6b-7c8d9e0f1a2b';
@@ -24,5 +25,16 @@ describe('throttle trackers', () => {
     for (const v of [undefined, '', 'abc', `${ID}0`, ['a', 'b']]) {
       expect(await installationTracker({ headers: { 'x-installation-id': v }, ip: '1.2.3.4' })).toBe('ip:1.2.3.4');
     }
+  });
+});
+
+describe('crash report throttler', () => {
+  it('is 30 per minute per installation, keyed on the installation id', () => {
+    const crash = loginThrottlers().find((t) => t.name === 'crash');
+    expect(crash).toMatchObject({ limit: 30, ttl: 60000, getTracker: installationTracker });
+  });
+
+  it('scales with the multiplier like every other limit', () => {
+    expect(loginThrottlers({ crashLimit: 2, multiplier: 3 }).find((t) => t.name === 'crash')?.limit).toBe(6);
   });
 });

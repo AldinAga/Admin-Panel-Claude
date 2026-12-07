@@ -9,7 +9,7 @@ import { DB, Db, PG_POOL } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
 import { getOptionsToken } from '@nestjs/throttler';
 import { ActivationThrottlerGuard } from '../src/installations/activation-throttle';
-import { HostedThrottlerGuard, InstallationThrottlerGuard, KeysThrottlerGuard, PublisherThrottlerGuard } from '../src/common/rate-limit';
+import { CrashReportThrottlerGuard, HostedThrottlerGuard, InstallationThrottlerGuard, KeysThrottlerGuard, PublisherThrottlerGuard } from '../src/common/rate-limit';
 import { LoginThrottlerGuard, loginThrottlers, ThrottleLimits } from '../src/operators/login-throttle';
 import { hashPassword } from '../src/operators/password';
 import { generateTotp, newTotpSecret } from '../src/operators/totp';
@@ -49,6 +49,8 @@ export async function createTestApp(
         .overrideGuard(HostedThrottlerGuard)
         .useValue({ canActivate: () => true })
         .overrideGuard(PublisherThrottlerGuard)
+        .useValue({ canActivate: () => true })
+        .overrideGuard(CrashReportThrottlerGuard)
         .useValue({ canActivate: () => true });
   const mod = await builder.compile();
   const app = mod.createNestApplication<NestExpressApplication>({ rawBody: true });

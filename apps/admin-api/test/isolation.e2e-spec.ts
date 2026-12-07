@@ -31,8 +31,14 @@ const CLASSIFICATION: Record<string, Isolation> = {
   // Signed by the installation's own key; only that installation is visible.
   'GET /v1/license': 'installation',
   'POST /v1/heartbeat': 'installation',
+  // Attacked in releases.e2e-spec.ts.
+  'GET /v1/releases/target': 'installation',
+  // Attacked in crash-reports.e2e-spec.ts.
+  'POST /v1/crash-reports': 'installation',
   // Bearer service token bound to exactly one product.
   'POST /v1/products/:productKey/manifests': 'product-token',
+  // Attacked in releases.e2e-spec.ts.
+  'POST /v1/products/:productKey/releases': 'product-token',
   'GET /v1/products/:productKey/changes': 'product-token',
   'POST /v1/licenses/check': 'product-token',
   // Attacked in hosted-children.e2e-spec.ts: a client or token of another
@@ -48,7 +54,7 @@ const CLASSIFICATION: Record<string, Isolation> = {
 // The number of /v1 routes today. Enumeration reading nothing (a renamed
 // private field, a different Express version) would make the comparison below
 // vacuously pass, so a floor guards the enumeration itself.
-const MIN_V1_ROUTES = 11;
+const MIN_V1_ROUTES = 14;
 
 interface ExpressLayer {
   route?: { path: string; methods: Record<string, boolean> };

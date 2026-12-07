@@ -7,6 +7,8 @@ import { DB, Db, Tx, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
 import { KEY_ROTATION_LOCK, KeysService } from '../keys/keys.service';
 import { issueLicense } from '../licenses/license-issuer';
+import { TargetResolver } from '../releases/target-resolver';
+import type { TargetView } from '../releases/releases.service';
 import type { InstallationRow } from './installation-auth.guard';
 
 // Subscription states that still earn a fresh lease. suspended and cancelled
@@ -29,6 +31,7 @@ export class InstallationApiService {
   constructor(
     @Inject(DB) private readonly db: Db,
     private readonly keys: KeysService,
+    private readonly targets: TargetResolver,
   ) {}
 
   private async latest(exec: Reader, installationId: string) {
@@ -103,7 +106,7 @@ export class InstallationApiService {
     return { revision: issued.revision, envelope: issued.envelope, issuedAt: new Date(issued.envelope.payload.issued_at), validUntil: new Date(issued.envelope.payload.valid_until) };
   }
 
-  async heartbeat(installation: InstallationRow, body: unknown): Promise<{ serverTime: string; latestRevision: number | null }> {
+  async heartbeat(installation: InstallationRow, body: unknown): Promise<{ serverTime: string; latestRevision: number | null; releaseChannel: string; target: TargetView | null; metricsDropped: number }> {
     const b = asRecord(body);
     rejectUnknownFields(b, ['version']);
     const version = requiredText('version', b.version, 64);
@@ -121,6 +124,12 @@ export class InstallationApiService {
       .select({ latest: max(schema.license.revision) })
       .from(schema.license)
       .where(eq(schema.license.installationId, installation.id));
-    return { serverTime: new Date().toISOString(), latestRevision: latest ?? null };
+    return {
+      serverTime: new Date().toISOString(),
+      latestRevision: latest ?? null,
+      releaseChannel: installation.releaseChannel,
+      target: await this.targets.resolve(installation),
+      metricsDropped: 0,
+    };
   }
 }

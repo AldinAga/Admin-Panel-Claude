@@ -306,6 +306,7 @@ describe('hosted-service API (e2e)', () => {
       'HostedOwnerInviteController.read': 'hosted_service',
       'HostedOwnerInviteController.claim': 'hosted_service',
       'ManifestsController.publish': 'product_publisher',
+      'ReleasesPublishController.publish': 'product_publisher',
     });
   });
 
