@@ -584,17 +584,5 @@ Heartbeats and crash reports are never audited.
 
 ## Worker (admin-worker)
 
-Besides the outbox, the worker runs five periodic jobs. Each runs in its own transaction behind one advisory lock, so two workers
-(for example during a deploy) never run the same job twice at once. A job that fails is logged and tried again at its next turn.
-
-| Job                      | Every      | What it does                                                                 |
-| ------------------------ | ---------- | ---------------------------------------------------------------------------- |
-| `prune-nonces`           | each poll  | Deletes request nonces older than 15 minutes.                                |
-| `subscription-expiry`    | 5 minutes  | Cancels subscriptions past `cancelAt`; moves `trial` and `active` past `currentPeriodEnd` to `past_due`; moves `past_due` past `currentPeriodEnd` plus the product's `graceDays` to `suspended`. At most 100 rows per step per run, so a row moves one step per run. Each change is audited, queues a `subscription.changed` event and a change-feed row. |
-| `silent-installations`   | 1 minute   | Marks silent installations (`silentSince`, a `silent` event and audit), clears the mark when a heartbeat has arrived since (a `recovered` event), and clears the mark of installations that are no longer active without an event. |
-| `heartbeat-retention`    | 1 hour     | Summarises raw heartbeats per installation and UTC day, deletes raw rows older than 90 days only once their day is summarised, and deletes daily rows older than 730 days. |
-| `crash-report-retention` | 1 hour     | Deletes crash reports older than 90 days.                                    |
-
-`SILENT_AFTER_MINUTES` (integer 5 to 10080, default 30) is read by the API and the worker. An installation is silent when it is `active`,
-of kind `on_prem`, and its last heartbeat (before the first one: its first licence, or its creation) is older than that. Hosted
-installations never heartbeat, so they are never silent. `WORKER_POLL_MS` (50 to 3600000, default 2000) sets how often the worker polls.
+The worker issues licences from the outbox and runs five periodic jobs (nonce pruning, subscription expiry, silent installations,
+heartbeat and crash report retention). Behaviour, intervals, `WORKER_POLL_MS` and `SILENT_AFTER_MINUTES` are in [worker.md](worker.md).
