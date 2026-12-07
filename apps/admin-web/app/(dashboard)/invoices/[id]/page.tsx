@@ -150,7 +150,7 @@ function InvoiceBody({ invoice }: { invoice: InvoiceDetail }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [lockedMessage, setLockedMessage] = useState<string | null>(null);
   const [copied, setCopied] = useState<{ which: 'model' | 'reference'; ok: boolean } | null>(null);
-  const copiedTimer = useRef<ReturnType<typeof setTimeout>>();
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(copiedTimer.current), []);
 
   const canWrite = can(me, 'invoice.write');
