@@ -17,24 +17,31 @@ type Notice = {
   due: string;
 }
 
-// Daily reminders for overdue invoices (B19): at most 3, at least 7 Belgrade days apart. The notice row
-// is the claim: its unique day key stops a restarted worker from mailing twice on one day. The mail is
-// sent after commit; `error` stays null only when the mailer returned, so a Noop mailer leaves its code.
+// Daily reminders for overdue invoices (B19): at most 3 sent, at least 7 Belgrade days apart. The notice
+// row is the claim (error 'sending'): its unique day key stops a restarted worker from mailing twice on
+// one day. The mail is sent after commit and only then is `error` set to NULL (sent) or to a code
+// (failed). A failed attempt does not count toward the 3 or the 7 days; a claim left in 'sending' by a
+// dead worker is closed as outcome_unknown after 15 minutes. NULL therefore always means the mailer returned.
+// (Rows written before this change with a NULL error are counted as sent.)
+const SENT_OR_CLAIMED = sql`(n.error IS NULL OR n.error = 'sending')`;
+
 export async function sweepInvoiceReminders(tx: Tx, _env: NodeJS.ProcessEnv, providers?: Providers): Promise<JobOutcome> {
+  await tx.execute(sql`UPDATE invoice_notice SET error = 'outcome_unknown'
+    WHERE kind = 'reminder' AND error = 'sending' AND created_at < now() - interval '15 minutes'`);
   const { rows } = await tx.execute<Notice>(sql`
     WITH today AS (SELECT (now() AT TIME ZONE 'Europe/Belgrade')::date AS d),
     due AS (
       SELECT i.id, i.number, c.contact_email AS email, to_char(i.due_date, 'YYYY-MM-DD') AS due
       FROM invoice i JOIN client c ON c.id = i.client_id, today
       WHERE i.status = 'issued' AND i.due_date < today.d AND coalesce(c.contact_email, '') <> ''
-        AND (SELECT count(*) FROM invoice_notice n WHERE n.invoice_id = i.id AND n.kind = 'reminder') < 3
-        AND NOT EXISTS (SELECT 1 FROM invoice_notice n WHERE n.invoice_id = i.id AND n.kind = 'reminder' AND n.day > today.d - 7)
+        AND (SELECT count(*) FROM invoice_notice n WHERE n.invoice_id = i.id AND n.kind = 'reminder' AND ${SENT_OR_CLAIMED}) < 3
+        AND NOT EXISTS (SELECT 1 FROM invoice_notice n WHERE n.invoice_id = i.id AND n.kind = 'reminder' AND ${SENT_OR_CLAIMED} AND n.day > today.d - 7)
       ORDER BY i.due_date, i.id
       LIMIT ${BATCH}
     ),
     ins AS (
-      INSERT INTO invoice_notice (invoice_id, kind, day)
-      SELECT due.id, 'reminder', today.d FROM due, today
+      INSERT INTO invoice_notice (invoice_id, kind, day, error)
+      SELECT due.id, 'reminder', today.d, 'sending' FROM due, today
       ON CONFLICT (invoice_id, kind, day) DO NOTHING
       RETURNING id, invoice_id
     )
@@ -51,7 +58,12 @@ export async function sweepInvoiceReminders(tx: Tx, _env: NodeJS.ProcessEnv, pro
           error = err instanceof ProviderError ? err.code : 'provider_error';
           if (!(err instanceof ProviderError)) logger.error(`Reminder for notice ${n.id} failed: ${safeErrorText(err)}`);
         }
-        if (error !== null) await db.execute(sql`UPDATE invoice_notice SET error = ${error} WHERE id = ${n.id}`);
+        try {
+          await db.execute(sql`UPDATE invoice_notice SET error = ${error} WHERE id = ${n.id} AND error = 'sending'`);
+        } catch (err) {
+          // Stays 'sending' and is closed as outcome_unknown later; the rest of the batch still gets recorded.
+          logger.error(`Could not record reminder ${n.id}: ${safeErrorText(err)}`);
+        }
       }
     },
   };
