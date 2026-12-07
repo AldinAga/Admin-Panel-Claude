@@ -8,7 +8,7 @@ import { asRecord, isUniqueViolationOn, rejectUnknownFields, requiredText, unpro
 import { DB, Db, Tx, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
 import type { Actor } from '../operators/operators.service';
-import { parseBankCsv } from './bank-csv';
+import { decodeBankCsvBytes, parseBankCsv } from './bank-csv';
 import { suggest } from './bank-match';
 import type { BankLineStatus, Currency, Page } from './billing-state';
 import { BANK_LINE_STATUSES } from './billing-state';
@@ -186,14 +186,25 @@ export class BankImportsService {
 
   async create(body: unknown, actor: Actor): Promise<BankImport> {
     const b = asRecord(body);
-    rejectUnknownFields(b, ['filename', 'content']);
+    rejectUnknownFields(b, ['filename', 'content', 'contentBase64']);
     const filename = requiredText('filename', b.filename, 200);
-    if (typeof b.content !== 'string') throw unprocessable('Polje "content" je obavezno.');
-    // Bytes, not characters: č, š and ž take two.
-    if (Buffer.byteLength(b.content, 'utf8') > MAX_CONTENT_BYTES) {
-      throw new DomainError('payload_too_large', 'Izvod je veći od 512 KiB.', 413);
+    // contentBase64 carries the raw file bytes (UTF-8 or Windows-1250); content is text the client already decoded.
+    let content: string;
+    if (typeof b.contentBase64 === 'string' && b.content === undefined) {
+      if (!/^[A-Za-z0-9+/]*={0,2}$/.test(b.contentBase64)) throw unprocessable('Polje "contentBase64" nije ispravan base64.');
+      const bytes = Buffer.from(b.contentBase64, 'base64');
+      if (bytes.length > MAX_CONTENT_BYTES) throw new DomainError('payload_too_large', 'Izvod je veći od 512 KiB.', 413);
+      content = decodeBankCsvBytes(bytes);
+    } else {
+      if (typeof b.content !== 'string' || b.contentBase64 !== undefined) throw unprocessable('Polje "content" ili "contentBase64" je obavezno.');
+      // Bytes, not characters: č, š and ž take two.
+      if (Buffer.byteLength(b.content, 'utf8') > MAX_CONTENT_BYTES) {
+        throw new DomainError('payload_too_large', 'Izvod je veći od 512 KiB.', 413);
+      }
+      // U+FFFD means the client decoded a non-UTF-8 file as UTF-8: names and purposes are already lost.
+      if (b.content.includes('�')) throw unprocessable('Datoteka nije u UTF-8. Pošaljite je kao contentBase64.', 'csv_invalid');
+      content = b.content;
     }
-    const content = b.content;
     const { rows, skippedDebits } = parseBankCsv(content);
     const fileSha = createHash('sha256').update(content, 'utf8').digest('hex');
 

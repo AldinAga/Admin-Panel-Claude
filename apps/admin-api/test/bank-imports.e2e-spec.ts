@@ -170,6 +170,18 @@ describe('bank imports (e2e)', () => {
     expect((await post('bank-imports', fin, { filename: 'f'.repeat(201), content: `${HEAD}\n05.12.2026;1,00;RSD;;;;;` })).status).toBe(422);
   });
 
+  it('reads a Windows-1250 file sent as base64 and refuses text that already holds U+FFFD', async () => {
+    // 0x8A is Š and 0x9E is ž in Windows-1250 and invalid as UTF-8.
+    const bytes = Buffer.concat([Buffer.from(`${HEAD}\n05.12.2026;10,00;RSD;`, 'latin1'), Buffer.from([0x8a, 0x9e]), Buffer.from(';;;;', 'latin1')]);
+    const ok = await post('bank-imports', fin, { filename: 'w.csv', contentBase64: bytes.toString('base64') });
+    expect(ok.status).toBe(201);
+    const { rows } = await db.execute<{ payer_name: string }>(sql`SELECT payer_name FROM bank_statement_line`);
+    expect(rows.map((r) => r.payer_name)).toContain('Šž');
+    const bad = await post('bank-imports', fin, { filename: 'x.csv', content: `${HEAD}\n05.12.2026;10,00;RSD;�;;;;` });
+    expect(bad.status).toBe(422);
+    expect((await post('bank-imports', fin, { filename: 'y.csv', content: HEAD, contentBase64: 'QQ==' })).status).toBe(422);
+  });
+
   it('counts the content in UTF-8 bytes: 524290 bytes in 262145 characters is refused, 524288 bytes is not', async () => {
     const tooBig = await post('bank-imports', fin, { filename: 'v.csv', content: 'č'.repeat(262_145) });
     expect([tooBig.status, tooBig.body.code]).toEqual([413, 'payload_too_large']);

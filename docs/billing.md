@@ -47,7 +47,7 @@ The number is `YYYY-NNNNN`, for example `2026-00042`. The year is the calendar y
 Europe/Belgrade, so an invoice issued at 00:30 local time on 1 January belongs to the new year. One
 counter row per year (`invoice_number_counter`) is incremented with `INSERT ... ON CONFLICT DO UPDATE`
 in the same transaction as the invoice. A rollback gives the number back, so committed numbers have no gaps. A void invoice keeps its number.
-The counter stops at 99999 per year (the reference needs five digits for it) and then issuing fails.
+The counter stops at 99999 per year (the reference needs five digits for it). The next issue answers `409 invoice_number_exhausted` and rolls back; going on needs a new reference format.
 
 ### Payment reference (model 97)
 
@@ -167,14 +167,14 @@ was not checked here.
 Format (B13), one canonical format. A real bank export has to be converted to it outside the panel
 until the owner supplies a sample export. A mapping for that bank is then one parser preset.
 
-- UTF-8, a BOM is allowed. Header row required. At most 512 KiB (bytes, not characters) and 5000 data rows.
+- UTF-8 (a BOM is allowed) or Windows-1250. The API takes the file as `content` (text) or `contentBase64` (raw bytes; valid UTF-8 stays UTF-8, anything else is read as Windows-1250). A `content` that already contains the replacement character U+FFFD is refused with 422, because the client decoded a non-UTF-8 file as UTF-8 and the names are lost. Header row required. At most 512 KiB (bytes, not characters) and 5000 data rows.
 - Delimiter `;` or `,`, chosen by which one is more frequent in the header line. RFC 4180 quotes. Blank lines are ignored.
 - Header names are exact but case does not matter. Column order is free. `datum`, `iznos` and `valuta` are required.
 
 | Column | Required | Content |
 | --- | --- | --- |
 | `datum` | yes | `DD.MM.YYYY` (a trailing dot is allowed) or `YYYY-MM-DD`, a real calendar date |
-| `iznos` | yes | Decimal comma or dot, at most 2 decimals, `-` prefix for debits. `1.234,50` and `1234.50` work. `1.234` is refused as ambiguous. |
+| `iznos` | yes | Decimal comma or dot, at most 2 decimals, debits (skipped) as `-100,00`, `(100,00)` or `100,00-`. `1.234,50` and `1234.50` work. `1.234` is refused as ambiguous. |
 | `valuta` | yes | `RSD` or `EUR` |
 | `uplatilac` | no | Payer name |
 | `racun` | no | Payer account |
@@ -240,7 +240,7 @@ State machine (job `invoice-delivery`, every minute, 10 invoices per channel per
 
 Order per invoice: PDF before email. While the PDF is `pending` or `sending` the email waits. When the PDF is `failed`, the email is failed at once with `pdf_unavailable`, without a provider call.
 
-A retry of SEF whose error is `outcome_unknown` needs `"confirmDuplicateRisk": true` in the body.
+A retry of SEF whose error is `outcome_unknown` (or an old `provider_error`) needs `"confirmDuplicateRisk": true` in the body.
 Without it the answer is `409 confirm_required`. The operator should look the invoice up in SEF first.
 The flag is written to the audit entry `invoice.delivery_retry`.
 
@@ -254,9 +254,10 @@ Stored in `sef_error`, `pdf_error`, `email_error` and in `invoice_notice.error`.
 | `pdf_not_configured` | The PDF renderer is Noop. No file exists. |
 | `email_not_configured` | The mailer is Noop. Nothing was sent. |
 | `no_recipient` | The email channel was pending, but the client has no email any more when the job ran. |
-| `outcome_unknown` | A claim stayed `sending` for 15 minutes (a crash or a lost record). The provider may or may not have the invoice. Check before retrying. |
+| `outcome_unknown` | A claim stayed `sending` for 15 minutes (a crash or a lost record), the provider call timed out after 60 seconds, or the SEF call failed with an error that is not a known code (socket reset, bad response). The provider may or may not have the invoice. Check before retrying. |
+| `invoice_void` | The invoice was voided after the claim and before the provider call. Nothing was sent. |
 | `pdf_unavailable` | The email could not go out because the PDF failed. Retry the PDF first, then the email. |
-| `provider_error` | A real provider threw an error that is not one of the above. The error text is in the worker log. No real provider exists yet, so you will not see it today. |
+| `provider_error` | The PDF renderer or the mailer threw an error that is not one of the above (on the SEF channel such an error is stored as `outcome_unknown`). The error text is in the worker log. No real provider exists yet, so you will not see it today. |
 | `sending` (notice only) | A reminder is claimed and the mail is in flight. |
 
 With the Noop providers every invoice with a PIB ends with SEF `failed` (`sef_not_configured`), PDF
@@ -268,11 +269,13 @@ This is the expected state until real providers are switched on. A retry will fa
 Job `invoice-reminders`, every 24 hours (and on the first tick after a worker start; the unique key below makes that harmless).
 
 - Candidates: `issued` and overdue invoices whose client has an email.
-- At most 3 reminders per invoice, at least 7 Belgrade days apart. Failed attempts do not count toward the 3 or the 7 days.
+- At most 3 reminders per invoice, at least 7 Belgrade days apart. Failed attempts do not count toward the 3 or the 7 days. A reminder in `outcome_unknown` may have reached the client, so it holds the 7-day gap, but it is not one of the 3.
+- Cap on failures: an invoice with 3 failed attempts (a mailer error other than the ones below) is not tried again, so a dead mailer cannot write a row per invoice per day for ever. These never count toward that cap: `email_not_configured` (the Noop mailer; the row is deleted, nothing was tried), `invoice_not_issued` (the invoice was paid or voided after the claim; the mail is not sent) and `outcome_unknown`. Running with Noop mail for weeks therefore costs nothing: the day a real mailer is configured, every overdue invoice is reminded. To retry an invoice that hit the cap of 3, delete its failed `invoice_notice` rows.
+- Every provider call (mail, SEF, PDF) is cut off after 60 seconds (`PROVIDER_TIMEOUT_MS`) and stored as `outcome_unknown`, so a hung provider cannot block the outbox behind it.
 - Each attempt is an `invoice_notice` row, unique per invoice, kind and Belgrade day, so a restarted worker cannot mail twice on one day.
 - The row is claimed with `error = 'sending'`, the mail is sent after commit, then `error` is set to empty (sent) or to a code. A claim left in `sending` for more than 15 minutes becomes `outcome_unknown`.
 - 100 invoices per run. Reminders are not audited, the notice rows are the record. The mail text is `Podsetnik: faktura <broj>` / `Faktura <broj> je dospela <datum>.`
-- With the Noop mailer every attempt records `email_not_configured`.
+- With the Noop mailer nothing is recorded (see above); the delivery job still shows `email_not_configured` on the invoice itself.
 
 ## Environment variables
 

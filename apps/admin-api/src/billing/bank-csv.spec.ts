@@ -1,5 +1,5 @@
 import { DomainError } from '../common/errors';
-import { parseAmountMinor, parseBankCsv } from './bank-csv';
+import { decodeBankCsvBytes, parseAmountMinor, parseBankCsv } from './bank-csv';
 
 const HEAD = 'datum;iznos;valuta;uplatilac;racun;poziv_na_broj;svrha;id_transakcije';
 
@@ -63,6 +63,28 @@ describe('parseBankCsv', () => {
     expect(skippedDebits).toBe(1);
     expect(rows).toHaveLength(1);
     expect(rows[0].lineNo).toBe(2);
+  });
+
+  it('treats (100,00) and 100,00- as debits like -100,00', () => {
+    expect(parseAmountMinor('(100,00)')).toBe(-10000);
+    expect(parseAmountMinor('100,00-')).toBe(-10000);
+    expect(parseAmountMinor('-100,00')).toBe(-10000);
+    const { rows, skippedDebits } = parseBankCsv([HEAD, '05.12.2026;(100,00);RSD;;;;;', '05.12.2026;100,00-;RSD;;;;;', '05.12.2026;100,00;RSD;;;;;'].join('\n'));
+    expect(skippedDebits).toBe(2);
+    expect(rows).toHaveLength(1);
+    expect(() => parseAmountMinor('(100,00')).toThrow();
+  });
+
+  it('decodes valid UTF-8 as UTF-8 and anything else as Windows-1250, never as U+FFFD', () => {
+    expect(decodeBankCsvBytes(Buffer.from('Šćž', 'utf8'))).toBe('Šćž');
+    expect(decodeBankCsvBytes(Buffer.from([0x8a, 0xe6, 0x9e]))).toBe('Šćž');
+  });
+
+  it('keeps one fingerprint when free text differs only in spacing or case, and two for different text', () => {
+    const a = fp('05.12.2026;10,00;RSD;A;1;9712-2026-00042;Faktura  2026;');
+    const b = fp('05.12.2026;10,00;RSD;A;1; 9712-2026-00042 ;faktura 2026;');
+    expect(a.fingerprint).toBe(b.fingerprint);
+    expect(fp('05.12.2026;10,00;RSD;A;1;9712-2026-00042;Faktura 2027;').fingerprint).not.toBe(a.fingerprint);
   });
 
   it('names the row and column of a bad value', () => {
