@@ -279,7 +279,41 @@ describe('POST /v1/heartbeat, phase 3 (e2e)', () => {
       const i = await inst();
       await beat(i, { version: '1.0.0', seq: 1 }).expect(200);
       await db.update(schema.installation).set({ status: 'revoked' }).where(eq(schema.installation.id, i.installationId));
-      await beat(i, { version: '1.0.0', seq: 1 }).expect(403);
+      // A higher seq, so the status filter on the claim (not the seq compare) is what refuses it.
+      await beat(i, { version: '1.0.0', seq: 2 }).expect(403);
+      expect((await installationOf(i.installationId)).lastHeartbeatSeq).toBe(1);
+    });
+
+    // Floor assertions: the Promise.all must really have run 5 beats and exactly one may count.
+    it('five identical beats fired in parallel add exactly one history row', async () => {
+      const i = await inst();
+      const results = await Promise.all(Array.from({ length: 5 }, () => beat(i, { version: '1.0.0', errorCount: 2, seq: 7 })));
+      expect(results).toHaveLength(5);
+      expect(results.map((r) => r.status)).toEqual([200, 200, 200, 200, 200]);
+      expect(await rowsOf(i.installationId)).toHaveLength(1);
+      expect((await installationOf(i.installationId)).lastHeartbeatSeq).toBe(7);
+    });
+
+    it('a repeated seq leaves version and protocol unchanged', async () => {
+      const i = await inst();
+      await beat(i, { version: '1.0.0', protocolVersion: 2, seq: 3 }).expect(200);
+      await beat(i, { version: '9.9.9', protocolVersion: 3, seq: 3 }).expect(200);
+      const row = await installationOf(i.installationId);
+      expect(row.version).toBe('1.0.0');
+      expect(row.protocolVersion).toBe(2);
+    });
+
+    // Poisoning guard: one absurd seq must not freeze an installation for good.
+    it('a seq more than 1,000,000 above the stored one is 422 and changes nothing; exactly 1,000,000 above is accepted', async () => {
+      const i = await inst();
+      await beat(i, { version: '1.0.0', seq: 10 }).expect(200);
+      const res = await beat(i, { version: '1.0.0', seq: 10 + 1_000_001 }).expect(422);
+      expect(res.body.code).toBe('seq_out_of_range');
+      expect((await installationOf(i.installationId)).lastHeartbeatSeq).toBe(10);
+      expect(await rowsOf(i.installationId)).toHaveLength(1);
+      await beat(i, { version: '1.0.0', seq: 10 + 1_000_000 }).expect(200);
+      expect(await rowsOf(i.installationId)).toHaveLength(2);
+      await beat(i, { version: '1.0.0', seq: Number.MAX_SAFE_INTEGER }).expect(422);
     });
   });
 });
