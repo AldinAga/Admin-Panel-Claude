@@ -9,6 +9,29 @@ describe('reference97 (NBS model 97)', () => {
     expect(reference97('567812154820012')).toBe('54567812154820012');
   });
 
+  // Recomputed by hand-run bigint script, remainder method; each (base + control) mod 97 is 1.
+  it.each([
+    ['123412', '14123412'], // NBS IPS QR example |RO:9714123412
+    ['0', '980'],
+    ['000000001', '95000000001'],
+    ['202600042', '32202600042'],
+  ])('real vector %s -> %s', (base, ref) => expect(reference97(base)).toBe(ref));
+
+  // Control digits 02-09 start with a zero, the case a bank export loses when it stores a number.
+  it.each([
+    ['202600052', '02202600052'],
+    ['202600084', '03202600084'],
+    ['202600019', '04202600019'],
+    ['202600051', '05202600051'],
+    ['202600083', '06202600083'],
+    ['202600018', '07202600018'],
+    ['202600050', '08202600050'],
+    ['202600082', '09202600082'],
+  ])('keeps the leading zero of control digits: %s -> %s', (base, ref) => {
+    expect(reference97(base)).toBe(ref);
+    expect(isValidReference97(ref)).toBe(true);
+  });
+
   it('keeps leading zeros of the base', () => {
     const ref = reference97('000000001');
     expect(ref).toHaveLength(11);
@@ -45,8 +68,9 @@ describe('reference97 (NBS model 97)', () => {
 describe('normaliseReference', () => {
   it('strips spaces, dashes and the model prefix 97 when 13 digits remain', () => {
     const ref = reference97('202600042');
+    expect(ref).toBe('32202600042');
     expect(normaliseReference(`97 ${ref.slice(0, 2)}-${ref.slice(2)}`)).toBe(ref);
-    expect(normaliseReference('97 12-202600042')).toBe('12202600042');
+    expect(normaliseReference('9732202600042')).toBe(ref);
   });
 
   it('keeps control digits 97 of an 11-digit reference', () => {
@@ -55,7 +79,7 @@ describe('normaliseReference', () => {
   });
 
   it('leaves other digit strings alone', () => {
-    expect(normaliseReference(' 12-202600042 ')).toBe('12202600042');
+    expect(normaliseReference(' 32-202600042 ')).toBe('32202600042');
     expect(normaliseReference('')).toBe('');
   });
 });

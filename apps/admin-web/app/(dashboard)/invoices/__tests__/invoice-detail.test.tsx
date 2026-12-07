@@ -22,7 +22,7 @@ import InvoiceDetailPage from '@/app/(dashboard)/invoices/[id]/page';
 const detail = (over: Record<string, unknown> = {}) => ({
   id: 'inv-1',
   number: '2026-00042',
-  reference: '12202600042',
+  reference: '32202600042',
   clientId: 'c-1',
   clientName: 'Klijent Jedan',
   subscriptionId: 's-1',
@@ -123,13 +123,22 @@ describe('InvoiceDetailPage', () => {
 
   it('shows the payment reference without the model, copies it alone, and gives the model its own copy button', async () => {
     renderPage();
-    const reference = await screen.findByText('12-202600042');
+    const reference = await screen.findByText('32-202600042');
     expect(reference.textContent).not.toContain('97');
     fireEvent.click(screen.getByRole('button', { name: 'Kopiraj poziv na broj' }));
-    await waitFor(() => expect(copyText).toHaveBeenCalledWith('12-202600042'));
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith('32-202600042'));
     expect(screen.getByText('97')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Kopiraj model' }));
     await waitFor(() => expect(copyText).toHaveBeenLastCalledWith('97'));
+  });
+
+  it('explains where the model and the number go on a payment order', async () => {
+    renderPage();
+    const note = await screen.findByText(/u polje „model“.*u polje „poziv na broj“/);
+    expect(note.textContent).toContain('97');
+    expect(note.textContent).toContain('32-202600042');
+    // No model-and-number string with a dash in it is offered anywhere (an IPS QR value has none).
+    expect(screen.queryByText(/97\s*32-/)).toBeNull();
   });
 
   it('offers a retry only for failed channels and posts the channel', async () => {

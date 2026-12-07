@@ -240,6 +240,9 @@ function InvoiceBody({ invoice }: { invoice: InvoiceDetail }) {
               </button>
               {copied && <span role="status">{copied === 'ok' ? 'Kopirano' : 'Kopiranje nije uspelo'}</span>}
             </dd>
+            <dd className="text-sm opacity-70">
+              Na nalogu za uplatu upišite {REFERENCE_MODEL} u polje „model“, a {reference} u polje „poziv na broj“.
+            </dd>
           </div>
           <div>
             <dt>Proizvod</dt>
