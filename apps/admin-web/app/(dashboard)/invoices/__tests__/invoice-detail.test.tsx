@@ -132,6 +132,19 @@ describe('InvoiceDetailPage', () => {
     await waitFor(() => expect(copyText).toHaveBeenLastCalledWith('97'));
   });
 
+  it('reports each copy button on its own row and clears the status after about two seconds', async () => {
+    renderPage();
+    await screen.findByText('32-202600042');
+    const row = (label: string) => screen.getByText(label).closest('div') as HTMLElement;
+    fireEvent.click(screen.getByRole('button', { name: 'Kopiraj model' }));
+    await waitFor(() => expect(within(row('Model')).getByText('Kopirano')).toBeTruthy());
+    expect(within(row('Poziv na broj')).queryByText('Kopirano')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Kopiraj poziv na broj' }));
+    await waitFor(() => expect(within(row('Poziv na broj')).getByText('Kopirano')).toBeTruthy());
+    expect(within(row('Model')).queryByText('Kopirano')).toBeNull();
+    await waitFor(() => expect(screen.queryByText('Kopirano')).toBeNull(), { timeout: 3500 });
+  });
+
   it('explains where the model and the number go on a payment order', async () => {
     renderPage();
     const note = await screen.findByText(/u polje „model“.*u polje „poziv na broj“/);
