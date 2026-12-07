@@ -3,8 +3,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { FormField } from '@/components/FormField';
 import { ModalShell, actionsClass, inputClass, primaryButtonClass, secondaryButtonClass } from '@/components/ModalShell';
-import { useClient, useClients } from '@/hooks/useClients';
+import { useClient, useClientSearch, useClients } from '@/hooks/useClients';
 import { useCreatePayment, useOpenInvoices } from '@/hooks/usePayments';
+import { formatDate } from '@/lib/format';
 import { formatMoney, toMinor } from '@/lib/money';
 import type { InvoiceListItem, Payment } from '@/lib/schemas';
 
@@ -44,12 +45,26 @@ export function parseAllocations(values: Record<string, string>): {
   return { allocations, sum, error };
 }
 
-/** Client chooser over the active clients, with a name filter (the list endpoint has no text search). */
+/** Waits for the typing to pause before the value is used for a request. */
+function useDebounced(value: string, ms = 250): string {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return settled;
+}
+
+/** Client chooser over the active clients. Typing asks the server (`q`), so a client beyond the first page is found too. */
 export function ClientPicker({ value, onChange, disabled }: { value: string; onChange: (id: string) => void; disabled?: boolean }) {
   const [filter, setFilter] = useState('');
-  const { data, isLoading, error } = useClients('active');
+  const term = useDebounced(filter.trim());
+  const list = useClients('active');
+  const search = useClientSearch(term);
+  const { isLoading, error } = term ? search : list;
+  const data = term ? search.data : list.data;
   const { data: chosen } = useClient(value);
-  const items = (data?.items ?? []).filter((c) => c.id === value || c.name.toLowerCase().includes(filter.trim().toLowerCase()));
+  const items = [...(data?.items ?? [])];
   // A prefilled client that is archived or beyond the first page still has to be selectable.
   if (chosen && !items.some((c) => c.id === chosen.id)) items.unshift(chosen);
   return (
@@ -82,6 +97,7 @@ export function AllocationTable({
   invoices,
   isLoading,
   error,
+  hasMore = false,
 }: {
   clientId: string;
   currency: Currency;
@@ -90,6 +106,7 @@ export function AllocationTable({
   invoices: InvoiceListItem[];
   isLoading: boolean;
   error: unknown;
+  hasMore?: boolean;
 }) {
   if (!clientId) return <p className="text-sm text-soft">Izaberite klijenta da biste videli otvorene fakture.</p>;
   if (isLoading) return <p role="status" className="text-sm text-soft">Učitavanje faktura...</p>;
@@ -97,6 +114,7 @@ export function AllocationTable({
   const rows = invoices.filter((i) => i.currency === currency);
   if (rows.length === 0) return <p className="text-sm text-soft">Klijent nema otvorenih faktura u valuti {currency}. Uplata ostaje kao preplata.</p>;
   return (
+    <>
     <table className="data-table" aria-label="Raspodela po fakturama">
       <thead>
         <tr>
@@ -110,7 +128,7 @@ export function AllocationTable({
         {rows.map((i) => (
           <tr key={i.id}>
             <td>{i.number}</td>
-            <td>{i.dueDate}</td>
+            <td>{formatDate(i.dueDate)}</td>
             <td>{formatMoney(openMinor(i), i.currency)}</td>
             <td>
               <input
@@ -125,6 +143,10 @@ export function AllocationTable({
         ))}
       </tbody>
     </table>
+    {hasMore && (
+      <p className="text-sm text-soft">Klijent ima više otvorenih faktura nego što je prikazano. Preostale evidentirajte posebnom uplatom nakon ove.</p>
+    )}
+    </>
   );
 }
 
@@ -258,6 +280,7 @@ export function PaymentDialog({
         invoices={invoices.data?.items ?? []}
         isLoading={invoices.isLoading}
         error={invoices.error}
+        hasMore={Boolean(invoices.data?.nextCursor)}
       />
       <UnallocatedLine amountMinor={amountRead.minor} sum={split.sum} currency={currency} />
       {formError && (

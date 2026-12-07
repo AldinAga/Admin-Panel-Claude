@@ -101,6 +101,7 @@ export function BankLinePostDialog({
         invoices={invoices.data?.items ?? []}
         isLoading={invoices.isLoading}
         error={invoices.error}
+        hasMore={Boolean(invoices.data?.nextCursor)}
       />
       <UnallocatedLine amountMinor={line.amountMinor} sum={split.sum} currency={line.currency} />
       {error && (
