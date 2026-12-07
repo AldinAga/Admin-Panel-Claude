@@ -6,7 +6,7 @@ import { PaymentsService } from './payments.service';
 
 const actorOf = (req: OperatorRequest): Actor => ({ id: req.operator!.id, ip: req.ip });
 
-// Every route must declare @RequirePermission (a unit test scans for it).
+// Every route must declare @RequirePermission (billing-controllers.spec.ts scans for it).
 @Controller('admin/v1')
 @UseGuards(OperatorAuthGuard)
 export class PaymentsController {

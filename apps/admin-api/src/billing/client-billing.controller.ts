@@ -3,7 +3,7 @@ import { OperatorAuthGuard } from '../operators/operator-auth.guard';
 import { RequirePermission } from '../operators/permissions';
 import { PaymentsService } from './payments.service';
 
-// Every route must declare @RequirePermission (a unit test scans for it).
+// Every route must declare @RequirePermission (billing-controllers.spec.ts scans for it).
 @Controller('admin/v1')
 @UseGuards(OperatorAuthGuard)
 export class ClientBillingController {
