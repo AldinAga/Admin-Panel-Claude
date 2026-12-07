@@ -72,6 +72,23 @@ describe('InvoiceCreateDialog', () => {
     expect(JSON.parse(String(posts()[0][1].body))).toEqual({ subscriptionId: 's-1', mode: 'renew' });
   });
 
+  it('on 409 unpaid_invoice_exists asks for confirmation and resends with force only after it', async () => {
+    postResponse = () => json({ code: 'unpaid_invoice_exists', message: 'x' }, 409);
+    renderDialog();
+    fireEvent.click(screen.getByRole('radio', { name: /Obnova/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Izdaj fakturu' }));
+    expect(await screen.findByText(/već postoji neplaćena faktura/)).toBeTruthy();
+    expect(JSON.parse(String(posts()[0][1].body))).toEqual({ subscriptionId: 's-1', mode: 'renew' });
+    const submit = screen.getByRole('button', { name: 'Izdaj fakturu' }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    postResponse = () => json(created, 201);
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(submit);
+    await waitFor(() => expect(posts().length).toBe(2));
+    expect(JSON.parse(String(posts()[1][1].body))).toEqual({ subscriptionId: 's-1', mode: 'renew', force: true });
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/invoices/inv-9'));
+  });
+
   it.each([
     ['invoice_exists', 409, 'Faktura za taj period već postoji.'],
     ['seller_not_configured', 422, 'Podaci o izdavaocu nisu podešeni.'],

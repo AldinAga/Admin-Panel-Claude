@@ -56,7 +56,7 @@ function useRefreshBilling() {
 export function useCreateInvoice() {
   const refresh = useRefreshBilling();
   return useMutation({
-    mutationFn: (input: { subscriptionId: string; mode: 'next' | 'renew' }) =>
+    mutationFn: (input: { subscriptionId: string; mode: 'next' | 'renew'; force?: boolean }) =>
       api('POST', 'invoices', { body: input, schema: invoiceDetailSchema }),
     onSuccess: refresh,
   });

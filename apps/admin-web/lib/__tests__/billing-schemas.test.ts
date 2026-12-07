@@ -117,6 +117,7 @@ describe('billing wire contract schemas', () => {
       ['duplicate', 'Duplikat'], ['manual', 'Ručno'], ['bank_import', 'Izvod'], ['sef_not_configured', 'SEF nije konfigurisan'],
       ['pdf_not_configured', 'PDF nije podešen'], ['email_not_configured', 'E-pošta nije podešena'],
       ['outcome_unknown', 'Ishod nepoznat'], ['pdf_unavailable', 'PDF nije dostupan'], ['provider_error', 'Greška dobavljača'],
+      ['invoice_void', 'Faktura je stornirana'], ['invoice_not_issued', 'Faktura nije izdata'],
     ];
     expect(codes.length).toBeGreaterThanOrEqual(23);
     for (const [code, label] of codes) expect([code, statusLabel(code)]).toEqual([code, label]);

@@ -60,6 +60,8 @@ const STATUSES: Record<string, StatusInfo> = {
   outcome_unknown: { label: 'Ishod nepoznat', tone: 'bad' },
   pdf_unavailable: { label: 'PDF nije dostupan', tone: 'bad' },
   provider_error: { label: 'Greška dobavljača', tone: 'bad' },
+  invoice_void: { label: 'Faktura je stornirana', tone: 'neutral' },
+  invoice_not_issued: { label: 'Faktura nije izdata', tone: 'warn' },
 };
 
 export function statusLabel(status: string | null | undefined): string {

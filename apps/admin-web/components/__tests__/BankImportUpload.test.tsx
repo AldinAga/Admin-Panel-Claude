@@ -17,10 +17,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-// jsdom's File has no text() in every version; the component only needs this one method.
-function csv(content: string, name = 'izvod.csv', size?: number) {
-  const file = new File([content], name, { type: 'text/csv' });
-  Object.defineProperty(file, 'text', { value: async () => content });
+// jsdom's File has no arrayBuffer() in every version; the component only needs this one method.
+function csv(content: string | Uint8Array, name = 'izvod.csv', size?: number) {
+  const bytes = typeof content === 'string' ? new TextEncoder().encode(content) : content;
+  const file = new File([bytes], name, { type: 'text/csv' });
+  Object.defineProperty(file, 'arrayBuffer', { value: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) });
   if (size !== undefined) Object.defineProperty(file, 'size', { value: size });
   return file;
 }
@@ -44,6 +45,18 @@ describe('BankImportUpload', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('sends the raw bytes as contentBase64, including a Windows-1250 byte, and clears the input for a re-pick', async () => {
+    const { input } = setup();
+    const bytes = new Uint8Array([0x6a, 0x65, 0x9a, 0x0a]); // 0x9a is 's with caron' in Windows-1250, invalid UTF-8
+    fireEvent.change(input, { target: { files: [csv(bytes)] } });
+    await screen.findByText('izvod.csv');
+    fireEvent.click(screen.getByRole('button', { name: 'Uvezi izvod' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ filename: 'izvod.csv', contentBase64: btoa('je\x9a\n') });
+    await screen.findByText(/Uvezeno stavki/);
+    expect(input.value).toBe('');
+  });
+
   it('posts the file name and content of a small file', async () => {
     const { input, onUploaded } = setup();
     const content = 'datum;iznos;valuta\n01.12.2026;1.200,00;RSD\n';
@@ -54,7 +67,7 @@ describe('BankImportUpload', () => {
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe('/api/admin/bank-imports');
     expect(init.method).toBe('POST');
-    expect(JSON.parse(init.body)).toEqual({ filename: 'izvod.csv', content });
+    expect(JSON.parse(init.body)).toEqual({ filename: 'izvod.csv', contentBase64: btoa(content) });
     await waitFor(() => expect(onUploaded).toHaveBeenCalledTimes(1));
     expect(screen.getByText(/Uvezeno stavki: 3/)).toBeTruthy();
   });

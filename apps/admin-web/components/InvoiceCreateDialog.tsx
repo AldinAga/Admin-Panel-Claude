@@ -3,6 +3,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { ModalShell, actionsClass, primaryButtonClass, secondaryButtonClass } from '@/components/ModalShell';
+import { ApiError } from '@/lib/api';
 import { useCreateInvoice } from '@/hooks/useInvoices';
 import { belgradeDay, formatDate } from '@/lib/format';
 
@@ -30,6 +31,9 @@ export function InvoiceCreateDialog({
   const create = useCreateInvoice();
   const [mode, setMode] = useState<Mode>('next');
   const [error, setError] = useState<string | null>(null);
+  // Set after the server answers 409 unpaid_invoice_exists; the next submit then carries force only once confirmed.
+  const [unpaid, setUnpaid] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
   // A ref, not state: the second click of a double click lands before React renders the disabled button.
   const inFlight = useRef(false);
 
@@ -41,11 +45,14 @@ export function InvoiceCreateDialog({
     inFlight.current = true;
     setError(null);
     try {
-      const invoice = await create.mutateAsync({ subscriptionId, mode });
+      const invoice = await create.mutateAsync({ subscriptionId, mode, ...(unpaid && confirmed ? { force: true } : {}) });
       router.push(`/invoices/${invoice.id}`);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Faktura nije izdata.');
+      if (err instanceof ApiError && err.code === 'unpaid_invoice_exists') {
+        setUnpaid(true);
+        setConfirmed(false);
+      } else setError(err instanceof Error ? err.message : 'Faktura nije izdata.');
     } finally {
       inFlight.current = false;
     }
@@ -66,6 +73,15 @@ export function InvoiceCreateDialog({
         ))}
       </fieldset>
       <p className="text-sm text-soft">Period počinje {start}. Dužinu perioda određuje plan.</p>
+      {unpaid && (
+        <div role="alert" className="space-y-2 text-sm">
+          <p className="text-error">Za ovu pretplatu već postoji neplaćena faktura. Stornirajte je ili potvrdite da želite još jednu.</p>
+          <label className="flex items-start gap-2">
+            <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+            <span>Razumem, izdaj novu fakturu uprkos neplaćenoj</span>
+          </label>
+        </div>
+      )}
       {error && (
         <p role="alert" className="text-sm text-error">
           {error}
@@ -75,7 +91,7 @@ export function InvoiceCreateDialog({
         <button type="button" onClick={onClose} className={secondaryButtonClass}>
           Otkaži
         </button>
-        <button type="submit" disabled={create.isPending} className={primaryButtonClass}>
+        <button type="submit" disabled={create.isPending || (unpaid && !confirmed)} className={primaryButtonClass}>
           Izdaj fakturu
         </button>
       </div>

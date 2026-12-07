@@ -22,7 +22,7 @@ export function useBankImports(cursor?: string) {
 export function useUploadBankImport() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: { filename: string; content: string }) => api('POST', 'bank-imports', { body: input, schema: bankImportSchema }),
+    mutationFn: (input: { filename: string; contentBase64: string }) => api('POST', 'bank-imports', { body: input, schema: bankImportSchema }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['bank-imports'] }),
   });
 }
