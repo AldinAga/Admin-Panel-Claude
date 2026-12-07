@@ -41,7 +41,7 @@ describe('invoices (e2e)', () => {
 
       const [sub] = await q<{ ps: string; pe: string; due: string; issue: string }>(sql`
         SELECT to_char(current_period_end AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS ps,
-               to_char((current_period_end + interval '1 month') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS pe,
+               to_char(((current_period_end AT TIME ZONE 'Europe/Belgrade' + interval '1 month') AT TIME ZONE 'Europe/Belgrade') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS pe,
                to_char(current_period_end AT TIME ZONE 'Europe/Belgrade', 'YYYY-MM-DD') AS due,
                to_char(now() AT TIME ZONE 'Europe/Belgrade', 'YYYY-MM-DD') AS issue
         FROM subscription WHERE id = ${b.subscriptionId}`);
@@ -87,7 +87,7 @@ describe('invoices (e2e)', () => {
       const c = await post(fin.token, 'invoices', { subscriptionId: bare.subscriptionId, mode: 'next' });
       expect([a.status, c.status]).toEqual([201, 201]);
       const [row] = await q<{ ok: boolean }>(sql`
-        SELECT (i.period_end = s.current_period_end + interval '1 year') AS ok
+        SELECT (i.period_end = (s.current_period_end AT TIME ZONE 'Europe/Belgrade' + interval '1 year') AT TIME ZONE 'Europe/Belgrade') AS ok
         FROM invoice i JOIN subscription s ON s.id = i.subscription_id WHERE i.id = ${a.body.id}`);
       expect(row.ok).toBe(true);
       expect(c.body).toMatchObject({ sefStatus: 'not_applicable', emailStatus: 'not_applicable', pdfStatus: 'pending' });
