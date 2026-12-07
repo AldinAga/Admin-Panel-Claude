@@ -4,7 +4,7 @@ import { useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { ModalShell, actionsClass, primaryButtonClass, secondaryButtonClass } from '@/components/ModalShell';
 import { useCreateInvoice } from '@/hooks/useInvoices';
-import { formatDate } from '@/lib/format';
+import { belgradeDay, formatDate } from '@/lib/format';
 
 type Mode = 'next' | 'renew';
 
@@ -33,7 +33,7 @@ export function InvoiceCreateDialog({
   // A ref, not state: the second click of a double click lands before React renders the disabled button.
   const inFlight = useRef(false);
 
-  const start = mode === 'next' ? formatDate(currentPeriodEnd) : formatDate(new Date().toISOString());
+  const start = mode === 'next' ? formatDate(currentPeriodEnd) : formatDate(belgradeDay());
 
   async function submit(event: FormEvent) {
     event.preventDefault();
