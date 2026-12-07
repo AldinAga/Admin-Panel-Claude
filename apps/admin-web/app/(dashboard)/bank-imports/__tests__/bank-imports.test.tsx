@@ -1,0 +1,182 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ReactNode } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+let params = new URLSearchParams();
+const replace = vi.fn((url: string) => {
+  params = new URLSearchParams(url.split('?')[1] ?? '');
+});
+vi.mock('next/navigation', () => ({
+  useSearchParams: () => params,
+  useRouter: () => ({ replace, push: vi.fn() }),
+  usePathname: () => '/bank-imports/imp-1',
+  useParams: () => ({ id: 'imp-1' }),
+}));
+vi.mock('next/link', () => ({
+  default: ({ href, children, ...rest }: { href: string; children: ReactNode }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}));
+
+import BankImportsPage from '@/app/(dashboard)/bank-imports/page';
+import BankImportDetailPage from '@/app/(dashboard)/bank-imports/[id]/page';
+
+const imp = (n: number) => ({ id: `imp-${n}`, filename: `izvod-${n}.csv`, createdAt: '2026-12-01T10:00:00.000Z', lineCount: 10, creditCount: 8, skippedDebits: 2, duplicates: 1, posted: 3, suggested: 2, unmatched: 1, ignored: 1 });
+const line = (n: number, over: Record<string, unknown> = {}) => ({
+  id: `l-${n}`, lineNo: n, bookedOn: '2026-12-01', amountMinor: 120000, currency: 'RSD', payerName: `Uplatilac ${n}`, payerAccount: '160-1', reference: '97123456789',
+  purpose: `Svrha ${n}`, bankTxId: null, status: 'unmatched', suggestedInvoice: null, matchExact: false, paymentId: null, ...over,
+});
+const suggestion = { id: 'inv-1', number: '2026-00001', clientId: 'c-1', clientName: 'Kafe Dunav', openMinor: 120000 };
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+let fetchMock: ReturnType<typeof vi.fn>;
+let permissions: string[];
+let listResponse: () => Response;
+let linesResponse: () => Response;
+const posts = (suffix: string) => fetchMock.mock.calls.filter(([u, init]) => String(u).endsWith(suffix) && init?.method === 'POST');
+
+beforeEach(() => {
+  params = new URLSearchParams();
+  replace.mockClear();
+  permissions = ['client.read', 'invoice.write'];
+  listResponse = () => json({ items: [imp(1), imp(2)], nextCursor: null });
+  linesResponse = () =>
+    json({
+      items: [
+        line(1, { status: 'suggested', suggestedInvoice: suggestion, matchExact: true }),
+        line(2, { status: 'suggested', suggestedInvoice: { ...suggestion, id: 'inv-2', number: '2026-00002' }, matchExact: false }),
+        line(3, { payerName: '<img src=x onerror=alert(1)>', purpose: '<b>zlo</b>' }),
+        line(4, { status: 'posted', paymentId: 'p-9' }),
+      ],
+      nextCursor: null,
+    });
+  fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+    const u = new URL(url, 'http://x');
+    const method = init?.method ?? 'GET';
+    if (u.pathname === '/api/admin/bank-imports' && method === 'GET') return listResponse();
+    if (u.pathname === '/api/admin/bank-imports/imp-1/lines' && method === 'GET') return linesResponse();
+    if (u.pathname === '/api/admin/bank-imports/imp-1/post-exact') {
+      return json({ posted: 2, failed: [{ lineId: 'l-3', code: 'over_allocation' }] });
+    }
+    if (u.pathname === '/api/admin/bank-imports/imp-1/lines/l-3/ignore') return json(line(3, { status: 'ignored' }));
+    if (u.pathname === '/api/auth/me') return json({ id: 'o', email: 'o@x', name: 'O', roles: [], permissions, expiresAt: '2099-01-01T00:00:00.000Z' });
+    if (u.pathname === '/api/admin/clients') return json({ items: [], nextCursor: null });
+    return json({ code: 'not_found', message: 'nema' }, 404);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+function renderWith(ui: ReactNode) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
+}
+
+describe('BankImportsPage', () => {
+  it('shows the upload, the expected columns and the imports with their counts', async () => {
+    renderWith(<BankImportsPage />);
+    const link = await screen.findByRole('link', { name: 'izvod-1.csv' });
+    expect(link.getAttribute('href')).toBe('/bank-imports/imp-1');
+    expect(screen.getAllByRole('row').length).toBe(3); // header + two imports
+    expect(await screen.findByLabelText('CSV izvod')).toBeTruthy();
+    expect(screen.getByText(/poziv_na_broj/)).toBeTruthy();
+  });
+
+  it('hides the upload without invoice.write but still lists', async () => {
+    permissions = ['client.read'];
+    renderWith(<BankImportsPage />);
+    await screen.findByRole('link', { name: 'izvod-1.csv' });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.queryByLabelText('CSV izvod')).toBeNull();
+  });
+
+  it('renders empty, forbidden and error states', async () => {
+    listResponse = () => json({ items: [], nextCursor: null });
+    const first = renderWith(<BankImportsPage />);
+    expect(await screen.findByText('Još nema uvezenih izvoda.')).toBeTruthy();
+    first.unmount();
+    listResponse = () => json({ code: 'forbidden', message: 'x' }, 403);
+    const second = renderWith(<BankImportsPage />);
+    expect(await screen.findByText('Nemate dozvolu')).toBeTruthy();
+    second.unmount();
+    listResponse = () => json({ code: 'boom', message: 'Greška na serveru.' }, 500);
+    renderWith(<BankImportsPage />);
+    expect(await screen.findByText('Greška na serveru.')).toBeTruthy();
+  });
+});
+
+describe('BankImportDetailPage', () => {
+  it('shows the suggestion and the exact flag, and the posted line links its payment', async () => {
+    renderWith(<BankImportDetailPage />);
+    expect(await screen.findByText('2026-00001')).toBeTruthy();
+    expect(screen.getAllByText('tačan iznos').length).toBe(1);
+    expect(screen.getAllByText('Kafe Dunav').length).toBe(2);
+    expect(screen.getAllByRole('row').length).toBe(5); // header + four lines
+    expect(screen.getByRole('link', { name: 'Uplata' }).getAttribute('href')).toBe('/payments/p-9');
+  });
+
+  it('posts all exact lines and renders posted plus each failed line with its label', async () => {
+    renderWith(<BankImportDetailPage />);
+    const button = await screen.findByRole('button', { name: 'Proknjiži sve tačne (1)' });
+    fireEvent.click(button);
+    expect(await screen.findByText('Proknjiženo: 2')).toBeTruthy();
+    expect(screen.getByText(/Stavka 3: Raspodela je veća od otvorenog iznosa/)).toBeTruthy();
+    expect(posts('/post-exact').length).toBe(1);
+  });
+
+  it('ignores a line after confirmation', async () => {
+    renderWith(<BankImportDetailPage />);
+    await screen.findByText('Uplatilac 1');
+    const buttons = await screen.findAllByRole('button', { name: 'Zanemari' });
+    fireEvent.click(buttons[buttons.length - 1]); // line 3 is the only unmatched row
+    expect(posts('/lines/l-3/ignore').length).toBe(0);
+    fireEvent.click(await screen.findByRole('button', { name: 'Potvrdi' }));
+    await waitFor(() => expect(posts('/lines/l-3/ignore').length).toBe(1));
+  });
+
+  it('opens the post dialog for a suggested line', async () => {
+    renderWith(<BankImportDetailPage />);
+    const buttons = await screen.findAllByRole('button', { name: 'Proknjiži' });
+    fireEvent.click(buttons[0]);
+    expect(await screen.findByRole('dialog', { name: 'Proknjiži stavku izvoda' })).toBeTruthy();
+  });
+
+  it('shows no action buttons without invoice.write', async () => {
+    permissions = ['client.read'];
+    renderWith(<BankImportDetailPage />);
+    await screen.findByText('Uplatilac 1');
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.queryByRole('button', { name: 'Proknjiži' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Zanemari' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Proknjiži sve tačne/ })).toBeNull();
+  });
+
+  it('renders payer name and purpose as text, never as markup', async () => {
+    const { container } = renderWith(<BankImportDetailPage />);
+    await screen.findByText('<img src=x onerror=alert(1)>');
+    expect(screen.getByText('<b>zlo</b>')).toBeTruthy();
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.querySelector('b')).toBeNull();
+  });
+
+  it('keeps the status filter in the URL and sends it', async () => {
+    params = new URLSearchParams('status=suggested');
+    renderWith(<BankImportDetailPage />);
+    await screen.findByText('Uplatilac 1');
+    const url = String(fetchMock.mock.calls.find(([u]) => String(u).includes('/lines'))![0]);
+    expect(url).toContain('status=suggested');
+    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'duplicate' } });
+    expect(replace).toHaveBeenCalledWith('/bank-imports/imp-1?status=duplicate');
+  });
+
+  it('renders the empty state', async () => {
+    linesResponse = () => json({ items: [], nextCursor: null });
+    renderWith(<BankImportDetailPage />);
+    expect(await screen.findByText('Nema stavki za izabrani filter.')).toBeTruthy();
+  });
+});
