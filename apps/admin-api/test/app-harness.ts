@@ -13,6 +13,9 @@ import { CrashReportThrottlerGuard, HostedThrottlerGuard, InstallationThrottlerG
 import { LoginThrottlerGuard, loginThrottlers, ThrottleLimits } from '../src/operators/login-throttle';
 import { hashPassword } from '../src/operators/password';
 import { generateTotp, newTotpSecret } from '../src/operators/totp';
+import { BILLING_CONFIG } from '../src/billing/billing-tokens';
+import { BillingConfig, parseBillingConfig } from '../src/config';
+import { BILLING_ENV } from './billing-fixtures';
 import { resetDb, setupTestDb } from './db-harness';
 
 export interface TestApp {
@@ -28,14 +31,18 @@ export interface TestApp {
 // the real guard with these limits against a fresh in-memory counter.
 export async function createTestApp(
   extra: ModuleMetadata['imports'] = [],
-  opts: { throttle?: ThrottleLimits; trustProxy?: number } = {},
+  opts: { throttle?: ThrottleLimits; trustProxy?: number; billing?: Partial<BillingConfig> } = {},
 ): Promise<TestApp> {
   const { pool, db } = await setupTestDb();
   let builder = Test.createTestingModule({ imports: [AppModule, ...(extra ?? [])] })
     .overrideProvider(PG_POOL)
     .useValue(pool)
     .overrideProvider(DB)
-    .useValue(db);
+    .useValue(db)
+    // Billing settings never come from the test machine's environment; `billing` overrides single fields
+    // (e.g. seller: null, or VAT 0) for a lane test.
+    .overrideProvider(BILLING_CONFIG)
+    .useValue(Object.freeze({ ...parseBillingConfig(BILLING_ENV), ...opts.billing }));
   builder = opts.throttle
     ? builder.overrideProvider(getOptionsToken()).useValue(loginThrottlers(opts.throttle))
     : builder.overrideGuard(LoginThrottlerGuard)
