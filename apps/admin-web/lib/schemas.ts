@@ -494,3 +494,129 @@ export const crashReportDetailSchema = crashReportItemSchema.extend({
   context: jsonObjectSchema,
 });
 export type CrashReportDetail = z.infer<typeof crashReportDetailSchema>;
+
+// ---- Phase 4 billing (docs/admin-api.md). Money is integer minor units, dates YYYY-MM-DD, timestamps ISO strings. ----
+
+const currencySchema = z.enum(['RSD', 'EUR']);
+const deliveryStatusSchema = z.enum(['not_applicable', 'pending', 'sending', 'sent', 'failed']);
+
+export const invoiceListItemSchema = z.object({
+  id: z.string(),
+  number: z.string(),
+  reference: z.string(),
+  clientId: z.string(),
+  clientName: z.string(),
+  subscriptionId: z.string(),
+  productKey: z.string(),
+  periodStart: z.string(),
+  periodEnd: z.string(),
+  issueDate: z.string(),
+  dueDate: z.string(),
+  currency: currencySchema,
+  netMinor: z.number(),
+  vatMinor: z.number(),
+  totalMinor: z.number(),
+  paidMinor: z.number(),
+  status: z.enum(['issued', 'paid', 'void']),
+  overdue: z.boolean(),
+  sefStatus: deliveryStatusSchema,
+  sefError: z.string().nullable(),
+  pdfStatus: z.enum(['pending', 'sending', 'ready', 'failed']),
+  emailStatus: deliveryStatusSchema,
+  createdAt: z.string(),
+});
+export type InvoiceListItem = z.infer<typeof invoiceListItemSchema>;
+export const invoicePageSchema = pageSchema(invoiceListItemSchema);
+
+export const invoiceDetailSchema = invoiceListItemSchema.extend({
+  vatRateBp: z.number(),
+  vatNote: z.string().nullable(),
+  buyer: z.record(z.unknown()),
+  seller: z.record(z.unknown()),
+  sefId: z.string().nullable(),
+  pdfError: z.string().nullable(),
+  emailError: z.string().nullable(),
+  voidedAt: z.string().nullable(),
+  voidReason: z.string().nullable(),
+  paidAt: z.string().nullable(),
+  lines: z.array(
+    z.object({ position: z.number(), description: z.string(), quantity: z.number(), unitPriceMinor: z.number(), netMinor: z.number() })
+  ),
+  allocations: z.array(z.object({ paymentId: z.string(), amountMinor: z.number(), receivedOn: z.string(), paymentStatus: z.string() })),
+  notices: z.array(z.object({ kind: z.string(), day: z.string(), error: z.string().nullable(), createdAt: z.string() })),
+});
+export type InvoiceDetail = z.infer<typeof invoiceDetailSchema>;
+
+export const paymentSchema = z.object({
+  id: z.string(),
+  clientId: z.string(),
+  clientName: z.string(),
+  amountMinor: z.number(),
+  allocatedMinor: z.number(),
+  currency: currencySchema,
+  receivedOn: z.string(),
+  source: z.enum(['manual', 'bank_import']),
+  bankLineId: z.string().nullable(),
+  reference: z.string(),
+  note: z.string(),
+  status: z.enum(['posted', 'reversed']),
+  reversedAt: z.string().nullable(),
+  reverseReason: z.string().nullable(),
+  allocations: z.array(z.object({ invoiceId: z.string(), invoiceNumber: z.string(), amountMinor: z.number() })),
+  createdAt: z.string(),
+  // Only on the response of POST payments and POST bank line post (B28).
+  periodElapsed: z.boolean().optional(),
+});
+export type Payment = z.infer<typeof paymentSchema>;
+export const paymentPageSchema = pageSchema(paymentSchema);
+
+export const bankImportSchema = z.object({
+  id: z.string(),
+  filename: z.string(),
+  createdAt: z.string(),
+  lineCount: z.number(),
+  creditCount: z.number(),
+  skippedDebits: z.number(),
+  duplicates: z.number(),
+  posted: z.number(),
+  suggested: z.number(),
+  unmatched: z.number(),
+  ignored: z.number(),
+});
+export type BankImport = z.infer<typeof bankImportSchema>;
+export const bankImportPageSchema = pageSchema(bankImportSchema);
+
+export const bankLineSchema = z.object({
+  id: z.string(),
+  lineNo: z.number(),
+  bookedOn: z.string(),
+  amountMinor: z.number(),
+  currency: currencySchema,
+  payerName: z.string(),
+  payerAccount: z.string(),
+  reference: z.string(),
+  purpose: z.string(),
+  bankTxId: z.string().nullable(),
+  status: z.enum(['unmatched', 'suggested', 'posted', 'ignored', 'duplicate']),
+  suggestedInvoice: z
+    .object({ id: z.string(), number: z.string(), clientId: z.string(), clientName: z.string(), openMinor: z.number() })
+    .nullable(),
+  matchExact: z.boolean(),
+  paymentId: z.string().nullable(),
+});
+export type BankLine = z.infer<typeof bankLineSchema>;
+export const bankLinePageSchema = pageSchema(bankLineSchema);
+
+export const postExactResultSchema = z.object({
+  posted: z.number(),
+  failed: z.array(z.object({ lineId: z.string(), code: z.string() })),
+});
+export type PostExactResult = z.infer<typeof postExactResultSchema>;
+
+export const billingSummarySchema = z.object({
+  currencies: z.array(z.object({ currency: currencySchema, openMinor: z.number(), overdueMinor: z.number(), creditMinor: z.number() })),
+  openInvoices: z.number(),
+  overdueInvoices: z.number(),
+  lastPaymentOn: z.string().nullable(),
+});
+export type BillingSummary = z.infer<typeof billingSummarySchema>;

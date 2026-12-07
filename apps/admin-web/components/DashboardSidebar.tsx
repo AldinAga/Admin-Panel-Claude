@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Activity, Bug, KeyRound, LayoutDashboard, Package, Rocket, ScrollText, Send, ShieldCheck, Users, type LucideIcon } from 'lucide-react';
+import { Activity, Bug, FileUp, KeyRound, LayoutDashboard, Package, Receipt, Rocket, ScrollText, Send, ShieldCheck, Users, Wallet, type LucideIcon } from 'lucide-react';
 import { GlassCard } from '@/components/glass/GlassCard';
 import { useNavDrawer } from '@/components/NavDrawerContext';
 import { cn } from '@/lib/utils';
@@ -21,6 +21,9 @@ export interface NavItem {
 export const navigationItems: NavItem[] = [
   { label: 'Kontrolna tabla', href: '/dashboard', icon: LayoutDashboard },
   { label: 'Klijenti', href: '/clients', icon: Users },
+  { label: 'Fakture', href: '/invoices', icon: Receipt, permission: 'client.read' },
+  { label: 'Uplate', href: '/payments', icon: Wallet, permission: 'client.read' },
+  { label: 'Uvoz izvoda', href: '/bank-imports', icon: FileUp, permission: 'invoice.write' },
   { label: 'Proizvodi', href: '/products', icon: Package },
   { label: 'Flota', href: '/fleet', icon: Activity, permission: 'installation.read' },
   { label: 'Izdanja', href: '/releases', icon: Rocket, permission: 'product.read' },

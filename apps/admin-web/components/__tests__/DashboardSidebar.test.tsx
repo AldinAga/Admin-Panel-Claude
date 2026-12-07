@@ -5,13 +5,16 @@ import DashboardSidebar, { navigationItems } from '@/components/DashboardSidebar
 vi.mock('next/navigation', () => ({ usePathname: () => '/clients/abc' }));
 
 describe('DashboardSidebar', () => {
-  it('lists exactly the ten sections, in order, with their routes', () => {
+  it('lists exactly the thirteen sections, in order, with their routes', () => {
     render(<DashboardSidebar />);
     const links = within(screen.getByRole('navigation', { name: 'Glavna navigacija' })).getAllByRole('link');
 
     expect(links.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
       ['Kontrolna tabla', '/dashboard'],
       ['Klijenti', '/clients'],
+      ['Fakture', '/invoices'],
+      ['Uplate', '/payments'],
+      ['Uvoz izvoda', '/bank-imports'],
       ['Proizvodi', '/products'],
       ['Flota', '/fleet'],
       ['Izdanja', '/releases'],
@@ -29,6 +32,14 @@ describe('DashboardSidebar', () => {
     expect(byHref['/fleet']).toBe('installation.read');
     expect(byHref['/releases']).toBe('product.read');
     expect(byHref['/crash-reports']).toBe('installation.read');
+  });
+
+  it('gates the three billing sections: reads on client.read, bank import on invoice.write', () => {
+    const byHref = Object.fromEntries(navigationItems.map((i) => [i.href, i.permission]));
+    expect(navigationItems.length).toBeGreaterThanOrEqual(13);
+    expect(byHref['/invoices']).toBe('client.read');
+    expect(byHref['/payments']).toBe('client.read');
+    expect(byHref['/bank-imports']).toBe('invoice.write');
   });
 
   it('marks the section containing the current path as active', () => {

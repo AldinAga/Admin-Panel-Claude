@@ -36,6 +36,29 @@ const STATUSES: Record<string, StatusInfo> = {
   ok: { label: 'Radi', tone: 'good' },
   degraded: { label: 'Otežano', tone: 'warn' },
   down: { label: 'Ne radi', tone: 'bad' },
+  // Phase 4: invoices, delivery channels, payments, bank lines. `pending` and `failed` are shared with the keys above.
+  issued: { label: 'Izdata', tone: 'warn' },
+  paid: { label: 'Plaćena', tone: 'good' },
+  void: { label: 'Stornirana', tone: 'neutral' },
+  overdue: { label: 'Dospela', tone: 'bad' },
+  not_applicable: { label: 'Ne primenjuje se', tone: 'neutral' },
+  sending: { label: 'Šalje se', tone: 'warn' },
+  sent: { label: 'Poslata', tone: 'good' },
+  ready: { label: 'Spremna', tone: 'good' },
+  posted: { label: 'Proknjižena', tone: 'good' },
+  reversed: { label: 'Poništena', tone: 'neutral' },
+  unmatched: { label: 'Nepovezana', tone: 'warn' },
+  suggested: { label: 'Predlog', tone: 'warn' },
+  ignored: { label: 'Zanemarena', tone: 'neutral' },
+  duplicate: { label: 'Duplikat', tone: 'neutral' },
+  manual: { label: 'Ručno', tone: 'neutral' },
+  bank_import: { label: 'Izvod', tone: 'neutral' },
+  // Delivery errors stored on an invoice (invoice.sef_error, pdf_error, email_error).
+  sef_not_configured: { label: 'SEF nije konfigurisan', tone: 'bad' },
+  pdf_not_configured: { label: 'PDF nije podešen', tone: 'bad' },
+  email_not_configured: { label: 'E-pošta nije podešena', tone: 'bad' },
+  outcome_unknown: { label: 'Ishod nepoznat, proverite u SEF-u', tone: 'bad' },
+  pdf_unavailable: { label: 'PDF nije dostupan', tone: 'bad' },
 };
 
 export function statusLabel(status: string | null | undefined): string {
