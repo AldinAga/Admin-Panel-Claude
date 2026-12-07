@@ -17,6 +17,7 @@ import type { Payment } from '@/lib/schemas';
 function PaymentBody({ payment }: { payment: Payment }) {
   const { data: me } = useMe();
   const [reversing, setReversing] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
   const money = (m: number) => formatMoney(m, payment.currency);
   const fields: [string, React.ReactNode][] = [
     ['Klijent', <Link key="c" href={`/clients/${payment.clientId}`} className="link-accent">{payment.clientName}</Link>],
@@ -80,7 +81,12 @@ function PaymentBody({ payment }: { payment: Payment }) {
           </div>
         )}
       </GlassCard>
-      <ReversePaymentDialog open={reversing} paymentId={payment.id} onClose={() => setReversing(false)} />
+      {refusal && (
+        <p role="alert" className="notice notice-danger">
+          {refusal}
+        </p>
+      )}
+      <ReversePaymentDialog open={reversing} paymentId={payment.id} onClose={() => setReversing(false)} onRefused={setRefusal} />
     </div>
   );
 }
