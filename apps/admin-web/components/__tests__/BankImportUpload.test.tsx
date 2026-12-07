@@ -19,7 +19,7 @@ afterEach(() => {
 
 // jsdom's File has no arrayBuffer() in every version; the component only needs this one method.
 function csv(content: string | Uint8Array, name = 'izvod.csv', size?: number) {
-  const bytes = typeof content === 'string' ? new TextEncoder().encode(content) : content;
+  const bytes = new Uint8Array(typeof content === 'string' ? new TextEncoder().encode(content) : content);
   const file = new File([bytes], name, { type: 'text/csv' });
   Object.defineProperty(file, 'arrayBuffer', { value: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) });
   if (size !== undefined) Object.defineProperty(file, 'size', { value: size });
