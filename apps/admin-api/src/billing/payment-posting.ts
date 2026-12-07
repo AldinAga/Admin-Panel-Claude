@@ -105,6 +105,12 @@ export async function postPayment(tx: Tx, input: PostPaymentInput, actor: Actor)
   const state = new Map<string, InvoiceState>();
   if (ids.length > 0) {
     await lockInvoices(tx, ids);
+    // F1: every affected subscription, ascending id, before any extension takes the feed lock. The extension
+    // then finds its row already locked, so invoice -> subscription(s, id asc) -> FEED_LOCK holds across invoices.
+    await tx.execute(sql`
+      SELECT id FROM subscription
+      WHERE id IN (SELECT subscription_id FROM invoice WHERE id IN (${idList(ids)}))
+      ORDER BY id FOR NO KEY UPDATE`);
     for (const [id, s] of await readInvoiceState(tx, ids)) state.set(id, s);
     for (const a of allocations) {
       const inv = state.get(a.invoiceId)!;
