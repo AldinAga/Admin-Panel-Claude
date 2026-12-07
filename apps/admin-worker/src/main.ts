@@ -15,7 +15,7 @@ import { KeyStore } from '../../admin-api/src/keys/key-store';
 import { KeysService } from '../../admin-api/src/keys/keys.service';
 import { issueLicense } from '../../admin-api/src/licenses/license-issuer';
 import { warnStuckEvents } from './process-outbox';
-import { tick } from './tick';
+import { BATCH_SIZE, tick } from './tick';
 
 const logger = new Logger('AdminWorker');
 const STUCK_WARN_EVERY_MS = 3_600_000;
@@ -53,6 +53,8 @@ async function main(): Promise<void> {
   // The outbox never gives up on an event (Ruling R17), so a stuck one is only
   // visible if somebody says so: warn at start and then once an hour.
   let lastStuckWarn = Number.NEGATIVE_INFINITY;
+  // When each side job last ran; lives as long as the process so intervals hold across ticks.
+  const lastRun = new Map<string, number>();
   while (!stopping) {
     if (Date.now() - lastStuckWarn >= STUCK_WARN_EVERY_MS) {
       lastStuckWarn = Date.now();
@@ -64,7 +66,7 @@ async function main(): Promise<void> {
     }
     let full = false;
     try {
-      const { processed, failed, again } = await tick(db, (tx, id) => issueLicense(tx, id, keys));
+      const { processed, failed, again } = await tick(db, (tx, id) => issueLicense(tx, id, keys), BATCH_SIZE, lastRun);
       if (processed + failed > 0) logger.log(`Batch: ${processed} processed, ${failed} failed`);
       full = again;
     } catch (err) {
