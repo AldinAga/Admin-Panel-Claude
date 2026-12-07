@@ -233,7 +233,7 @@ export default function DashboardPage() {
                       Instalacije nisu učitane.
                     </p>
                   ) : (
-                    <InstallationsList items={installations.data?.items ?? []} silentAfterMinutes={data.installations.silentAfterMinutes} />
+                    <InstallationsList items={installations.data?.items ?? []} />
                   )}
                 </Panel>
               )}

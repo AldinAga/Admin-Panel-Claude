@@ -46,6 +46,14 @@ describe('inWindow', () => {
     const at = new Date('2026-03-29T01:30:00Z');
     expect(() => inWindow(at, '02:00', '04:00', BG)).not.toThrow();
     expect(inWindow(at, '02:00', '04:00', BG)).toBe(true); // 03:30 CEST
+    expect(inWindow(new Date('2026-03-29T00:30:00Z'), '02:00', '04:00', BG)).toBe(false); // 01:30 CET, before the gap
+    expect(inWindow(new Date('2026-03-29T02:30:00Z'), '02:00', '04:00', BG)).toBe(false); // 04:30 CEST, after the window
+  });
+
+  it('the autumn change date: 02:30 local happens twice and both are in a 02:00-03:00 window', () => {
+    expect(inWindow(new Date('2026-10-25T00:30:00Z'), '02:00', '03:00', BG)).toBe(true); // 02:30 CEST
+    expect(inWindow(new Date('2026-10-25T01:30:00Z'), '02:00', '03:00', BG)).toBe(true); // 02:30 CET
+    expect(inWindow(new Date('2026-10-25T02:30:00Z'), '02:00', '03:00', BG)).toBe(false); // 03:30 CET
   });
 });
 

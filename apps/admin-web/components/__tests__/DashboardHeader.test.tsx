@@ -4,7 +4,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { vi } from 'vitest';
 
 const push = vi.fn();
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push }), usePathname: () => '/dashboard' }));
+const nav = vi.hoisted(() => ({ path: '/dashboard' }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push }), usePathname: () => nav.path }));
 vi.mock('@/hooks/useMe', () => ({
   useMe: () => ({
     data: {
@@ -37,6 +38,7 @@ function setup() {
 describe('DashboardHeader operator area', () => {
   beforeEach(() => {
     push.mockReset();
+    nav.path = '/dashboard';
     vi.restoreAllMocks();
     window.matchMedia = ((q: string) => ({
       matches: false,
@@ -50,6 +52,18 @@ describe('DashboardHeader operator area', () => {
     setup();
     expect(screen.getByText('Marko Marković')).toBeInTheDocument();
     expect(screen.getByText('Vlasnik, auditor')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['/fleet', 'Flota'],
+    ['/fleet/abc', 'Flota'],
+    ['/releases', 'Izdanja'],
+    ['/crash-reports', 'Prijave rušenja'],
+    ['/crash-reports/abc', 'Prijave rušenja'],
+  ])('the phase 3 page %s has its own title, not the fallback', (path, title) => {
+    nav.path = path;
+    setup();
+    expect(screen.getByTestId('topbar-title')).toHaveTextContent(title);
   });
 
   it('logs out, clears the query cache, then goes to /login', async () => {

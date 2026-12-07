@@ -64,13 +64,19 @@ describe('parseHeartbeat', () => {
     [{ protocolVersion: 1 }, true], [{ protocolVersion: 1000000 }, true], [{ protocolVersion: 0 }, false],
     [{ protocolVersion: 1000001 }, false], [{ protocolVersion: 1.5 }, false], [{ protocolVersion: '3' }, false],
     [{ uptimeSec: 0 }, true], [{ uptimeSec: 315360000 }, true], [{ uptimeSec: -1 }, false], [{ uptimeSec: 315360001 }, false],
-    [{ errorCount: 0 }, true], [{ errorCount: 1000000 }, true], [{ errorCount: -1 }, false], [{ errorCount: 1000001 }, false],
+    [{ errorCount: 0 }, true], [{ errorCount: 1000000 }, true], [{ errorCount: -1 }, false],
     [{ errorCount: 2.5 }, false],
   ])('integer bounds %j accepted=%s', (extra, ok) => {
     const body = { version: '1', ...extra };
     if (ok) expect(parse(body).fields).toMatchObject(extra);
     else refused(body);
   });
+
+  it('clamps an errorCount above the contract maximum instead of refusing the beat', () => {
+    expect(parse({ version: '1', errorCount: 1000001 }).fields.errorCount).toBe(1000000);
+    expect(parse({ version: '1', errorCount: Number.MAX_SAFE_INTEGER }).fields.errorCount).toBe(1000000);
+  });
+  it('refuses a NUL in version (a required field)', () => refused({ version: '1\u0000' }));
 
   describe('services', () => {
     it('accepts 20 keys and refuses 21', () => {
@@ -110,11 +116,23 @@ describe('parseHeartbeat', () => {
       refused({ version: '1', updateResult: { status: 'failed' } });
       refused({ version: '1', updateResult: { status: 'failed', at, extra: 1 } }, 'unknown_field');
       expect(parse({ version: '1', updateResult: { status: 'failed', at, reason: 'r'.repeat(500) } }).fields.updateResult!.reason).toHaveLength(500);
-      refused({ version: '1', updateResult: { status: 'failed', at, reason: 'r'.repeat(501) } });
+    });
+    it('drops a reason over 500 chars or holding NUL, and a NUL version, counting each, and keeps the beat', () => {
+      const r1 = parse({ version: '1', updateResult: { status: 'failed', at, reason: 'r'.repeat(501) } });
+      expect(r1.fields.updateResult).toEqual({ status: 'failed', at: new Date(at).toISOString() });
+      expect(r1.dropped).toBe(1);
+      const r2 = parse({ version: '1', updateResult: { status: 'failed', at, reason: 'a\u0000b', version: '2\u0000' } });
+      expect(r2.fields.updateResult).toEqual({ status: 'failed', at: new Date(at).toISOString() });
+      expect(r2.dropped).toBe(2);
     });
   });
 
   describe('metrics', () => {
+    it('drops a string metric holding NUL and counts it', () => {
+      const r = parse({ version: '1', metrics: { mode: 'a\u0000b', ok: 'fine' } }, [{ key: 'mode', name: 'm', type: 'string' }, { key: 'ok', name: 'o', type: 'string' }]);
+      expect(r.metrics).toEqual({ ok: 'fine' });
+      expect(r.dropped).toBe(1);
+    });
     it('drops an undeclared key and counts it', () => {
       const r = parse({ version: '1', metrics: { orders_open: 4, secret: 9 } }, [num('orders_open')]);
       expect(r.metrics).toEqual({ orders_open: 4 });

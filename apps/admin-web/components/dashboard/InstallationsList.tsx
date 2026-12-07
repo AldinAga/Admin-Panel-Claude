@@ -12,37 +12,28 @@ const DOT_CLASS: Record<RowTone, string> = {
   off: 'status-dot status-dot-off',
 };
 
-/**
- * The API's silent rule (`installations.silentAfterMinutes`) applied to one row. Only an active installation can be
- * "silent". The API also falls back to the first licence time; the list has no such field, so creation time stands in.
- */
-export function installationTone(
-  i: Pick<InstallationListItem, 'status' | 'lastHeartbeatAt' | 'createdAt'>,
-  now = Date.now(),
-  silentAfterMinutes = 30,
-): RowTone {
+/** "Silent" is the API's verdict (`silent`, rule D1), never recomputed here: hosted rows and fresh activations are not silent. */
+function installationTone(i: Pick<InstallationListItem, 'status' | 'silent'>): RowTone {
   if (i.status === 'revoked') return 'off';
   if (i.status !== 'active') return 'warning';
-  const reference = i.lastHeartbeatAt ?? i.createdAt;
-  return now - new Date(reference).getTime() > silentAfterMinutes * 60_000 ? 'warning' : 'ok';
+  return i.silent ? 'warning' : 'ok';
 }
 
-function contact(i: InstallationListItem, silentAfterMinutes: number): string {
+function contact(i: InstallationListItem): string {
   if (i.status === 'revoked') return 'opozvana';
   if (i.status === 'pending') return 'čeka aktivaciju';
   const base = i.lastHeartbeatAt ? formatRelative(i.lastHeartbeatAt) : 'bez kontakta';
   // The colour alone must not carry "silent": say it in words too.
-  return installationTone(i, Date.now(), silentAfterMinutes) === 'warning' ? `${base} · utihnula` : base;
+  return i.silent ? `${base} · utihnula` : base;
 }
 
 /** The newest installations, each with a status dot (green fresh, amber silent/pending, red revoked) and last contact. */
-export function InstallationsList({ items, silentAfterMinutes = 30 }: { items: InstallationListItem[]; silentAfterMinutes?: number }) {
+export function InstallationsList({ items }: { items: InstallationListItem[] }) {
   if (items.length === 0) return <p className="chart-empty">Još nema instalacija.</p>;
-  const now = Date.now();
   return (
     <ul className="list">
       {items.map((i) => {
-        const tone = installationTone(i, now, silentAfterMinutes);
+        const tone = installationTone(i);
         return (
           <li key={i.id} data-tone={tone}>
             <span className={DOT_CLASS[tone]} aria-hidden="true" />
@@ -50,7 +41,7 @@ export function InstallationsList({ items, silentAfterMinutes = 30 }: { items: I
               {i.clientName}
               {i.name ? <span className="list-sub"> · {i.name}</span> : null}
             </Link>
-            <span className="right">{contact(i, silentAfterMinutes)}</span>
+            <span className="right">{contact(i)}</span>
           </li>
         );
       })}
