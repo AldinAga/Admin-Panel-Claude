@@ -23,11 +23,26 @@ describe('parseBankCsv', () => {
     expect(rows[0]).toMatchObject({ bookedOn: '2026-12-05', amountMinor: 123456, currency: 'RSD', payerName: 'Pera', reference: '9712-2026-00042' });
   });
 
-  it('uses the bank id alone when present, whatever the text says', () => {
-    const a = parseBankCsv([HEAD, '05.12.2026;10,00;RSD;A;1;1;x;TX-1'].join('\n')).rows[0];
-    const b = parseBankCsv([HEAD, '06.12.2026;99,00;RSD;B;2;2;y;TX-1'].join('\n')).rows[0];
+  const fp = (line: string) => parseBankCsv([HEAD, line].join('\n')).rows[0];
+
+  it('keeps one fingerprint for the same bank id, date, amount and currency, whatever the free text says', () => {
+    const a = fp('05.12.2026;10,00;RSD;A;1;1;x;TX-1');
+    const b = fp('2026-12-05;10,00;RSD;B;2;2;y;TX-1');
     expect(a.fingerprint).toBe(b.fingerprint);
     expect(a.bankTxId).toBe('TX-1');
+  });
+
+  it('does not treat a reused bank id with another date, amount or currency as the same line', () => {
+    const base = fp('05.12.2026;10,00;RSD;A;1;1;x;1').fingerprint;
+    expect(fp('06.12.2026;10,00;RSD;A;1;1;x;1').fingerprint).not.toBe(base);
+    expect(fp('05.12.2026;11,00;RSD;A;1;1;x;1').fingerprint).not.toBe(base);
+    expect(fp('05.12.2026;10,00;EUR;A;1;1;x;1').fingerprint).not.toBe(base);
+  });
+
+  it('cannot collide through a delimiter inside a text field', () => {
+    const a = fp('05.12.2026;10,00;RSD;A;1;"a|b";c;');
+    const b = fp('05.12.2026;10,00;RSD;A;1;a;"b|c";');
+    expect(a.fingerprint).not.toBe(b.fingerprint);
   });
 
   it('accepts a comma delimiter, a BOM and CRLF', () => {

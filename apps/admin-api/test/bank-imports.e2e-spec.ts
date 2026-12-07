@@ -116,10 +116,16 @@ describe('bank imports (e2e)', () => {
       expect(second.body).toMatchObject({ duplicates: 2, unmatched: 1 });
     });
 
-    it('treats a repeated bank transaction id as a duplicate even when the text differs', async () => {
+    it('treats a repeated bank transaction id with the same date and amount as a duplicate even when the text differs', async () => {
       await upload(fin, 'a.csv', ['05.12.2026;10,00;RSD;A;1;2;x;TX-77']);
-      const second = await upload(fin, 'b.csv', ['09.12.2026;999,00;RSD;Drugo ime;9;9;Drugo;TX-77']);
+      const second = await upload(fin, 'b.csv', ['05.12.2026;10,00;RSD;Drugo ime;9;9;Drugo;TX-77']);
       expect(second.body).toMatchObject({ duplicates: 1, unmatched: 0 });
+    });
+
+    it('keeps a line whose bank id was reused on another day', async () => {
+      await upload(fin, 'a.csv', ['05.12.2026;10,00;RSD;A;1;2;x;1']);
+      const second = await upload(fin, 'b.csv', ['06.12.2026;999,00;RSD;B;9;9;y;1']);
+      expect(second.body).toMatchObject({ duplicates: 0, unmatched: 1 });
     });
 
     it('stores a transaction id repeated inside one file once', async () => {

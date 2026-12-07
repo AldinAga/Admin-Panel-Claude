@@ -582,6 +582,19 @@ agree.
 
 Heartbeats and crash reports are never audited.
 
+## Phase 4: bank import
+
+`POST /admin/v1/bank-imports` takes `{ filename, content }` (CSV text, at most 512 KiB of UTF-8 and 5000 rows). `GET /admin/v1/bank-imports` lists imports, `GET /admin/v1/bank-imports/:id/lines?status=duplicate` lists the lines of one import (filter by status to see the duplicates and the other lines), `POST /admin/v1/bank-imports/:id/lines/:lineId/ignore` drops an open line.
+
+### Which lines count as duplicates
+
+A line is a duplicate when its fingerprint matches a line stored earlier (or an earlier line of the same file). A duplicate is stored with status `duplicate`, is never offered for posting, and is counted in `duplicates` of the import.
+
+- With `id_transakcije`: the fingerprint is the bank id together with the booked date, the amount and the currency. The same transaction in an overlapping export matches. A bank that reuses ids (a per-day or per-statement running number) does not, because the date or amount differs. Payer, reference and purpose are not part of it, since banks format them differently between exports. Two lines in one file with the same id, date, amount and currency are one transaction listed twice.
+- Without `id_transakcije`: date, amount, currency, payer account, reference and purpose, plus the occurrence number of that exact content within the file. Two identical transfers on one day are two lines, and stay two lines in a later overlapping export.
+
+The fields are hashed as a JSON array, so a `|` or a quote in a text field cannot shift a boundary between fields. Residual risk: a bank that reuses an id for a different transaction on the same day with the same amount and currency is still read as one.
+
 ## Worker (admin-worker)
 
 Besides the outbox, the worker runs five periodic jobs. Each runs in its own transaction behind one advisory lock, so two workers
