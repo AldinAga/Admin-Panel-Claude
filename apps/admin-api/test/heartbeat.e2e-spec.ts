@@ -95,6 +95,28 @@ describe('POST /v1/heartbeat, phase 3 (e2e)', () => {
     expect(row.lastHeartbeatAt).not.toBeNull();
   });
 
+  // Review I2: optional telemetry must never turn a live gateway into a silent one.
+  it('errorCount above the contract maximum is clamped and answered 200', async () => {
+    const i = await inst();
+    await beat(i, { version: '1.0.0', errorCount: 1000001 }).expect(200);
+    expect((await rowsOf(i.installationId))[0].errorCount).toBe(1000000);
+  });
+
+  it('a NUL in updateResult.reason or a string metric answers 200 with the old fields, not 500', async () => {
+    const i = await inst();
+    await publishMetricTypes(i.seed.productId, [{ key: 'mode', name: 'Režim', type: 'string' }]);
+    const res = await beat(i, {
+      version: '1.0.0',
+      metrics: { mode: 'a\u0000b' },
+      updateResult: { status: 'failed', reason: 'x\u0000y', at: new Date().toISOString() },
+    }).expect(200);
+    expect(res.body).toMatchObject({ latestRevision: 1, releaseChannel: 'stable', metricsDropped: 2 });
+    const [row] = await rowsOf(i.installationId);
+    expect(row.metrics).toEqual({});
+    expect(row.updateResult).toMatchObject({ status: 'failed' });
+    expect(row.updateResult).not.toHaveProperty('reason');
+  });
+
   it('a field that is not sent leaves the installation column as it was', async () => {
     const i = await inst();
     await beat(i, { version: '1.0.0', protocolVersion: 2, errorCount: 0, updateResult: { status: 'succeeded', at: new Date().toISOString() } }).expect(200);

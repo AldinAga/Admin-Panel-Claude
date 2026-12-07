@@ -61,7 +61,15 @@ function parseServices(v: unknown): Record<string, ServiceState> {
   return out;
 }
 
-function parseUpdateResult(v: unknown, now: number): UpdateResult {
+// PostgreSQL text and jsonb cannot hold NUL; an optional free-text field with one
+// (or over its limit) is dropped and counted, never allowed to fail the beat.
+const optionalFreeText = (v: unknown, max: number): string | undefined => {
+  if (typeof v !== 'string' || v.includes('\0')) return undefined;
+  const t = v.trim();
+  return t === '' || t.length > max ? undefined : t;
+};
+
+function parseUpdateResult(v: unknown, now: number): { value: UpdateResult; dropped: number } {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) throw unprocessable('Polje "updateResult" mora biti objekat.');
   const u = v as Record<string, unknown>;
   rejectUnknownFields(u, ['status', 'version', 'reason', 'at']);
@@ -69,9 +77,14 @@ function parseUpdateResult(v: unknown, now: number): UpdateResult {
     throw unprocessable('Polje "updateResult.status" mora biti succeeded, failed, rolled_back ili skipped.');
   }
   const out: UpdateResult = { status: u.status as UpdateStatus, at: timestamp('updateResult.at', u.at, now).toISOString() };
-  if (u.version !== undefined) out.version = requiredText('updateResult.version', u.version, 64);
-  if (u.reason !== undefined) out.reason = requiredText('updateResult.reason', u.reason, 500);
-  return out;
+  let dropped = 0;
+  for (const [key, max] of [['version', 64], ['reason', 500]] as const) {
+    if (u[key] === undefined) continue;
+    const text = optionalFreeText(u[key], max);
+    if (text === undefined) dropped++;
+    else out[key] = text;
+  }
+  return { value: out, dropped };
 }
 
 const matchesType = (type: MetricType['type'], v: unknown): boolean =>
@@ -90,7 +103,7 @@ function filterMetrics(raw: unknown, types: MetricType[]): { metrics: Record<str
   let dropped = 0;
   for (const [k, v] of entries) {
     const t = declared.get(k);
-    if (t && matchesType(t.type, v)) metrics[k] = v;
+    if (t && matchesType(t.type, v) && !(typeof v === 'string' && v.includes('\0'))) metrics[k] = v;
     else dropped++;
   }
   return { metrics, dropped };
@@ -106,12 +119,20 @@ export function parseHeartbeat(
   const b = asRecord(body);
   rejectUnknownFields(b, TOP_FIELDS);
   const fields: HeartbeatFields = { version: requiredText('version', b.version, 64) };
+  if (fields.version.includes('\0')) throw unprocessable('Polje "version" ne sme sadržati nul-znak.');
   if (b.protocolVersion !== undefined) fields.protocolVersion = integer('protocolVersion', b.protocolVersion, 1, 1_000_000);
   if (b.uptimeSec !== undefined) fields.uptimeSec = integer('uptimeSec', b.uptimeSec, 0, 315_360_000);
-  if (b.errorCount !== undefined) fields.errorCount = integer('errorCount', b.errorCount, 0, 1_000_000);
+  // Optional telemetry never fails the beat for being too big: a counter that keeps
+  // climbing while the printer is down must still reach 200 so it can reset.
+  if (b.errorCount !== undefined) fields.errorCount = Math.min(integer('errorCount', b.errorCount, 0, Number.MAX_SAFE_INTEGER), 1_000_000);
   if (b.services !== undefined) fields.services = parseServices(b.services);
   if (b.lastBackupAt !== undefined) fields.lastBackupAt = timestamp('lastBackupAt', b.lastBackupAt, now);
-  if (b.updateResult !== undefined) fields.updateResult = parseUpdateResult(b.updateResult, now);
+  let optionalDropped = 0;
+  if (b.updateResult !== undefined) {
+    const u = parseUpdateResult(b.updateResult, now);
+    fields.updateResult = u.value;
+    optionalDropped = u.dropped;
+  }
   const { metrics, dropped } = b.metrics === undefined ? { metrics: {}, dropped: 0 } : filterMetrics(b.metrics, metricTypes);
-  return { fields, metrics, dropped };
+  return { fields, metrics, dropped: dropped + optionalDropped };
 }

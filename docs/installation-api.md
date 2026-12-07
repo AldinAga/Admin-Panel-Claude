@@ -194,8 +194,8 @@ is optional; a field that is not sent leaves the stored value as it was.
 | `uptimeSec`       | Integer, 0 to 315360000.                                                               |
 | `services`        | Object with at most 20 keys. A key is lower-case, starts with a letter and may contain letters, digits, `_`, `.` and `-` (at most 64 characters). A value is `ok`, `degraded` or `down`. |
 | `lastBackupAt`    | ISO 8601 time with an offset (`Z` or `+02:00`), at most 5 minutes in the future.       |
-| `errorCount`      | Integer, 0 to 1000000. Stored as sent. |
-| `updateResult`    | Object `{ status, at, version?, reason? }`. `status` is `succeeded`, `failed`, `rolled_back` or `skipped`; `at` follows the `lastBackupAt` rule; `version` is 1 to 64 characters, `reason` 1 to 500. Any other key is `422 unknown_field`. |
+| `errorCount`      | Integer, at least 0. A value above 1000000 is stored as 1000000 (clamped, still `200`), so a counter that keeps climbing while the gateway waits for a `200` cannot lock itself out. |
+| `updateResult`    | Object `{ status, at, version?, reason? }`. `status` is `succeeded`, `failed`, `rolled_back` or `skipped`; `at` follows the `lastBackupAt` rule; `version` is 1 to 64 characters, `reason` 1 to 500. Any other key is `422 unknown_field`. A `version` or `reason` that is too long or contains a NUL character is left out of the stored result and counted in `metricsDropped`; the heartbeat is still `200`. |
 | `metrics`         | Object of product metrics, see below.                                                  |
 
 Any top-level field outside this table is `422 unknown_field`; nothing is stored.
@@ -237,7 +237,8 @@ Response `200`, `Cache-Control: no-store`:
 - `releaseChannel` is `stable` or `beta`. Only an operator changes it.
 - `target` is `null` or the same object `GET /v1/releases/target` returns, decided by
   the same rules (next section). A `protocolVersion` sent in this very heartbeat counts.
-- `metricsDropped` is the number of metric keys not stored.
+- `metricsDropped` is the number of optional values not stored: metric keys, string metrics containing NUL, and an `updateResult` `version` or `reason` that was too long or contained NUL.
+- Optional telemetry never fails a heartbeat for size or content. Only `version` (required, 1 to 64 characters, no NUL), an unknown top-level field and a malformed field of the wrong type or range stay `422`.
 
 Errors: `403 installation_revoked` (the installation was revoked, nothing is stored),
 `422` as above, `429 rate_limited`. All signed-request errors apply too.
