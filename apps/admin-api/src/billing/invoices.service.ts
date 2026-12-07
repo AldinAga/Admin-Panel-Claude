@@ -273,14 +273,16 @@ export class InvoicesService {
     await withTransaction(this.db, async (tx) => {
       // B25: the invoice row is locked first, then (in a new statement, so it sees any payment that
       // committed while we waited) the allocations are counted.
-      const { rows } = await tx.execute<{ status: string; sef_status: string }>(
-        sql`SELECT status, sef_status FROM invoice WHERE id = ${id}::uuid FOR UPDATE`,
+      const { rows } = await tx.execute<{ status: string; sef_status: string; sef_error: string | null }>(
+        sql`SELECT status, sef_status, sef_error FROM invoice WHERE id = ${id}::uuid FOR UPDATE`,
       );
       if (rows.length === 0) throw notFound();
       const allocated = await tx.execute<{ n: number }>(sql`
         SELECT count(*)::int AS n FROM payment_allocation a JOIN payment p ON p.id = a.payment_id
         WHERE a.invoice_id = ${id}::uuid AND p.status = 'posted'`);
-      if (rows[0].status !== 'issued' || !VOIDABLE_SEF.includes(rows[0].sef_status) || allocated.rows[0].n > 0) throw locked();
+      // delivery.ts marks a stuck send `failed: outcome_unknown`: SEF may already hold the invoice, so it stays.
+      const sefMayHold = rows[0].sef_status === 'failed' && rows[0].sef_error === 'outcome_unknown';
+      if (rows[0].status !== 'issued' || !VOIDABLE_SEF.includes(rows[0].sef_status) || sefMayHold || allocated.rows[0].n > 0) throw locked();
       const done = await tx.execute(sql`
         UPDATE invoice SET status = 'void', voided_at = now(), void_reason = ${reason}::text
         WHERE id = ${id}::uuid AND status = 'issued' RETURNING id`);
