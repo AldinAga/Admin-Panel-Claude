@@ -132,10 +132,30 @@ describe('sweepSubscriptionExpiry', () => {
     expect(await count('outbox_event')).toBe(101);
   });
 
-  it('two sweeps at once on the same expired row make one transition and one outbox event', async () => {
+  // Review T2: the two sweeps must really overlap. Sweep A keeps its transaction open after it has
+  // locked and moved the row; sweep B has to finish while A is still open. Without SKIP LOCKED B would
+  // wait for A's lock and the race below times out (B would also end with 0, so the result alone proves nothing).
+  it('two overlapping sweeps on the same expired row make one transition and one outbox event, B never waiting for A', async () => {
     const id = await seed({ status: 'active', endsInMinutes: -60 });
-    const totals = await Promise.all([sweep(), sweep()]);
-    expect(totals.reduce((a, b) => a + b, 0)).toBe(1);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let aLocked!: () => void;
+    const aHasRow = new Promise<void>((r) => (aLocked = r));
+    const a = withTransaction(db, async (tx) => {
+      const n = await sweepSubscriptionExpiry(tx, process.env);
+      aLocked();
+      await gate;
+      return n;
+    });
+    try {
+      await aHasRow;
+      const timedOut = Symbol('blocked');
+      const b = await Promise.race([sweep(), new Promise<symbol>((r) => setTimeout(() => r(timedOut), 3000))]);
+      expect(b).toBe(0);
+    } finally {
+      release();
+    }
+    expect(await a).toBe(1);
     expect(await statusOf(id)).toBe('past_due');
     expect(await count('outbox_event')).toBe(1);
     expect(await count('audit_event')).toBe(1);
