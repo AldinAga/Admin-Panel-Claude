@@ -1,6 +1,6 @@
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadConfig } from './config';
+import { loadConfig, parseSilentAfterMinutes } from './config';
 import { generateSigningKeyPair } from '@platform/licensing';
 
 const KEYS = join(tmpdir(), 'admin-panel-keys');
@@ -73,6 +73,17 @@ describe('loadConfig', () => {
   it('accepts the port bounds 1 and 65535', () => {
     expect(loadConfig({ ...base, ADMIN_API_PORT: '1' }).port).toBe(1);
     expect(loadConfig({ ...base, ADMIN_API_PORT: '65535' }).port).toBe(65535);
+  });
+});
+
+describe('parseSilentAfterMinutes', () => {
+  it('defaults to 30 and reads an override', () => {
+    expect(parseSilentAfterMinutes({})).toBe(30);
+    expect(parseSilentAfterMinutes({ SILENT_AFTER_MINUTES: '45' })).toBe(45);
+  });
+
+  it.each(['', '4', '10081', '3x'])('throws naming SILENT_AFTER_MINUTES for %p', (bad) => {
+    expect(() => parseSilentAfterMinutes({ SILENT_AFTER_MINUTES: bad })).toThrow(/SILENT_AFTER_MINUTES/);
   });
 });
 

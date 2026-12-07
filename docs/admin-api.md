@@ -265,9 +265,10 @@ publicKey }], latestKeySetIssuedAt }`, newest first. Only public keys.
 
 `client.read`. `{ clients: { active, archived }, subscriptions: [{ productKey,
 trial, active, pastDue, suspended }], installations: { pending, active, revoked,
-silentOver24h }, outbox: { pending, stuck }, keys: { activeKeyId,
-lastRotationAt } }`. `silentOver24h` counts active installations with no
-heartbeat in 24 hours (or never).
+silent, silentAfterMinutes }, outbox: { pending, stuck }, keys: { activeKeyId,
+lastRotationAt } }`. `silent` counts active on-prem installations whose last
+heartbeat (or, before the first one, first licence or creation) is older than
+`silentAfterMinutes` (env `SILENT_AFTER_MINUTES`, default 30).
 
 ### GET /admin/v1/dashboard/trends
 

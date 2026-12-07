@@ -60,6 +60,9 @@ function intInRange(
 // Also read by the throttler module factory, which runs outside loadConfig.
 export const parseThrottleMultiplier = (env: NodeJS.ProcessEnv): number => intInRange(env, 'THROTTLE_MULTIPLIER', 1, 1, 1000);
 
+// Read by the dashboard, the fleet filter and the worker's silent sweep, none of which go through loadConfig.
+export const parseSilentAfterMinutes = (env: NodeJS.ProcessEnv): number => intInRange(env, 'SILENT_AFTER_MINUTES', 30, 5, 10080);
+
 export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
   return {
     port: intInRange(env, 'ADMIN_API_PORT', 4100, 1, 65535),

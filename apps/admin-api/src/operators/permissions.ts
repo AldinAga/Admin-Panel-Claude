@@ -21,6 +21,7 @@ export const PERMISSION_KEYS = [
   'key.rotate',
   'operator.manage',
   'outbox.manage',
+  'release.target',
 ] as const;
 export type PermissionKey = (typeof PERMISSION_KEYS)[number];
 

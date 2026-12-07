@@ -120,15 +120,15 @@ export default function DashboardPage() {
                 testId="kpi-installations"
                 label="Aktivne instalacije"
                 value={data.installations.active}
-                tone={data.installations.silentOver24h > 0 ? 'warning' : 'normal'}
+                tone={data.installations.silent > 0 ? 'warning' : 'normal'}
                 trend={{
                   testId: 'installations-silent',
-                  tone: data.installations.silentOver24h > 0 ? 'warning' : 'normal',
-                  direction: data.installations.silentOver24h > 0 ? 'down' : 'flat',
+                  tone: data.installations.silent > 0 ? 'warning' : 'normal',
+                  direction: data.installations.silent > 0 ? 'down' : 'flat',
                   text:
-                    data.installations.silentOver24h > 0
-                      ? `▼ ${data.installations.silentOver24h} utihnule preko 24 h`
-                      : 'nijedna utihnula preko 24 h',
+                    data.installations.silent > 0
+                      ? `▼ ${data.installations.silent} · Utihnule (> ${data.installations.silentAfterMinutes} min)`
+                      : `0 · Utihnule (> ${data.installations.silentAfterMinutes} min)`,
                 }}
                 spark={trends?.series.installationsActive}
                 sparkColor="var(--series-3)"
@@ -202,7 +202,7 @@ export default function DashboardPage() {
                       Instalacije nisu učitane.
                     </p>
                   ) : (
-                    <InstallationsList items={installations.data?.items ?? []} />
+                    <InstallationsList items={installations.data?.items ?? []} silentAfterMinutes={data.installations.silentAfterMinutes} />
                   )}
                 </Panel>
               )}

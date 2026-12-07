@@ -11,7 +11,7 @@ const base: Dashboard = {
     { productKey: 'hotel', trial: 3, active: 21, pastDue: 5, suspended: 2 },
     { productKey: 'pos', trial: 6, active: 31, pastDue: 7, suspended: 1 },
   ],
-  installations: { pending: 8, active: 42, revoked: 9, silentOver24h: 3 },
+  installations: { pending: 8, active: 42, revoked: 9, silent: 3, silentAfterMinutes: 30 },
   outbox: { pending: 11, stuck: 2 },
   keys: { activeKeyId: 'key-2026-10', lastRotationAt: '2026-09-15T08:30:00.000Z' },
 };
@@ -30,7 +30,7 @@ const baseTrends = (days: 7 | 30): DashboardTrends => {
 const emptyDashboard: Dashboard = {
   clients: { active: 0, archived: 0 },
   subscriptions: [],
-  installations: { pending: 0, active: 0, revoked: 0, silentOver24h: 0 },
+  installations: { pending: 0, active: 0, revoked: 0, silent: 0, silentAfterMinutes: 30 },
   outbox: { pending: 0, stuck: 0 },
   keys: { activeKeyId: null, lastRotationAt: null },
 };
@@ -188,11 +188,11 @@ describe('DashboardPage', () => {
     expect((await screen.findByTestId('outbox-stuck')).getAttribute('data-tone')).toBe('warning');
     const silent = screen.getByTestId('installations-silent');
     expect(silent.getAttribute('data-tone')).toBe('warning');
-    expect(silent.textContent).toContain('utihnule preko 24 h');
+    expect(silent.textContent).toContain('Utihnule (> 30 min)');
   });
 
   it('does not warn when nothing is stuck or silent', async () => {
-    dashboard = { ...base, outbox: { pending: 0, stuck: 0 }, installations: { ...base.installations, silentOver24h: 0 } };
+    dashboard = { ...base, outbox: { pending: 0, stuck: 0 }, installations: { ...base.installations, silent: 0 } };
     renderPage();
     expect((await screen.findByTestId('outbox-stuck')).getAttribute('data-tone')).toBe('normal');
     expect(screen.getByTestId('installations-silent').getAttribute('data-tone')).toBe('normal');
