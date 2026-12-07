@@ -152,6 +152,24 @@ describe('crash reports (e2e)', () => {
       expect((await rows())[0].context).toEqual({ user: 'ana', apiToken: '[redacted]', nested: [{ Password: '[redacted]', ok: 1 }], Authorization: '[redacted]' });
     });
 
+    it('the scrub also covers api_key, apikey, cookie, session, private_key names, any case, inside arrays', async () => {
+      const i = await inst();
+      const context = { api_key: 'a', APIKey: 'b', Cookie: 'c', sessionId: 'd', private_key: 'e', list: [{ API_KEY: 'f', ok: 1 }, [{ Set_Cookie: 'g' }]], keep: 'x' };
+      expect((await report(i, good(i.seed.productKey, { context }))).status).toBe(202);
+      const R = '[redacted]';
+      expect((await rows())[0].context).toEqual({ api_key: R, APIKey: R, Cookie: R, sessionId: R, private_key: R, list: [{ API_KEY: R, ok: 1 }, [{ Set_Cookie: R }]], keep: 'x' });
+    });
+
+    it('a deeply nested context is 422, not 500', async () => {
+      const i = await inst();
+      const depth = 20_000;
+      const body = `{"product":"${i.seed.productKey}","version":"1","occurredAt":"${new Date(Date.now() - MINUTE).toISOString()}","message":"m","context":{"a":${'['.repeat(depth)}${']'.repeat(depth)}}}`;
+      const res = await post(i, '/v1/crash-reports', body);
+      expect(res.status).toBe(422);
+      expect(res.body.code).toBe('validation_error');
+      expect(await rows()).toHaveLength(0);
+    });
+
     it('occurredAt 10 minutes in the future is 422 invalid_timestamp; 1 minute ahead is accepted', async () => {
       const i = await inst();
       const res = await report(i, good(i.seed.productKey, { occurredAt: new Date(Date.now() + 10 * MINUTE).toISOString() }));
@@ -313,6 +331,15 @@ describe('crash reports (e2e)', () => {
         await report(i, good(i.seed.productKey));
         await report(i, good(i.seed.productKey));
         expect(await rows()).toHaveLength(3);
+      });
+
+      it('five identical reports fired in parallel store one row and all answer the same id', async () => {
+        const i = await inst();
+        const results = await Promise.all(Array.from({ length: 5 }, () => report(i, good(i.seed.productKey, { reportId: RID }))));
+        expect(results).toHaveLength(5);
+        expect(results.map((r) => r.status)).toEqual([202, 202, 202, 202, 202]);
+        expect(new Set(results.map((r) => r.body.id)).size).toBe(1);
+        expect(await rows()).toHaveLength(1);
       });
 
       it('the same reportId from another installation is a separate report', async () => {

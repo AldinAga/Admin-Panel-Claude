@@ -15,6 +15,8 @@ import type { InstallationRow } from './installation-auth.guard';
 // Subscription states that still earn a fresh lease. suspended and cancelled
 // get their last licence back unchanged (their end is already in it).
 const REFRESHABLE_STATUSES = ['trial', 'active', 'past_due'];
+// Largest step a heartbeat seq may take above the stored one (poisoning guard, docs/installation-api.md).
+const MAX_SEQ_JUMP = 1_000_000;
 
 export interface CurrentLicense {
   revision: number;
@@ -141,9 +143,20 @@ export class InstallationApiService {
             eq(schema.installation.id, installation.id),
             eq(schema.installation.status, 'active'),
             sql`(${schema.installation.lastHeartbeatSeq} IS NULL OR ${schema.installation.lastHeartbeatSeq} < ${fields.seq})`,
+            // Poisoning guard: a seq far above the stored one would make every later honest beat a repeat.
+            sql`${fields.seq} <= coalesce(${schema.installation.lastHeartbeatSeq}, 0) + ${MAX_SEQ_JUMP}`,
           ))
           .returning({ id: schema.installation.id });
         fresh = claimed.length > 0;
+        if (!fresh) {
+          const [cur] = await tx
+            .select({ seq: schema.installation.lastHeartbeatSeq })
+            .from(schema.installation)
+            .where(and(eq(schema.installation.id, installation.id), eq(schema.installation.status, 'active')));
+          if (cur && fields.seq > (cur.seq ?? 0) + MAX_SEQ_JUMP) {
+            throw new DomainError('seq_out_of_range', `Polje "seq" ne sme biti veće od poslednje primljene vrednosti za više od ${MAX_SEQ_JUMP}.`, 422);
+          }
+        }
       }
       const updated = await tx
         .update(schema.installation)

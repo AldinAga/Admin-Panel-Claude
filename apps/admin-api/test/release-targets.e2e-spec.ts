@@ -236,7 +236,8 @@ describe('release targets (e2e)', () => {
     await db.update(schema.installation).set({ kind: 'hosted' }).where(eq(schema.installation.id, hosted.installationId));
     const revoked = await inst({ installationStatus: 'revoked' });
     for (const i of [hosted, revoked]) {
-      await http().patch(`/admin/v1/installations/${i.installationId}/channel`).set(auth(support)).send({ channel: 'beta' }).expect(422);
+      const res = await http().patch(`/admin/v1/installations/${i.installationId}/channel`).set(auth(support)).send({ channel: 'beta' }).expect(422);
+      expect(res.body.code).toBe('installation_not_eligible');
       const [row] = await db.select().from(schema.installation).where(eq(schema.installation.id, i.installationId));
       expect(row.releaseChannel).toBe('stable');
     }
@@ -255,6 +256,51 @@ describe('release targets (e2e)', () => {
 
     await setProtocol(i.installationId, 2);
     await http().patch(`/admin/v1/installations/${i.installationId}/channel`).set(auth(support)).send({ channel: 'beta' }).expect(200);
+  });
+
+  // Lock order is product row, then installation row, in both setChannel and the channel setTarget.
+  it('PATCH channel waits for the product row lock that a channel target change holds', async () => {
+    const i = await inst();
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const gotLock = new Promise<void>((r) => (locked = r));
+    const holder = db.transaction(async (tx) => {
+      await tx.select({ id: schema.product.id }).from(schema.product).where(eq(schema.product.id, i.seed.productId)).for('no key update');
+      locked();
+      await held;
+    });
+    await gotLock;
+    let done = false;
+    const patch = http().patch(`/admin/v1/installations/${i.installationId}/channel`).set(auth(support)).send({ channel: 'beta' }).then((r) => { done = true; return r; });
+    await new Promise((r) => setTimeout(r, 500));
+    expect(done).toBe(false);
+    release();
+    await holder;
+    expect((await patch).status).toBe(200);
+  });
+
+  it('a channel switch racing a beta target change never leaves an incompatible installation on beta', async () => {
+    for (let n = 0; n < 5; n++) {
+      await resetDb(db);
+      await keys.rotate(SYSTEM_ACTOR);
+      support = await loginToken(app, await seedOperator(db, { email: 'support@example.com', roles: ['support'] }));
+      const i = await inst();
+      await setProtocol(i.installationId, 1);
+      const old = await addRelease(i.seed.productId, '2.0.0', 1, 3);
+      const next = await addRelease(i.seed.productId, '3.0.0', 2, 3);
+      await setTarget({ releaseId: old.id, channel: 'beta' }).expect(200);
+      const [a, b] = await Promise.all([
+        http().patch(`/admin/v1/installations/${i.installationId}/channel`).set(auth(support)).send({ channel: 'beta' }),
+        setTarget({ releaseId: next.id, channel: 'beta' }),
+      ]);
+      expect([a.status, b.status].every((s) => s === 200 || s === 409)).toBe(true);
+      expect(a.status === 200 && b.status === 200).toBe(false);
+      const [row] = await db.select().from(schema.installation).where(eq(schema.installation.id, i.installationId));
+      const [t] = await db.select().from(schema.releaseTarget);
+      const [rel] = await db.select().from(schema.release).where(eq(schema.release.id, t.releaseId));
+      if (row.releaseChannel === 'beta') expect(row.protocolVersion! >= rel.protocolMin && row.protocolVersion! <= rel.protocolMax).toBe(true);
+    }
   });
 
   it('PATCH channel: unknown installation -> 404, bad channel -> 422', async () => {

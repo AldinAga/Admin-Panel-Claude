@@ -223,7 +223,7 @@ export class InstallationsService {
       // not come back to life by presenting its code.
       const activated = await tx
         .update(schema.installation)
-        .set({ status: 'active', publicKey })
+        .set({ status: 'active', publicKey, lastHeartbeatSeq: null })
         .where(and(eq(schema.installation.id, installationId), eq(schema.installation.status, 'pending')))
         .returning({ id: schema.installation.id });
       if (activated.length === 0) {
