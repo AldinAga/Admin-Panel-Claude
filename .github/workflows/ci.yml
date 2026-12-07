@@ -15,11 +15,16 @@ name: CI
 on:
   pull_request:
     branches: [master]
+  # A merge to master is tested too, so a green PR that went red after merging
+  # (two PRs that each pass alone) is seen on the commit that caused it.
+  push:
+    branches: [master]
   workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Master runs are never cancelled, so every merged commit keeps its own result.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 permissions:
   contents: read
@@ -65,7 +70,14 @@ jobs:
         if: always()
         run: psql -d postgres -c "DROP DATABASE IF EXISTS \"${DATABASE_URL##*/}\" WITH (FORCE)"
 
-  # The Playwright suite (`pnpm test:e2e`) is intentionally not wired up yet: it
-  # builds admin-api, admin-worker and admin-web and starts servers on fixed ports,
-  # which needs port isolation before it can share a runner with the POS browser
-  # job. Add it as a separate job once those ports are configurable.
+  # The Playwright suite (`pnpm test:e2e`) is intentionally not wired up yet.
+  # Ports are no longer the blocker: apps/admin-web/e2e/ports.ts reads
+  # E2E_WEB_PORT, E2E_API_PORT and E2E_DATABASE_URL, so a job could pass ports
+  # derived from the run id and a database named admin_ci_<run>_e2e_test on
+  # postgres-test-claude. What is missing, and cannot be checked from this
+  # repository, is a browser on the runner: ci-runner-claude is an unprivileged
+  # node:20-bookworm-slim container, `playwright install chromium` needs its
+  # system libraries (root, apt) and a download the runner may not be allowed,
+  # and the same runner serves the POS browser job. Add the job once the runner
+  # image ships Chromium and its libraries (or a Playwright image runs it), then
+  # set the three variables above and run `pnpm --filter admin-web test:e2e`.
