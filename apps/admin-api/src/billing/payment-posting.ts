@@ -66,6 +66,25 @@ async function lockInvoices(tx: Tx, ids: string[]): Promise<void> {
   if (rows.length !== ids.length) throw new DomainError('invoice_not_found', 'Faktura nije pronađena.', 404);
 }
 
+// F7: a paid invoice that leaves the subscription period alone (cancelled subscription, or the period already
+// reaches the invoice's end) is written down, so "paid but nothing extended" can be explained afterwards.
+async function auditPeriodKept(tx: Tx, invoiceId: string, actor: Actor): Promise<void> {
+  const { rows } = await tx.execute<{ id: string; status: string; current_period_end: Date; invoice_period_end: Date }>(sql`
+    SELECT s.id, s.status, s.current_period_end, i.period_end AS invoice_period_end
+    FROM invoice i JOIN subscription s ON s.id = i.subscription_id WHERE i.id = ${invoiceId}::uuid`);
+  if (rows.length === 0) return;
+  await audit.record(tx, {
+    actorType: 'operator',
+    actorId: actor.id,
+    action: 'subscription.extend_skipped',
+    entityType: 'subscription',
+    entityId: rows[0].id,
+    before: null,
+    after: { invoiceId, status: rows[0].status, currentPeriodEnd: rows[0].current_period_end, invoicePeriodEnd: rows[0].invoice_period_end },
+    ip: actor.ip,
+  });
+}
+
 export async function postPayment(tx: Tx, input: PostPaymentInput, actor: Actor): Promise<PostedPayment> {
   let amountMinor: number;
   let currency: Currency;
@@ -105,6 +124,12 @@ export async function postPayment(tx: Tx, input: PostPaymentInput, actor: Actor)
   const state = new Map<string, InvoiceState>();
   if (ids.length > 0) {
     await lockInvoices(tx, ids);
+    // F1: every affected subscription, ascending id, before any extension takes the feed lock. The extension
+    // then finds its row already locked, so invoice -> subscription(s, id asc) -> FEED_LOCK holds across invoices.
+    await tx.execute(sql`
+      SELECT id FROM subscription
+      WHERE id IN (SELECT subscription_id FROM invoice WHERE id IN (${idList(ids)}))
+      ORDER BY id FOR NO KEY UPDATE`);
     for (const [id, s] of await readInvoiceState(tx, ids)) state.set(id, s);
     for (const a of allocations) {
       const inv = state.get(a.invoiceId)!;
@@ -134,7 +159,7 @@ export async function postPayment(tx: Tx, input: PostPaymentInput, actor: Actor)
       UPDATE invoice SET status = 'paid', paid_at = now() WHERE id = ${a.invoiceId} AND status = 'issued' RETURNING id`);
     if (flipped.rows.length === 0) continue;
     newlyPaid.push(a.invoiceId);
-    await extendForPaidInvoice(tx, a.invoiceId, actor);
+    if (!(await extendForPaidInvoice(tx, a.invoiceId, actor))) await auditPeriodKept(tx, a.invoiceId, actor);
   }
 
   let periodElapsed = false;

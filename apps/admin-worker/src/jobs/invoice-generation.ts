@@ -33,7 +33,7 @@ export async function generateInvoices(db: Db, env: NodeJS.ProcessEnv): Promise<
       AND s.status IN ('trial', 'active', 'past_due')
       AND (s.cancel_at IS NULL OR s.cancel_at > s.current_period_end)
       AND s.current_period_end BETWEEN now() - make_interval(days => pr.grace_days) AND now() + make_interval(days => ${config.leadDays}::int)
-      AND NOT EXISTS (SELECT 1 FROM invoice i WHERE i.subscription_id = s.id AND i.period_start = s.current_period_end AND i.status <> 'void')
+      AND NOT EXISTS (SELECT 1 FROM invoice i WHERE i.subscription_id = s.id AND i.period_start = s.current_period_end)
     ORDER BY s.current_period_end
     LIMIT ${BATCH}`);
   let issued = 0;

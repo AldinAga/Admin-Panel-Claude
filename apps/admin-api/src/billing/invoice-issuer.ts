@@ -17,7 +17,13 @@ const audit = new AuditService();
 const periodStartOf = (mode: InvoiceMode): SQL =>
   mode === 'renew' ? sql`(date_trunc('day', now() AT TIME ZONE 'Europe/Belgrade') AT TIME ZONE 'Europe/Belgrade')` : sql`s.current_period_end`;
 
-const notFound = () => new DomainError('subscription_not_found', 'Pretplata nije pronađena.', 404);
+// F3: the month/year step is taken on the Belgrade wall clock, so the result does not depend on the session
+// TimeZone (a timestamptz plus a month steps in the session zone: 1 March Belgrade + 1 month ended 28 March under UTC).
+// B23: plain interval arithmetic; month-end starts drift (Jan 31 -> Feb 28 -> Mar 28).
+export const addPeriodSql = (start: SQL, period: SQL): SQL =>
+  sql`(((${start}) AT TIME ZONE 'Europe/Belgrade' + CASE WHEN ${period} = 'year' THEN interval '1 year' ELSE interval '1 month' END) AT TIME ZONE 'Europe/Belgrade')`;
+
+const notFound =() => new DomainError('subscription_not_found', 'Pretplata nije pronađena.', 404);
 const notBillable = () => new DomainError('not_billable', 'Za ovu pretplatu se ne izdaje faktura (besplatan plan ili otkazana pretplata).', 422);
 const exists = () => new DomainError('invoice_exists', 'Faktura za taj period već postoji.', 409);
 
@@ -41,7 +47,7 @@ type Loaded = {
 // number, the invoice, its line and the audit row commit together or not at all.
 export async function issueInvoice(
   tx: Tx,
-  input: { subscriptionId: string; mode: InvoiceMode },
+  input: { subscriptionId: string; mode: InvoiceMode; force?: boolean },
   actor: Actor | null,
   config: BillingConfig,
 ): Promise<{ id: string }> {
@@ -76,6 +82,13 @@ export async function issueInvoice(
     SELECT 1 FROM invoice i JOIN subscription s ON s.id = i.subscription_id
     WHERE s.id = ${input.subscriptionId}::uuid AND i.status <> 'void' AND (i.period_start = ${periodStartOf(input.mode)}${covers})`);
   if (dup.rows.length > 0) throw exists();
+  // F4: an older unpaid invoice would keep its reminders going and could no longer move the period once this one is paid.
+  if (input.mode === 'renew' && !input.force) {
+    const open = await tx.execute(sql`SELECT 1 FROM invoice WHERE subscription_id = ${input.subscriptionId}::uuid AND status = 'issued' LIMIT 1`);
+    if (open.rows.length > 0) {
+      throw new DomainError('unpaid_invoice_exists', 'Za ovu pretplatu postoji neplaćena faktura. Stornirajte je ili potvrdite novu fakturu (force).', 409);
+    }
+  }
 
   const { number } = await nextInvoiceNumber(tx);
   const reference = reference97(number.replace('-', ''));
@@ -103,8 +116,7 @@ export async function issueInvoice(
       JOIN plan p ON p.id = s.plan_id
       CROSS JOIN LATERAL (SELECT ${periodStartOf(input.mode)} AS ps, (now() AT TIME ZONE 'Europe/Belgrade')::date AS today) a
       CROSS JOIN LATERAL (SELECT a.ps, a.today,
-                                 -- B23: plain interval arithmetic; month-end starts drift (Jan 31 -> Feb 28 -> Mar 28).
-                                 CASE WHEN p.period = 'year' THEN a.ps + interval '1 year' ELSE a.ps + interval '1 month' END AS pe) x
+                                 ${addPeriodSql(sql`a.ps`, sql`p.period`)} AS pe) x
       WHERE s.id = ${input.subscriptionId}::uuid
       RETURNING id, period_start::text, period_end::text, due_date::text`);
     created = rows[0];

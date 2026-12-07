@@ -106,6 +106,19 @@ describe('payments (e2e)', () => {
     }
   });
 
+  it('F7: a paid invoice that does not move the period (cancelled subscription) leaves an extend_skipped audit row', async () => {
+    const b = await seedBillable(db, { status: 'cancelled', periodEnd: new Date(Date.now() + 2 * DAY) });
+    const inv = await seedIssuedInvoice(db, { subscriptionId: b.subscriptionId, totalMinor: 100_000 });
+    expect((await pay(finance, b, 100_000, [{ invoiceId: inv.invoiceId, amountMinor: 100_000 }])).status).toBe(201);
+    expect((await invoiceRow(inv.invoiceId)).status).toBe('paid');
+    expect(await auditCount('subscription.extend')).toBe(0);
+    expect(await auditCount('subscription.extend_skipped')).toBe(1);
+    const row = (await db.execute<{ entity_id: string; after: { invoiceId: string; status: string } }>(
+      sql`SELECT entity_id, after FROM audit_event WHERE action = 'subscription.extend_skipped'`)).rows[0];
+    expect(row.entity_id).toBe(b.subscriptionId);
+    expect(row.after).toMatchObject({ invoiceId: inv.invoiceId, status: 'cancelled' });
+  });
+
   it('a partial payment leaves the invoice open and the period alone; the second payment completes and extends once', async () => {
     const b = await seedBillable(db, { periodEnd: new Date(Date.now() + 2 * DAY) });
     const inv = await seedIssuedInvoice(db, { subscriptionId: b.subscriptionId, totalMinor: 100_000 });
@@ -398,6 +411,23 @@ describe('payments (e2e)', () => {
       expect(await rowsOf('payment')).toBe(2);
       expect((await invoiceRow(i1.invoiceId)).status).toBe('paid');
       expect((await invoiceRow(i2.invoiceId)).status).toBe('paid');
+    });
+  });
+
+  describe('post-exact amount check (F10)', () => {
+    it('refuses a line whose flag went stale: the open amount is larger than the line now', async () => {
+      const b = await seedBillable(db, { periodEnd: new Date(Date.now() + 2 * DAY) });
+      const inv = await seedIssuedInvoice(db, { subscriptionId: b.subscriptionId, totalMinor: 10_000 });
+      const earlier = await seedPayment(db, { clientId: b.clientId, invoiceId: inv.invoiceId, amountMinor: 4_000 });
+      // Open amount was 6 000 when the import flagged the line as exact ...
+      const line = await seedBankImportLine(db, finance.op.id, { amountMinor: 6_000, reference: inv.reference, status: 'suggested', suggestedInvoiceId: inv.invoiceId, matchExact: true });
+      // ... and the 4 000 payment is reversed afterwards, so the line no longer pays the invoice in full.
+      await db.execute(sql`UPDATE payment SET status = 'reversed', reversed_at = now(), reverse_reason = 'test' WHERE id = ${earlier.paymentId}`);
+      const res = await http().post(`/admin/v1/bank-imports/${line.importId}/post-exact`).set('Authorization', `Bearer ${finance.token}`);
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ posted: 0, failed: [{ lineId: line.lineId, code: 'amount_mismatch' }] });
+      expect(await rowsOf('payment')).toBe(1);
+      expect(await count(sql`SELECT count(*) AS n FROM bank_statement_line WHERE id = ${line.lineId} AND status = 'suggested'`)).toBe(1);
     });
   });
 

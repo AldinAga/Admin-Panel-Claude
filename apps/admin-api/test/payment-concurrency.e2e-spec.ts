@@ -4,6 +4,7 @@ import { sql } from 'drizzle-orm';
 import request from 'supertest';
 import { Db, Tx } from '../src/db/database.module';
 import { postPayment } from '../src/billing/payment-posting';
+import { recordSubscriptionChange } from '../src/licenses/outbox';
 import { createTestApp, loginToken, seedOperator, totpFor } from './app-harness';
 import { Billable, seedBankImportLine, seedBillable, seedIssuedInvoice } from './billing-fixtures';
 
@@ -186,6 +187,47 @@ describe('payment concurrency (real Postgres)', () => {
     expect(moved).toBe(1);
     expect(posted.periodElapsed).toBe(false);
     expect(await finalState(b.subscriptionId)).toEqual({ status: 'active', matches: true });
+  });
+
+  it('F1: a payment over two subscriptions locks both before the feed lock, so a sweeper holding the second one cannot deadlock it', async () => {
+    // The old code extended in invoice-id order, so the sweeper must hold the subscription of the LARGER invoice id.
+    const [x, y] = (await Promise.all([lapsed(), lapsed()])).sort((p, q) => (p.inv.invoiceId < q.inv.invoiceId ? -1 : 1));
+    const input = {
+      source: 'manual' as const,
+      clientId: x.b.clientId,
+      amountMinor: 200_000,
+      currency: 'RSD' as const,
+      receivedOn: await today(),
+      reference: '',
+      note: '',
+      allocations: [{ invoiceId: x.inv.invoiceId, amountMinor: 100_000 }, { invoiceId: y.inv.invoiceId, amountMinor: 100_000 }],
+    };
+    // One client owns both invoices (the payment checks that).
+    await db.execute(sql`UPDATE invoice SET client_id = ${x.b.clientId}::uuid WHERE id = ${y.inv.invoiceId}::uuid`);
+    const holdY = deferred();
+    const release = deferred();
+    const sweeper = db.transaction(async (tx) => {
+      await lockTimeout(tx);
+      await tx.execute(sql`SELECT id FROM subscription WHERE id IN (${y.b.subscriptionId}::uuid) FOR NO KEY UPDATE`);
+      holdY.resolve();
+      await release.promise;
+      // What the expiry sweep does next: take the feed lock.
+      await recordSubscriptionChange(tx, { productId: y.b.productId, clientId: y.b.clientId, subscriptionId: y.b.subscriptionId, kind: 'updated' });
+    });
+    await holdY.promise;
+    const payTx = db.transaction(async (tx) => {
+      await lockTimeout(tx);
+      return postPayment(tx, input, actor());
+    });
+    try {
+      await waitUntilBlocked();
+    } finally {
+      release.resolve();
+    }
+    // Old code: the payment already holds the feed lock while it waits for Y, the sweeper wants it: deadlock.
+    await expect(sweeper).resolves.toBeUndefined();
+    await expect(payTx).resolves.toMatchObject({ id: expect.any(String) });
+    expect((await db.execute<{ n: string }>(sql`SELECT count(*) AS n FROM invoice WHERE status = 'paid'`)).rows[0].n).toBe('2');
   });
 
   it('Review Focus 3: payment first, sweep second: the sweep skips the locked row and the payment ends active', async () => {

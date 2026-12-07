@@ -31,7 +31,9 @@ Transitions:
 
 One live invoice per subscription and period start: a unique index on `(subscription_id, period_start)`
 for every status except `void` makes a second invoice for the same period impossible. After a void,
-the period can be invoiced again with a new number.
+the period can be invoiced again by hand (`POST /invoices`) with a new number. The automatic job never
+does this: it skips a period that has any invoice, void ones included, so a void is never undone by the
+next sweep.
 
 ### What an invoice contains
 
@@ -92,7 +94,7 @@ to the owner) and whether the owner is in the VAT system at all. The owner suppl
 Job `invoice-generation`, hourly, only when `BILLING_AUTO_INVOICE=true` and all five seller variables are set.
 
 - B1, lead days: `BILLING_LEAD_DAYS` (default 10, range 0 to 60). The next-period invoice is created that many days before `current_period_end`.
-- Selected subscriptions: plan price above 0; status `trial`, `active` or `past_due`; `cancel_at` empty or after the period end; no non-void invoice for `period_start = current_period_end`; and `current_period_end` between `now - graceDays` of the product and `now + lead days`.
+- Selected subscriptions: plan price above 0; status `trial`, `active` or `past_due`; `cancel_at` empty or after the period end; no invoice of any status (void included) for `period_start = current_period_end`; and `current_period_end` between `now - graceDays` of the product and `now + lead days`.
 - Skipped on purpose: `suspended` and older lapsed subscriptions, and cancelled ones. The operator issues a `renew` invoice by hand for those.
 - At most 100 subscriptions per run. Each one runs in its own transaction, so one failure (logged with the subscription id) rolls back only its own number and the batch goes on.
 - Without a seller the job logs a warning once per run and writes nothing.
@@ -113,7 +115,7 @@ The checklist is right below.
 Manual issuing (`POST /invoices`) needs no switch, only the seller:
 
 - `mode: "next"`: `period_start` is the subscription's `current_period_end`.
-- `mode: "renew"`: `period_start` is midnight today in Europe/Belgrade. Allowed only when the paid period is over. While it still runs the answer is `422 not_billable`. A double click collides on the unique index, and a renew also collides with any live invoice that still covers today (`409 invoice_exists`).
+- `mode: "renew"`: `period_start` is midnight today in Europe/Belgrade. Allowed only when the paid period is over. While it still runs the answer is `422 not_billable`. A double click collides on the unique index, and a renew also collides with any live invoice that still covers today (`409 invoice_exists`). A renew is also refused while an older unpaid (`issued`) invoice exists for the subscription (`409 unpaid_invoice_exists`): void it first, or send `force: true` in the body to issue anyway.
 - Free plans (price 0) and cancelled subscriptions answer `422 not_billable`. A missing seller answers `422 seller_not_configured`.
 
 ### Staging first-run checklist
@@ -122,7 +124,7 @@ Manual issuing (`POST /invoices`) needs no switch, only the seller:
 2. Set the five `BILLING_SELLER_*` values and `BILLING_AUTO_INVOICE=true` in the worker environment (the compose file does not pass them yet).
 3. Count the candidates first: subscriptions with a paid plan, status `trial`, `active` or `past_due`, whose period ends in the next 10 days or ended within the grace days.
 4. After the first hour, look at `GET /admin/v1/invoices`. Expect `sef`, `pdf` and `email` to end `failed` with the three `*_not_configured` codes.
-5. To undo: void the invoices you do not want (needs a fresh TOTP each). The numbers stay used.
+5. To undo: void the invoices you do not want (needs a fresh TOTP each). The numbers stay used. A voided period is not invoiced again automatically; to bill it, issue it by hand.
 6. To stop: set `BILLING_AUTO_INVOICE=false` and restart the worker. Existing invoices stay.
 
 ## Payments and period extension
@@ -144,7 +146,7 @@ Period extension (B10), in the same transaction as the allocation that completes
 2. If the invoice's `period_end` is after the subscription's `current_period_end`, the subscription period becomes the invoice's period (`period_start` to `period_end`). An invoice for an older period never moves the period back.
 3. If the new end is after now and the status is `trial`, `past_due` or `suspended`, the status becomes `active`.
 4. A `cancelled` subscription is never changed, although the invoice is still marked paid.
-5. A change writes audit `subscription.extend` (actor: the operator who posted), a change-feed row and the outbox event `subscription.changed`. The outbox worker then reissues the licences with the new `valid_until`. This is the same path as every other subscription change.
+5. A change writes audit `subscription.extend` (actor: the operator who posted), a change-feed row and the outbox event `subscription.changed`. The outbox worker then reissues the licences with the new `valid_until`. This is the same path as every other subscription change. When a paid invoice leaves the period alone (cancelled subscription, or the period already reaches the invoice's end), audit `subscription.extend_skipped` records the invoice and the period instead.
 
 B28, a payment that arrives after the paid period fully passed: the invoice is paid and the period moves to
 the invoice's period, but the new end is already in the past, so the status stays `past_due` or `suspended`.

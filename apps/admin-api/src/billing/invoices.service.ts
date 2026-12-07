@@ -253,14 +253,15 @@ export class InvoicesService {
 
   async create(body: unknown, actor: Actor): Promise<InvoiceDetail> {
     const b = asRecord(body);
-    rejectUnknownFields(b, ['subscriptionId', 'mode']);
+    rejectUnknownFields(b, ['subscriptionId', 'mode', 'force']);
     if (typeof b.subscriptionId !== 'string' || !UUID.test(b.subscriptionId)) {
       throw unprocessable('Polje "subscriptionId" mora biti ispravan identifikator pretplate.');
     }
     if (typeof b.mode !== 'string' || !(INVOICE_MODES as readonly string[]).includes(b.mode)) {
       throw unprocessable('Polje "mode" mora biti "next" ili "renew".');
     }
-    const input = { subscriptionId: b.subscriptionId, mode: b.mode as 'next' | 'renew' };
+    if (b.force !== undefined && typeof b.force !== 'boolean') throw unprocessable('Polje "force" mora biti true ili false.');
+    const input = { subscriptionId: b.subscriptionId, mode: b.mode as 'next' | 'renew', force: b.force === true };
     const { id } = await withTransaction(this.db, (tx) => issueInvoice(tx, input, actor, this.config));
     return this.get(id);
   }

@@ -220,12 +220,19 @@ export class PaymentsService {
   async postExact(importId: string, actor: Actor): Promise<PostExactResult> {
     const result: PostExactResult = { posted: 0, failed: [] };
     if (!isUuid(importId)) return result;
-    const { rows } = await this.db.execute<{ id: string; amount_minor: string; invoice_id: string; client_id: string }>(sql`
-      SELECT l.id, l.amount_minor::text AS amount_minor, i.id AS invoice_id, i.client_id
+    // F10: match_exact was computed at import time; the open amount is read again here, and the line must still pay it in full.
+    const { rows } = await this.db.execute<{ id: string; amount_minor: string; invoice_id: string; client_id: string; open_minor: string }>(sql`
+      SELECT l.id, l.amount_minor::text AS amount_minor, i.id AS invoice_id, i.client_id,
+             (i.total_minor - coalesce((SELECT sum(a.amount_minor) FROM payment_allocation a JOIN payment p ON p.id = a.payment_id
+                                        WHERE a.invoice_id = i.id AND p.status = 'posted'), 0))::text AS open_minor
       FROM bank_statement_line l JOIN invoice i ON i.id = l.suggested_invoice_id
       WHERE l.import_id = ${importId} AND l.status = 'suggested' AND l.match_exact
       ORDER BY l.line_no`);
     for (const line of rows) {
+      if (safeInt(line.amount_minor) !== safeInt(line.open_minor)) {
+        result.failed.push({ lineId: line.id, code: 'amount_mismatch' });
+        continue;
+      }
       try {
         await withTransaction(this.db, (tx) =>
           postPayment(

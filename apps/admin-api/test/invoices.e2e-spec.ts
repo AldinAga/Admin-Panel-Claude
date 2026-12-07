@@ -41,7 +41,7 @@ describe('invoices (e2e)', () => {
 
       const [sub] = await q<{ ps: string; pe: string; due: string; issue: string }>(sql`
         SELECT to_char(current_period_end AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS ps,
-               to_char((current_period_end + interval '1 month') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS pe,
+               to_char(((current_period_end AT TIME ZONE 'Europe/Belgrade' + interval '1 month') AT TIME ZONE 'Europe/Belgrade') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS pe,
                to_char(current_period_end AT TIME ZONE 'Europe/Belgrade', 'YYYY-MM-DD') AS due,
                to_char(now() AT TIME ZONE 'Europe/Belgrade', 'YYYY-MM-DD') AS issue
         FROM subscription WHERE id = ${b.subscriptionId}`);
@@ -87,7 +87,7 @@ describe('invoices (e2e)', () => {
       const c = await post(fin.token, 'invoices', { subscriptionId: bare.subscriptionId, mode: 'next' });
       expect([a.status, c.status]).toEqual([201, 201]);
       const [row] = await q<{ ok: boolean }>(sql`
-        SELECT (i.period_end = s.current_period_end + interval '1 year') AS ok
+        SELECT (i.period_end = (s.current_period_end AT TIME ZONE 'Europe/Belgrade' + interval '1 year') AT TIME ZONE 'Europe/Belgrade') AS ok
         FROM invoice i JOIN subscription s ON s.id = i.subscription_id WHERE i.id = ${a.body.id}`);
       expect(row.ok).toBe(true);
       expect(c.body).toMatchObject({ sefStatus: 'not_applicable', emailStatus: 'not_applicable', pdfStatus: 'pending' });
@@ -136,6 +136,30 @@ describe('invoices (e2e)', () => {
       await post(fin.token, `invoices/${next.body.id}/void`, { reason: 'Pogresna faktura' }).set('X-TOTP', await totpFor(fin.op.totpSecret));
       const renewed = await post(fin.token, 'invoices', { subscriptionId: lapsed.subscriptionId, mode: 'renew' });
       expect(renewed.status).toBe(201);
+    });
+
+    it('F4: renew is refused while an older unpaid invoice exists, unless force is true; a paid or void one does not block', async () => {
+      await boot();
+      const fin = await as('finance');
+      const make = async (status: 'issued' | 'paid' | 'void') => {
+        const b = await seedBillable(db, { status: 'past_due', periodEnd: inDays(-60) });
+        await seedIssuedInvoice(db, { subscriptionId: b.subscriptionId, totalMinor: 100_000, status });
+        return b;
+      };
+      const unpaid = await make('issued');
+      const refused = await post(fin.token, 'invoices', { subscriptionId: unpaid.subscriptionId, mode: 'renew' });
+      expect([refused.status, refused.body.code]).toEqual([409, 'unpaid_invoice_exists']);
+      expect(await q(sql`SELECT 1 FROM invoice WHERE subscription_id = ${unpaid.subscriptionId}`)).toHaveLength(1);
+      const badForce = await post(fin.token, 'invoices', { subscriptionId: unpaid.subscriptionId, mode: 'renew', force: 'yes' });
+      expect(badForce.status).toBe(422);
+      const forced = await post(fin.token, 'invoices', { subscriptionId: unpaid.subscriptionId, mode: 'renew', force: true });
+      expect(forced.status).toBe(201);
+
+      for (const status of ['paid', 'void'] as const) {
+        const b = await make(status);
+        const res = await post(fin.token, 'invoices', { subscriptionId: b.subscriptionId, mode: 'renew' });
+        expect([status, res.status]).toEqual([status, 201]);
+      }
     });
 
     it('a second next for the same period is a 409 invoice_exists, a voided one frees the period', async () => {
