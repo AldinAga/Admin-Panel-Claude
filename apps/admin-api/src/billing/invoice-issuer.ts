@@ -47,7 +47,7 @@ type Loaded = {
 // number, the invoice, its line and the audit row commit together or not at all.
 export async function issueInvoice(
   tx: Tx,
-  input: { subscriptionId: string; mode: InvoiceMode },
+  input: { subscriptionId: string; mode: InvoiceMode; force?: boolean },
   actor: Actor | null,
   config: BillingConfig,
 ): Promise<{ id: string }> {
@@ -82,6 +82,13 @@ export async function issueInvoice(
     SELECT 1 FROM invoice i JOIN subscription s ON s.id = i.subscription_id
     WHERE s.id = ${input.subscriptionId}::uuid AND i.status <> 'void' AND (i.period_start = ${periodStartOf(input.mode)}${covers})`);
   if (dup.rows.length > 0) throw exists();
+  // F4: an older unpaid invoice would keep its reminders going and could no longer move the period once this one is paid.
+  if (input.mode === 'renew' && !input.force) {
+    const open = await tx.execute(sql`SELECT 1 FROM invoice WHERE subscription_id = ${input.subscriptionId}::uuid AND status = 'issued' LIMIT 1`);
+    if (open.rows.length > 0) {
+      throw new DomainError('unpaid_invoice_exists', 'Za ovu pretplatu postoji neplaćena faktura. Stornirajte je ili potvrdite novu fakturu (force).', 409);
+    }
+  }
 
   const { number } = await nextInvoiceNumber(tx);
   const reference = reference97(number.replace('-', ''));

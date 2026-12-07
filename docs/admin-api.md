@@ -601,7 +601,7 @@ Paged lists return `{ items, nextCursor }`, take `limit` (1 to 100, default 25) 
 | --- | --- | --- | --- |
 | `GET /invoices` | `client.read` | `clientId`, `status` (`issued`, `paid`, `void`), `overdue=true`, `sef=failed` | Page of invoices. |
 | `GET /invoices/:id` | `client.read` | | `InvoiceDetail`. `404 invoice_not_found`. |
-| `POST /invoices` | `invoice.write` | `{ subscriptionId, mode: "next" or "renew" }` | `201 InvoiceDetail`. `404 subscription_not_found`. `409 invoice_exists`. `422 not_billable` (free plan, cancelled, or `renew` while the paid period still runs). `422 seller_not_configured`. |
+| `POST /invoices` | `invoice.write` | `{ subscriptionId, mode: "next" or "renew", force?: boolean }` | `201 InvoiceDetail`. `404 subscription_not_found`. `409 invoice_exists`. `409 unpaid_invoice_exists` (`renew` while an older unpaid invoice exists; send `force: true` to issue anyway). `422 not_billable` (free plan, cancelled, or `renew` while the paid period still runs). `422 seller_not_configured`. |
 | `POST /invoices/:id/void` | `invoice.write`, fresh TOTP | `{ reason }` (1 to 500 characters) | `200 InvoiceDetail`. `404 invoice_not_found`. `409 invoice_locked` (paid, has a posted payment, SEF holds it or its outcome is unknown). |
 | `POST /invoices/:id/retry-delivery` | `invoice.write` | `{ channel: "sef", "pdf" or "email", confirmDuplicateRisk? }` | `200 InvoiceDetail`. `404 invoice_not_found`. `400 validation_error` (bad channel, or `confirmDuplicateRisk` not a boolean). `409 not_failed` (that channel is not `failed`). `409 invoice_void`. `409 confirm_required` (SEF channel failed with `outcome_unknown` and `confirmDuplicateRisk` is not `true`). |
 

@@ -115,7 +115,7 @@ The checklist is right below.
 Manual issuing (`POST /invoices`) needs no switch, only the seller:
 
 - `mode: "next"`: `period_start` is the subscription's `current_period_end`.
-- `mode: "renew"`: `period_start` is midnight today in Europe/Belgrade. Allowed only when the paid period is over. While it still runs the answer is `422 not_billable`. A double click collides on the unique index, and a renew also collides with any live invoice that still covers today (`409 invoice_exists`).
+- `mode: "renew"`: `period_start` is midnight today in Europe/Belgrade. Allowed only when the paid period is over. While it still runs the answer is `422 not_billable`. A double click collides on the unique index, and a renew also collides with any live invoice that still covers today (`409 invoice_exists`). A renew is also refused while an older unpaid (`issued`) invoice exists for the subscription (`409 unpaid_invoice_exists`): void it first, or send `force: true` in the body to issue anyway.
 - Free plans (price 0) and cancelled subscriptions answer `422 not_billable`. A missing seller answers `422 seller_not_configured`.
 
 ### Staging first-run checklist
