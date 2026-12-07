@@ -181,6 +181,30 @@ describe('InstallationPage', () => {
     expect(screen.queryByText('Aktivacioni kod je aktivan')).toBeNull();
   });
 
+  it('offers "Promeni kanal" only with release.target, and PATCHes the chosen channel', async () => {
+    permissions = ['installation.read'];
+    const first = renderWith(<InstallationPage />);
+    await screen.findByRole('heading', { name: 'Restoran Centar' });
+    expect(screen.queryByRole('button', { name: 'Promeni kanal' })).toBeNull();
+    first.unmount();
+
+    permissions = ['installation.read', 'release.target'];
+    const patch = vi.fn();
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (new URL(url, 'http://x').pathname === '/api/admin/installations/i-1/channel') {
+        patch(init?.method, init?.body);
+        return json({ id: 'i-1', releaseChannel: 'beta' });
+      }
+      return base(url, init);
+    });
+    renderWith(<InstallationPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Promeni kanal' }, SLOW));
+    fireEvent.change(screen.getByLabelText('Kanal izdanja'), { target: { value: 'beta' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sačuvaj' }));
+    await waitFor(() => expect(patch).toHaveBeenCalledWith('PATCH', JSON.stringify({ channel: 'beta' })));
+  });
+
   it('says so when an unused activation code exists', async () => {
     current = detail({ status: 'pending', activationCodeActive: true });
     renderWith(<InstallationPage />);
