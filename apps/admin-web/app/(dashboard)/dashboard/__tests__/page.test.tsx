@@ -60,6 +60,7 @@ const installationItems = [
     createdAt: '2026-10-01T10:00:00.000Z',
     latestRevision: 1,
     latestValidUntil: null,
+    silent: false,
   },
   {
     id: 'i2',
@@ -76,6 +77,7 @@ const installationItems = [
     createdAt: '2026-09-01T10:00:00.000Z',
     latestRevision: 1,
     latestValidUntil: null,
+    silent: true,
   },
 ];
 const me = {

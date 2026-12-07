@@ -130,6 +130,8 @@ export const installationListItemSchema = z.object({
   createdAt: z.string(),
   latestRevision: z.number().nullable(),
   latestValidUntil: z.string().nullable(),
+  /** The server's silent verdict (D1); optional so an older API reads as not silent. */
+  silent: z.boolean().optional(),
 });
 export type InstallationListItem = z.infer<typeof installationListItemSchema>;
 export const installationPageSchema = pageSchema(installationListItemSchema);

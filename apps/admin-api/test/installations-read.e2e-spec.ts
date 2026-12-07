@@ -102,6 +102,22 @@ describe('GET /admin/v1/installations (e2e)', () => {
     expect(res.body.items[1]).not.toHaveProperty('publicKey');
   });
 
+  // Review I3: the list carries the server's verdict (D1), so the dashboard list never disagrees with the banner.
+  it('flags silent with the shared rule: stale on-prem yes; hosted, just-activated and fresh no', async () => {
+    const stale = await activatedInstallation(db, keys);
+    await db.update(schema.installation).set({ lastHeartbeatAt: new Date(Date.now() - 31 * 60_000) }).where(eq(schema.installation.id, stale.installationId));
+    const fresh = await activatedInstallation(db, keys);
+    await db.update(schema.installation).set({ lastHeartbeatAt: new Date(Date.now() - 2 * 60_000) }).where(eq(schema.installation.id, fresh.installationId));
+    // Created 3 days ago, activated (first licence) just now, no heartbeat yet.
+    const justActivated = await activatedInstallation(db, keys);
+    await db.update(schema.installation).set({ createdAt: new Date(Date.now() - 3 * 86_400_000) }).where(eq(schema.installation.id, justActivated.installationId));
+    const hosted = await activatedInstallation(db, keys, { withLicense: false });
+    await db.update(schema.installation).set({ kind: 'hosted', lastHeartbeatAt: null, createdAt: new Date(Date.now() - 3 * 86_400_000) }).where(eq(schema.installation.id, hosted.installationId));
+    const res = await http().get('/admin/v1/installations').set(H).expect(200);
+    const silent = Object.fromEntries(res.body.items.map((i: { id: string; silent: boolean }) => [i.id, i.silent]));
+    expect(silent).toEqual({ [stale.installationId]: true, [fresh.installationId]: false, [justActivated.installationId]: false, [hosted.installationId]: false });
+  });
+
   it('latestRevision follows the newest licence and is null when there is none', async () => {
     const a = await activatedInstallation(db, keys);
     await db.transaction((tx) => issueLicense(tx, a.installationId, keys, new Date()));

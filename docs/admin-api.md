@@ -321,7 +321,8 @@ themselves, not as wildcards. A blank, repeated or over-long `q` is `400 validat
 `status` (`pending` | `active` | `revoked`), `limit`, `cursor`. Newest first.
 Item: `{ id, subscriptionId, clientId, clientName, productKey, kind, name, status,
 version, releaseChannel, lastHeartbeatAt, createdAt, latestRevision,
-latestValidUntil }`. A client filter never returns another client's installation,
+latestValidUntil, silent }`. `silent` is the same rule as the dashboard count and the fleet
+(active on-prem only, a fresh activation is not silent), so a screen never recomputes it. A client filter never returns another client's installation,
 even with a `subscriptionId` of someone else's (empty list). Errors:
 `400 validation_error` (malformed uuid, unknown status or cursor).
 
@@ -564,7 +565,7 @@ targets: the installation is offered the target of its new channel from its next
 
 ### GET /admin/v1/dashboard (changed)
 
-`installations.silent` and `installations.silentAfterMinutes` replace the former `silentOver24h`; see the dashboard section above.
+The dashboard installation counts carry `silent` and `silentAfterMinutes`; see the dashboard section above.
 `silent` is the number of installations the fleet list shows with the `silent` warning, so the dashboard banner and the list
 agree.
 
