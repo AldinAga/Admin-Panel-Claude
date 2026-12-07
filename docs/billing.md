@@ -146,7 +146,7 @@ Period extension (B10), in the same transaction as the allocation that completes
 2. If the invoice's `period_end` is after the subscription's `current_period_end`, the subscription period becomes the invoice's period (`period_start` to `period_end`). An invoice for an older period never moves the period back.
 3. If the new end is after now and the status is `trial`, `past_due` or `suspended`, the status becomes `active`.
 4. A `cancelled` subscription is never changed, although the invoice is still marked paid.
-5. A change writes audit `subscription.extend` (actor: the operator who posted), a change-feed row and the outbox event `subscription.changed`. The outbox worker then reissues the licences with the new `valid_until`. This is the same path as every other subscription change.
+5. A change writes audit `subscription.extend` (actor: the operator who posted), a change-feed row and the outbox event `subscription.changed`. The outbox worker then reissues the licences with the new `valid_until`. This is the same path as every other subscription change. When a paid invoice leaves the period alone (cancelled subscription, or the period already reaches the invoice's end), audit `subscription.extend_skipped` records the invoice and the period instead.
 
 B28, a payment that arrives after the paid period fully passed: the invoice is paid and the period moves to
 the invoice's period, but the new end is already in the past, so the status stays `past_due` or `suspended`.

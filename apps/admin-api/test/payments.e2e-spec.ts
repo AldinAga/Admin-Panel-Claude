@@ -106,6 +106,19 @@ describe('payments (e2e)', () => {
     }
   });
 
+  it('F7: a paid invoice that does not move the period (cancelled subscription) leaves an extend_skipped audit row', async () => {
+    const b = await seedBillable(db, { status: 'cancelled', periodEnd: new Date(Date.now() + 2 * DAY) });
+    const inv = await seedIssuedInvoice(db, { subscriptionId: b.subscriptionId, totalMinor: 100_000 });
+    expect((await pay(finance, b, 100_000, [{ invoiceId: inv.invoiceId, amountMinor: 100_000 }])).status).toBe(201);
+    expect((await invoiceRow(inv.invoiceId)).status).toBe('paid');
+    expect(await auditCount('subscription.extend')).toBe(0);
+    expect(await auditCount('subscription.extend_skipped')).toBe(1);
+    const row = (await db.execute<{ entity_id: string; after: { invoiceId: string; status: string } }>(
+      sql`SELECT entity_id, after FROM audit_event WHERE action = 'subscription.extend_skipped'`)).rows[0];
+    expect(row.entity_id).toBe(b.subscriptionId);
+    expect(row.after).toMatchObject({ invoiceId: inv.invoiceId, status: 'cancelled' });
+  });
+
   it('a partial payment leaves the invoice open and the period alone; the second payment completes and extends once', async () => {
     const b = await seedBillable(db, { periodEnd: new Date(Date.now() + 2 * DAY) });
     const inv = await seedIssuedInvoice(db, { subscriptionId: b.subscriptionId, totalMinor: 100_000 });
