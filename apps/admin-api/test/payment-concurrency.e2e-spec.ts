@@ -4,7 +4,7 @@ import { sql } from 'drizzle-orm';
 import request from 'supertest';
 import { Db, Tx } from '../src/db/database.module';
 import { postPayment } from '../src/billing/payment-posting';
-import { createTestApp, loginToken, seedOperator } from './app-harness';
+import { createTestApp, loginToken, seedOperator, totpFor } from './app-harness';
 import { Billable, seedBankImportLine, seedBillable, seedIssuedInvoice } from './billing-fixtures';
 
 const DAY = 86_400_000;
@@ -31,12 +31,14 @@ describe('payment concurrency (real Postgres)', () => {
   let db: Db;
   let token: string;
   let operatorId: string;
+  let operatorTotpSecret: string;
   const actor = () => ({ id: operatorId, ip: '10.0.0.1' });
 
   beforeEach(async () => {
     ({ app, db } = await createTestApp());
     const op = await seedOperator(db, { email: 'finance@example.rs', roles: ['finance'] });
     operatorId = op.id;
+    operatorTotpSecret = op.totpSecret;
     token = await loginToken(app, op);
   });
   afterEach(async () => {
@@ -104,18 +106,16 @@ describe('payment concurrency (real Postgres)', () => {
     expect(await count(sql`SELECT count(*) AS n FROM payment`)).toBe(ROUNDS);
   });
 
-  // The void route belongs to the invoices lane. Here a void is replayed by its contract (B11):
-  // lock the invoice, then in a new statement look for a posted allocation, then update.
-  async function voidLikeInvoicesService(invoiceId: string): Promise<'voided' | 'locked'> {
-    return db.transaction(async (tx) => {
-      await tx.execute(sql`SELECT id FROM invoice WHERE id = ${invoiceId} FOR UPDATE`);
-      const { rows } = await tx.execute<{ n: string }>(
-        sql`SELECT (SELECT count(*) FROM payment_allocation a JOIN payment p ON p.id = a.payment_id WHERE a.invoice_id = ${invoiceId} AND p.status = 'posted') AS n`,
-      );
-      if (Number(rows[0].n) > 0) return 'locked';
-      await tx.execute(sql`UPDATE invoice SET status = 'void', voided_at = now(), void_reason = 'race' WHERE id = ${invoiceId} AND status = 'issued'`);
-      return 'voided';
-    });
+  // The real void route (needs a fresh TOTP): 200 when it won, 409 invoice_locked when a payment got there first.
+  async function voidHttp(invoiceId: string): Promise<'voided' | 'locked'> {
+    const res = await request(app.getHttpServer())
+      .post(`/admin/v1/invoices/${invoiceId}/void`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('X-TOTP', await totpFor(operatorTotpSecret))
+      .send({ reason: 'race' });
+    if (res.status === 200) return 'voided';
+    expect([res.status, res.body.code]).toEqual([409, 'invoice_locked']);
+    return 'locked';
   }
 
   it('a void racing a partial payment: exactly one of them wins', async () => {
@@ -123,7 +123,7 @@ describe('payment concurrency (real Postgres)', () => {
     for (let n = 0; n < ROUNDS; n++) {
       const b = await seedBillable(db);
       const inv = await seedIssuedInvoice(db, { subscriptionId: b.subscriptionId, totalMinor: 100_000 });
-      const [pay, voided] = await Promise.all([payHttp(b, inv.invoiceId, 30_000), voidLikeInvoicesService(inv.invoiceId)]);
+      const [pay, voided] = await Promise.all([payHttp(b, inv.invoiceId, 30_000), voidHttp(inv.invoiceId)]);
       const status = (await db.execute<{ status: string }>(sql`SELECT status FROM invoice WHERE id = ${inv.invoiceId}`)).rows[0].status;
       if (pay.status === 201) {
         expect([voided, status]).toEqual(['locked', 'issued']);
