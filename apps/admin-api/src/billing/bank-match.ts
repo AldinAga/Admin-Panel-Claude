@@ -1,15 +1,13 @@
 import { sql } from 'drizzle-orm';
 import type { Tx } from '../db/database.module';
 import type { Currency } from './billing-state';
+import { normaliseReference as stripReference97 } from './reference97';
 
-// Private copy until reference97.ts (lane invoices) is merged; the controller swaps it for the import then.
-// A bank writes the payment reference with spaces, dashes and the model prefix: "97 12-2026-00042".
-// The invoice stores the 11 digits CC + YYYYNNNNN, so the prefix 97 is dropped only when 13 digits remain.
-export function normaliseReference(raw: string): string {
-  const stripped = raw.replace(/[\s-]/g, '');
-  if (!/^\d+$/.test(stripped)) return '';
-  return stripped.length === 13 && stripped.startsWith('97') ? stripped.slice(2) : stripped;
-}
+// The shared strip, plus: anything that is not all digits afterwards cannot be a payment reference.
+export const normaliseReference = (raw: string): string => {
+  const n = stripReference97(raw);
+  return /^\d+$/.test(n) ? n : '';
+};
 
 export interface MatchInput {
   reference: string;

@@ -190,9 +190,7 @@ describe('invoice delivery (claim, send, record)', () => {
       const id = await seed({ email: 'not_applicable' });
       await cycle(noop());
       expect((await row(id)).sef_status).toBe('failed');
-      const detail = await retryDelivery(db, id, 'sef', { id: op.id, ip: '10.0.0.1' });
-      expect(detail).toMatchObject({ id, sefStatus: 'pending', sefError: null, pdfStatus: 'failed' });
-      expect(detail.lines.length).toBeGreaterThanOrEqual(0);
+      await retryDelivery(db, id, 'sef', { id: op.id, ip: '10.0.0.1' });
       expect(await row(id)).toMatchObject({ sef_status: 'pending', sef_error: null, pdf_status: 'failed' });
       const audit = await db.execute<{ actor_id: string; before: unknown; after: unknown }>(
         sql`SELECT actor_id, before, after FROM audit_event WHERE action = 'invoice.delivery_retry' AND entity_id = ${id}`,

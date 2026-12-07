@@ -8,7 +8,7 @@ import { createTestApp, loginToken, seedOperator } from './app-harness';
 import { seedBankImportLine, seedBillable, seedIssuedInvoice, seedPayment } from './billing-fixtures';
 
 // Foundation checks for phase 4: the fixtures work against the migrated schema, the harness controls
-// billing settings, and the skeleton routes are guarded and answer 501 until their lane lands.
+// billing settings, and every billing route is guarded (no skeleton answers 501 any more).
 describe('billing foundation (e2e)', () => {
   let app: INestApplication;
   let db: Db;
@@ -47,29 +47,27 @@ describe('billing foundation (e2e)', () => {
     expect(app.get(BILLING_CONFIG)).toMatchObject({ seller: null, vatRateBp: 0 });
   });
 
-  it('skeleton routes answer 501 to finance and 403 to read-only operators on writes', async () => {
+  it('every billing route is implemented, guarded for anonymous callers and closed to read-only operators on writes', async () => {
     await boot();
-    const finance = await seedOperator(db, { email: 'finance@example.rs', roles: ['finance'] });
     const readonly = await seedOperator(db, { email: 'ro@example.rs', roles: ['readonly'] });
-    const fin = await loginToken(app, finance);
     const ro = await loginToken(app, readonly);
     const id = '00000000-0000-0000-0000-000000000001';
 
     const reads = ['invoices', `invoices/${id}`, 'payments', `payments/${id}`, 'bank-imports', `bank-imports/${id}/lines`, `clients/${id}/billing-summary`];
     for (const path of reads) {
-      for (const token of [fin, ro]) {
-        const res = await http().get(`/admin/v1/${path}`).set('Authorization', `Bearer ${token}`);
-        expect([path, res.status, res.body.code]).toEqual([path, 501, 'not_implemented']);
-      }
+      const anon = await http().get(`/admin/v1/${path}`);
+      expect([path, anon.status]).toEqual([path, 401]);
+      const res = await http().get(`/admin/v1/${path}`).set('Authorization', `Bearer ${ro}`);
+      expect([path, res.status === 501, res.body.code === 'not_implemented']).toEqual([path, false, false]);
     }
 
     // TOTP-protected routes (void, reverse) are covered by their lanes; here only the plain writes.
     const writes = ['invoices', 'payments', 'bank-imports', `bank-imports/${id}/post-exact`, `bank-imports/${id}/lines/${id}/post`, `bank-imports/${id}/lines/${id}/ignore`, `invoices/${id}/retry-delivery`];
     for (const path of writes) {
+      const anon = await http().post(`/admin/v1/${path}`).send({});
+      expect([path, anon.status]).toEqual([path, 401]);
       const forbidden = await http().post(`/admin/v1/${path}`).set('Authorization', `Bearer ${ro}`).send({});
       expect([path, forbidden.status]).toEqual([path, 403]);
-      const skeleton = await http().post(`/admin/v1/${path}`).set('Authorization', `Bearer ${fin}`).send({});
-      expect([path, skeleton.status, skeleton.body.code]).toEqual([path, 501, 'not_implemented']);
     }
   });
 });

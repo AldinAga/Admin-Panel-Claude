@@ -5,6 +5,7 @@ import { Actor } from '../operators/operators.service';
 import { RequirePermission } from '../operators/permissions';
 import type { DeliveryChannel } from './billing-state';
 import { retryDelivery } from './delivery';
+import { InvoicesService } from './invoices.service';
 
 const actorOf = (req: OperatorRequest): Actor => ({ id: req.operator!.id, ip: req.ip });
 
@@ -12,12 +13,16 @@ const actorOf = (req: OperatorRequest): Actor => ({ id: req.operator!.id, ip: re
 @Controller('admin/v1')
 @UseGuards(OperatorAuthGuard)
 export class InvoiceDeliveryController {
-  constructor(@Inject(DB) private readonly db: Db) {}
+  constructor(
+    @Inject(DB) private readonly db: Db,
+    private readonly invoices: InvoicesService,
+  ) {}
 
   @Post('invoices/:id/retry-delivery')
   @HttpCode(200)
   @RequirePermission('invoice.write')
-  retry(@Param('id') id: string, @Body() body: { channel?: DeliveryChannel } | undefined, @Req() req: OperatorRequest) {
-    return retryDelivery(this.db, id, body?.channel as DeliveryChannel, actorOf(req));
+  async retry(@Param('id') id: string, @Body() body: { channel?: DeliveryChannel } | undefined, @Req() req: OperatorRequest) {
+    await retryDelivery(this.db, id, body?.channel as DeliveryChannel, actorOf(req));
+    return this.invoices.get(id);
   }
 }
