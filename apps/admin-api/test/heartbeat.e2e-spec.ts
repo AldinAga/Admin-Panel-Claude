@@ -48,8 +48,10 @@ describe('POST /v1/heartbeat, phase 3 (e2e)', () => {
   };
   const rowsOf = (id: string) => db.select().from(schema.heartbeat).where(eq(schema.heartbeat.installationId, id));
   const installationOf = async (id: string) => (await db.select().from(schema.installation).where(eq(schema.installation.id, id)))[0];
+  // A counter, not the clock: two manifests published in the same millisecond used to get the same version.
+  let manifestSeq = 0;
   const publishMetricTypes = (productId: string, metricTypes: unknown[], createdAt = new Date()) =>
-    db.insert(schema.productManifest).values({ productId, version: `1.0.${Date.now() % 100000}`, content: { metric_types: metricTypes }, createdAt });
+    db.insert(schema.productManifest).values({ productId, version: `1.0.${++manifestSeq}`, content: { metric_types: metricTypes }, createdAt });
 
   // Review Focus 1: a gateway deployed before phase 3 sends exactly this.
   it('a bare {version} heartbeat gives 200 with the old fields intact and the new ones at their defaults', async () => {
