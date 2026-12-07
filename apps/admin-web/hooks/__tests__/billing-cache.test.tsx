@@ -8,7 +8,9 @@ import { invalidateBilling } from '@/hooks/usePayments';
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 const summary = { currencies: [], openInvoices: 0, overdueInvoices: 0, lastPaymentOn: null };
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe('invalidateBilling', () => {
   it('refetches the client billing card (summary, recent invoices, recent payments) after a payment write', async () => {
