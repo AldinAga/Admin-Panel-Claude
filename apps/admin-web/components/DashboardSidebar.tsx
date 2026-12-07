@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { KeyRound, LayoutDashboard, Package, ScrollText, Send, ShieldCheck, Users, type LucideIcon } from 'lucide-react';
+import { Activity, Bug, KeyRound, LayoutDashboard, Package, Rocket, ScrollText, Send, ShieldCheck, Users, type LucideIcon } from 'lucide-react';
 import { GlassCard } from '@/components/glass/GlassCard';
 import { useNavDrawer } from '@/components/NavDrawerContext';
 import { cn } from '@/lib/utils';
@@ -22,6 +22,9 @@ export const navigationItems: NavItem[] = [
   { label: 'Kontrolna tabla', href: '/dashboard', icon: LayoutDashboard },
   { label: 'Klijenti', href: '/clients', icon: Users },
   { label: 'Proizvodi', href: '/products', icon: Package },
+  { label: 'Flota', href: '/fleet', icon: Activity, permission: 'installation.read' },
+  { label: 'Izdanja', href: '/releases', icon: Rocket, permission: 'product.read' },
+  { label: 'Prijave rušenja', href: '/crash-reports', icon: Bug, permission: 'installation.read' },
   { label: 'Ključevi', href: '/keys', icon: KeyRound, permission: 'key.rotate' },
   { label: 'Operateri', href: '/operators', icon: ShieldCheck, permission: 'operator.manage' },
   { label: 'Red događaja', href: '/outbox', icon: Send, permission: 'outbox.manage' },
