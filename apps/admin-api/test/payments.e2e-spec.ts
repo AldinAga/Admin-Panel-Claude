@@ -193,6 +193,21 @@ describe('payments (e2e)', () => {
     expect(await rowsOf('payment')).toBe(0);
   });
 
+  it('a bank line dated in the future is refused like a manual payment, and the line stays open', async () => {
+    const b = await seedBillable(db);
+    const inv = await seedIssuedInvoice(db, { subscriptionId: b.subscriptionId, totalMinor: 100_000 });
+    const line = await seedBankImportLine(db, finance.op.id, { amountMinor: 100_000, reference: inv.reference });
+    await db.execute(sql`UPDATE bank_statement_line SET booked_on = booked_on + 2 WHERE id = ${line.lineId}`);
+    const res = await http()
+      .post(`/admin/v1/bank-imports/${line.importId}/lines/${line.lineId}/post`)
+      .set('Authorization', `Bearer ${finance.token}`)
+      .send({ clientId: b.clientId, allocations: [{ invoiceId: inv.invoiceId, amountMinor: 100_000 }] });
+    expect(res.status).toBe(422);
+    expect(await rowsOf('payment')).toBe(0);
+    expect(await count(sql`SELECT count(*) AS n FROM bank_statement_line WHERE id = ${line.lineId} AND status = 'unmatched'`)).toBe(1);
+    expect((await invoiceRow(inv.invoiceId)).status).toBe('issued');
+  });
+
   it('a cancelled subscription: the invoice is paid, the subscription is untouched', async () => {
     const b = await seedBillable(db, { status: 'cancelled', periodEnd: new Date(Date.now() - 10 * DAY) });
     const inv = await seedIssuedInvoice(db, { subscriptionId: b.subscriptionId, totalMinor: 100_000 });

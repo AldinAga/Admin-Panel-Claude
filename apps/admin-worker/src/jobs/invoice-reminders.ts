@@ -9,6 +9,8 @@ import type { JobOutcome } from '../jobs';
 
 const logger = new Logger('InvoiceReminders');
 const BATCH = 100;
+// Failed attempts do not use up the 3 reminders, but a dead mailer must not add a row per invoice per day forever.
+const MAX_FAILED = 3;
 
 type Notice = {
   id: string;
@@ -35,6 +37,7 @@ export async function sweepInvoiceReminders(tx: Tx, _env: NodeJS.ProcessEnv, pro
       FROM invoice i JOIN client c ON c.id = i.client_id, today
       WHERE i.status = 'issued' AND i.due_date < today.d AND coalesce(c.contact_email, '') <> ''
         AND (SELECT count(*) FROM invoice_notice n WHERE n.invoice_id = i.id AND n.kind = 'reminder' AND ${SENT_OR_CLAIMED}) < 3
+        AND (SELECT count(*) FROM invoice_notice n WHERE n.invoice_id = i.id AND n.kind = 'reminder' AND n.error IS NOT NULL AND n.error <> 'sending') < ${MAX_FAILED}
         AND NOT EXISTS (SELECT 1 FROM invoice_notice n WHERE n.invoice_id = i.id AND n.kind = 'reminder' AND ${SENT_OR_CLAIMED} AND n.day > today.d - 7)
       ORDER BY i.due_date, i.id
       LIMIT ${BATCH}

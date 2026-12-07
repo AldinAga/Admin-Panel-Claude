@@ -1,13 +1,14 @@
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { NextFunction, Request, Response } from 'express';
 
-// 1 MB, stated explicitly rather than inherited from body-parser's 100 kB
+// 2 MB, stated explicitly rather than inherited from body-parser's 100 kB
 // default: a manifest of 500 modules and 200 limit types is well over 100 kB
 // and must still be accepted, while anything much larger is refused before it
-// is parsed. Installation requests are signed over their raw bytes, so the
+// is parsed. The bank-import content cap is 512 KiB of raw bytes, which JSON
+// escaping can double (quotes, newlines), so 1 MB would answer a legal file with 413. Installation requests are signed over their raw bytes, so the
 // raw-body capture (enabled by `rawBody: true` when the app is created) is kept
 // by registering the parser through Nest rather than with app.use().
-export const JSON_BODY_LIMIT = '1mb';
+export const JSON_BODY_LIMIT = '2mb';
 
 // body-parser reports a too-large or unparseable body to the next error
 // handler as an error with a `type`. It has to be answered HERE, right behind

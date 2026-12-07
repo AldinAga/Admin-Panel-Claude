@@ -130,11 +130,11 @@ describe('invoice-reminders job', () => {
 
   it('a failed attempt does not use up one of the 3 reminders', async () => {
     const id = await overdue();
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 2; i++) {
       await run(failing);
       await ageNotices(id, 1);
     }
-    expect((await notices(id)).map((n) => n.error)).toEqual(['provider_error', 'provider_error', 'provider_error', 'provider_error']);
+    expect((await notices(id)).map((n) => n.error)).toEqual(['provider_error', 'provider_error']);
     const { providers, sent } = working();
     for (let i = 0; i < 4; i++) {
       await run(providers);
@@ -142,6 +142,19 @@ describe('invoice-reminders job', () => {
     }
     expect(sent).toHaveLength(3);
     expect((await notices(id)).filter((n) => n.error === null)).toHaveLength(3);
+  });
+
+  it('a broken mailer writes at most 3 failed rows per invoice, however many days pass', async () => {
+    const id = await overdue();
+    for (let i = 0; i < 6; i++) {
+      await run(failing);
+      await ageNotices(id, 1);
+    }
+    expect((await notices(id)).map((n) => n.error)).toEqual(['provider_error', 'provider_error', 'provider_error']);
+    // The cap is per invoice: another overdue invoice still gets its attempts.
+    const other = await overdue();
+    expect(await run(failing)).toBe(1);
+    expect(await notices(other)).toHaveLength(1);
   });
 
   it('a failed attempt does not delay the next day, but a sent one does for exactly 7 days', async () => {
