@@ -113,7 +113,7 @@
           },
           "401": { "$ref": "#/components/responses/Error" },
           "403": { "$ref": "#/components/responses/Error" },
-          "422": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/HeartbeatInvalid" },
           "429": { "$ref": "#/components/responses/Error" }
         }
       }
@@ -164,7 +164,7 @@
           "401": { "$ref": "#/components/responses/Error" },
           "403": { "$ref": "#/components/responses/Error" },
           "413": { "$ref": "#/components/responses/Error" },
-          "422": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/CrashReportInvalid" },
           "429": { "$ref": "#/components/responses/Error" }
         }
       }
@@ -180,6 +180,14 @@
       }
     },
     "responses": {
+      "HeartbeatInvalid": {
+        "description": "Invalid body. `seq_out_of_range`: `seq` is more than 1000000 above the highest accepted value (or above 1000000 on the first counted beat).",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/HeartbeatError" } } }
+      },
+      "CrashReportInvalid": {
+        "description": "Invalid body: a missing or over-long field, a `context` that is not an object or is nested deeper than 64 levels, a `reportId` that is not a UUID, a NUL character, or a field not listed.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CrashReportError" } } }
+      },
       "Error": {
         "description": "Every error is `{ code, message }`.",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
@@ -190,6 +198,22 @@
         "type": "object",
         "required": ["code", "message"],
         "properties": { "code": { "type": "string" }, "message": { "type": "string" } }
+      },
+      "HeartbeatError": {
+        "type": "object",
+        "required": ["code", "message"],
+        "properties": {
+          "code": { "type": "string", "enum": ["validation_error", "unknown_field", "invalid_timestamp", "seq_out_of_range"] },
+          "message": { "type": "string" }
+        }
+      },
+      "CrashReportError": {
+        "type": "object",
+        "required": ["code", "message"],
+        "properties": {
+          "code": { "type": "string", "enum": ["validation_error", "unknown_field", "invalid_timestamp", "product_mismatch"] },
+          "message": { "type": "string" }
+        }
       },
       "Envelope": {
         "type": "object",
@@ -238,7 +262,7 @@
           },
           "lastBackupAt": { "type": "string", "format": "date-time" },
           "errorCount": { "type": "integer", "minimum": 0 },
-          "seq": { "type": "integer", "minimum": 0 },
+          "seq": { "type": "integer", "minimum": 0, "description": "Client heartbeat counter. At or below the highest accepted value is a repeat: 200 without applying counters. Reset by activation. More than 1000000 above the stored value is 422 seq_out_of_range." },
           "updateResult": { "$ref": "#/components/schemas/UpdateResult" },
           "metrics": { "type": "object" }
         }
@@ -308,7 +332,7 @@
           "occurredAt": { "type": "string", "format": "date-time" },
           "message": { "type": "string", "minLength": 1, "maxLength": 2000 },
           "stack": { "type": "string", "maxLength": 32000 },
-          "context": { "type": "object" },
+          "context": { "type": "object", "description": "At most 64 levels deep. Values of keys named like token, secret, password, authorization, api_key, cookie, session or private_key are stored as [redacted]." },
           "reportId": { "type": "string", "format": "uuid" }
         }
       },

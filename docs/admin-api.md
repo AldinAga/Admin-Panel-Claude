@@ -522,7 +522,7 @@ or for a channel of a product (`channel` set, `installationId` `null`). `windowS
 Body `{ releaseId, installationId?, channel?, windowStart?, windowEnd?, windowTz? }`, exactly one of `installationId` and
 `channel` (`stable` or `beta`). The update window is local time in an IANA zone (`windowTz`, default
 `Europe/Belgrade`): both `windowStart` and `windowEnd` as `HH:MM`, start inclusive, end exclusive, not equal, wrapping over
-midnight when start is later; or neither, for any time. Response `200`:
+midnight when start is later, and at least 10 minutes wide; or neither, for any time. Response `200`:
 
 ```json
 { "target": { "id": "...", "version": "1.5.0" }, "protocolUnknown": 0 }
@@ -542,7 +542,7 @@ protocol is refused.
 | 404    | `installation_not_found` | Unknown or malformed `installationId`.                                 |
 | 409    | `protocol_incompatible` | The installation reports a protocol outside the release's `protocolMin` to `protocolMax`; for a channel: at least one active installation of the channel does (the message gives the count). Nothing is written. |
 | 422    | `product_mismatch`      | The release belongs to another product than the installation.           |
-| 422    | `window_invalid`        | Only one bound, a bound that is not `HH:MM`, equal bounds or an unknown time zone. |
+| 422    | `window_invalid`        | Only one bound, a bound that is not `HH:MM`, equal bounds, a window shorter than 10 minutes or an unknown time zone. |
 | 422    | `validation_error` / `unknown_field` | Missing `releaseId`, none or both of `installationId` and `channel`, a channel that is not `stable` or `beta`, an extra field. |
 
 ### DELETE /admin/v1/release-targets/:id
@@ -553,8 +553,12 @@ Afterwards the installations get `target: null` again.
 ### PATCH /admin/v1/installations/:id/channel
 
 `release.target`. Body `{ channel }` (`stable` or `beta`), response `{ id, releaseChannel }`. This is the only way a channel
-changes. Audited as `installation.channel`. `404 installation_not_found`, `422 validation_error`. It does not look at existing
-targets: the installation is offered the target of its new channel from its next heartbeat.
+changes. Audited as `installation.channel`. Only an active installation on its own server (`on_prem`) can change channel;
+the product row is locked first, so a switch and a channel target change cannot race into an incompatible pair.
+`404 installation_not_found`, `409 protocol_incompatible` (the installation reports a protocol outside the `protocolMin` to
+`protocolMax` of the target of its new channel; nothing is written), `422 installation_not_eligible` (hosted, pending or revoked
+installation), `422 validation_error`. A channel without a target, or an installation that has not reported a protocol, is let through:
+the installation is offered the target of its new channel from its next heartbeat.
 
 ### GET /admin/v1/crash-reports and GET /admin/v1/crash-reports/:id
 

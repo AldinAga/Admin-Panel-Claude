@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { eq } from 'drizzle-orm';
 import request from 'supertest';
 import { generateSigningKeyPair } from '@platform/licensing';
 import { Db } from '../src/db/database.module';
@@ -270,6 +271,27 @@ describe('OpenAPI contract for /v1 (e2e)', () => {
       conforms('post', path, res);
     });
 
+    it('a repeated seq answers 200 in the documented shape without applying counters', async () => {
+      const i = await activatedInstallation(db, keys);
+      const first = await signedPost(i, path, { version: '1.0.0', seq: 5, errorCount: 3 });
+      expect(first.status).toBe(200);
+      conforms('post', path, first);
+      const repeat = await signedPost(i, path, { version: '1.0.0', seq: 5, errorCount: 9 });
+      expect(repeat.status).toBe(200);
+      conforms('post', path, repeat);
+      const rows = await db.select().from(schema.heartbeat).where(eq(schema.heartbeat.installationId, i.installationId));
+      expect(rows.map((r) => r.errorCount)).toEqual([3]);
+    });
+
+    it('a seq more than 1,000,000 above the stored one is the documented 422 seq_out_of_range', async () => {
+      const i = await activatedInstallation(db, keys);
+      await signedPost(i, path, { version: '1.0.0', seq: 5 }).expect(200);
+      const res = await signedPost(i, path, { version: '1.0.0', seq: 1_000_006 });
+      expect(res.status).toBe(422);
+      expect(res.body.code).toBe('seq_out_of_range');
+      conforms('post', path, res);
+    });
+
     it('carries a non-null target in the documented shape', async () => {
       const i = await activatedInstallation(db, keys);
       await publishChannelTarget(i);
@@ -348,6 +370,26 @@ describe('OpenAPI contract for /v1 (e2e)', () => {
       const res = await signedPost(i, path, { ...body(i), surprise: 1 });
       expect(res.status).toBe(422);
       conforms('post', path, res);
+    });
+
+    it('refuses a malformed reportId and a context nested deeper than documented, in the documented shape', async () => {
+      const i = await activatedInstallation(db, keys);
+      const badId = await signedPost(i, path, { ...body(i), reportId: 'not-a-uuid' });
+      expect(badId.status).toBe(422);
+      conforms('post', path, badId);
+      let deep: Json = {};
+      for (let n = 0; n < 70; n++) deep = { a: deep };
+      const nested = await signedPost(i, path, { ...body(i), context: deep });
+      expect(nested.status).toBe(422);
+      expect(nested.body.code).toBe('validation_error');
+      conforms('post', path, nested);
+    });
+
+    it('stores secret-named context values as [redacted]', async () => {
+      const i = await activatedInstallation(db, keys);
+      await signedPost(i, path, { ...body(i), reportId: undefined, context: { apiKey: 'k', nested: { Cookie: 'c' }, ok: 1 } }).expect(202);
+      const [row] = await db.select().from(schema.crashReport);
+      expect(row.context).toEqual({ apiKey: '[redacted]', nested: { Cookie: '[redacted]' }, ok: 1 });
     });
   });
 
