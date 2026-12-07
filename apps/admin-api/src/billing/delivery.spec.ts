@@ -119,7 +119,8 @@ describe('invoice delivery (claim, send, record)', () => {
       mailer: { send: async () => undefined },
     };
     await cycle(providers);
-    expect(await row(id)).toMatchObject({ sef_status: 'failed', sef_error: 'provider_error', pdf_error: 'pdf_not_configured' });
+    // A plain error on SEF may have come after SEF took the request, so it is unknown and needs the duplicate confirmation.
+    expect(await row(id)).toMatchObject({ sef_status: 'failed', sef_error: 'outcome_unknown', pdf_error: 'pdf_not_configured' });
     const { rows } = await db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM audit_event WHERE after::text LIKE '%xyz%' OR before::text LIKE '%xyz%'`);
     expect(rows[0].n).toBe(0);
   });

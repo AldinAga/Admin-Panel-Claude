@@ -6,7 +6,7 @@ import { Db, Tx, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
 import type { Actor } from '../operators/operators.service';
 import { DELIVERY_CHANNELS, DeliveryChannel, InvoiceForDelivery, ProviderError } from './billing-state';
-import type { Providers } from './providers/providers';
+import { PROVIDER_TIMEOUT_MS, type Providers, withProviderTimeout } from './providers/providers';
 
 const logger = new Logger('InvoiceDelivery');
 const audit = new AuditService();
@@ -95,7 +95,7 @@ async function callProvider(channel: DeliveryChannel, invoice: InvoiceForDeliver
 
 // Runs after the claim committed, outside any lock. One bad claim never stops the rest; a claim whose
 // outcome could not be recorded stays `sending` and ends as outcome_unknown.
-export async function deliverClaims(db: Db, claims: Claim[], providers: Providers): Promise<number> {
+export async function deliverClaims(db: Db, claims: Claim[], providers: Providers, timeoutMs = PROVIDER_TIMEOUT_MS): Promise<number> {
   let recorded = 0;
   for (const claim of claims) {
     try {
@@ -104,9 +104,13 @@ export async function deliverClaims(db: Db, claims: Claim[], providers: Provider
       let ref: string | null = null;
       let error: string | null = null;
       try {
-        ref = await callProvider(claim.channel, invoice, email, providers);
+        // The invoice may have been voided between the claim and now: nothing leaves the building for it.
+        if (invoice.status === 'void') error = 'invoice_void';
+        else ref = await withProviderTimeout(callProvider(claim.channel, invoice, email, providers), timeoutMs);
       } catch (err) {
-        error = err instanceof ProviderError ? err.code : 'provider_error';
+        // A plain error on SEF (socket reset, parse failure) may come after SEF took the request.
+        error = err instanceof ProviderError ? err.code : claim.channel === 'sef' ? 'outcome_unknown' : 'provider_error';
+        if (!(err instanceof ProviderError)) logger.error(`Provider ${claim.channel} failed for invoice ${claim.invoiceId}: ${safeErrorText(err)}`);
       }
       const refCol = claim.channel === 'sef' ? sql`, sef_id = ${ref}` : claim.channel === 'pdf' ? sql`, pdf_ref = ${ref}` : sql``;
       const done = await withTransaction(db, async (tx) => {
@@ -142,7 +146,8 @@ export async function retryDelivery(db: Db, id: string, channel: DeliveryChannel
     if (!inv) throw new DomainError('invoice_not_found', 'Faktura nije pronađena.', 404);
     if (inv.void) throw new DomainError('invoice_void', 'Stornirana faktura se ne šalje ponovo.', 409);
     if (inv.status !== 'failed') throw new DomainError('not_failed', 'Isporuka nije u stanju greške.', 409);
-    const risky = channel === 'sef' && inv.error === 'outcome_unknown';
+    // Only codes that say nothing reached SEF are free to retry; plain provider_error rows from before count as unknown.
+    const risky = channel === 'sef' && (inv.error === 'outcome_unknown' || inv.error === 'provider_error');
     if (risky && confirmDuplicateRisk !== true) {
       throw new DomainError('confirm_required', 'Ishod prethodnog slanja nije poznat: SEF možda već ima ovu fakturu. Proverite u SEF-u pre ponovnog slanja i potvrdite rizik od duplikata.', 409);
     }
