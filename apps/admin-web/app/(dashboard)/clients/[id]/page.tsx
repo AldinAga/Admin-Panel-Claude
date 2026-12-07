@@ -33,7 +33,7 @@ function MoreNote({ nextCursor }: { nextCursor: string | null }) {
 
 function Subscriptions({ clientId, canWrite, canInvoice }: { clientId: string; canWrite: boolean; canInvoice: boolean }) {
   const { data, isLoading, error, refetch } = useClientSubscriptions(clientId);
-  const [invoicing, setInvoicing] = useState<{ id: string; periodEnd: string } | null>(null);
+  const [invoicing, setInvoicing] = useState<{ id: string; periodEnd: string | null } | null>(null);
   return (
     <GlassCard as="section" className="card-pad">
       <div className="card-head">

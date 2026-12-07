@@ -23,7 +23,7 @@ export function InvoiceCreateDialog({
   onClose,
 }: {
   subscriptionId: string;
-  currentPeriodEnd: string;
+  currentPeriodEnd: string | null;
   onClose: () => void;
 }) {
   const router = useRouter();
