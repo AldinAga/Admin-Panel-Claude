@@ -88,7 +88,7 @@ async function load(db: Db, id: string): Promise<{ invoice: InvoiceForDelivery; 
 async function callProvider(channel: DeliveryChannel, invoice: InvoiceForDelivery, email: string | null, p: Providers): Promise<string | null> {
   if (channel === 'sef') return (await p.sef.send(invoice)).sefId;
   if (channel === 'pdf') return (await p.pdf.render(invoice)).ref;
-  if (!email) throw new ProviderError('email_not_configured');
+  if (!email) throw new ProviderError('no_recipient');
   await p.mailer.send({ to: email, subject: `Faktura ${invoice.number}`, text: `Faktura ${invoice.number} u prilogu.`, attachmentRef: invoice.pdfRef ?? undefined });
   return null;
 }
@@ -127,18 +127,26 @@ export async function deliverClaims(db: Db, claims: Claim[], providers: Provider
   return recorded;
 }
 
-export async function retryDelivery(db: Db, id: string, channel: DeliveryChannel, actor: Actor): Promise<void> {
+// SEF may already hold an invoice whose call ended in outcome_unknown, so sending again can duplicate it:
+// the operator has to say they know (confirmDuplicateRisk) and the audit entry keeps that.
+export async function retryDelivery(db: Db, id: string, channel: DeliveryChannel, actor: Actor, confirmDuplicateRisk?: boolean): Promise<void> {
   if (!DELIVERY_CHANNELS.includes(channel)) throw new DomainError('validation_error', 'Kanal mora biti sef, pdf ili email.', 400);
+  if (confirmDuplicateRisk !== undefined && typeof confirmDuplicateRisk !== 'boolean') {
+    throw new DomainError('validation_error', 'confirmDuplicateRisk mora biti true ili false.', 400);
+  }
   const c = COLS[channel];
   await withTransaction(db, async (tx) => {
-    const { rows } = await tx.execute<{ id: string }>(sql`
-      UPDATE invoice SET ${col(c.status)} = 'pending', ${col(c.error)} = NULL, ${col(c.claimed)} = NULL
-      WHERE id = ${id} AND ${col(c.status)} = 'failed' RETURNING id`);
-    if (rows.length === 0) {
-      const exists = await tx.execute(sql`SELECT 1 FROM invoice WHERE id = ${id}`);
-      if (exists.rows.length === 0) throw new DomainError('invoice_not_found', 'Faktura nije pronađena.', 404);
-      throw new DomainError('not_failed', 'Isporuka nije u stanju greške.', 409);
+    const { rows: found } = await tx.execute<{ void: boolean; status: string; error: string | null }>(sql`
+      SELECT status = 'void' AS void, ${col(c.status)} AS status, ${col(c.error)} AS error FROM invoice WHERE id = ${id} FOR UPDATE`);
+    const inv = found[0];
+    if (!inv) throw new DomainError('invoice_not_found', 'Faktura nije pronađena.', 404);
+    if (inv.void) throw new DomainError('invoice_void', 'Stornirana faktura se ne šalje ponovo.', 409);
+    if (inv.status !== 'failed') throw new DomainError('not_failed', 'Isporuka nije u stanju greške.', 409);
+    const risky = channel === 'sef' && inv.error === 'outcome_unknown';
+    if (risky && confirmDuplicateRisk !== true) {
+      throw new DomainError('confirm_required', 'Ishod prethodnog slanja nije poznat: SEF možda već ima ovu fakturu. Proverite u SEF-u pre ponovnog slanja i potvrdite rizik od duplikata.', 409);
     }
+    await tx.execute(sql`UPDATE invoice SET ${col(c.status)} = 'pending', ${col(c.error)} = NULL, ${col(c.claimed)} = NULL WHERE id = ${id}`);
     await audit.record(tx, {
       actorType: 'operator',
       actorId: actor.id,
@@ -146,7 +154,7 @@ export async function retryDelivery(db: Db, id: string, channel: DeliveryChannel
       entityType: 'invoice',
       entityId: id,
       before: { channel, status: 'failed' },
-      after: { channel, status: 'pending' },
+      after: { channel, status: 'pending', ...(risky ? { confirmDuplicateRisk: true } : {}) },
       ip: actor.ip,
     });
   });

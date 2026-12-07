@@ -38,8 +38,8 @@ describe('invoice delivery (claim, send, record)', () => {
   });
 
   // An invoice whose three channels are all waiting.
-  async function seed(opts: { sef?: 'pending' | 'not_applicable'; email?: 'pending' | 'not_applicable'; status?: 'issued' | 'void' } = {}) {
-    const b = await seedBillable(db);
+  async function seed(opts: { sef?: 'pending' | 'not_applicable'; email?: 'pending' | 'not_applicable'; status?: 'issued' | 'void'; clientEmail?: string | null } = {}) {
+    const b = await seedBillable(db, opts.clientEmail === undefined ? {} : { email: opts.clientEmail });
     const inv = await seedIssuedInvoice(db, { subscriptionId: b.subscriptionId, totalMinor: 120_000, sefStatus: opts.sef ?? 'pending', status: opts.status });
     await db.execute(sql`UPDATE invoice SET email_status = ${opts.email ?? 'pending'} WHERE id = ${inv.invoiceId}`);
     return inv.invoiceId;
@@ -209,5 +209,52 @@ describe('invoice delivery (claim, send, record)', () => {
       await expect(retryDelivery(db, id, 'fax' as never, actor)).rejects.toMatchObject({ code: 'validation_error', status: 400 });
       expect(await row(id)).toMatchObject({ sef_status: 'pending' });
     });
+
+    it('retrying an outcome_unknown SEF failure needs confirmDuplicateRisk, and the audit records it', async () => {
+      const op = await seedOperator(db, { email: 'fin@example.rs', roles: ['finance'] });
+      const id = await seed();
+      await db.execute(sql`UPDATE invoice SET sef_status = 'failed', sef_error = 'outcome_unknown' WHERE id = ${id}`);
+      const actor = { id: op.id, ip: '10.0.0.1' };
+      await expect(retryDelivery(db, id, 'sef', actor)).rejects.toMatchObject({ code: 'confirm_required', status: 409 });
+      await expect(retryDelivery(db, id, 'sef', actor, false)).rejects.toMatchObject({ code: 'confirm_required', status: 409 });
+      expect(await row(id)).toMatchObject({ sef_status: 'failed', sef_error: 'outcome_unknown' });
+      const none = await db.execute(sql`SELECT 1 FROM audit_event WHERE action = 'invoice.delivery_retry' AND entity_id = ${id}`);
+      expect(none.rows).toHaveLength(0);
+
+      await retryDelivery(db, id, 'sef', actor, true);
+      expect(await row(id)).toMatchObject({ sef_status: 'pending', sef_error: null });
+      const audit = await db.execute<{ after: unknown }>(sql`SELECT after FROM audit_event WHERE action = 'invoice.delivery_retry' AND entity_id = ${id}`);
+      expect(audit.rows[0].after).toMatchObject({ channel: 'sef', status: 'pending', confirmDuplicateRisk: true });
+    });
+
+    it('other failures retry without confirmation; a confirm flag that is not a boolean is a 400', async () => {
+      const op = await seedOperator(db, { email: 'fin@example.rs', roles: ['finance'] });
+      const id = await seed();
+      await db.execute(sql`UPDATE invoice SET sef_status = 'failed', sef_error = 'sef_not_configured', pdf_status = 'failed', pdf_error = 'outcome_unknown' WHERE id = ${id}`);
+      const actor = { id: op.id, ip: '10.0.0.1' };
+      await expect(retryDelivery(db, id, 'sef', actor, 'yes' as never)).rejects.toMatchObject({ code: 'validation_error', status: 400 });
+      await retryDelivery(db, id, 'sef', actor);
+      await retryDelivery(db, id, 'pdf', actor); // only SEF can hold a duplicate
+      expect(await row(id)).toMatchObject({ sef_status: 'pending', pdf_status: 'pending' });
+      const audit = await db.execute<{ after: Record<string, unknown> }>(sql`SELECT after FROM audit_event WHERE action = 'invoice.delivery_retry' AND entity_id = ${id}`);
+      for (const a of audit.rows) expect(a.after).not.toHaveProperty('confirmDuplicateRisk');
+    });
+
+    it('a void invoice cannot be retried and stays failed', async () => {
+      const op = await seedOperator(db, { email: 'fin@example.rs', roles: ['finance'] });
+      const id = await seed({ status: 'void' });
+      await db.execute(sql`UPDATE invoice SET sef_status = 'failed', sef_error = 'sef_not_configured' WHERE id = ${id}`);
+      await expect(retryDelivery(db, id, 'sef', { id: op.id, ip: '10.0.0.1' })).rejects.toMatchObject({ code: 'invoice_void', status: 409 });
+      expect(await row(id)).toMatchObject({ sef_status: 'failed' });
+    });
+  });
+
+  it('a client whose e-mail was removed fails the email channel as no_recipient, not email_not_configured', async () => {
+    const { providers, calls } = fakeProviders();
+    const id = await seed({ sef: 'not_applicable', clientEmail: null });
+    await cycle(providers);
+    await cycle(providers);
+    expect(await row(id)).toMatchObject({ email_status: 'failed', email_error: 'no_recipient' });
+    expect(calls.mail).toBe(0);
   });
 });

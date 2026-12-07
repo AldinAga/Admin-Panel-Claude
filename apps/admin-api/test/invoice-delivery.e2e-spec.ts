@@ -17,10 +17,10 @@ describe('POST invoices/:id/retry-delivery (e2e)', () => {
     await app.close();
   });
 
-  async function invoice(sef: 'pending' | 'failed') {
+  async function invoice(sef: 'pending' | 'failed', error = 'sef_not_configured') {
     const b = await seedBillable(db);
     const inv = await seedIssuedInvoice(db, { subscriptionId: b.subscriptionId, totalMinor: 100_000, sefStatus: sef });
-    if (sef === 'failed') await db.execute(sql`UPDATE invoice SET sef_error = 'sef_not_configured' WHERE id = ${inv.invoiceId}`);
+    if (sef === 'failed') await db.execute(sql`UPDATE invoice SET sef_error = ${error} WHERE id = ${inv.invoiceId}`);
     return inv.invoiceId;
   }
 
@@ -32,6 +32,20 @@ describe('POST invoices/:id/retry-delivery (e2e)', () => {
     expect(res.body).toMatchObject({ id, sefStatus: 'pending', sefError: null });
     const audit = await db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM audit_event WHERE action = 'invoice.delivery_retry' AND entity_id = ${id}`);
     expect(audit.rows[0].n).toBe(1);
+  });
+
+  it('outcome_unknown needs confirmDuplicateRisk: 409 confirm_required without it, 200 with it', async () => {
+    const fin = await loginToken(app, await seedOperator(db, { email: 'fin@example.rs', roles: ['finance'] }));
+    const id = await invoice('failed', 'outcome_unknown');
+    const post = (body: object) => http().post(`/admin/v1/invoices/${id}/retry-delivery`).set('Authorization', `Bearer ${fin}`).send(body);
+    const refused = await post({ channel: 'sef' });
+    expect([refused.status, refused.body.code]).toEqual([409, 'confirm_required']);
+    expect(refused.body.message).toMatch(/SEF/);
+    const bad = await post({ channel: 'sef', confirmDuplicateRisk: 'true' });
+    expect([bad.status, bad.body.code]).toEqual([400, 'validation_error']);
+    const ok = await post({ channel: 'sef', confirmDuplicateRisk: true });
+    expect(ok.status).toBe(200);
+    expect(ok.body).toMatchObject({ id, sefStatus: 'pending', sefError: null });
   });
 
   it('answers 409 not_failed for a channel that is pending, 404 for an unknown invoice, 400 for a bad channel', async () => {

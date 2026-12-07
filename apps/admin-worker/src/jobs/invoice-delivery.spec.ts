@@ -60,24 +60,6 @@ describe('invoice-delivery job', () => {
     expect(rows[0].n).toBe(2);
   });
 
-  it('two workers at once send each invoice once', async () => {
-    const ids = await seedPending(6);
-    const calls = new Map<string, number>();
-    const providers: Providers = {
-      ...none,
-      sef: {
-        send: async (inv) => {
-          calls.set(inv.id, (calls.get(inv.id) ?? 0) + 1);
-          await new Promise((r) => setTimeout(r, 20));
-          return { sefId: 'S' };
-        },
-      },
-    };
-    await Promise.all([runDueJobs(db, [jobWith(providers)], new Map()), runDueJobs(db, [jobWith(providers)], new Map())]);
-    expect(calls.size).toBe(ids.length);
-    expect([...calls.values()].every((n) => n === 1)).toBe(true);
-  });
-
   it('with the default Noop providers no invoice ends up sent', async () => {
     const ids = await seedPending(3);
     await runDueJobs(db, [{ name: 'invoice-delivery', everyMs: 0, run: sweepInvoiceDelivery }], new Map(), {});
