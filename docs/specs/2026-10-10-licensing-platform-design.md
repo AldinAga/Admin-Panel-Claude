@@ -275,15 +275,15 @@ Ova sekcija fiksira odluke koje Admin Panel mora da podrži.
 
 ## 15. Faze (svaka faza dobija svoj implementacioni plan)
 
-| #   | Faza                | Isporuka                                                                                                                                                                                                     | Zavisi od |
-| --- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------- |
-| 0   | `platform-kit`      | Specifikacija formata licence, TS SDK (verifikator, resolver sa sigurnim režimom, potpisivanje za Admin Panel), test vektori, `money`, `time`; Verdaccio na Synology-ju                                      | —         |
-| 1   | Admin Panel jezgro  | Klijenti, proizvodi, manifesti, planovi, pretplate, instalacije, aktivacija, izdavanje licence sa zakupom, rotacija ključeva, operateri sa TOTP-om, uloge, audit, `admin-web` (premešteni i uopšteni ekrani) | 0         |
-| 2   | POS kao klijent     | §12; uklanjanje centralnog dela iz POS-a                                                                                                                                                                     | 1         |
-| 3   | Nadzor i ažuriranja | Heartbeat, utihnule instalacije, flota, generički crash reportovi, izdanja i ciljne verzije                                                                                                                  | 1         |
-| 4   | Naplata             | Fakture, SEF adapter, uplate i uvoz izvoda, produženje po uplati                                                                                                                                             | 1         |
-| 5   | `fiscal-rs`         | Izdvajanje fiskalizacije iz POS-a u `platform-kit`; POS prelazi na paket bez promene ponašanja                                                                                                               | 0         |
-| 6   | Hotel V1            | Sopstveni spec i planovi (verovatno više planova: jezgro, housekeeping i održavanje, POS veza, hub i channel manager)                                                                                        | 1, 5      |
+| # | Faza | Isporuka | Zavisi od | Status |
+| --- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------- | --- |
+| 0 | `platform-kit` | Specifikacija formata licence, TS SDK (verifikator, resolver sa sigurnim režimom, potpisivanje za Admin Panel), test vektori, `money`, `time`; Verdaccio na Synology-ju | — | — |
+| 1 | Admin Panel jezgro | Klijenti, proizvodi, manifesti, planovi, pretplate, instalacije, aktivacija, izdavanje licence sa zakupom, rotacija ključeva, operateri sa TOTP-om, uloge, audit, `admin-web` (premešteni i uopšteni ekrani) | 0 | — |
+| 2 | POS kao klijent | §12; uklanjanje centralnog dela iz POS-a | 1 | Spojena na master. |
+| 3 | Nadzor i ažuriranja | Heartbeat, utihnule instalacije, flota, generički crash reportovi, izdanja i ciljne verzije | 1 | Kod na grani `phase-3-monitoring`; nije spojena na master ni na produkciji. |
+| 4 | Naplata | Fakture, SEF adapter, uplate i uvoz izvoda, produženje po uplati | 1 | Kod na grani `phase-4-billing` (iznad faze 3); završni pregled i regresija na NAS-u čekaju. SEF, PDF i email su Noop (nijedna faktura ne stiže do SEF-a). Nije spojena na master ni na produkciji. Vidi `docs/billing.md`. |
+| 5 | `fiscal-rs` | Izdvajanje fiskalizacije iz POS-a u `platform-kit`; POS prelazi na paket bez promene ponašanja | 0 | — |
+| 6 | Hotel V1 | Sopstveni spec i planovi (verovatno više planova: jezgro, housekeeping i održavanje, POS veza, hub i channel manager) | 1, 5 | — |
 
 Faze 3, 4 i 5 mogu ići paralelno posle faze 1.
 
