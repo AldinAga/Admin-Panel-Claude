@@ -57,7 +57,7 @@ const STATUSES: Record<string, StatusInfo> = {
   sef_not_configured: { label: 'SEF nije konfigurisan', tone: 'bad' },
   pdf_not_configured: { label: 'PDF nije podešen', tone: 'bad' },
   email_not_configured: { label: 'E-pošta nije podešena', tone: 'bad' },
-  outcome_unknown: { label: 'Ishod nepoznat, proverite u SEF-u', tone: 'bad' },
+  outcome_unknown: { label: 'Ishod nepoznat', tone: 'bad' },
   pdf_unavailable: { label: 'PDF nije dostupan', tone: 'bad' },
   provider_error: { label: 'Greška dobavljača', tone: 'bad' },
 };
@@ -65,6 +65,18 @@ const STATUSES: Record<string, StatusInfo> = {
 export function statusLabel(status: string | null | undefined): string {
   if (!status) return '—';
   return STATUSES[status]?.label ?? status;
+}
+
+const OUTCOME_HINT = {
+  sef: 'proverite u SEF-u',
+  pdf: 'proverite da li je PDF nastao',
+  email: 'proverite dnevnik slanja, poruka je možda stigla',
+  reminder: 'proverite dnevnik slanja, poruka je možda stigla',
+} as const;
+
+/** A delivery error as shown for one channel: `outcome_unknown` carries a hint that depends on where to look. */
+export function deliveryErrorLabel(code: string, channel: keyof typeof OUTCOME_HINT): string {
+  return code === 'outcome_unknown' ? `${statusLabel(code)}, ${OUTCOME_HINT[channel]}` : statusLabel(code);
 }
 
 export function statusTone(status: string | null | undefined): StatusTone {

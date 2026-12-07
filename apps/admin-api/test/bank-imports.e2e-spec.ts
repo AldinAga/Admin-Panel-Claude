@@ -228,7 +228,7 @@ describe('bank imports (e2e)', () => {
     });
   });
 
-  it('lets only invoice.write write: sales, support and read-only get 403, finance data stays untouched (Review Focus 7)', async () => {
+  it('lets only invoice.write read or write: sales, support and read-only get 403, finance data stays untouched (Review Focus 7)', async () => {
     const imp = await upload(fin, 'a.csv', ['05.12.2026;10,00;RSD;;;;;']);
     const [line] = (await get(`bank-imports/${imp.body.id}/lines`, fin)).body.items;
     const readers: string[] = [];
@@ -240,8 +240,9 @@ describe('bank imports (e2e)', () => {
       expect([role, create.status]).toEqual([role, 403]);
       const ignore = await post(`bank-imports/${imp.body.id}/lines/${line.id}/ignore`, token);
       expect([role, ignore.status]).toEqual([role, 403]);
-      // Reading billing is allowed for every role with client.read.
-      expect([role, (await get('bank-imports', token)).status]).toEqual([role, 200]);
+      // Statements hold payer names and accounts, so reading them needs invoice.write too (the sidebar gate).
+      expect([role, (await get('bank-imports', token)).status]).toEqual([role, 403]);
+      expect([role, (await get(`bank-imports/${imp.body.id}/lines`, token)).status]).toEqual([role, 403]);
     }
     expect(readers).toHaveLength(3);
     expect(await count('bank_import')).toBe(1);

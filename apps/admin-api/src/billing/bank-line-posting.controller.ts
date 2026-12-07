@@ -8,7 +8,7 @@ const actorOf = (req: OperatorRequest): Actor => ({ id: req.operator!.id, ip: re
 
 // Posting a bank line creates a payment, so it lives with the payments service (lane payments),
 // while the import and its line list belong to BankImportsController (lane bankimport).
-// Every route must declare @RequirePermission (a unit test scans for it).
+// Every route must declare @RequirePermission (billing-controllers.spec.ts scans for it).
 @Controller('admin/v1')
 @UseGuards(OperatorAuthGuard)
 export class BankLinePostingController {

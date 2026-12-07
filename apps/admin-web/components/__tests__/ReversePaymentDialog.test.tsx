@@ -52,6 +52,31 @@ describe('ReversePaymentDialog', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 
+  it('tells the operator that the bank line becomes open again', () => {
+    renderDialog();
+    expect(screen.getByText(/stavka izvoda ponovo postaje otvorena/)).toBeTruthy();
+  });
+
+  it('closes and reports a 409 instead of asking for another code, and reloads the data', async () => {
+    respond = () => json({ code: 'payment_reversed', message: 'Uplata je već poništena.' }, 409);
+    const onClose = vi.fn();
+    const onRefused = vi.fn();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(qc, 'invalidateQueries');
+    render(
+      <QueryClientProvider client={qc}>
+        <ReversePaymentDialog open paymentId="p-1" onClose={onClose} onRefused={onRefused} />
+      </QueryClientProvider>
+    );
+    fireEvent.change(screen.getByLabelText('Razlog poništenja'), { target: { value: 'Greška' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Nastavi' }));
+    fireEvent.change(await screen.findByLabelText('Kod iz aplikacije za autentifikaciju'), { target: { value: '123456' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Potvrdi' }));
+    await waitFor(() => expect(onRefused).toHaveBeenCalledWith('Uplata je već poništena.'));
+    expect(onClose).toHaveBeenCalled();
+    expect(invalidate).toHaveBeenCalled();
+  });
+
   it('keeps the code dialog open with the server message when the code is rejected', async () => {
     respond = () => json({ code: 'totp_required', message: 'Kod nije ispravan.' }, 401);
     const onClose = renderDialog();

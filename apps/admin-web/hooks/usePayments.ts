@@ -62,9 +62,12 @@ export function useReversePayment(id: string) {
   return {
     /** Needs a fresh TOTP. Throws the ApiError so the code dialog can show it. */
     async reverse(reason: string, totp: string) {
-      const payment = await api('POST', `payments/${encodeURIComponent(id)}/reverse`, { body: { reason }, totp, schema: paymentSchema });
-      invalidateBilling(queryClient);
-      return payment;
+      try {
+        return await api('POST', `payments/${encodeURIComponent(id)}/reverse`, { body: { reason }, totp, schema: paymentSchema });
+      } finally {
+        // Also after a refusal such as payment_reversed: the page on screen is stale and must be reloaded.
+        void invalidateBilling(queryClient);
+      }
     },
   };
 }

@@ -5,7 +5,7 @@ import { FormField } from '@/components/FormField';
 import { ModalShell, actionsClass, inputClass, primaryButtonClass, secondaryButtonClass } from '@/components/ModalShell';
 import { useClient, useClientSearch, useClients } from '@/hooks/useClients';
 import { useCreatePayment, useOpenInvoices } from '@/hooks/usePayments';
-import { formatDate } from '@/lib/format';
+import { belgradeDay, formatDate } from '@/lib/format';
 import { formatMoney, toMinor } from '@/lib/money';
 import type { InvoiceListItem, Payment } from '@/lib/schemas';
 
@@ -16,10 +16,9 @@ export const openMinor = (i: InvoiceListItem) => i.totalMinor - i.paidMinor;
 /** `100000` -> `1.000,00`: the form toMinor reads back, so a prefilled field round-trips. */
 export const minorToInput = (minor: number) => formatMoney(minor, 'RSD').replace(/ RSD$/, '');
 
-/** Local calendar date as YYYY-MM-DD, the value `<input type="date">` uses. */
+/** Belgrade calendar date as YYYY-MM-DD, the value `<input type="date">` uses and the day the server checks against. */
 export function todayInput(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return belgradeDay();
 }
 
 /** Reads the per-invoice amounts. `error` is the first unreadable one; `sum` counts only the readable ones. */

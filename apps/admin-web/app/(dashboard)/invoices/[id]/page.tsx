@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
@@ -15,7 +15,7 @@ import { formatDate, formatDateTime } from '@/lib/format';
 import { formatMoney } from '@/lib/money';
 import { can } from '@/lib/permissions';
 import type { InvoiceDetail } from '@/lib/schemas';
-import { statusLabel } from '@/lib/status-labels';
+import { deliveryErrorLabel } from '@/lib/status-labels';
 
 const PARTY_LABELS: Record<string, string> = {
   name: 'Naziv',
@@ -100,7 +100,7 @@ function Delivery({ invoice, canRetry }: { invoice: InvoiceDetail; canRetry: boo
                 <td>
                   <StatusBadge status={c.status} />
                 </td>
-                <td>{c.error ? statusLabel(c.error) : '—'}</td>
+                <td>{c.error ? deliveryErrorLabel(c.error, c.key) : '—'}</td>
                 <td>
                   {canRetry && invoice.status !== 'void' && c.status === 'failed' && (
                     <button
@@ -149,7 +149,9 @@ function InvoiceBody({ invoice }: { invoice: InvoiceDetail }) {
   const [voiding, setVoiding] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [lockedMessage, setLockedMessage] = useState<string | null>(null);
-  const [copied, setCopied] = useState<'ok' | 'fail' | null>(null);
+  const [copied, setCopied] = useState<{ which: 'model' | 'reference'; ok: boolean } | null>(null);
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(copiedTimer.current), []);
 
   const canWrite = can(me, 'invoice.write');
   const mayVoid = canWrite && invoice.status === 'issued' && VOIDABLE_SEF.includes(invoice.sefStatus) && invoice.paidMinor === 0;
@@ -158,9 +160,16 @@ function InvoiceBody({ invoice }: { invoice: InvoiceDetail }) {
   const ratePercent = String(invoice.vatRateBp / 100).replace('.', ',');
   const open = Math.max(invoice.totalMinor - invoice.paidMinor, 0);
 
-  async function copy(text: string) {
-    setCopied((await copyText(text)) ? 'ok' : 'fail');
+  async function copy(which: 'model' | 'reference', text: string) {
+    const ok = await copyText(text);
+    setCopied({ which, ok });
+    clearTimeout(copiedTimer.current);
+    copiedTimer.current = setTimeout(() => setCopied(null), 2000);
   }
+  // Always mounted so screen readers announce the text change; only the row that was copied shows text.
+  const copyStatus = (which: 'model' | 'reference') => (
+    <span role="status">{copied?.which === which ? (copied.ok ? 'Kopirano' : 'Kopiranje nije uspelo') : ''}</span>
+  );
 
   return (
     <>
@@ -226,19 +235,20 @@ function InvoiceBody({ invoice }: { invoice: InvoiceDetail }) {
             <dt>Model</dt>
             <dd className="flex items-center gap-2">
               <span className="tabular">{REFERENCE_MODEL}</span>
-              <button type="button" className="btn-glass btn-sm" onClick={() => void copy(REFERENCE_MODEL)} aria-label="Kopiraj model">
+              <button type="button" className="btn-glass btn-sm" onClick={() => void copy('model', REFERENCE_MODEL)} aria-label="Kopiraj model">
                 Kopiraj
               </button>
+              {copyStatus('model')}
             </dd>
           </div>
           <div>
             <dt>Poziv na broj</dt>
             <dd className="flex items-center gap-2">
               <span className="tabular">{reference}</span>
-              <button type="button" className="btn-glass btn-sm" onClick={() => void copy(reference)} aria-label="Kopiraj poziv na broj">
+              <button type="button" className="btn-glass btn-sm" onClick={() => void copy('reference', reference)} aria-label="Kopiraj poziv na broj">
                 Kopiraj
               </button>
-              {copied && <span role="status">{copied === 'ok' ? 'Kopirano' : 'Kopiranje nije uspelo'}</span>}
+              {copyStatus('reference')}
             </dd>
             <dd className="text-sm opacity-70">
               Na nalogu za uplatu upišite {REFERENCE_MODEL} u polje „model“, a {reference} u polje „poziv na broj“.
@@ -372,7 +382,7 @@ function InvoiceBody({ invoice }: { invoice: InvoiceDetail }) {
           <ul className="text-sm">
             {invoice.notices.map((n) => (
               <li key={`${n.kind}-${n.day}`}>
-                {formatDate(n.day)} · Podsetnik · {n.error ? statusLabel(n.error) : 'Poslat'}
+                {formatDate(n.day)} · Podsetnik · {n.error ? deliveryErrorLabel(n.error, 'reminder') : 'Poslat'}
               </li>
             ))}
           </ul>

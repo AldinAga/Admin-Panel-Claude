@@ -132,6 +132,19 @@ describe('InvoiceDetailPage', () => {
     await waitFor(() => expect(copyText).toHaveBeenLastCalledWith('97'));
   });
 
+  it('reports each copy button on its own row and clears the status after about two seconds', async () => {
+    renderPage();
+    await screen.findByText('32-202600042');
+    const row = (label: string) => screen.getByText(label).closest('div') as HTMLElement;
+    fireEvent.click(screen.getByRole('button', { name: 'Kopiraj model' }));
+    await waitFor(() => expect(within(row('Model')).getByText('Kopirano')).toBeTruthy());
+    expect(within(row('Poziv na broj')).queryByText('Kopirano')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Kopiraj poziv na broj' }));
+    await waitFor(() => expect(within(row('Poziv na broj')).getByText('Kopirano')).toBeTruthy());
+    expect(within(row('Model')).queryByText('Kopirano')).toBeNull();
+    await waitFor(() => expect(screen.queryByText('Kopirano')).toBeNull(), { timeout: 3500 });
+  });
+
   it('explains where the model and the number go on a payment order', async () => {
     renderPage();
     const note = await screen.findByText(/u polje „model“.*u polje „poziv na broj“/);
@@ -282,6 +295,22 @@ describe('InvoiceDetailPage retry safety', () => {
     renderPage();
     expect(await screen.findByText('Greška dobavljača')).toBeTruthy();
     expect(screen.queryByText('provider_error')).toBeNull();
+  });
+
+  it('gives the unknown-outcome hint of the channel it belongs to', async () => {
+    current = detail({
+      sefError: 'outcome_unknown',
+      emailStatus: 'failed',
+      emailError: 'outcome_unknown',
+      notices: [{ kind: 'reminder', day: '2026-12-08', error: 'outcome_unknown', createdAt: '2026-12-08T06:00:00.000Z' }],
+    });
+    renderPage();
+    const table = await screen.findByRole('table', { name: 'Kanali isporuke' });
+    expect(within(table).getByText('Ishod nepoznat, proverite u SEF-u')).toBeTruthy();
+    expect(within(table).getByText(/Ishod nepoznat, proverite dnevnik slanja/)).toBeTruthy();
+    const reminder = screen.getByText(/Podsetnik · Ishod nepoznat/);
+    expect(reminder.textContent).toContain('dnevnik slanja');
+    expect(reminder.textContent).not.toContain('SEF');
   });
 
   it('sends one retry on a double click', async () => {

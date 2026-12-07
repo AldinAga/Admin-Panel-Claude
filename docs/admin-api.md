@@ -588,7 +588,7 @@ How the rules work (numbering, reference, VAT, delivery, switching providers) is
 This section lists the routes. All are `/admin/v1`, need an operator session, and answer errors as
 `{ code, message }` with a Serbian `message`. Money is an integer in minor units (para, cent), dates are
 `YYYY-MM-DD`, timestamps are ISO strings. A bad body is `422 validation_error`, an unknown field `422 unknown_field`,
-a bad query parameter `400 validation_error`. A malformed id in a path is the `404` of that object (not checked for `retry-delivery` and the bank line routes).
+a bad query parameter `400 validation_error`. A malformed id in a path is the `404` of that object, `retry-delivery` included. The bank import routes differ: `GET /bank-imports/:id/lines` and `.../ignore` answer `400 validation_error` for a malformed id, `.../post` answers `409 line_not_open`, and `.../post-exact` answers `200 { posted: 0, failed: [] }`.
 
 Permissions: reads use `client.read`. Every write uses `invoice.write` (roles `owner` and `finance`).
 Two routes also need a fresh `X-TOTP` code (`401 totp_required`): void and reverse.
@@ -639,9 +639,9 @@ Reversal flips invoices back to `issued` but does not roll the subscription peri
 
 | Route | Permission | Body or query | Answer and errors |
 | --- | --- | --- | --- |
-| `GET /bank-imports` | `client.read` | | Page of imports. |
+| `GET /bank-imports` | `invoice.write` | | Page of imports. |
 | `POST /bank-imports` | `invoice.write` | `{ filename (1 to 200), content }` (CSV text) | `201 BankImport`. `409 import_exists` (same file). `413 payload_too_large` (over 512 KiB). `422 csv_invalid` (message names row and column). |
-| `GET /bank-imports/:id/lines` | `client.read` | `status` (`unmatched`, `suggested`, `posted`, `ignored`, `duplicate`) | Page of lines, by `lineNo`. `400 validation_error`. |
+| `GET /bank-imports/:id/lines` | `invoice.write` | `status` (`unmatched`, `suggested`, `posted`, `ignored`, `duplicate`) | Page of lines, by `lineNo`. `400 validation_error`. |
 | `POST /bank-imports/:id/lines/:lineId/ignore` | `invoice.write` | none | `200 BankLine`. `409 line_not_open` (only `unmatched` and `suggested` lines). |
 | `POST /bank-imports/:id/lines/:lineId/post` | `invoice.write` | `{ clientId, allocations?: [{ invoiceId, amountMinor }] }` (amount, date and currency come from the line, other body fields are ignored) | `201 Payment` plus `periodElapsed`. Errors as `POST /payments`, plus `409 line_not_open`. |
 | `POST /bank-imports/:id/post-exact` | `invoice.write` | none | `200 { posted, failed: [{ lineId, code }] }`. Posts every `suggested` line of the import whose `matchExact` is true, each in its own transaction. A failed line does not stop the others. |

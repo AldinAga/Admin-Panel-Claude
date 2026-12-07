@@ -10,7 +10,7 @@ import { GlassCard } from '@/components/glass/GlassCard';
 import { useInvoices, type InvoiceFilters } from '@/hooks/useInvoices';
 import { formatDate } from '@/lib/format';
 import { formatMoney } from '@/lib/money';
-import { statusLabel } from '@/lib/status-labels';
+import { deliveryErrorLabel, statusLabel } from '@/lib/status-labels';
 
 function InvoiceList({ filters }: { filters: InvoiceFilters }) {
   // Page 1 has no cursor; the list is remounted (keyed on the filters) when they change, which resets this history.
@@ -69,9 +69,9 @@ function InvoiceList({ filters }: { filters: InvoiceFilters }) {
                     </td>
                     <td>
                       {/* The error sits in a title for hover and in hidden text for screen readers. */}
-                      <span title={i.sefError ? statusLabel(i.sefError) : undefined}>
+                      <span title={i.sefError ? deliveryErrorLabel(i.sefError, 'sef') : undefined}>
                         <StatusBadge status={i.sefStatus} />
-                        {i.sefError && <span className="sr-only">{statusLabel(i.sefError)}</span>}
+                        {i.sefError && <span className="sr-only">{deliveryErrorLabel(i.sefError, 'sef')}</span>}
                       </span>
                     </td>
                   </tr>
