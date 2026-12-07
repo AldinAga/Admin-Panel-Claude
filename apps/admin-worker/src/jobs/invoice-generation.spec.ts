@@ -1,7 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { Pool } from 'pg';
-import type { Db } from '../../../admin-api/src/db/database.module';
+import { withTransaction, type Db } from '../../../admin-api/src/db/database.module';
 import { BILLING_ENV, seedBillable } from '../../../admin-api/test/billing-fixtures';
 import { resetDb, setupTestDb } from '../../../admin-api/test/db-harness';
 import { issueInvoice } from '../../../admin-api/src/billing/invoice-issuer';
@@ -87,6 +87,16 @@ describe('generateInvoices (real PG)', () => {
     await seedBillable(db, { periodEnd: inDays(6) });
     expect(await sweep()).toBe(2);
     expect(await sweep()).toBe(0);
+    expect(await invoiceCount()).toBe(2);
+  });
+
+  it('F2: a period whose only invoice was voided is not re-issued automatically; a manual issue still can be', async () => {
+    const b = await seedBillable(db, { periodEnd: inDays(5) });
+    expect(await sweep()).toBe(1);
+    await db.execute(sql`UPDATE invoice SET status = 'void', voided_at = now(), void_reason = 'wrong price'`);
+    expect(await sweep()).toBe(0);
+    expect(await invoiceCount()).toBe(1);
+    await withTransaction(db, (tx) => issueInvoice(tx, { subscriptionId: b.subscriptionId, mode: 'next' }, null, parseBillingConfig(ON)));
     expect(await invoiceCount()).toBe(2);
   });
 
