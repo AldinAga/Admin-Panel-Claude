@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 let params = new URLSearchParams();
 const replace = vi.fn((url: string) => {
@@ -36,6 +36,8 @@ let fetchMock: ReturnType<typeof vi.fn>;
 let permissions: string[];
 let listResponse: () => Response;
 let linesResponse: () => Response;
+let suggestedPages: { items: unknown[]; nextCursor: string | null }[];
+let postExactResult: { posted: number; failed: { lineId: string; code: string }[] };
 const posts = (suffix: string) => fetchMock.mock.calls.filter(([u, init]) => String(u).endsWith(suffix) && init?.method === 'POST');
 
 beforeEach(() => {
@@ -53,13 +55,21 @@ beforeEach(() => {
       ],
       nextCursor: null,
     });
+  suggestedPages = [
+    { items: [line(1, { status: 'suggested', suggestedInvoice: suggestion, matchExact: true }), line(3, { status: 'suggested', suggestedInvoice: suggestion, matchExact: true, amountMinor: 120000 })], nextCursor: null },
+  ];
+  postExactResult = { posted: 2, failed: [{ lineId: 'l-3', code: 'over_allocation' }] };
   fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
     const u = new URL(url, 'http://x');
     const method = init?.method ?? 'GET';
     if (u.pathname === '/api/admin/bank-imports' && method === 'GET') return listResponse();
+    if (u.pathname === '/api/admin/bank-imports/imp-1/lines' && method === 'GET' && u.searchParams.get('status') === 'suggested' && u.searchParams.get('limit')) {
+      const at = u.searchParams.get('cursor') ? 1 : 0;
+      return json(suggestedPages[at]);
+    }
     if (u.pathname === '/api/admin/bank-imports/imp-1/lines' && method === 'GET') return linesResponse();
     if (u.pathname === '/api/admin/bank-imports/imp-1/post-exact') {
-      return json({ posted: 2, failed: [{ lineId: 'l-3', code: 'over_allocation' }] });
+      return json(postExactResult);
     }
     if (u.pathname === '/api/admin/bank-imports/imp-1/lines/l-3/ignore') return json(line(3, { status: 'ignored' }));
     if (u.pathname === '/api/auth/me') return json({ id: 'o', email: 'o@x', name: 'O', roles: [], permissions, expiresAt: '2099-01-01T00:00:00.000Z' });
@@ -120,13 +130,49 @@ describe('BankImportDetailPage', () => {
     expect(screen.getByRole('link', { name: 'Uplata' }).getAttribute('href')).toBe('/payments/p-9');
   });
 
-  it('posts all exact lines and renders posted plus each failed line with its label', async () => {
+  it('asks before posting all exact lines, counting every exact line of the import and totalling per currency', async () => {
+    // Two pages of suggested lines: the count must cover both, not just the page on screen.
+    linesResponse = () => json({ items: [line(1, { status: 'suggested', suggestedInvoice: suggestion, matchExact: true })], nextCursor: null });
+    suggestedPages = [
+      { items: [line(1, { status: 'suggested', suggestedInvoice: suggestion, matchExact: true }), line(2, { status: 'suggested', suggestedInvoice: suggestion, matchExact: false })], nextCursor: 'c2' },
+      { items: [line(5, { status: 'suggested', suggestedInvoice: suggestion, matchExact: true, amountMinor: 50000, currency: 'EUR' }), line(6, { status: 'suggested', suggestedInvoice: suggestion, matchExact: true })], nextCursor: null },
+    ];
     renderWith(<BankImportDetailPage />);
-    const button = await screen.findByRole('button', { name: 'Proknjiži sve tačne (1)' });
-    fireEvent.click(button);
+    fireEvent.click(await screen.findByRole('button', { name: 'Proknjiži sve tačne' }));
+    const dialog = await screen.findByRole('dialog', { name: /Proknjiži sve tačne/ });
+    expect(within(dialog).getByText(/3 stavke/)).toBeTruthy();
+    expect(within(dialog).getByText(/2\.400,00 RSD/)).toBeTruthy();
+    expect(within(dialog).getByText(/500,00 EUR/)).toBeTruthy();
+    expect(posts('/post-exact').length).toBe(0); // nothing posted before the yes
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Proknjiži sve' }));
     expect(await screen.findByText('Proknjiženo: 2')).toBeTruthy();
-    expect(screen.getByText(/Stavka 3: Raspodela je veća od otvorenog iznosa/)).toBeTruthy();
     expect(posts('/post-exact').length).toBe(1);
+  });
+
+  it('names the failed line by its row number even when it is not on the loaded page', async () => {
+    suggestedPages = [{ items: [line(7, { id: 'l-7', status: 'suggested', suggestedInvoice: suggestion, matchExact: true })], nextCursor: null }];
+    postExactResult = { posted: 0, failed: [{ lineId: 'l-7', code: 'invoice_not_open' }] };
+    renderWith(<BankImportDetailPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Proknjiži sve tačne' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Proknjiži sve' }));
+    expect(await screen.findByText(/Stavka 7: Faktura je stornirana/)).toBeTruthy();
+  });
+
+  it('posts nothing and says so when the import has no exact lines', async () => {
+    suggestedPages = [{ items: [line(2, { status: 'suggested', suggestedInvoice: suggestion, matchExact: false })], nextCursor: null }];
+    renderWith(<BankImportDetailPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Proknjiži sve tačne' }));
+    expect(await screen.findByText('Ovaj izvod nema stavki sa tačnim iznosom.')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(posts('/post-exact').length).toBe(0);
+  });
+
+  it('does not post when the confirmation is cancelled', async () => {
+    renderWith(<BankImportDetailPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Proknjiži sve tačne' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Otkaži' }));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(posts('/post-exact').length).toBe(0);
   });
 
   it('ignores a line after confirmation', async () => {

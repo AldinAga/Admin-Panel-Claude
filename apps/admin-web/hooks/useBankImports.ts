@@ -2,7 +2,8 @@
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { invalidateBilling } from '@/hooks/usePayments';
+import { invalidateBilling } from '@/lib/billing-keys';
+import type { BankLine } from '@/lib/schemas';
 import { bankImportPageSchema, bankImportSchema, bankLinePageSchema, bankLineSchema, paymentSchema, postExactResultSchema } from '@/lib/schemas';
 
 export type BankLineStatusFilter = 'suggested' | 'unmatched' | 'posted' | 'ignored' | 'duplicate' | '';
@@ -38,6 +39,25 @@ export function useBankLines(importId: string, status: BankLineStatusFilter, cur
   });
 }
 
+const ALL_PAGE = 200;
+// 5000 CSV rows at most (the server cap), so this many pages is more than any import can have.
+const MAX_PAGES = 40;
+
+/** Every suggested line of the import, all pages: post-exact acts on the whole import, not on the page on screen. */
+export async function fetchSuggestedLines(importId: string): Promise<BankLine[]> {
+  const all: BankLine[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const qs = new URLSearchParams({ status: 'suggested', limit: String(ALL_PAGE) });
+    if (cursor) qs.set('cursor', cursor);
+    const result: { items: BankLine[]; nextCursor: string | null } = await api('GET', `bank-imports/${encodeURIComponent(importId)}/lines?${qs}`, { schema: bankLinePageSchema });
+    all.push(...result.items);
+    cursor = result.nextCursor;
+    if (!cursor) return all;
+  }
+  throw new Error('Izvod ima više stavki nego što se može proveriti odjednom.');
+}
+
 export function useBankLineActions(importId: string) {
   const queryClient = useQueryClient();
   const base = `bank-imports/${encodeURIComponent(importId)}`;
@@ -48,9 +68,12 @@ export function useBankLineActions(importId: string) {
       return line;
     },
     async post(lineId: string, body: { clientId: string; allocations: { invoiceId: string; amountMinor: number }[] }) {
-      const payment = await api('POST', `${base}/lines/${encodeURIComponent(lineId)}/post`, { body, schema: paymentSchema });
-      invalidateBilling(queryClient);
-      return payment;
+      try {
+        return await api('POST', `${base}/lines/${encodeURIComponent(lineId)}/post`, { body, schema: paymentSchema });
+      } finally {
+        // Also after a refusal such as line_not_open: the line on screen is stale and must be reloaded.
+        void invalidateBilling(queryClient);
+      }
     },
     async postExact() {
       const result = await api('POST', `${base}/post-exact`, { schema: postExactResultSchema });

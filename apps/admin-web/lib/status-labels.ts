@@ -59,6 +59,7 @@ const STATUSES: Record<string, StatusInfo> = {
   email_not_configured: { label: 'E-pošta nije podešena', tone: 'bad' },
   outcome_unknown: { label: 'Ishod nepoznat, proverite u SEF-u', tone: 'bad' },
   pdf_unavailable: { label: 'PDF nije dostupan', tone: 'bad' },
+  provider_error: { label: 'Greška dobavljača', tone: 'bad' },
 };
 
 export function statusLabel(status: string | null | undefined): string {

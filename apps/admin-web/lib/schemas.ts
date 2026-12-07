@@ -607,6 +607,13 @@ export const bankLineSchema = z.object({
 export type BankLine = z.infer<typeof bankLineSchema>;
 export const bankLinePageSchema = pageSchema(bankLineSchema);
 
+/** Body of `POST invoices/:id/retry-delivery`. `confirmDuplicateRisk` is required by the API for a channel that failed with `outcome_unknown` (SEF may already hold the invoice). */
+export const retryDeliveryBodySchema = z.object({
+  channel: z.enum(['sef', 'pdf', 'email']),
+  confirmDuplicateRisk: z.literal(true).optional(),
+});
+export type RetryDeliveryBody = z.infer<typeof retryDeliveryBodySchema>;
+
 export const postExactResultSchema = z.object({
   posted: z.number(),
   failed: z.array(z.object({ lineId: z.string(), code: z.string() })),

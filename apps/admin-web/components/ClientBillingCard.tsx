@@ -54,7 +54,7 @@ export function ClientBillingCard({ clientId }: { clientId: string }) {
                         Dospelo
                       </th>
                       <th scope="col" className="num">
-                        Pretplata
+                        Preplata
                       </th>
                     </tr>
                   </thead>

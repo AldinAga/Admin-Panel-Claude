@@ -99,6 +99,13 @@ describe('ClientBillingCard', () => {
     expect(within(rows[2]).getByText('12,34 EUR')).toBeTruthy();
   });
 
+  it('calls an overpayment "Preplata", not "Pretplata" (subscription)', async () => {
+    renderWith(<ClientBillingCard clientId="c-1" />);
+    const table = await screen.findByRole('table', { name: 'Stanje po valutama' });
+    expect(within(table).getByRole('columnheader', { name: 'Preplata' })).toBeTruthy();
+    expect(within(table).queryByRole('columnheader', { name: 'Pretplata' })).toBeNull();
+  });
+
   it('lists the last invoices and payments with links to the filtered lists', async () => {
     renderWith(<ClientBillingCard clientId="c-1" />);
     expect((await screen.findByRole('link', { name: '2026-00002' })).getAttribute('href')).toBe('/invoices/inv-2');

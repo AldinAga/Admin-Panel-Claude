@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 vi.mock('next/navigation', () => ({
   useParams: () => ({ id: 'inv-1' }),
@@ -121,11 +121,15 @@ describe('InvoiceDetailPage', () => {
     expect(within(amounts).getByText('1.000,00 RSD', { selector: '[data-field="preostalo"]' })).toBeTruthy();
   });
 
-  it('shows the reference as 97 CC-YYYYNNNNN and copies it', async () => {
+  it('shows the payment reference without the model, copies it alone, and gives the model its own copy button', async () => {
     renderPage();
-    await screen.findByText('97 12-202600042');
+    const reference = await screen.findByText('12-202600042');
+    expect(reference.textContent).not.toContain('97');
     fireEvent.click(screen.getByRole('button', { name: 'Kopiraj poziv na broj' }));
-    await waitFor(() => expect(copyText).toHaveBeenCalledWith('97 12-202600042'));
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith('12-202600042'));
+    expect(screen.getByText('97')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Kopiraj model' }));
+    await waitFor(() => expect(copyText).toHaveBeenLastCalledWith('97'));
   });
 
   it('offers a retry only for failed channels and posts the channel', async () => {
@@ -228,5 +232,70 @@ describe('InvoiceDetailPage', () => {
     renderPage();
     await screen.findAllByText(evil);
     expect(document.querySelector('img')).toBeNull();
+  });
+});
+
+describe('InvoiceDetailPage retry safety', () => {
+  const retryBody = () => JSON.parse(String(posts('/retry-delivery')[0][1].body));
+
+  it('asks before resending a SEF invoice whose outcome is unknown, and sends confirmDuplicateRisk only after the yes', async () => {
+    current = detail({ sefError: 'outcome_unknown' });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Pošalji ponovo: SEF' }));
+    const dialog = await screen.findByRole('dialog', { name: /SEF/ });
+    expect(within(dialog).getByText(/duplikat/i)).toBeTruthy();
+    expect(posts('/retry-delivery').length).toBe(0);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Pošalji ipak' }));
+    await waitFor(() => expect(posts('/retry-delivery').length).toBe(1));
+    expect(retryBody()).toEqual({ channel: 'sef', confirmDuplicateRisk: true });
+  });
+
+  it('sends nothing when the unknown-outcome warning is cancelled', async () => {
+    current = detail({ sefError: 'outcome_unknown' });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Pošalji ponovo: SEF' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Otkaži' }));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(posts('/retry-delivery').length).toBe(0);
+    expect(screen.queryByRole('dialog', { name: /SEF/ })).toBeNull();
+  });
+
+  it('does not add confirmDuplicateRisk for other errors or other channels', async () => {
+    current = detail({ sefError: 'provider_error', pdfError: 'pdf_not_configured' });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Pošalji ponovo: PDF' }));
+    await waitFor(() => expect(posts('/retry-delivery').length).toBe(1));
+    expect(retryBody()).toEqual({ channel: 'pdf' });
+  });
+
+  it('labels provider_error in Serbian', async () => {
+    current = detail({ sefError: 'provider_error' });
+    renderPage();
+    expect(await screen.findByText('Greška dobavljača')).toBeTruthy();
+    expect(screen.queryByText('provider_error')).toBeNull();
+  });
+
+  it('sends one retry on a double click', async () => {
+    renderPage();
+    const button = await screen.findByRole('button', { name: 'Pošalji ponovo: PDF' });
+    await act(async () => {
+      fireEvent.click(button);
+      fireEvent.click(button);
+    });
+    await waitFor(() => expect(posts('/retry-delivery').length).toBe(1));
+  });
+
+  it('offers no retry on a void invoice', async () => {
+    current = detail({ status: 'void', voidedAt: '2026-12-08T10:00:00.000Z', voidReason: 'x' });
+    renderPage();
+    await screen.findByText('Pretplata POS');
+    expect(screen.queryByRole('button', { name: /Pošalji ponovo/ })).toBeNull();
+  });
+
+  it('hides party keys it has no label for', async () => {
+    current = detail({ buyer: { name: 'Klijent Jedan doo', internalFlag: 'tajna-vrednost' } });
+    renderPage();
+    await screen.findByText('Klijent Jedan doo');
+    expect(screen.queryByText('tajna-vrednost')).toBeNull();
   });
 });

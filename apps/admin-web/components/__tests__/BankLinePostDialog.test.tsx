@@ -47,7 +47,7 @@ function setup(over: Partial<BankLine> = {}, onPosted = vi.fn()) {
       <BankLinePostDialog importId="imp-1" line={{ ...line, ...over }} onClose={vi.fn()} onPosted={onPosted} />
     </QueryClientProvider>
   );
-  return { onPosted, container };
+  return { onPosted, container, qc };
 }
 
 describe('BankLinePostDialog', () => {
@@ -90,6 +90,16 @@ describe('BankLinePostDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Proknjiži' }));
     expect(await screen.findByText('Stavka više nije otvorena.')).toBeTruthy();
     expect(onPosted).not.toHaveBeenCalled();
+  });
+
+  it('refreshes the bank lines when the server says the line is no longer open', async () => {
+    respond = () => json({ code: 'line_not_open', message: 'Stavka više nije otvorena.' }, 409);
+    const { qc } = setup();
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+    await waitFor(() => expect((screen.getByLabelText('Raspoređeno na fakturu 2026-00001') as HTMLInputElement).value).toBe('1.200,00'));
+    fireEvent.click(screen.getByRole('button', { name: 'Proknjiži' }));
+    await screen.findByText('Stavka više nije otvorena.');
+    expect(spy.mock.calls.some(([f]) => JSON.stringify((f as { queryKey: unknown }).queryKey) === JSON.stringify(['bank-lines']))).toBe(true);
   });
 
   it('renders payer name and purpose as text, not markup', async () => {

@@ -1,13 +1,14 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import DataState from '@/components/DataState';
 import StatusBadge from '@/components/StatusBadge';
 import { VoidInvoiceDialog } from '@/components/VoidInvoiceDialog';
 import { GlassCard } from '@/components/glass/GlassCard';
-import { formatReference, useInvoice, useRetryDelivery } from '@/hooks/useInvoices';
+import { REFERENCE_MODEL, formatReference, useInvoice, useRetryDelivery } from '@/hooks/useInvoices';
 import { useMe } from '@/hooks/useMe';
 import { copyText } from '@/lib/clipboard';
 import { formatDate, formatDateTime } from '@/lib/format';
@@ -31,7 +32,8 @@ const PARTY_LABELS: Record<string, string> = {
 const VOIDABLE_SEF = ['not_applicable', 'pending', 'failed'];
 
 function Party({ title, data }: { title: string; data: Record<string, unknown> }) {
-  const entries = Object.entries(data).filter(([, v]) => typeof v === 'string' || typeof v === 'number');
+  // Only keys with a label are shown; an unknown key would print its raw name.
+  const entries = Object.entries(data).filter(([k, v]) => k in PARTY_LABELS && (typeof v === 'string' || typeof v === 'number'));
   return (
     <GlassCard as="section" className="card-pad" aria-label={title}>
       <h2 className="card-title">{title}</h2>
@@ -50,20 +52,31 @@ function Party({ title, data }: { title: string; data: Record<string, unknown> }
 function Delivery({ invoice, canRetry }: { invoice: InvoiceDetail; canRetry: boolean }) {
   const retry = useRetryDelivery(invoice.id);
   const [error, setError] = useState<string | null>(null);
+  const [warning, setWarning] = useState<'sef' | 'pdf' | 'email' | null>(null);
+  // A ref, not the mutation's pending flag: the second click of a double click lands before React renders it.
+  const inFlight = useRef(false);
   const channels: { key: 'sef' | 'pdf' | 'email'; name: string; status: string; error: string | null }[] = [
     { key: 'sef', name: 'SEF', status: invoice.sefStatus, error: invoice.sefError },
     { key: 'pdf', name: 'PDF', status: invoice.pdfStatus, error: invoice.pdfError },
     { key: 'email', name: 'E-pošta', status: invoice.emailStatus, error: invoice.emailError },
   ];
 
-  async function run(channel: 'sef' | 'pdf' | 'email') {
+  async function run(channel: 'sef' | 'pdf' | 'email', confirmDuplicateRisk = false) {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setError(null);
     try {
-      await retry.mutateAsync(channel);
+      await retry.mutateAsync({ channel, ...(confirmDuplicateRisk ? { confirmDuplicateRisk: true as const } : {}) });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Slanje nije uspelo.');
+    } finally {
+      inFlight.current = false;
     }
   }
+
+  // When the outcome of the last attempt is unknown the provider may already hold the invoice; ask before sending again.
+  const start = (c: (typeof channels)[number]) => (c.error === 'outcome_unknown' ? setWarning(c.key) : void run(c.key));
+  const warned = channels.find((c) => c.key === warning);
 
   return (
     <GlassCard as="section" className="card-pad" aria-label="Isporuka">
@@ -89,13 +102,13 @@ function Delivery({ invoice, canRetry }: { invoice: InvoiceDetail; canRetry: boo
                 </td>
                 <td>{c.error ? statusLabel(c.error) : '—'}</td>
                 <td>
-                  {canRetry && c.status === 'failed' && (
+                  {canRetry && invoice.status !== 'void' && c.status === 'failed' && (
                     <button
                       type="button"
                       className="btn-glass btn-sm"
                       disabled={retry.isPending}
                       aria-label={`Pošalji ponovo: ${c.name}`}
-                      onClick={() => void run(c.key)}
+                      onClick={() => start(c)}
                     >
                       Pošalji ponovo
                     </button>
@@ -111,6 +124,22 @@ function Delivery({ invoice, canRetry }: { invoice: InvoiceDetail; canRetry: boo
           {error}
         </p>
       )}
+      <ConfirmDialog
+        open={warned !== undefined}
+        title={`Ponovno slanje: ${warned?.name ?? ''}`}
+        message={
+          <p>
+            Ishod prethodnog slanja nije poznat: {warned?.name ?? 'primalac'} možda već ima ovu fakturu. Ako je pošaljete ponovo, može nastati
+            duplikat. Prvo proverite u {warned?.name ?? 'sistemu primaoca'}, pa potvrdite samo ako fakture tamo nema.
+          </p>
+        }
+        confirmLabel="Pošalji ipak"
+        onConfirm={async () => {
+          if (warned) await run(warned.key, true);
+          setWarning(null);
+        }}
+        onCancel={() => setWarning(null)}
+      />
     </GlassCard>
   );
 }
@@ -129,8 +158,8 @@ function InvoiceBody({ invoice }: { invoice: InvoiceDetail }) {
   const ratePercent = String(invoice.vatRateBp / 100).replace('.', ',');
   const open = Math.max(invoice.totalMinor - invoice.paidMinor, 0);
 
-  async function copy() {
-    setCopied((await copyText(reference)) ? 'ok' : 'fail');
+  async function copy(text: string) {
+    setCopied((await copyText(text)) ? 'ok' : 'fail');
   }
 
   return (
@@ -194,10 +223,19 @@ function InvoiceBody({ invoice }: { invoice: InvoiceDetail }) {
             <dd>{formatDate(invoice.dueDate)}</dd>
           </div>
           <div>
+            <dt>Model</dt>
+            <dd className="flex items-center gap-2">
+              <span className="tabular">{REFERENCE_MODEL}</span>
+              <button type="button" className="btn-glass btn-sm" onClick={() => void copy(REFERENCE_MODEL)} aria-label="Kopiraj model">
+                Kopiraj
+              </button>
+            </dd>
+          </div>
+          <div>
             <dt>Poziv na broj</dt>
             <dd className="flex items-center gap-2">
               <span className="tabular">{reference}</span>
-              <button type="button" className="btn-glass btn-sm" onClick={() => void copy()} aria-label="Kopiraj poziv na broj">
+              <button type="button" className="btn-glass btn-sm" onClick={() => void copy(reference)} aria-label="Kopiraj poziv na broj">
                 Kopiraj
               </button>
               {copied && <span role="status">{copied === 'ok' ? 'Kopirano' : 'Kopiranje nije uspelo'}</span>}

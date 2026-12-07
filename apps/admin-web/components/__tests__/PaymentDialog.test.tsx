@@ -39,16 +39,22 @@ const created = {
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 let fetchMock: ReturnType<typeof vi.fn>;
 let postResponse: () => Response;
+let invoicesNext: string | null;
 const posts = () => fetchMock.mock.calls.filter(([u, init]) => String(u).startsWith('/api/admin/payments') && init?.method === 'POST');
 
 beforeEach(() => {
+  invoicesNext = null;
   postResponse = () => json(created, 201);
   fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
     const u = new URL(url, 'http://x');
-    if (u.pathname === '/api/admin/clients') return json({ items: [client], nextCursor: null });
+    if (u.pathname === '/api/admin/clients') {
+      const q = u.searchParams.get('q');
+      if (q) return json({ items: [{ ...client, id: 'c-far', name: `Daleki ${q}` }], nextCursor: null });
+      return json({ items: [client], nextCursor: null });
+    }
     if (u.pathname === '/api/admin/clients/c-1') return json(client);
     if (u.pathname === '/api/admin/invoices') {
-      return json({ items: [invoice(1), invoice(2, { currency: 'EUR' })], nextCursor: null });
+      return json({ items: [invoice(1), invoice(2, { currency: 'EUR' })], nextCursor: invoicesNext });
     }
     if (u.pathname === '/api/admin/payments' && init?.method === 'POST') return postResponse();
     return json({ code: 'not_found', message: 'nema' }, 404);
@@ -119,6 +125,27 @@ describe('PaymentDialog', () => {
     });
     await waitFor(() => expect(posts().length).toBe(1));
     expect(posts().length).toBe(1);
+  });
+
+  it('finds a client beyond the first page by asking the server, not by filtering the loaded page', async () => {
+    renderDialog();
+    await screen.findByRole('option', { name: 'Kafe Dunav' });
+    fireEvent.change(screen.getByLabelText('Pretraga klijenata'), { target: { value: 'Zlatibor' } });
+    expect(await screen.findByRole('option', { name: 'Daleki Zlatibor' })).toBeTruthy();
+    const search = fetchMock.mock.calls.map(([u]) => new URL(String(u), 'http://x')).find((u) => u.searchParams.get('q') === 'Zlatibor');
+    expect(search?.searchParams.get('status')).toBe('active');
+  });
+
+  it('shows the due date in the app date format', async () => {
+    renderDialog({ initialClientId: 'c-1' });
+    await screen.findByLabelText('Raspoređeno na fakturu 2026-00001');
+    expect(screen.getByText('01.11.2026')).toBeTruthy();
+  });
+
+  it('says when the client has more open invoices than the picker loads', async () => {
+    invoicesNext = 'more';
+    renderDialog({ initialClientId: 'c-1' });
+    expect(await screen.findByText(/više otvorenih faktura nego što je prikazano/i)).toBeTruthy();
   });
 
   it('shows the server message inline and stays open', async () => {
