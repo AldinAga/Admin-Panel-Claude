@@ -57,6 +57,8 @@ export const BILLING_ERROR_CODES = [
   'seller_not_configured',
   'invoice_locked',
   'not_failed',
+  'confirm_required',
+  'invoice_void',
   'over_allocation',
   'currency_mismatch',
   'invoice_not_open',
@@ -73,6 +75,7 @@ export const PROVIDER_ERROR_CODES = [
   'sef_not_configured',
   'pdf_not_configured',
   'email_not_configured',
+  'no_recipient',
   'outcome_unknown',
   'pdf_unavailable',
 ] as const;

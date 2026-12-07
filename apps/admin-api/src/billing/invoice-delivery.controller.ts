@@ -21,8 +21,8 @@ export class InvoiceDeliveryController {
   @Post('invoices/:id/retry-delivery')
   @HttpCode(200)
   @RequirePermission('invoice.write')
-  async retry(@Param('id') id: string, @Body() body: { channel?: DeliveryChannel } | undefined, @Req() req: OperatorRequest) {
-    await retryDelivery(this.db, id, body?.channel as DeliveryChannel, actorOf(req));
+  async retry(@Param('id') id: string, @Body() body: { channel?: DeliveryChannel; confirmDuplicateRisk?: boolean } | undefined, @Req() req: OperatorRequest) {
+    await retryDelivery(this.db, id, body?.channel as DeliveryChannel, actorOf(req), body?.confirmDuplicateRisk);
     return this.invoices.get(id);
   }
 }
