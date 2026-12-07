@@ -1,14 +1,17 @@
 import { Logger } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { Pool } from 'pg';
-import { withTransaction, type Db } from '../../../admin-api/src/db/database.module';
+import type { Db } from '../../../admin-api/src/db/database.module';
 import { BILLING_ENV, seedBillable } from '../../../admin-api/test/billing-fixtures';
 import { resetDb, setupTestDb } from '../../../admin-api/test/db-harness';
-import { sweepInvoiceGeneration } from './invoice-generation';
+import { issueInvoice } from '../../../admin-api/src/billing/invoice-issuer';
+import { parseBillingConfig } from '../../../admin-api/src/config';
+import { JOBS, runDueJobs } from '../jobs';
+import { generateInvoices } from './invoice-generation';
 
 const inDays = (n: number) => new Date(Date.now() + n * 86_400_000);
 
-describe('sweepInvoiceGeneration (real PG)', () => {
+describe('generateInvoices (real PG)', () => {
   let pool: Pool;
   let db: Db;
   const ON: NodeJS.ProcessEnv = { ...BILLING_ENV, BILLING_AUTO_INVOICE: 'true' };
@@ -29,7 +32,7 @@ describe('sweepInvoiceGeneration (real PG)', () => {
     await db.execute(sql`DROP FUNCTION IF EXISTS p4_fail_invoice()`);
   });
 
-  const sweep = (env: NodeJS.ProcessEnv = ON) => withTransaction(db, (tx) => sweepInvoiceGeneration(tx, env));
+  const sweep = (env: NodeJS.ProcessEnv = ON) => generateInvoices(db, env);
   const invoiceCount = async () => Number((await db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM invoice`)).rows[0].n);
 
   it('writes nothing while BILLING_AUTO_INVOICE is off, although a subscription is due', async () => {
@@ -107,6 +110,34 @@ describe('sweepInvoiceGeneration (real PG)', () => {
     expect(rows.map((r) => r.suffix)).toEqual([1, 2]);
     expect(error).toHaveBeenCalledTimes(1);
     expect(String(error.mock.calls[0][0])).toContain(bad.subscriptionId);
+  });
+
+  it('I1/B25: a manual issue holding one subscription does not deadlock with a batch, and the batch does not hold the counter', async () => {
+    const s1 = await seedBillable(db, { periodEnd: inDays(4) });
+    const s2 = await seedBillable(db, { periodEnd: inDays(5) });
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const job = JOBS.filter((j) => j.name === 'invoice-generation');
+    const config = parseBillingConfig(ON);
+
+    // The operator side: a request that already holds S2 and will want the counter next.
+    let worker: Promise<unknown> = Promise.resolve();
+    const manual = db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT 1 FROM subscription WHERE id = ${s2.subscriptionId}::uuid FOR NO KEY UPDATE`);
+      worker = runDueJobs(db, job, new Map(), ON);
+      // Wait until the worker is blocked on S2 (it has finished S1 by then).
+      for (let i = 0; i < 100; i++) {
+        const { rows } = await db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND state = 'active'`);
+        if (rows[0].n > 0) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      await issueInvoice(tx, { subscriptionId: s2.subscriptionId, mode: 'next' }, null, config);
+    });
+    await manual;
+    await worker;
+
+    expect(error).not.toHaveBeenCalled();
+    const rows = (await db.execute<{ subscription_id: string }>(sql`SELECT subscription_id FROM invoice ORDER BY number`)).rows;
+    expect(rows.map((r) => r.subscription_id).sort()).toEqual([s1.subscriptionId, s2.subscriptionId].sort());
   });
 
   it('B1: every automatic invoice is due no later than the end of the grace period', async () => {

@@ -23,6 +23,7 @@ const exists = () => new DomainError('invoice_exists', 'Faktura za taj period ve
 
 type Loaded = {
   status: string;
+  running: boolean;
   client_id: string;
   price: string;
   product_name: string;
@@ -49,7 +50,7 @@ export async function issueInvoice(
 
   // B25: the subscription row is the only lock held before the counter, and no invoice row is locked here.
   const { rows: found } = await tx.execute<Loaded>(sql`
-    SELECT s.status, s.client_id, p.price_minor::text AS price, pr.name AS product_name, p.name AS plan_name, p.id AS plan_id,
+    SELECT s.status, s.current_period_end > now() AS running, s.client_id, p.price_minor::text AS price, pr.name AS product_name, p.name AS plan_name, p.id AS plan_id,
            c.name AS client_name, c.legal_name, c.pib, c.registration_number, c.address, c.contact_email
     FROM subscription s
     JOIN plan p ON p.id = s.plan_id
@@ -61,12 +62,19 @@ export async function issueInvoice(
   if (!sub) throw notFound();
   const net = Number(sub.price);
   if (!Number.isSafeInteger(net) || net <= 0 || sub.status === 'cancelled') throw notBillable();
+  // B22: renew is for a lapsed subscription; while the paid period runs it would charge a full month for the rest of it.
+  if (input.mode === 'renew' && sub.running) {
+    throw new DomainError('not_billable', 'Plaćeni period još traje; za njega se izdaje faktura „next“, a „renew“ samo za istekle pretplate.', 422);
+  }
 
   // A separate statement: it takes its snapshot after the subscription lock was granted, so it sees an
   // invoice a concurrent request committed while we waited. The unique index below is the backstop.
+  // B22: a renew also collides with any live invoice that still covers today (period_end after the renew start),
+  // otherwise the client could pay two invoices for the same time. A next only collides on its own period start.
+  const covers = input.mode === 'renew' ? sql` OR i.period_end > ${periodStartOf('renew')}` : sql``;
   const dup = await tx.execute(sql`
     SELECT 1 FROM invoice i JOIN subscription s ON s.id = i.subscription_id
-    WHERE s.id = ${input.subscriptionId}::uuid AND i.status <> 'void' AND i.period_start = ${periodStartOf(input.mode)}`);
+    WHERE s.id = ${input.subscriptionId}::uuid AND i.status <> 'void' AND (i.period_start = ${periodStartOf(input.mode)}${covers})`);
   if (dup.rows.length > 0) throw exists();
 
   const { number } = await nextInvoiceNumber(tx);

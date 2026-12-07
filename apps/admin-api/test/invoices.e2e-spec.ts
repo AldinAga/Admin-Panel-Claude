@@ -118,6 +118,26 @@ describe('invoices (e2e)', () => {
       expect(again.body.code).toBe('invoice_exists');
     });
 
+    it('I4: renew is refused while the paid period still runs and while a live invoice already covers today', async () => {
+      await boot();
+      const fin = await as('finance');
+      const running = await seedBillable(db, { status: 'active', periodEnd: inDays(20) });
+      const early = await post(fin.token, 'invoices', { subscriptionId: running.subscriptionId, mode: 'renew' });
+      expect([early.status, early.body.code]).toEqual([422, 'not_billable']);
+
+      const lapsed = await seedBillable(db, { status: 'past_due', periodEnd: inDays(-3) });
+      const next = await post(fin.token, 'invoices', { subscriptionId: lapsed.subscriptionId, mode: 'next' });
+      expect(next.status).toBe(201);
+      const covered = await post(fin.token, 'invoices', { subscriptionId: lapsed.subscriptionId, mode: 'renew' });
+      expect([covered.status, covered.body.code]).toEqual([409, 'invoice_exists']);
+      expect(await q(sql`SELECT 1 FROM invoice`)).toHaveLength(1);
+
+      // Once the covering invoice is void, the lapsed subscription can be renewed.
+      await post(fin.token, `invoices/${next.body.id}/void`, { reason: 'Pogresna faktura' }).set('X-TOTP', await totpFor(fin.op.totpSecret));
+      const renewed = await post(fin.token, 'invoices', { subscriptionId: lapsed.subscriptionId, mode: 'renew' });
+      expect(renewed.status).toBe(201);
+    });
+
     it('a second next for the same period is a 409 invoice_exists, a voided one frees the period', async () => {
       await boot();
       const fin = await as('finance');
@@ -280,6 +300,23 @@ describe('invoices (e2e)', () => {
       }
       const rows = await q<{ status: string }>(sql`SELECT status FROM invoice WHERE status = 'void'`);
       expect(rows).toHaveLength(0);
+    });
+
+    it('I2: is locked while SEF may hold the invoice (sending, or failed with an unknown outcome) but not after a plain failure', async () => {
+      await boot();
+      const fin = await as('finance');
+      const sending = (await seeded()).inv;
+      await db.execute(sql`UPDATE invoice SET sef_status = 'sending' WHERE id = ${sending.invoiceId}`);
+      const unknown = (await seeded()).inv;
+      await db.execute(sql`UPDATE invoice SET sef_status = 'failed', sef_error = 'outcome_unknown' WHERE id = ${unknown.invoiceId}`);
+      for (const id of [sending.invoiceId, unknown.invoiceId]) {
+        const res = await voidIt(fin, id);
+        expect([id, res.status, res.body.code]).toEqual([id, 409, 'invoice_locked']);
+      }
+      expect(await q(sql`SELECT 1 FROM invoice WHERE status = 'void'`)).toHaveLength(0);
+      const plain = (await seeded()).inv;
+      await db.execute(sql`UPDATE invoice SET sef_status = 'failed', sef_error = 'rejected by SEF' WHERE id = ${plain.invoiceId}`);
+      expect((await voidIt(fin, plain.invoiceId)).status).toBe(200);
     });
 
     it('an allocation of a reversed payment does not lock the invoice', async () => {
