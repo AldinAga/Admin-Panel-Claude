@@ -3,6 +3,7 @@
 import { useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
+import { ChannelDialog } from '@/components/ChannelDialog';
 import DataState from '@/components/DataState';
 import HeartbeatPanel from '@/components/HeartbeatPanel';
 import { RevokeDialog } from '@/components/RevokeDialog';
@@ -26,10 +27,12 @@ function InstallationBody({ detail }: { detail: InstallationDetail }) {
   const { data: me } = useMe();
   const actions = useInstallationActions();
   const [revoking, setRevoking] = useState(false);
+  const [changingChannel, setChangingChannel] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   // Newest revision first regardless of how the API orders them.
   const licenses = [...detail.licenses].sort((a, b) => b.revision - a.revision);
+  const canChannel = can(me, 'release.target') && detail.kind === 'on_prem' && detail.status !== 'revoked';
   const canRevoke = can(me, 'installation.revoke') && detail.status !== 'revoked';
 
   async function revoke(reason: string, totp: string) {
@@ -72,6 +75,11 @@ function InstallationBody({ detail }: { detail: InstallationDetail }) {
           <Link href={`/subscriptions/${detail.subscriptionId}`} className="text-sm link-accent">
             Pretplata
           </Link>
+          {canChannel && (
+            <button type="button" onClick={() => setChangingChannel(true)} className="btn-glass btn-sm">
+              Promeni kanal
+            </button>
+          )}
           {canRevoke && (
             <button type="button" onClick={() => setRevoking(true)} className="btn-glass btn-glass-outline-danger btn-sm">
               Opozovi
@@ -134,6 +142,9 @@ function InstallationBody({ detail }: { detail: InstallationDetail }) {
           </div>
         )}
       </GlassCard>
+      {changingChannel && (
+        <ChannelDialog installationId={detail.id} current={detail.releaseChannel} onClose={() => setChangingChannel(false)} />
+      )}
       <RevokeDialog open={revoking} onRevoke={revoke} onClose={() => setRevoking(false)} />
     </>
   );
