@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useState } from 'react';
+import { Suspense, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams, useParams } from 'next/navigation';
 import { BankLinePostDialog } from '@/components/BankLinePostDialog';
@@ -9,7 +9,7 @@ import DataState from '@/components/DataState';
 import Pagination from '@/components/Pagination';
 import StatusBadge from '@/components/StatusBadge';
 import { GlassCard } from '@/components/glass/GlassCard';
-import { useBankLineActions, useBankLines, type BankLineStatusFilter } from '@/hooks/useBankImports';
+import { fetchSuggestedLines, useBankLineActions, useBankLines, type BankLineStatusFilter } from '@/hooks/useBankImports';
 import { useMe } from '@/hooks/useMe';
 import { formatDate } from '@/lib/format';
 import { formatMoney } from '@/lib/money';
@@ -34,7 +34,10 @@ const FAILURE_LABEL: Record<string, string> = {
   invoice_not_open: 'Faktura je stornirana',
   invoice_not_found: 'Faktura nije pronađena',
   client_not_found: 'Klijent nije pronađen',
+  internal_error: 'Greška na serveru',
 };
+
+const stavki = (n: number) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'stavka' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'stavke' : 'stavki'}`;
 
 const isOpen = (l: BankLine) => l.status === 'unmatched' || l.status === 'suggested';
 
@@ -49,9 +52,30 @@ function LineList({ importId, status }: { importId: string; status: BankLineStat
   const [notice, setNotice] = useState<string | null>(null);
   const [exact, setExact] = useState<PostExactResult | null>(null);
   const [exactPending, setExactPending] = useState(false);
+  const [checking, setChecking] = useState(false);
+  // The exact lines of the WHOLE import, read when the operator asks to post them; the page on screen shows only some.
+  const [exactLines, setExactLines] = useState<BankLine[] | null>(null);
+  const seenExact = useRef(new Map<string, number>());
+  const [posted, setPosted] = useState<{ periodElapsed: boolean } | null>(null);
   const mayWrite = can(me, 'invoice.write');
   const lines = data?.items ?? [];
-  const exactCount = lines.filter((l) => l.status === 'suggested' && l.matchExact).length;
+
+  async function reviewExact() {
+    if (checking) return;
+    setChecking(true);
+    setNotice(null);
+    setExact(null);
+    try {
+      const exactOnes = (await fetchSuggestedLines(importId)).filter((l) => l.matchExact);
+      for (const l of exactOnes) seenExact.current.set(l.id, l.lineNo);
+      if (exactOnes.length === 0) setNotice('Ovaj izvod nema stavki sa tačnim iznosom.');
+      else setExactLines(exactOnes);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Stavke nisu učitane.');
+    } finally {
+      setChecking(false);
+    }
+  }
 
   async function postExact() {
     if (exactPending) return;
@@ -63,28 +87,39 @@ function LineList({ importId, status }: { importId: string; status: BankLineStat
       setNotice(err instanceof Error ? err.message : 'Knjiženje nije uspelo.');
     } finally {
       setExactPending(false);
+      setExactLines(null);
     }
   }
+
+  const totals = new Map<string, number>();
+  for (const l of exactLines ?? []) totals.set(l.currency, (totals.get(l.currency) ?? 0) + l.amountMinor);
 
   async function ignore(line: BankLine) {
     try {
       await actions.ignore(line.id);
       setNotice(null);
+      setPosted(null);
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'Stavka nije zanemarena.');
     }
     setIgnoring(null);
   }
 
-  const lineNo = (id: string) => lines.find((l) => l.id === id)?.lineNo;
+  const lineNo = (id: string) => lines.find((l) => l.id === id)?.lineNo ?? seenExact.current.get(id);
 
   return (
     <div className="space-y-4">
-      {mayWrite && exactCount > 0 && (
+      {mayWrite && (
         <div className="toolbar">
-          <button type="button" onClick={() => void postExact()} disabled={exactPending} className="btn-glass-primary">
-            {`Proknjiži sve tačne (${exactCount})`}
+          <button type="button" onClick={() => void reviewExact()} disabled={checking || exactPending} className="btn-glass-primary">
+            Proknjiži sve tačne
           </button>
+        </div>
+      )}
+      {posted && (
+        <div role="status" className="notice notice-ok">
+          <p>Stavka je proknjižena.</p>
+          {posted.periodElapsed && <p>Plaćeni period je već istekao; izdajte fakturu za obnovu.</p>}
         </div>
       )}
       {notice && (
@@ -199,10 +234,25 @@ function LineList({ importId, status }: { importId: string; status: BankLineStat
             setPosting(null);
             setExact(null);
             setNotice(null);
-            if (p.periodElapsed) setNotice('Plaćeni period je već istekao; izdajte fakturu za obnovu.');
+            setPosted({ periodElapsed: p.periodElapsed === true });
           }}
         />
       )}
+      <ConfirmDialog
+        open={exactLines !== null}
+        title="Proknjiži sve tačne"
+        message={
+          <>
+            <p>
+              {`Proknjižiće se ${stavki(exactLines?.length ?? 0)} ovog izvoda, ukupno ${[...totals].map(([cur, minor]) => formatMoney(minor, cur as BankLine['currency'])).join(' i ')}.`}
+            </p>
+            <p>Svako knjiženje produžava pretplatu. Poništavanje uplate kasnije ne vraća produženi period.</p>
+          </>
+        }
+        confirmLabel="Proknjiži sve"
+        onConfirm={postExact}
+        onCancel={() => setExactLines(null)}
+      />
       <ConfirmDialog
         open={ignoring !== null}
         title="Zanemari stavku"
