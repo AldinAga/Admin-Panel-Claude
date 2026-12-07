@@ -582,7 +582,112 @@ agree.
 
 Heartbeats and crash reports are never audited.
 
-## Phase 4: bank import
+## Phase 4: billing
+
+How the rules work (numbering, reference, VAT, delivery, switching providers) is in [billing.md](billing.md).
+This section lists the routes. All are `/admin/v1`, need an operator session, and answer errors as
+`{ code, message }` with a Serbian `message`. Money is an integer in minor units (para, cent), dates are
+`YYYY-MM-DD`, timestamps are ISO strings. A bad body is `422 validation_error`, an unknown field `422 unknown_field`,
+a bad query parameter `400 validation_error`. A malformed id in a path is the `404` of that object (not checked for `retry-delivery` and the bank line routes).
+
+Permissions: reads use `client.read`. Every write uses `invoice.write` (roles `owner` and `finance`).
+Two routes also need a fresh `X-TOTP` code (`401 totp_required`): void and reverse.
+Paged lists return `{ items, nextCursor }`, take `limit` (1 to 100, default 25) and `cursor`, and sort newest first
+(bank lines sort by `lineNo`).
+
+### Invoices
+
+| Route | Permission | Body or query | Answer and errors |
+| --- | --- | --- | --- |
+| `GET /invoices` | `client.read` | `clientId`, `status` (`issued`, `paid`, `void`), `overdue=true`, `sef=failed` | Page of invoices. |
+| `GET /invoices/:id` | `client.read` | | `InvoiceDetail`. `404 invoice_not_found`. |
+| `POST /invoices` | `invoice.write` | `{ subscriptionId, mode: "next" or "renew" }` | `201 InvoiceDetail`. `404 subscription_not_found`. `409 invoice_exists`. `422 not_billable` (free plan, cancelled, or `renew` while the paid period still runs). `422 seller_not_configured`. |
+| `POST /invoices/:id/void` | `invoice.write`, fresh TOTP | `{ reason }` (1 to 500 characters) | `200 InvoiceDetail`. `404 invoice_not_found`. `409 invoice_locked` (paid, has a posted payment, SEF holds it or its outcome is unknown). |
+| `POST /invoices/:id/retry-delivery` | `invoice.write` | `{ channel: "sef", "pdf" or "email", confirmDuplicateRisk? }` | `200 InvoiceDetail`. `404 invoice_not_found`. `400 validation_error` (bad channel, or `confirmDuplicateRisk` not a boolean). `409 not_failed` (that channel is not `failed`). `409 invoice_void`. `409 confirm_required` (SEF channel failed with `outcome_unknown` and `confirmDuplicateRisk` is not `true`). |
+
+Invoice list item: `id, number, reference, clientId, clientName, subscriptionId, productKey, periodStart, periodEnd,
+issueDate, dueDate, currency, netMinor, vatMinor, totalMinor, paidMinor, status, overdue, sefStatus, sefError,
+pdfStatus, emailStatus, createdAt`. `InvoiceDetail` adds `vatRateBp, vatNote, buyer, seller, sefId, pdfError,
+emailError, voidedAt, voidReason, paidAt, lines[{ position, description, quantity, unitPriceMinor, netMinor }],
+allocations[{ paymentId, amountMinor, receivedOn, paymentStatus }], notices[{ kind, day, error, createdAt }]`.
+`paidMinor` and `overdue` are computed on every read. `reference` is the 11 digits without the model.
+
+`confirmDuplicateRisk`: SEF may already hold an invoice whose send ended `outcome_unknown`. A retry can then create
+a duplicate there. The operator must check SEF first and send `"confirmDuplicateRisk": true`. Without it the answer is
+`409 confirm_required` and nothing changes. The flag is kept in the audit entry.
+
+### Payments
+
+| Route | Permission | Body or query | Answer and errors |
+| --- | --- | --- | --- |
+| `GET /payments` | `client.read` | `clientId`, `status` (`posted`, `reversed`) | Page of payments. `400 validation_error`. |
+| `GET /payments/:id` | `client.read` | | `Payment`. `404 payment_not_found`. |
+| `POST /payments` | `invoice.write` | `{ clientId, amountMinor (1 to 10^13), currency ("RSD" or "EUR"), receivedOn, reference?, note?, allocations?: [{ invoiceId, amountMinor }] }` (at most 50 allocations, one per invoice) | `201 Payment` plus `periodElapsed`. `404 client_not_found`. `404 invoice_not_found`. `409 over_allocation`. `422 invoice_not_open` (void), `client_mismatch`, `currency_mismatch`, `validation_error` (also a future `receivedOn`). |
+| `POST /payments/:id/reverse` | `invoice.write`, fresh TOTP | `{ reason }` (1 to 500 characters) | `200 Payment`. `404 payment_not_found`. `409 payment_reversed`. |
+| `GET /clients/:id/billing-summary` | `client.read` | | `{ currencies: [{ currency, openMinor, overdueMinor, creditMinor }], openInvoices, overdueInvoices, lastPaymentOn }`. `404 client_not_found`. |
+
+`Payment`: `id, clientId, clientName, amountMinor, allocatedMinor, currency, receivedOn, source ("manual" or
+"bank_import"), bankLineId, reference, note, status ("posted" or "reversed"), reversedAt, reverseReason,
+allocations[{ invoiceId, invoiceNumber, amountMinor }], createdAt`. The unallocated rest is credit on the client.
+
+An allocation that brings an invoice to its total marks it `paid` and extends the subscription in the same
+transaction (audit `subscription.extend`, outbox `subscription.changed`). `periodElapsed: true` means a paid
+invoice's period was already over, so the subscription status stayed as it was. Issue a `renew` invoice.
+Reversal flips invoices back to `issued` but does not roll the subscription period back.
+
+### Bank imports
+
+| Route | Permission | Body or query | Answer and errors |
+| --- | --- | --- | --- |
+| `GET /bank-imports` | `client.read` | | Page of imports. |
+| `POST /bank-imports` | `invoice.write` | `{ filename (1 to 200), content }` (CSV text) | `201 BankImport`. `409 import_exists` (same file). `413 payload_too_large` (over 512 KiB). `422 csv_invalid` (message names row and column). |
+| `GET /bank-imports/:id/lines` | `client.read` | `status` (`unmatched`, `suggested`, `posted`, `ignored`, `duplicate`) | Page of lines, by `lineNo`. `400 validation_error`. |
+| `POST /bank-imports/:id/lines/:lineId/ignore` | `invoice.write` | none | `200 BankLine`. `409 line_not_open` (only `unmatched` and `suggested` lines). |
+| `POST /bank-imports/:id/lines/:lineId/post` | `invoice.write` | `{ clientId, allocations?: [{ invoiceId, amountMinor }] }` (amount, date and currency come from the line, other body fields are ignored) | `201 Payment` plus `periodElapsed`. Errors as `POST /payments`, plus `409 line_not_open`. |
+| `POST /bank-imports/:id/post-exact` | `invoice.write` | none | `200 { posted, failed: [{ lineId, code }] }`. Posts every `suggested` line of the import whose `matchExact` is true, each in its own transaction. A failed line does not stop the others. |
+
+`BankImport`: `id, filename, createdAt, lineCount, creditCount, skippedDebits, duplicates, posted, suggested,
+unmatched, ignored` (the per-status counts follow later posts and ignores). `BankLine`: `id, lineNo, bookedOn,
+amountMinor, currency, payerName, payerAccount, reference, purpose, bankTxId, status, suggestedInvoice { id, number,
+clientId, clientName, openMinor } or null, matchExact, paymentId`.
+
+### Audit actions (phase 4)
+
+| Action | Actor | When |
+| --- | --- | --- |
+| `invoice.issue` | operator, or system for the worker | An invoice is created. |
+| `invoice.void` | operator | A void. |
+| `invoice.delivery_retry` | operator | A failed channel goes back to `pending`. After carries `confirmDuplicateRisk: true` when it was given. |
+| `invoice.sef`, `invoice.pdf`, `invoice.email` | system | A delivery claim ends (`sent`, `ready` or `failed`), or a stale claim becomes `outcome_unknown`. |
+| `payment.post` | operator | A payment is posted, by hand or from a bank line. |
+| `payment.reverse` | operator | A payment is reversed. After says `period not rolled back`. |
+| `subscription.extend` | operator | A paid invoice moved the subscription period. |
+| `bank_import.create` | operator | A file is imported. |
+| `bank_line.ignore` | operator | A line is ignored. |
+
+Reminders are not audited. Their rows are `invoice_notice`.
+
+## Bank statement CSV format
+
+`POST /admin/v1/bank-imports` takes `{ filename, content }`. The content is CSV text: UTF-8 (a BOM is allowed),
+at most 512 KiB of bytes and 5000 data rows. The first row is the header. The delimiter is `;` or `,`, whichever is more
+frequent in the header line. Quotes follow RFC 4180. Column order is free, header names are exact (case aside).
+
+Columns: `datum` (`DD.MM.YYYY` or `YYYY-MM-DD`), `iznos` (decimal comma or dot, `-` for a debit), `valuta` (`RSD` or `EUR`)
+are required. `uplatilac`, `racun`, `poziv_na_broj`, `svrha`, `id_transakcije` are optional.
+
+```
+datum;iznos;valuta;uplatilac;racun;poziv_na_broj;svrha;id_transakcije
+15.12.2026;1.200,00;RSD;Hotel Primer d.o.o.;265-1000000000123-45;97 32-202600042;Uplata po fakturi;TX-8841
+15.12.2026;-350,00;RSD;JKP Primer;160-0000000000012-34;;Troskovi;TX-8842
+16.12.2026;50,00;EUR;Jane Doe;;;Gift;
+```
+
+The example has one credit with a reference, one debit (skipped and counted) and one credit with no
+reference (stays `unmatched`). A row error rejects the whole file with `422 csv_invalid`. Full rules,
+matching and the real-bank caveat are in [billing.md](billing.md#bank-statement-import).
+
+### Bank import
 
 `POST /admin/v1/bank-imports` takes `{ filename, content }` (CSV text, at most 512 KiB of UTF-8 and 5000 rows). `GET /admin/v1/bank-imports` lists imports, `GET /admin/v1/bank-imports/:id/lines?status=duplicate` lists the lines of one import (filter by status to see the duplicates and the other lines), `POST /admin/v1/bank-imports/:id/lines/:lineId/ignore` drops an open line.
 
@@ -597,7 +702,7 @@ The fields are hashed as a JSON array, so a `|` or a quote in a text field canno
 
 ## Worker (admin-worker)
 
-Besides the outbox, the worker runs five periodic jobs. Each runs in its own transaction behind one advisory lock, so two workers
+Besides the outbox, the worker runs eight periodic jobs. Each runs in its own transaction behind one advisory lock, so two workers
 (for example during a deploy) never run the same job twice at once. A job that fails is logged and tried again at its next turn.
 
 | Job                      | Every      | What it does                                                                 |
@@ -607,6 +712,9 @@ Besides the outbox, the worker runs five periodic jobs. Each runs in its own tra
 | `silent-installations`   | 1 minute   | Marks silent installations (`silentSince`, a `silent` event and audit), clears the mark when a heartbeat has arrived since (a `recovered` event), and clears the mark of installations that are no longer active without an event. |
 | `heartbeat-retention`    | 1 hour     | Summarises raw heartbeats per installation and UTC day, deletes raw rows older than 90 days only once their day is summarised, and deletes daily rows older than 730 days. |
 | `crash-report-retention` | 1 hour     | Deletes crash reports older than 90 days.                                    |
+| `invoice-generation`     | 1 hour     | Phase 4. Only when `BILLING_AUTO_INVOICE=true` and the seller is set: issues the next-period invoice for subscriptions whose period ends within `BILLING_LEAD_DAYS` (or ended less than the product's `graceDays` ago). At most 100 per run, one transaction per subscription. Audit `invoice.issue` with actor `system`. |
+| `invoice-delivery`       | 1 minute   | Phase 4. Claims up to 10 pending invoices per channel (SEF, PDF, email), calls the provider after the claim commits, records the outcome. A claim stuck in `sending` for 15 minutes becomes `failed` with `outcome_unknown`. With the Noop providers every channel ends `failed`. |
+| `invoice-reminders`      | 24 hours   | Phase 4. For overdue `issued` invoices whose client has an email: at most 3 reminders, at least 7 days apart, one `invoice_notice` row per invoice and Belgrade day. 100 invoices per run. |
 
 `SILENT_AFTER_MINUTES` (integer 5 to 10080, default 30) is read by the API and the worker. An installation is silent when it is `active`,
 of kind `on_prem`, and its last heartbeat (before the first one: its first licence, or its creation) is older than that. Hosted

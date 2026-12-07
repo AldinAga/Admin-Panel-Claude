@@ -25,6 +25,8 @@ Paketi `@platform/*` se instaliraju sa privatnog registra na NAS-u
   (faze u §15; faza 0 je završena u Platform Kit-u, sledeća je faza 1 — jezgro Centralnog admina).
 - Operaterski API (`/admin/v1`): [docs/admin-api.md](docs/admin-api.md)
 - API za instalacije i hostovane servise (`/v1`): [docs/installation-api.md](docs/installation-api.md)
+- Naplata (fakture, poziv na broj, izvodi, isporuka, prelazak na pravi SEF; prvo pokretanje
+  `BILLING_AUTO_INVOICE` na stagingu): [docs/billing.md](docs/billing.md)
 
 ## Pokretanje
 
