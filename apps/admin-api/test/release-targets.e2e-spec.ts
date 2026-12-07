@@ -230,6 +230,33 @@ describe('release targets (e2e)', () => {
     expect(now.body).toMatchObject({ releaseChannel: 'beta', target: { version: '2.0.0' } });
   });
 
+  // Review M5
+  it('PATCH channel refuses a hosted or revoked installation (422) and changes nothing', async () => {
+    const hosted = await inst();
+    await db.update(schema.installation).set({ kind: 'hosted' }).where(eq(schema.installation.id, hosted.installationId));
+    const revoked = await inst({ installationStatus: 'revoked' });
+    for (const i of [hosted, revoked]) {
+      await http().patch(`/admin/v1/installations/${i.installationId}/channel`).set(auth(support)).send({ channel: 'beta' }).expect(422);
+      const [row] = await db.select().from(schema.installation).where(eq(schema.installation.id, i.installationId));
+      expect(row.releaseChannel).toBe('stable');
+    }
+    expect(await audits('installation.channel')).toHaveLength(0);
+  });
+
+  it('PATCH channel is 409 protocol_incompatible when the new channel target needs a protocol the installation does not speak', async () => {
+    const i = await inst();
+    const beta = await addRelease(i.seed.productId, '2.0.0', 2, 3);
+    await setTarget({ releaseId: beta.id, channel: 'beta' }).expect(200);
+    await setProtocol(i.installationId, 1);
+    const res = await http().patch(`/admin/v1/installations/${i.installationId}/channel`).set(auth(support)).send({ channel: 'beta' }).expect(409);
+    expect(res.body.code).toBe('protocol_incompatible');
+    const [row] = await db.select().from(schema.installation).where(eq(schema.installation.id, i.installationId));
+    expect(row.releaseChannel).toBe('stable');
+
+    await setProtocol(i.installationId, 2);
+    await http().patch(`/admin/v1/installations/${i.installationId}/channel`).set(auth(support)).send({ channel: 'beta' }).expect(200);
+  });
+
   it('PATCH channel: unknown installation -> 404, bad channel -> 422', async () => {
     const i = await inst();
     await http().patch('/admin/v1/installations/00000000-0000-4000-8000-000000000000/channel').set(auth(support)).send({ channel: 'beta' }).expect(404);

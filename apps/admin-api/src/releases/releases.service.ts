@@ -353,8 +353,30 @@ export class ReleasesService {
     if (!UUID.test(installationId)) throw installationNotFound();
     return withTransaction(this.db, async (tx) => {
       const i = schema.installation;
-      const [row] = await tx.select({ releaseChannel: i.releaseChannel }).from(i).where(eq(i.id, installationId)).for('no key update');
+      const [row] = await tx
+        .select({ releaseChannel: i.releaseChannel, kind: i.kind, status: i.status, protocolVersion: i.protocolVersion, productId: schema.subscription.productId })
+        .from(i)
+        .innerJoin(schema.subscription, eq(schema.subscription.id, i.subscriptionId))
+        .where(eq(i.id, installationId))
+        .for('no key update', { of: i });
       if (!row) throw installationNotFound();
+      if (row.kind !== 'on_prem' || row.status !== 'active') {
+        throw unprocessable('Kanal se menja samo aktivnoj instalaciji na sopstvenom serveru.', 'installation_not_eligible');
+      }
+      // D6 for a channel switch: the channel's target must fit the protocol this installation reports.
+      const rt = schema.releaseTarget;
+      const [t] = await tx
+        .select({ min: schema.release.protocolMin, max: schema.release.protocolMax })
+        .from(rt)
+        .innerJoin(schema.release, eq(schema.release.id, rt.releaseId))
+        .where(and(eq(rt.productId, row.productId), eq(rt.channel, channel)));
+      if (t && row.protocolVersion !== null && (row.protocolVersion < t.min || row.protocolVersion > t.max)) {
+        throw new DomainError(
+          'protocol_incompatible',
+          `Instalacija koristi protokol ${row.protocolVersion}, a cilj kanala podržava ${t.min}–${t.max}.`,
+          409,
+        );
+      }
       await tx.update(i).set({ releaseChannel: channel }).where(eq(i.id, installationId));
       await this.audit.record(tx, {
         actorType: 'operator',
