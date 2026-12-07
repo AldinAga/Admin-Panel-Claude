@@ -222,9 +222,12 @@ export class FleetService {
       case 'stale_backup':
         return sql`(i.last_heartbeat_at IS NOT NULL AND (i.last_backup_at IS NULL OR i.last_backup_at < now() - make_interval(hours => ${STALE_BACKUP_HOURS})))`;
       case 'old_version':
-        return sql`(i.version ~ ${SEMVER_SQL} AND string_to_array(i.version, '.')::int[] < (
-          SELECT max(string_to_array(r.version, '.')::int[]) FROM release r
-          WHERE r.product_id = p.id AND r.channel = 'stable' AND r.version ~ ${SEMVER_SQL}))`;
+        // CASE is the only construct PostgreSQL guarantees to evaluate in order: the ::int[] cast must not see a non-semver version.
+        return sql`(CASE WHEN i.version ~ ${SEMVER_SQL}
+          THEN string_to_array(i.version, '.')::int[] < (
+            SELECT max(string_to_array(r.version, '.')::int[]) FROM release r
+            WHERE r.product_id = p.id AND r.channel = 'stable' AND r.version ~ ${SEMVER_SQL})
+          ELSE false END)`;
       case 'lease_expiring':
         return sql`coalesce((SELECT l.valid_until FROM license l WHERE l.installation_id = i.id ORDER BY l.revision DESC LIMIT 1)
           < now() + make_interval(days => ${LEASE_EXPIRING_DAYS}), false)`;

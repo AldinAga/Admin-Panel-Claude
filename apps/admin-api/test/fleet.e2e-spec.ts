@@ -113,6 +113,21 @@ describe('fleet and heartbeat history (e2e)', () => {
       expect(ids(res.body)).toEqual([old]);
     });
 
+    // Review M1/T4: PostgreSQL may run AND operands in any order. Making the regex the most
+    // expensive operand forces the ::int[] cast first, which only a CASE guard survives.
+    it('old_version: a non-semver version never reaches the cast, even when the planner puts the regex last', async () => {
+      await release('1.5.0');
+      const old = await inst({ beatMin: 1, version: '1.2.0' });
+      await inst({ beatMin: 1, version: 'dev-build' });
+      await db.execute(sql`ALTER FUNCTION pg_catalog.textregexeq(text, text) COST 100000`);
+      try {
+        const res = await get('fleet?warning=old_version');
+        expect(ids(res.body)).toEqual([old]);
+      } finally {
+        await db.execute(sql`ALTER FUNCTION pg_catalog.textregexeq(text, text) COST 1`);
+      }
+    });
+
     it('old_version: no stable release means no warning', async () => {
       await inst({ beatMin: 1, version: '0.0.1' });
       expect((await get('fleet?warning=old_version')).body.items).toHaveLength(0);
