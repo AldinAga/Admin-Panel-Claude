@@ -26,14 +26,19 @@ export interface ParsedRow {
 
 const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
 
-// B15: the bank's own id when there is one, else the content plus the occurrence number of that exact
-// content within the file, so two identical transfers on one day stay two lines across overlapping exports.
+// B15 / review I3. With a bank id the line is identified by id + booked date + amount + currency: the
+// same transaction in an overlapping export has all four equal (free text may be formatted differently,
+// so it is left out), while a bank that reuses or restarts its ids (per-day running numbers) gives a
+// different date or amount and is NOT a duplicate. Two lines in one file with the same id and the same
+// date/amount/currency are one transaction listed twice. Without an id: the content plus the occurrence
+// number of that exact content within the file, so two identical transfers on one day stay two lines.
+// Fields are JSON-encoded, so a '|' or quote inside a text field cannot move a boundary (review M2).
 export function fingerprint(
   row: Pick<ParsedRow, 'bookedOn' | 'amountMinor' | 'currency' | 'payerAccount' | 'reference' | 'purpose' | 'bankTxId'>,
   ordinal: number,
 ): string {
-  if (row.bankTxId) return sha256(`tx|${row.bankTxId}`);
-  return sha256([row.bookedOn, row.amountMinor, row.currency, row.payerAccount, row.reference, row.purpose, ordinal].join('|'));
+  if (row.bankTxId) return sha256(JSON.stringify(['tx', row.bankTxId, row.bookedOn, row.amountMinor, row.currency]));
+  return sha256(JSON.stringify([row.bookedOn, row.amountMinor, row.currency, row.payerAccount, row.reference, row.purpose, ordinal]));
 }
 
 // Same rules as admin-web toMinor (decimal comma or dot, grouped thousands, nothing ambiguous), plus a leading '-'.
