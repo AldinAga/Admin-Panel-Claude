@@ -195,7 +195,7 @@
         "type": "object",
         "required": ["format", "key_id", "payload", "signature"],
         "properties": {
-          "format": { "type": "string" },
+          "format": { "type": "integer" },
           "key_id": { "type": "string" },
           "payload": { "type": "object" },
           "signature": { "type": "string" }
