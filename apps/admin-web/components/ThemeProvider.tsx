@@ -1,7 +1,7 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { DARK_QUERY, applyTheme, getStoredMode, persistMode, type ResolvedTheme, type ThemeMode } from '@/lib/theme';
+import { DARK_QUERY, DEFAULT_MODE, applyTheme, getStoredMode, persistMode, type ResolvedTheme, type ThemeMode } from '@/lib/theme';
 
 interface ThemeContextType {
   mode: ThemeMode;
@@ -19,10 +19,10 @@ interface ThemeContextType {
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  // Server and first client render agree on 'system'/'light'; the real choice is
+  // Server and first client render agree on the default (light); the real choice is
   // read after mount (theme-script.tsx has already put the right class on
   // <html> before paint, so there is no visible flash).
-  const [mode, setModeState] = useState<ThemeMode>('system');
+  const [mode, setModeState] = useState<ThemeMode>(DEFAULT_MODE);
   const [resolved, setResolved] = useState<ResolvedTheme>('light');
   const [ready, setReady] = useState(false);
 

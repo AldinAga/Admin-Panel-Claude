@@ -1,7 +1,8 @@
 /**
  * Theme resolution for the admin panel.
  *
- * Three user-facing modes: `system` (follow the OS, the default), `light`, `dark`.
+ * Three user-facing modes: `light` (the default, whatever the OS prefers), `dark`, and `system` (follow the OS,
+ * only when the operator chooses it).
  *
  * Two things are written to <html>, for two different consumers:
  *  - the `dark` class, derived from the RESOLVED theme. Tailwind runs with
@@ -31,7 +32,7 @@ export function isThemeMode(value: unknown): value is ThemeMode {
 const LEGACY_THEME_KEY = 'theme';
 
 /**
- * Reads the remembered mode; `system` when nothing (valid) is stored.
+ * Reads the remembered mode; `light` (DEFAULT_MODE) when nothing (valid) is stored.
  *
  * Also migrates the pre-redesign `theme` key: a valid value there is copied to `lg-theme` unless the operator has
  * already chosen under the new key, and the old key is removed either way so this happens once.
@@ -44,14 +45,14 @@ export function getStoredMode(): ThemeMode {
       return stored;
     }
     const legacy = window.localStorage.getItem(LEGACY_THEME_KEY);
-    if (legacy === null) return 'system';
+    if (legacy === null) return DEFAULT_MODE;
     dropLegacyKey();
-    if (!isThemeMode(legacy)) return 'system';
+    if (!isThemeMode(legacy)) return DEFAULT_MODE;
     persistMode(legacy);
     return legacy;
   } catch {
-    // Private mode / blocked storage: follow the OS rather than failing to render.
-    return 'system';
+    // Private mode / blocked storage: stay on the default rather than failing to render.
+    return DEFAULT_MODE;
   }
 }
 

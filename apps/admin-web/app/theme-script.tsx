@@ -25,16 +25,17 @@ const script = `
       // upgraded browser does not paint the system theme first. lg-theme, even "system", always wins.
       if (stored === null) stored = window.localStorage.getItem('theme');
     } catch (e) {}
+    // Light is the default whatever the OS prefers; only an explicit "system" follows it.
     var explicit = stored === 'light' || stored === 'dark' ? stored : null;
     var theme =
       explicit ||
-      (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+      (stored === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
         ? 'dark'
         : 'light');
     var root = document.documentElement;
     root.classList.toggle('dark', theme === 'dark');
-    if (explicit) root.setAttribute('data-theme', explicit);
-    else root.removeAttribute('data-theme');
+    if (stored === 'system') root.removeAttribute('data-theme');
+    else root.setAttribute('data-theme', explicit || 'light');
     root.style.colorScheme = theme;
   } catch (e) {
     // Never let theming break the page: an unstyled-but-working panel beats a

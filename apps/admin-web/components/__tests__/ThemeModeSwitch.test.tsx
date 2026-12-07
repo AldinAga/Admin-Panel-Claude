@@ -17,7 +17,7 @@ beforeEach(() => {
 });
 
 describe('ThemeModeSwitch', () => {
-  it('is a radiogroup of three Serbian-labelled icon buttons, system selected by default', () => {
+  it('is a radiogroup of three Serbian-labelled icon buttons, light selected by default', () => {
     render(
       <ThemeProvider>
         <ThemeModeSwitch />
@@ -25,9 +25,9 @@ describe('ThemeModeSwitch', () => {
     );
     expect(screen.getByRole('radiogroup', { name: 'Tema' })).toBeInTheDocument();
     const system = screen.getByRole('radio', { name: 'Prati sistem' });
-    expect(system).toHaveAttribute('aria-checked', 'true');
+    expect(system).toHaveAttribute('aria-checked', 'false');
     expect(system).toHaveAttribute('title', 'Prati sistem');
-    expect(screen.getByRole('radio', { name: 'Svetla tema' })).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByRole('radio', { name: 'Svetla tema' })).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByRole('radio', { name: 'Tamna tema' })).toHaveAttribute('aria-checked', 'false');
   });
 
@@ -58,6 +58,8 @@ describe('ThemeModeSwitch', () => {
     await waitFor(() => expect(pill.style.transition).toBe(''));
     await userEvent.click(screen.getByRole('radio', { name: 'Svetla tema' }));
     expect(pill.style.transform).toBe('translateX(100%)');
+    await userEvent.click(screen.getByRole('radio', { name: 'Prati sistem' }));
+    expect(pill.style.transform).toBe('translateX(0%)');
     expect(pill.style.transition).toBe('');
   });
 
