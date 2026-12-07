@@ -2,13 +2,14 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { and, desc, eq, max, sql } from 'drizzle-orm';
 import type { LicenseEnvelope } from '@platform/licensing';
 import { DomainError } from '../common/errors';
-import { asRecord, rejectUnknownFields, requiredText } from '../common/validation';
 import { DB, Db, Tx, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
 import { KEY_ROTATION_LOCK, KeysService } from '../keys/keys.service';
 import { issueLicense } from '../licenses/license-issuer';
+import { parseMetricTypes, type MetricType } from '../products/manifest';
 import { TargetResolver } from '../releases/target-resolver';
 import type { TargetView } from '../releases/releases.service';
+import { parseHeartbeat } from './heartbeat-input';
 import type { InstallationRow } from './installation-auth.guard';
 
 // Subscription states that still earn a fresh lease. suspended and cancelled
@@ -106,30 +107,68 @@ export class InstallationApiService {
     return { revision: issued.revision, envelope: issued.envelope, issuedAt: new Date(issued.envelope.payload.issued_at), validUntil: new Date(issued.envelope.payload.valid_until) };
   }
 
+  // The product's declared metric types: its newest manifest by created_at. A
+  // product without a manifest declares none, so every metric is dropped.
+  private async metricTypes(installation: InstallationRow): Promise<MetricType[]> {
+    const [row] = await this.db
+      .select({ content: schema.productManifest.content })
+      .from(schema.productManifest)
+      .innerJoin(schema.subscription, eq(schema.subscription.productId, schema.productManifest.productId))
+      .where(eq(schema.subscription.id, installation.subscriptionId))
+      .orderBy(desc(schema.productManifest.createdAt))
+      .limit(1);
+    const raw = (row?.content as { metric_types?: unknown } | undefined)?.metric_types;
+    return parseMetricTypes(raw, [], true);
+  }
+
   async heartbeat(installation: InstallationRow, body: unknown): Promise<{ serverTime: string; latestRevision: number | null; releaseChannel: string; target: TargetView | null; metricsDropped: number }> {
-    const b = asRecord(body);
-    rejectUnknownFields(b, ['version']);
-    const version = requiredText('version', b.version, 64);
+    const { fields, metrics, dropped } = parseHeartbeat(body, await this.metricTypes(installation));
 
-    // The UPDATE is the guard: an installation revoked after authentication
-    // but before this write is refused, not recorded as alive.
-    const updated = await this.db
-      .update(schema.installation)
-      .set({ version, lastHeartbeatAt: sql`now()` })
-      .where(and(eq(schema.installation.id, installation.id), eq(schema.installation.status, 'active')))
-      .returning({ id: schema.installation.id });
-    if (updated.length === 0) throw new DomainError('installation_revoked', 'Instalacija je opozvana.', 403);
+    const latest = await withTransaction(this.db, async (tx) => {
+      // The UPDATE is the guard: an installation revoked after authentication
+      // but before this write is refused (and nothing is recorded), not stored
+      // as alive. Fields that were not sent keep their column (undefined is
+      // skipped by drizzle). silent_since belongs to the worker.
+      const updated = await tx
+        .update(schema.installation)
+        .set({
+          version: fields.version,
+          lastHeartbeatAt: sql`now()`,
+          protocolVersion: fields.protocolVersion,
+          lastBackupAt: fields.lastBackupAt,
+          lastUpdateResult: fields.updateResult,
+        })
+        .where(and(eq(schema.installation.id, installation.id), eq(schema.installation.status, 'active')))
+        .returning({ id: schema.installation.id });
+      if (updated.length === 0) throw new DomainError('installation_revoked', 'Instalacija je opozvana.', 403);
 
-    const [{ latest }] = await this.db
-      .select({ latest: max(schema.license.revision) })
-      .from(schema.license)
-      .where(eq(schema.license.installationId, installation.id));
+      await tx.insert(schema.heartbeat).values({
+        installationId: installation.id,
+        version: fields.version,
+        protocolVersion: fields.protocolVersion,
+        uptimeSec: fields.uptimeSec,
+        services: fields.services,
+        lastBackupAt: fields.lastBackupAt,
+        errorCount: fields.errorCount,
+        updateResult: fields.updateResult,
+        metrics,
+        metricsDropped: dropped,
+      });
+
+      const [{ latest: revision }] = await tx
+        .select({ latest: max(schema.license.revision) })
+        .from(schema.license)
+        .where(eq(schema.license.installationId, installation.id));
+      return revision;
+    });
     return {
       serverTime: new Date().toISOString(),
       latestRevision: latest ?? null,
       releaseChannel: installation.releaseChannel,
-      target: await this.targets.resolve(installation),
-      metricsDropped: 0,
+      // The guard loaded the row before this heartbeat, so a protocol version
+      // reported now must be checked against the target now, not next time.
+      target: await this.targets.resolve({ ...installation, protocolVersion: fields.protocolVersion ?? installation.protocolVersion }),
+      metricsDropped: dropped,
     };
   }
 }

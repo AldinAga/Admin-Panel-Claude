@@ -1,0 +1,202 @@
+import { INestApplication } from '@nestjs/common';
+import { eq } from 'drizzle-orm';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import request from 'supertest';
+import { Db } from '../src/db/database.module';
+import * as schema from '../src/db/schema';
+import { KeysService } from '../src/keys/keys.service';
+import { createTestApp } from './app-harness';
+import { resetDb, testDatabaseUrl } from './db-harness';
+import { activatedInstallation, ActivatedInstallation, signedRequest } from './installation-fixtures';
+
+const SYSTEM_ACTOR = { id: '00000000-0000-4000-8000-000000000001', ip: '10.0.0.1' };
+
+describe('POST /v1/heartbeat, phase 3 (e2e)', () => {
+  let app: INestApplication;
+  let db: Db;
+  let dir: string;
+  let keys: KeysService;
+  const saved = { dir: process.env.SIGNING_KEYS_DIR, url: process.env.DATABASE_URL };
+  const http = () => request(app.getHttpServer());
+
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'heartbeat-keys-e2e-'));
+    process.env.SIGNING_KEYS_DIR = dir;
+    process.env.DATABASE_URL = testDatabaseUrl();
+    ({ app, db } = await createTestApp());
+    keys = app.get(KeysService);
+  });
+  afterAll(async () => {
+    await app.close();
+    await rm(dir, { recursive: true, force: true });
+    for (const [name, v] of [['SIGNING_KEYS_DIR', saved.dir], ['DATABASE_URL', saved.url]] as const) {
+      if (v === undefined) delete process.env[name];
+      else process.env[name] = v;
+    }
+  });
+  beforeEach(async () => {
+    await resetDb(db);
+    await keys.rotate(SYSTEM_ACTOR);
+  });
+
+  const inst = () => activatedInstallation(db, keys);
+  const beat = (i: ActivatedInstallation, body: unknown) => {
+    const r = signedRequest(i, { method: 'POST', path: '/v1/heartbeat', body: JSON.stringify(body) });
+    return http().post(r.path).set(r.headers).set('Content-Type', 'application/json').send(r.body);
+  };
+  const rowsOf = (id: string) => db.select().from(schema.heartbeat).where(eq(schema.heartbeat.installationId, id));
+  const installationOf = async (id: string) => (await db.select().from(schema.installation).where(eq(schema.installation.id, id)))[0];
+  const publishMetricTypes = (productId: string, metricTypes: unknown[], createdAt = new Date()) =>
+    db.insert(schema.productManifest).values({ productId, version: `1.0.${Date.now() % 100000}`, content: { metric_types: metricTypes }, createdAt });
+
+  // Review Focus 1: a gateway deployed before phase 3 sends exactly this.
+  it('a bare {version} heartbeat gives 200 with the old fields intact and the new ones at their defaults', async () => {
+    const i = await inst();
+    const res = await beat(i, { version: '1.0.0' }).expect(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(Math.abs(Date.parse(res.body.serverTime) - Date.now())).toBeLessThan(10_000);
+    expect(res.body.latestRevision).toBe(1);
+    expect(res.body).toMatchObject({ releaseChannel: 'stable', target: null, metricsDropped: 0 });
+    expect(await rowsOf(i.installationId)).toHaveLength(1);
+  });
+
+  it('a full body writes one heartbeat row with every field and updates the installation', async () => {
+    const i = await inst();
+    const at = new Date(Date.now() - 3_600_000).toISOString();
+    const backup = new Date(Date.now() - 7_200_000).toISOString();
+    await beat(i, {
+      version: '1.4.2',
+      protocolVersion: 3,
+      uptimeSec: 86400,
+      services: { api: 'ok', printer: 'degraded' },
+      lastBackupAt: backup,
+      errorCount: 2,
+      updateResult: { status: 'failed', version: '1.5.0', reason: 'health check timeout', at },
+    }).expect(200);
+
+    const rows = await rowsOf(i.installationId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      version: '1.4.2',
+      protocolVersion: 3,
+      uptimeSec: 86400,
+      services: { api: 'ok', printer: 'degraded' },
+      errorCount: 2,
+      updateResult: { status: 'failed', version: '1.5.0', reason: 'health check timeout', at },
+      metrics: {},
+      metricsDropped: 0,
+    });
+    expect(rows[0].lastBackupAt!.toISOString()).toBe(backup);
+    const row = await installationOf(i.installationId);
+    expect(row).toMatchObject({ version: '1.4.2', protocolVersion: 3, lastUpdateResult: { status: 'failed', version: '1.5.0', reason: 'health check timeout', at } });
+    expect(row.lastBackupAt!.toISOString()).toBe(backup);
+    expect(row.lastHeartbeatAt).not.toBeNull();
+  });
+
+  it('a field that is not sent leaves the installation column as it was', async () => {
+    const i = await inst();
+    await beat(i, { version: '1.0.0', protocolVersion: 2, errorCount: 0, updateResult: { status: 'succeeded', at: new Date().toISOString() } }).expect(200);
+    await beat(i, { version: '1.0.1' }).expect(200);
+    const row = await installationOf(i.installationId);
+    expect(row.protocolVersion).toBe(2);
+    expect(row.lastUpdateResult).toMatchObject({ status: 'succeeded' });
+    expect(row.version).toBe('1.0.1');
+    expect(await rowsOf(i.installationId)).toHaveLength(2);
+  });
+
+  it('metrics are stored filtered against the newest published manifest, with the dropped count in the response and the row', async () => {
+    const i = await inst();
+    // An older manifest declares nothing useful; only the newest one counts.
+    await publishMetricTypes(i.seed.productId, [], new Date(Date.now() - 86_400_000));
+    await publishMetricTypes(i.seed.productId, [
+      { key: 'orders_open', name: 'Otvorene', type: 'number' },
+      { key: 'mode', name: 'Režim', type: 'string' },
+    ]);
+    const res = await beat(i, { version: '1.0.0', metrics: { orders_open: 4, mode: 7, unknown_key: 1 } }).expect(200);
+    expect(res.body.metricsDropped).toBe(2);
+    const [row] = await rowsOf(i.installationId);
+    expect(row.metrics).toEqual({ orders_open: 4 });
+    expect(row.metricsDropped).toBe(2);
+  });
+
+  it('without a published manifest every metric is dropped and counted', async () => {
+    const i = await inst();
+    const res = await beat(i, { version: '1.0.0', metrics: { a: 1, b: 2 } }).expect(200);
+    expect(res.body.metricsDropped).toBe(2);
+    expect((await rowsOf(i.installationId))[0].metrics).toEqual({});
+  });
+
+  it('a manifest of ANOTHER product does not declare metrics for this installation', async () => {
+    const i = await inst();
+    const other = await inst();
+    await publishMetricTypes(other.seed.productId, [{ key: 'orders_open', name: 'Otvorene', type: 'number' }]);
+    const res = await beat(i, { version: '1.0.0', metrics: { orders_open: 4 } }).expect(200);
+    expect(res.body.metricsDropped).toBe(1);
+  });
+
+  it('an old stored manifest without "type" reads as number', async () => {
+    const i = await inst();
+    await publishMetricTypes(i.seed.productId, [{ key: 'bookings', name: 'Rezervacije', unit: 'count' }]);
+    const res = await beat(i, { version: '1.0.0', metrics: { bookings: 3 } }).expect(200);
+    expect(res.body.metricsDropped).toBe(0);
+    expect((await rowsOf(i.installationId))[0].metrics).toEqual({ bookings: 3 });
+  });
+
+  it('too many metrics still gives 200 (liveness first) and stores {}', async () => {
+    const i = await inst();
+    const metrics = Object.fromEntries(Array.from({ length: 51 }, (_, n) => [`m${n}`, 1]));
+    const res = await beat(i, { version: '1.0.0', metrics }).expect(200);
+    expect(res.body.metricsDropped).toBe(51);
+    expect((await rowsOf(i.installationId))[0].metrics).toEqual({});
+  });
+
+  it('an unknown top-level field gives 422 unknown_field and writes no row and no installation change', async () => {
+    const i = await inst();
+    const res = await beat(i, { version: '1.0.0', extra: 1 });
+    expect(res.status).toBe(422);
+    expect(res.body.code).toBe('unknown_field');
+    expect(await rowsOf(i.installationId)).toHaveLength(0);
+    expect((await installationOf(i.installationId)).lastHeartbeatAt).toBeNull();
+  });
+
+  it('a future timestamp gives 422 invalid_timestamp and writes nothing', async () => {
+    const i = await inst();
+    const res = await beat(i, { version: '1.0.0', lastBackupAt: new Date(Date.now() + 6 * 60_000).toISOString() });
+    expect(res.status).toBe(422);
+    expect(res.body.code).toBe('invalid_timestamp');
+    expect(await rowsOf(i.installationId)).toHaveLength(0);
+  });
+
+  it('a revoked installation gets 403 and writes no row; another installation\'s row stays', async () => {
+    const revoked = await inst();
+    const other = await inst();
+    await beat(other, { version: '1.0.0' }).expect(200);
+    await db.update(schema.installation).set({ status: 'revoked' }).where(eq(schema.installation.id, revoked.installationId));
+    const res = await beat(revoked, { version: '1.0.0' });
+    expect(res.status).toBe(403);
+    expect(await rowsOf(revoked.installationId)).toHaveLength(0);
+    expect(await rowsOf(other.installationId)).toHaveLength(1);
+  });
+
+  // The resolver is called with the protocol this heartbeat reports, not the
+  // one stored before it; the real resolver arrives with Task 4, so the seam is
+  // observed through a spy.
+  it('the resolver gets the protocol version of THIS heartbeat', async () => {
+    const i = await inst();
+    await db.update(schema.installation).set({ protocolVersion: 5 }).where(eq(schema.installation.id, i.installationId));
+    const { TargetResolver } = await import('../src/releases/target-resolver');
+    const resolver = app.get(TargetResolver);
+    const spy = jest.spyOn(resolver, 'resolve');
+    try {
+      await beat(i, { version: '1.0.0', protocolVersion: 1 }).expect(200);
+      expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ id: i.installationId, protocolVersion: 1 }));
+      await beat(i, { version: '1.0.0' }).expect(200);
+      expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ id: i.installationId, protocolVersion: 1 }));
+      expect(spy).toHaveBeenCalledTimes(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});

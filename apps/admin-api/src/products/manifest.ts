@@ -14,11 +14,20 @@ export interface ManifestKeyedType {
   name: string;
   unit: string;
 }
+export type MetricValueType = 'number' | 'string' | 'boolean';
+export interface MetricType {
+  key: string;
+  name: string;
+  type: MetricValueType;
+  unit?: string;
+  warnAbove?: number;
+  warnBelow?: number;
+}
 export interface Manifest {
   version: string;
   modules: ManifestModule[];
   limit_types: ManifestKeyedType[];
-  metric_types: ManifestKeyedType[];
+  metric_types: MetricType[];
   expiry_modes: ExpiryMode[];
 }
 
@@ -75,7 +84,7 @@ export function validateManifest(input: unknown, product: { defaultExpiryMode: s
 
   const modules = parseModules(input.modules, problems);
   const limitTypes = parseTypes('limit_types', 'Tip limita', input.limit_types, problems);
-  const metricTypes = parseTypes('metric_types', 'Tip metrike', input.metric_types, problems);
+  const metricTypes = parseMetricTypes(input.metric_types, problems);
   checkDependencies(modules, problems);
 
   const expiryModes: ExpiryMode[] = [];
@@ -193,6 +202,61 @@ function parseTypes(field: string, label: string, raw: unknown, problems: string
       name: typeof t.name === 'string' ? t.name.trim() : '',
       unit: typeof t.unit === 'string' ? t.unit.trim() : '',
     });
+  });
+  return out;
+}
+
+const METRIC_FIELDS = ['key', 'name', 'type', 'unit', 'warnAbove', 'warnBelow'];
+const METRIC_VALUE_TYPES: readonly string[] = ['number', 'string', 'boolean'];
+
+// D2. `lenient` is for reading a manifest stored before metric types had a
+// `type`: a missing type reads as number and nothing is refused. A publish is
+// strict.
+export function parseMetricTypes(raw: unknown, problems: string[], lenient = false): MetricType[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) {
+    problems.push('Polje "metric_types" mora biti lista.');
+    return [];
+  }
+  const out: MetricType[] = [];
+  const seen = new Set<string>();
+  raw.forEach((t, i) => {
+    if (!isRecord(t)) {
+      problems.push(`Tip metrike na poziciji ${i + 1} mora biti objekat.`);
+      return;
+    }
+    const key = typeof t.key === 'string' ? t.key : '';
+    if (!KEY.test(key)) {
+      problems.push(`Ključ "${String(t.key)}" u polju "metric_types" nije ispravan (malo slovo na početku, zatim mala slova, cifre, tačka ili donja crta; 2 do 64 karaktera).`);
+      return;
+    }
+    if (seen.has(key)) {
+      problems.push(`Ključ "${key}" u polju "metric_types" se pojavljuje više puta.`);
+      return;
+    }
+    seen.add(key);
+    for (const f of Object.keys(t)) {
+      if (!METRIC_FIELDS.includes(f)) problems.push(`Tip metrike "${key}" ima nepoznato polje "${f}".`);
+    }
+    if (!isText(t.name)) problems.push(`Tip metrike "${key}": polje "name" je obavezno.`);
+    let type: MetricValueType = 'number';
+    if (t.type === undefined && lenient) {
+      // stored before D2: reads as number
+    } else if (typeof t.type !== 'string' || !METRIC_VALUE_TYPES.includes(t.type)) {
+      problems.push(`Tip metrike "${key}": polje "type" je obavezno (number, string ili boolean).`);
+    } else {
+      type = t.type as MetricValueType;
+    }
+    if (t.unit !== undefined && typeof t.unit !== 'string') problems.push(`Tip metrike "${key}": polje "unit" mora biti tekst.`);
+    const metric: MetricType = { key, name: typeof t.name === 'string' ? t.name.trim() : '', type };
+    if (typeof t.unit === 'string' && t.unit.trim() !== '') metric.unit = t.unit.trim();
+    for (const f of ['warnAbove', 'warnBelow'] as const) {
+      if (t[f] === undefined) continue;
+      if (type !== 'number') problems.push(`Tip metrike "${key}": polje "${f}" je dozvoljeno samo za tip number.`);
+      else if (typeof t[f] !== 'number' || !Number.isFinite(t[f])) problems.push(`Tip metrike "${key}": polje "${f}" mora biti broj.`);
+      else metric[f] = t[f] as number;
+    }
+    out.push(metric);
   });
   return out;
 }
