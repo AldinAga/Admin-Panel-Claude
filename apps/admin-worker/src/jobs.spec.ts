@@ -6,7 +6,7 @@ import type { Db } from '../../admin-api/src/db/database.module';
 import * as schema from '../../admin-api/src/db/schema';
 import { resetDb, setupTestDb, testDatabaseUrl } from '../../admin-api/test/db-harness';
 import { seedInstallation, seedSubscription } from '../../admin-api/test/license-fixtures';
-import { Job, runDueJobs } from './jobs';
+import { Job, JOBS, runDueJobs } from './jobs';
 import { tick } from './tick';
 
 describe('runDueJobs (real Postgres)', () => {
@@ -110,6 +110,113 @@ describe('runDueJobs (real Postgres)', () => {
       await runDueJobs(db, [job], lastRun, {}, 10);
       await other.query('SELECT pg_advisory_unlock($1)', [WORKER_JOBS_LOCK]);
       expect(await runDueJobs(db, [job], lastRun, {}, 11)).toEqual({ a: 1 });
+    });
+  });
+
+  it('registers the three billing jobs (floor: 8 jobs)', () => {
+    expect(JOBS.length).toBeGreaterThanOrEqual(8);
+    const names = JOBS.map((j) => j.name);
+    expect(names).toEqual(expect.arrayContaining(['invoice-generation', 'invoice-delivery', 'invoice-reminders']));
+    expect(new Set(names).size).toBe(names.length);
+  });
+
+  describe('afterCommit (claim, send, record)', () => {
+    it('runs once, after commit: a second connection already sees the job write', async () => {
+      const seed = await seedSubscription(db, { now: new Date() });
+      const inst = await seedInstallation(db, seed.subscriptionId);
+      const other = new Client({ connectionString: testDatabaseUrl() });
+      await other.connect();
+      try {
+        let calls = 0;
+        let visible = -1;
+        const job: Job = {
+          name: 'sender',
+          everyMs: 0,
+          run: async (tx) => {
+            await tx.execute(sql`INSERT INTO request_nonce (installation_id, nonce) VALUES (${inst}, 'claimed')`);
+            return {
+              changed: 2,
+              afterCommit: async () => {
+                calls += 1;
+                visible = (await other.query("SELECT count(*)::int AS n FROM request_nonce WHERE nonce = 'claimed'")).rows[0].n;
+              },
+            };
+          },
+        };
+        expect(await runDueJobs(db, [job], new Map(), {}, 10)).toEqual({ sender: 2 });
+        expect(calls).toBe(1);
+        expect(visible).toBe(1);
+      } finally {
+        await other.end();
+      }
+    });
+
+    it('receives db and env, and runs after the advisory lock is released', async () => {
+      let lockFreeInside: boolean | null = null;
+      let seenEnv: NodeJS.ProcessEnv | null = null;
+      const job: Job = {
+        name: 'sender',
+        everyMs: 0,
+        run: async () => ({
+          changed: 1,
+          afterCommit: async (d, env) => {
+            seenEnv = env;
+            // Another connection can take the lock only if the job transaction is over.
+            const c = new Client({ connectionString: testDatabaseUrl() });
+            await c.connect();
+            try {
+              lockFreeInside = (await c.query('SELECT pg_try_advisory_lock($1) AS ok', [WORKER_JOBS_LOCK])).rows[0].ok;
+              await c.query('SELECT pg_advisory_unlock($1)', [WORKER_JOBS_LOCK]);
+            } finally {
+              await c.end();
+            }
+            expect(d).toBe(db);
+          },
+        }),
+      };
+      await runDueJobs(db, [job], new Map(), { X: '1' }, 10);
+      expect(lockFreeInside).toBe(true);
+      expect(seenEnv).toEqual({ X: '1' });
+    });
+
+    it('a throwing afterCommit is logged, keeps the job result and does not stop the next job', async () => {
+      const bad: Job = {
+        name: 'bad',
+        everyMs: 0,
+        run: async () => ({
+          changed: 4,
+          afterCommit: async () => {
+            throw new Error('provider down');
+          },
+        }),
+      };
+      const good = counting('good', 0, 3);
+      const lastRun = new Map<string, number>();
+      expect(await runDueJobs(db, [bad, good], lastRun, {}, 10)).toEqual({ bad: 4, good: 3 });
+      expect(good.calls).toBe(1);
+    });
+
+    it('a job skipped for the lock never runs its afterCommit', async () => {
+      const other = new Client({ connectionString: testDatabaseUrl() });
+      await other.connect();
+      await other.query('SELECT pg_advisory_lock($1)', [WORKER_JOBS_LOCK]);
+      try {
+        let runs = 0;
+        let after = 0;
+        const job: Job = {
+          name: 'sender',
+          everyMs: 0,
+          run: async () => {
+            runs += 1;
+            return { changed: 1, afterCommit: async () => void (after += 1) };
+          },
+        };
+        expect(await runDueJobs(db, [job], new Map(), {}, 10)).toEqual({});
+        expect(runs).toBe(0);
+        expect(after).toBe(0);
+      } finally {
+        await other.end();
+      }
     });
   });
 
