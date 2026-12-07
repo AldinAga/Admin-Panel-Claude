@@ -10,6 +10,8 @@ export interface AppConfig {
   // Multiplies every throttler limit. For E2E suites that hammer one address;
   // 1 (the default) is the only production value.
   throttleMultiplier: number;
+  // Must be the same in the API and the worker; read from the environment at use, validated here at start.
+  silentAfterMinutes: number;
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
@@ -70,5 +72,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     signingKeysDir: absolutePath(env, 'SIGNING_KEYS_DIR'),
     trustProxy: parseTrustProxy(env.TRUST_PROXY),
     throttleMultiplier: parseThrottleMultiplier(env),
+    silentAfterMinutes: parseSilentAfterMinutes(env),
   };
 }
