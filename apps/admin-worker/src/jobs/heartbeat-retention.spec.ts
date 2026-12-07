@@ -67,6 +67,16 @@ describe('rollupAndPruneHeartbeats (real Postgres)', () => {
     expect(rows[0]).toMatchObject({ day: await today(), beats: 2, error_count: 4, has_backup: true });
   });
 
+  it('one installation at the error cap cannot break the rollup for the fleet (sum is clamped to int4)', async () => {
+    // 2,148 beats x 1,000,000 = 2,148,000,000 > int4 max; the old ::int cast threw and rolled everything back.
+    await db.execute(sql`INSERT INTO heartbeat (installation_id, received_at, version, error_count)
+      SELECT ${installationId}, now() - (g || ' seconds')::interval, '1.0.0', 1000000 FROM generate_series(1, 2148) g`);
+    await beatAt(otherId, '1 minute', '2.0.0', 3);
+    await run();
+    expect(await daily()).toMatchObject([{ beats: 2148, error_count: 2147483647 }]);
+    expect(await daily(otherId)).toMatchObject([{ beats: 1, error_count: 3 }]);
+  });
+
   it('a second run changes nothing; a later run picks up beats that arrived since', async () => {
     await beatAt(installationId, '1 minute', '1.0.0', 1);
     await run();

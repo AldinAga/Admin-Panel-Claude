@@ -13,7 +13,7 @@ export async function rollupAndPruneHeartbeats(tx: Tx, _env: NodeJS.ProcessEnv):
     SELECT installation_id,
            (received_at AT TIME ZONE 'UTC')::date AS day,
            count(*)::int,
-           coalesce(sum(error_count), 0)::int,
+           LEAST(coalesce(sum(error_count), 0), 2147483647)::int,
            (array_agg(version ORDER BY received_at DESC, id DESC))[1],
            max(last_backup_at)
     FROM heartbeat
