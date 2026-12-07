@@ -1,4 +1,4 @@
-import { compareVersions, validateManifest } from './manifest';
+import { compareVersions, parseMetricTypes, validateManifest } from './manifest';
 
 const product = { defaultExpiryMode: 'hard_lock' };
 const mod = (key: string, extra: Record<string, unknown> = {}) => ({
@@ -14,7 +14,7 @@ const valid = (over: Record<string, unknown> = {}) => ({
   version: '1.0.0',
   modules: [mod('hotel.core', { core: true }), mod('hotel.website', { depends_on: ['hotel.core'] })],
   limit_types: [{ key: 'rooms', name: 'Sobe', unit: 'rooms' }],
-  metric_types: [{ key: 'bookings', name: 'Rezervacije', unit: 'count' }],
+  metric_types: [{ key: 'bookings', name: 'Rezervacije', type: 'number', unit: 'count' }],
   expiry_modes: ['hard_lock', 'safe_mode'],
   ...over,
 });
@@ -141,5 +141,41 @@ describe('validateManifest', () => {
     expect(p.some((x) => x.includes('mod.a') && x.includes('depends_on'))).toBe(true);
     expect(p.some((x) => x.includes('extra'))).toBe(true);
     expect(p.some((x) => x.includes('surprise'))).toBe(true);
+  });
+
+  describe('metric types (D2)', () => {
+    const withMetric = (m: Record<string, unknown>) => valid({ metric_types: [m] });
+
+    it('refuses a metric type without "type"', () => {
+      const p = problemsOf(withMetric({ key: 'bookings', name: 'Rezervacije', unit: 'count' }));
+      expect(p.some((x) => x.includes('bookings') && x.includes('type'))).toBe(true);
+    });
+
+    it('refuses an unknown value type', () => {
+      expect(problemsOf(withMetric({ key: 'bookings', name: 'R', type: 'float' })).some((x) => x.includes('bookings'))).toBe(true);
+    });
+
+    it('refuses warnAbove and warnBelow on a string or boolean type, and non-numeric thresholds', () => {
+      expect(problemsOf(withMetric({ key: 'mode', name: 'M', type: 'string', warnAbove: 3 })).some((x) => x.includes('warnAbove'))).toBe(true);
+      expect(problemsOf(withMetric({ key: 'mode', name: 'M', type: 'boolean', warnBelow: 1 })).some((x) => x.includes('warnBelow'))).toBe(true);
+      expect(problemsOf(withMetric({ key: 'orders', name: 'O', type: 'number', warnAbove: '3' })).some((x) => x.includes('warnAbove'))).toBe(true);
+    });
+
+    it('accepts a metric type without a unit and keeps thresholds on a number', () => {
+      const r = validateManifest(withMetric({ key: 'orders_open', name: 'Otvorene porudžbine', type: 'number', warnAbove: 50, warnBelow: 0 }), product);
+      expect(r.ok).toBe(true);
+      if (r.ok) expect(r.manifest.metric_types).toEqual([{ key: 'orders_open', name: 'Otvorene porudžbine', type: 'number', warnAbove: 50, warnBelow: 0 }]);
+    });
+
+    it('reads a stored metric type without "type" as a number (parseMetricTypes, lenient)', () => {
+      expect(parseMetricTypes([{ key: 'bookings', name: 'R', unit: 'count' }], [], true)).toEqual([
+        { key: 'bookings', name: 'R', type: 'number', unit: 'count' },
+      ]);
+    });
+
+    it('leaves limit types unchanged: unit still required, no type field', () => {
+      expect(problemsOf(valid({ limit_types: [{ key: 'rooms', name: 'Sobe' }] })).some((x) => x.includes('rooms') && x.includes('unit'))).toBe(true);
+      expect(problemsOf(valid({ limit_types: [{ key: 'rooms', name: 'Sobe', unit: 'rooms', type: 'number' }] })).some((x) => x.includes('rooms'))).toBe(true);
+    });
   });
 });
