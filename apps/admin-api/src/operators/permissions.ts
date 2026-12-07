@@ -22,6 +22,7 @@ export const PERMISSION_KEYS = [
   'operator.manage',
   'outbox.manage',
   'release.target',
+  'invoice.write',
 ] as const;
 export type PermissionKey = (typeof PERMISSION_KEYS)[number];
 

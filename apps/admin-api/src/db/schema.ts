@@ -419,3 +419,124 @@ export const crashReport = pgTable('crash_report', {
   // Client idempotency key; unique per installation (NULLs are distinct).
   reportId: uuid('report_id'),
 }, (t) => [uniqueIndex('crash_report_installation_report_id_idx').on(t.installationId, t.reportId)]);
+
+// ---- Phase 4 billing (0014_billing.sql). Money is bigint minor units, dates are 'YYYY-MM-DD' strings. ----
+
+export const invoiceNumberCounter = pgTable('invoice_number_counter', {
+  year: integer('year').primaryKey(),
+  last: integer('last').notNull(),
+});
+
+export const invoice = pgTable('invoice', {
+  id: id(),
+  createdAt: createdAt(),
+  number: text('number').notNull().unique(),
+  reference: text('reference').notNull().unique(),
+  clientId: uuid('client_id').notNull().references(() => client.id),
+  subscriptionId: uuid('subscription_id').notNull().references(() => subscription.id),
+  periodStart: ts('period_start').notNull(),
+  periodEnd: ts('period_end').notNull(),
+  issueDate: date('issue_date', { mode: 'string' }).notNull(),
+  dueDate: date('due_date', { mode: 'string' }).notNull(),
+  currency: text('currency').notNull(),
+  vatRateBp: integer('vat_rate_bp').notNull(),
+  vatNote: text('vat_note'),
+  netMinor: bigint('net_minor', { mode: 'number' }).notNull(),
+  vatMinor: bigint('vat_minor', { mode: 'number' }).notNull(),
+  totalMinor: bigint('total_minor', { mode: 'number' }).notNull(),
+  status: text('status').notNull().default('issued'),
+  paidAt: ts('paid_at'),
+  voidedAt: ts('voided_at'),
+  voidReason: text('void_reason'),
+  buyer: jsonb('buyer').notNull(),
+  seller: jsonb('seller').notNull(),
+  sefStatus: text('sef_status').notNull(),
+  sefId: text('sef_id'),
+  sefError: text('sef_error'),
+  sefClaimedAt: ts('sef_claimed_at'),
+  pdfStatus: text('pdf_status').notNull().default('pending'),
+  pdfRef: text('pdf_ref'),
+  pdfError: text('pdf_error'),
+  pdfClaimedAt: ts('pdf_claimed_at'),
+  emailStatus: text('email_status').notNull(),
+  emailError: text('email_error'),
+  emailClaimedAt: ts('email_claimed_at'),
+  createdBy: uuid('created_by').references(() => operator.id),
+});
+
+export const invoiceLine = pgTable('invoice_line', {
+  id: id(),
+  invoiceId: uuid('invoice_id').notNull().references(() => invoice.id),
+  position: integer('position').notNull(),
+  description: text('description').notNull(),
+  quantity: integer('quantity').notNull(),
+  unitPriceMinor: bigint('unit_price_minor', { mode: 'number' }).notNull(),
+  netMinor: bigint('net_minor', { mode: 'number' }).notNull(),
+  planId: uuid('plan_id').references(() => plan.id),
+});
+
+export const bankImport = pgTable('bank_import', {
+  id: id(),
+  createdAt: createdAt(),
+  createdBy: uuid('created_by').notNull().references(() => operator.id),
+  filename: text('filename').notNull(),
+  fileSha256: text('file_sha256').notNull().unique(),
+  lineCount: integer('line_count').notNull(),
+  creditCount: integer('credit_count').notNull(),
+  skippedDebits: integer('skipped_debits').notNull(),
+  duplicates: integer('duplicates').notNull(),
+});
+
+export const bankStatementLine = pgTable('bank_statement_line', {
+  id: id(),
+  importId: uuid('import_id').notNull().references(() => bankImport.id),
+  lineNo: integer('line_no').notNull(),
+  bookedOn: date('booked_on', { mode: 'string' }).notNull(),
+  amountMinor: bigint('amount_minor', { mode: 'number' }).notNull(),
+  currency: text('currency').notNull(),
+  payerName: text('payer_name').notNull().default(''),
+  payerAccount: text('payer_account').notNull().default(''),
+  reference: text('reference').notNull().default(''),
+  purpose: text('purpose').notNull().default(''),
+  bankTxId: text('bank_tx_id'),
+  fingerprint: text('fingerprint').notNull(),
+  status: text('status').notNull(),
+  suggestedInvoiceId: uuid('suggested_invoice_id').references(() => invoice.id),
+  matchExact: boolean('match_exact').notNull().default(false),
+});
+
+export const payment = pgTable('payment', {
+  id: id(),
+  createdAt: createdAt(),
+  clientId: uuid('client_id').notNull().references(() => client.id),
+  amountMinor: bigint('amount_minor', { mode: 'number' }).notNull(),
+  currency: text('currency').notNull(),
+  receivedOn: date('received_on', { mode: 'string' }).notNull(),
+  source: text('source').notNull(),
+  bankLineId: uuid('bank_line_id').references(() => bankStatementLine.id),
+  reference: text('reference').notNull().default(''),
+  note: text('note').notNull().default(''),
+  status: text('status').notNull().default('posted'),
+  reversedAt: ts('reversed_at'),
+  reverseReason: text('reverse_reason'),
+  createdBy: uuid('created_by').notNull().references(() => operator.id),
+});
+
+export const paymentAllocation = pgTable(
+  'payment_allocation',
+  {
+    paymentId: uuid('payment_id').notNull().references(() => payment.id),
+    invoiceId: uuid('invoice_id').notNull().references(() => invoice.id),
+    amountMinor: bigint('amount_minor', { mode: 'number' }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.paymentId, t.invoiceId] })],
+);
+
+export const invoiceNotice = pgTable('invoice_notice', {
+  id: id(),
+  createdAt: createdAt(),
+  invoiceId: uuid('invoice_id').notNull().references(() => invoice.id),
+  kind: text('kind').notNull(),
+  day: date('day', { mode: 'string' }).notNull(),
+  error: text('error'),
+});
