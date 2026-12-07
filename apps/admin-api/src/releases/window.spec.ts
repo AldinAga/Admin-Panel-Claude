@@ -57,7 +57,20 @@ describe('inWindow', () => {
   });
 });
 
+describe('inWindow with a zone that is no longer valid', () => {
+  it('is outside the window instead of throwing (review M6)', () => {
+    expect(inWindow(local('02:30'), '02:00', '04:00', 'Mars/Base')).toBe(false);
+  });
+});
+
 describe('assertWindow', () => {
+  it('a window shorter than 10 minutes is refused, 10 minutes (also across midnight) is allowed (review M6)', () => {
+    expect(windowError(() => assertWindow('02:00', '02:03', BG)).code).toBe('window_invalid');
+    expect(windowError(() => assertWindow('23:55', '00:04', BG)).code).toBe('window_invalid');
+    expect(() => assertWindow('02:00', '02:10', BG)).not.toThrow();
+    expect(() => assertWindow('23:55', '00:05', BG)).not.toThrow();
+  });
+
   it('accepts a valid window and null/null', () => {
     expect(() => assertWindow('22:00', '05:00', BG)).not.toThrow();
     expect(() => assertWindow(null, null, BG)).not.toThrow();
