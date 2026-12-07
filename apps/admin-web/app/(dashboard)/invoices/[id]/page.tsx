@@ -15,7 +15,7 @@ import { formatDate, formatDateTime } from '@/lib/format';
 import { formatMoney } from '@/lib/money';
 import { can } from '@/lib/permissions';
 import type { InvoiceDetail } from '@/lib/schemas';
-import { statusLabel } from '@/lib/status-labels';
+import { deliveryErrorLabel } from '@/lib/status-labels';
 
 const PARTY_LABELS: Record<string, string> = {
   name: 'Naziv',
@@ -100,7 +100,7 @@ function Delivery({ invoice, canRetry }: { invoice: InvoiceDetail; canRetry: boo
                 <td>
                   <StatusBadge status={c.status} />
                 </td>
-                <td>{c.error ? statusLabel(c.error) : '—'}</td>
+                <td>{c.error ? deliveryErrorLabel(c.error, c.key) : '—'}</td>
                 <td>
                   {canRetry && invoice.status !== 'void' && c.status === 'failed' && (
                     <button
@@ -372,7 +372,7 @@ function InvoiceBody({ invoice }: { invoice: InvoiceDetail }) {
           <ul className="text-sm">
             {invoice.notices.map((n) => (
               <li key={`${n.kind}-${n.day}`}>
-                {formatDate(n.day)} · Podsetnik · {n.error ? statusLabel(n.error) : 'Poslat'}
+                {formatDate(n.day)} · Podsetnik · {n.error ? deliveryErrorLabel(n.error, 'reminder') : 'Poslat'}
               </li>
             ))}
           </ul>

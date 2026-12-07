@@ -284,6 +284,22 @@ describe('InvoiceDetailPage retry safety', () => {
     expect(screen.queryByText('provider_error')).toBeNull();
   });
 
+  it('gives the unknown-outcome hint of the channel it belongs to', async () => {
+    current = detail({
+      sefError: 'outcome_unknown',
+      emailStatus: 'failed',
+      emailError: 'outcome_unknown',
+      notices: [{ kind: 'reminder', day: '2026-12-08', error: 'outcome_unknown', createdAt: '2026-12-08T06:00:00.000Z' }],
+    });
+    renderPage();
+    const table = await screen.findByRole('table', { name: 'Kanali isporuke' });
+    expect(within(table).getByText('Ishod nepoznat, proverite u SEF-u')).toBeTruthy();
+    expect(within(table).getByText(/Ishod nepoznat, proverite dnevnik slanja/)).toBeTruthy();
+    const reminder = screen.getByText(/Podsetnik · Ishod nepoznat/);
+    expect(reminder.textContent).toContain('dnevnik slanja');
+    expect(reminder.textContent).not.toContain('SEF');
+  });
+
   it('sends one retry on a double click', async () => {
     renderPage();
     const button = await screen.findByRole('button', { name: 'Pošalji ponovo: PDF' });
