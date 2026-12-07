@@ -1,7 +1,13 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { sql, type SQL } from 'drizzle-orm';
+import { DomainError, safeErrorText } from '../common/errors';
+import { parseCursor, parseLimit, single, toPage } from '../common/pagination';
+import { asRecord, rejectUnknownFields, requiredText, unprocessable, UUID } from '../common/validation';
+import { DB, Db, Tx, withTransaction } from '../db/database.module';
 import type { Actor } from '../operators/operators.service';
 import type { Currency, Page, PaymentSource, PaymentStatus } from './billing-state';
-import { notImplemented } from './billing-state';
+import { CURRENCIES, PAYMENT_STATUSES } from './billing-state';
+import { lineNotOpen, postPayment, reversePayment, safeInt } from './payment-posting';
 
 export interface Payment {
   id: string;
@@ -39,35 +45,245 @@ export interface BillingSummary {
   lastPaymentOn: string | null;
 }
 
-// Task 2 (lane payments) fills these in. It serves the payment routes, the bank line posting
-// routes and the client billing summary.
+const MAX_AMOUNT = 10_000_000_000_000; // 10^13 minor units
+const PAGE_DEFAULT = 25;
+const PAGE_MAX = 100;
+const BODY_FIELDS = ['clientId', 'amountMinor', 'currency', 'receivedOn', 'reference', 'note', 'allocations'] as const;
+
+const notFound = () => new DomainError('payment_not_found', 'Uplata nije pronađena.', 404);
+const badQuery = (message: string) => new DomainError('validation_error', message, 400);
+const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
+
+type Row = {
+  id: string;
+  client_id: string;
+  client_name: string;
+  amount_minor: string;
+  allocated_minor: string;
+  currency: Currency;
+  received_on: string;
+  source: PaymentSource;
+  bank_line_id: string | null;
+  reference: string;
+  note: string;
+  status: PaymentStatus;
+  reversed_at: Date | string | null;
+  reverse_reason: string | null;
+  created_at: Date | string;
+  ts: string;
+  allocations: Array<{ invoiceId: string; invoiceNumber: string; amountMinor: number }>;
+};
+
+const SELECT = sql`
+  SELECT p.id, p.client_id, c.name AS client_name, p.amount_minor::text AS amount_minor, p.currency,
+         p.received_on::text AS received_on, p.source, p.bank_line_id, p.reference, p.note, p.status,
+         p.reversed_at, p.reverse_reason, p.created_at, p.created_at::text AS ts,
+         coalesce((SELECT sum(a.amount_minor) FROM payment_allocation a WHERE a.payment_id = p.id), 0)::text AS allocated_minor,
+         coalesce((SELECT json_agg(json_build_object('invoiceId', a.invoice_id, 'invoiceNumber', i.number, 'amountMinor', a.amount_minor)
+                                   ORDER BY i.number)
+                   FROM payment_allocation a JOIN invoice i ON i.id = a.invoice_id WHERE a.payment_id = p.id), '[]'::json) AS allocations
+  FROM payment p JOIN client c ON c.id = p.client_id`;
+
+// Raw execute() hands timestamptz back as text; the Date path covers a driver that parses it.
+const iso = (v: Date | string): string => new Date(v).toISOString();
+
+const view = (r: Row): Payment => ({
+  id: r.id,
+  clientId: r.client_id,
+  clientName: r.client_name,
+  amountMinor: safeInt(r.amount_minor),
+  allocatedMinor: safeInt(r.allocated_minor),
+  currency: r.currency,
+  receivedOn: r.received_on,
+  source: r.source,
+  bankLineId: r.bank_line_id,
+  reference: r.reference,
+  note: r.note,
+  status: r.status,
+  reversedAt: r.reversed_at ? iso(r.reversed_at) : null,
+  reverseReason: r.reverse_reason,
+  allocations: r.allocations,
+  createdAt: iso(r.created_at),
+});
+
+function amountOf(label: string, v: unknown): number {
+  if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 1 || v > MAX_AMOUNT) {
+    throw unprocessable(`Polje "${label}" mora biti ceo broj od 1 do ${MAX_AMOUNT}.`);
+  }
+  return v;
+}
+
+function allocationsOf(v: unknown): Array<{ invoiceId: string; amountMinor: number }> {
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || v.length > 50) throw unprocessable('Raspodela može imati najviše 50 faktura.');
+  const out = v.map((raw) => {
+    const a = asRecord(raw);
+    rejectUnknownFields(a, ['invoiceId', 'amountMinor']);
+    if (!isUuid(a.invoiceId)) throw unprocessable('Polje "invoiceId" nije ispravno.');
+    return { invoiceId: a.invoiceId.toLowerCase(), amountMinor: amountOf('amountMinor', a.amountMinor) };
+  });
+  if (new Set(out.map((a) => a.invoiceId)).size !== out.length) throw unprocessable('Faktura se u raspodeli može pojaviti samo jednom.');
+  return out;
+}
+
+const dateOk = (s: string): boolean => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) return false;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
+};
+
 @Injectable()
 export class PaymentsService {
-  async list(_query: Record<string, unknown>): Promise<Page<Payment>> {
-    throw notImplemented();
+  private readonly logger = new Logger(PaymentsService.name);
+
+  constructor(@Inject(DB) private readonly db: Db) {}
+
+  private async load(db: Db | Tx, id: string): Promise<Payment> {
+    const { rows } = await db.execute<Row>(sql`${SELECT} WHERE p.id = ${id}`);
+    if (rows.length === 0) throw notFound();
+    return view(rows[0]);
   }
 
-  async get(_id: string): Promise<Payment> {
-    throw notImplemented();
+  async list(query: Record<string, unknown>): Promise<Page<Payment>> {
+    const limit = query.limit === undefined ? PAGE_DEFAULT : parseLimit(query.limit, PAGE_MAX);
+    const cursor = parseCursor(query.cursor);
+    const clientId = single('clientId', query.clientId);
+    if (clientId !== undefined && !isUuid(clientId)) throw badQuery('Parametar "clientId" nije ispravan.');
+    const status = single('status', query.status);
+    if (status !== undefined && !(PAYMENT_STATUSES as readonly string[]).includes(status)) {
+      throw badQuery('Status mora biti "posted" ili "reversed".');
+    }
+    const where: SQL[] = [];
+    if (clientId) where.push(sql`p.client_id = ${clientId}`);
+    if (status) where.push(sql`p.status = ${status}`);
+    if (cursor) where.push(sql`(p.created_at, p.id) < (${cursor.ts}::timestamptz, ${cursor.id}::uuid)`);
+    const filter = where.length > 0 ? sql`WHERE ${sql.join(where, sql` AND `)}` : sql``;
+    const { rows } = await this.db.execute<Row>(sql`${SELECT} ${filter} ORDER BY p.created_at DESC, p.id DESC LIMIT ${limit + 1}`);
+    return toPage(rows.map((r) => ({ item: view(r), ts: r.ts, id: r.id })), limit);
   }
 
-  async create(_body: unknown, _actor: Actor): Promise<PaymentCreated> {
-    throw notImplemented();
+  async get(id: string): Promise<Payment> {
+    if (!isUuid(id)) throw notFound();
+    return this.load(this.db, id);
   }
 
-  async reverse(_id: string, _body: unknown, _actor: Actor): Promise<Payment> {
-    throw notImplemented();
+  async create(body: unknown, actor: Actor): Promise<PaymentCreated> {
+    const b = asRecord(body);
+    rejectUnknownFields(b, BODY_FIELDS);
+    if (!isUuid(b.clientId)) throw unprocessable('Polje "clientId" nije ispravno.');
+    const amountMinor = amountOf('amountMinor', b.amountMinor);
+    if (!(CURRENCIES as readonly unknown[]).includes(b.currency)) throw unprocessable('Valuta mora biti RSD ili EUR.');
+    if (typeof b.receivedOn !== 'string' || !dateOk(b.receivedOn)) throw unprocessable('Polje "receivedOn" mora biti datum (GGGG-MM-DD).');
+    const reference = b.reference === undefined || b.reference === null ? '' : requiredText('reference', b.reference, 200);
+    const note = b.note === undefined || b.note === null || b.note === '' ? '' : requiredText('note', b.note, 500);
+    const allocations = allocationsOf(b.allocations);
+    // Belgrade "today" from the database clock (B24): a payment cannot be received tomorrow.
+    const today = (await this.db.execute<{ d: string }>(sql`SELECT (now() AT TIME ZONE 'Europe/Belgrade')::date::text AS d`)).rows[0].d;
+    if (b.receivedOn > today) throw unprocessable('Datum prijema ne može biti u budućnosti.');
+
+    const posted = await withTransaction(this.db, (tx) =>
+      postPayment(
+        tx,
+        { source: 'manual', clientId: b.clientId as string, amountMinor, currency: b.currency as Currency, receivedOn: b.receivedOn as string, reference, note, allocations },
+        actor,
+      ),
+    );
+    return { ...(await this.load(this.db, posted.id)), periodElapsed: posted.periodElapsed };
   }
 
-  async postBankLine(_importId: string, _lineId: string, _body: unknown, _actor: Actor): Promise<PaymentCreated> {
-    throw notImplemented();
+  async reverse(id: string, body: unknown, actor: Actor): Promise<Payment> {
+    const b = asRecord(body);
+    rejectUnknownFields(b, ['reason']);
+    const reason = requiredText('reason', b.reason, 500);
+    if (!isUuid(id)) throw notFound();
+    await withTransaction(this.db, (tx) => reversePayment(tx, id.toLowerCase(), reason, actor));
+    return this.load(this.db, id.toLowerCase());
   }
 
-  async postExact(_importId: string, _actor: Actor): Promise<PostExactResult> {
-    throw notImplemented();
+  async postBankLine(importId: string, lineId: string, body: unknown, actor: Actor): Promise<PaymentCreated> {
+    const b = asRecord(body);
+    // Not strict: amount, date and currency in the body are ignored on purpose, the line decides them.
+    if (!isUuid(b.clientId)) throw unprocessable('Polje "clientId" nije ispravno.');
+    const allocations = allocationsOf(b.allocations);
+    if (!isUuid(importId) || !isUuid(lineId)) throw lineNotOpen();
+    const posted = await withTransaction(this.db, async (tx) => {
+      const own = await tx.execute(sql`SELECT 1 FROM bank_statement_line WHERE id = ${lineId} AND import_id = ${importId}`);
+      if (own.rows.length === 0) throw lineNotOpen();
+      return postPayment(tx, { source: 'bank_import', bankLineId: lineId.toLowerCase(), clientId: b.clientId as string, note: '', allocations }, actor);
+    });
+    return { ...(await this.load(this.db, posted.id)), periodElapsed: posted.periodElapsed };
   }
 
-  async billingSummary(_clientId: string): Promise<BillingSummary> {
-    throw notImplemented();
+  // B14 and B25: each line in its own transaction, so a failure never blocks the rest and no invoice
+  // lock is held across lines.
+  async postExact(importId: string, actor: Actor): Promise<PostExactResult> {
+    const result: PostExactResult = { posted: 0, failed: [] };
+    if (!isUuid(importId)) return result;
+    const { rows } = await this.db.execute<{ id: string; amount_minor: string; invoice_id: string; client_id: string }>(sql`
+      SELECT l.id, l.amount_minor::text AS amount_minor, i.id AS invoice_id, i.client_id
+      FROM bank_statement_line l JOIN invoice i ON i.id = l.suggested_invoice_id
+      WHERE l.import_id = ${importId} AND l.status = 'suggested' AND l.match_exact
+      ORDER BY l.line_no`);
+    for (const line of rows) {
+      try {
+        await withTransaction(this.db, (tx) =>
+          postPayment(
+            tx,
+            { source: 'bank_import', bankLineId: line.id, clientId: line.client_id, note: '', allocations: [{ invoiceId: line.invoice_id, amountMinor: safeInt(line.amount_minor) }] },
+            actor,
+          ),
+        );
+        result.posted++;
+      } catch (err) {
+        if (err instanceof DomainError) {
+          result.failed.push({ lineId: line.id, code: err.code });
+        } else {
+          this.logger.error(`post-exact line ${line.id}: ${safeErrorText(err)}`);
+          result.failed.push({ lineId: line.id, code: 'internal_error' });
+        }
+      }
+    }
+    return result;
+  }
+
+  async billingSummary(clientId: string): Promise<BillingSummary> {
+    if (!isUuid(clientId) || (await this.db.execute(sql`SELECT 1 FROM client WHERE id = ${clientId}`)).rows.length === 0) {
+      throw new DomainError('client_not_found', 'Klijent nije pronađen.', 404);
+    }
+    const money = await this.db.execute<{ currency: Currency; open_minor: string; overdue_minor: string; credit_minor: string }>(sql`
+      WITH inv AS (
+        SELECT i.currency, i.total_minor - coalesce(pa.paid, 0) AS open_minor,
+               i.due_date < (now() AT TIME ZONE 'Europe/Belgrade')::date AS overdue
+        FROM invoice i
+        LEFT JOIN LATERAL (SELECT sum(a.amount_minor) AS paid FROM payment_allocation a JOIN payment p ON p.id = a.payment_id
+                           WHERE a.invoice_id = i.id AND p.status = 'posted') pa ON true
+        WHERE i.client_id = ${clientId} AND i.status = 'issued'
+      ), cr AS (
+        SELECT p.currency, p.amount_minor - coalesce((SELECT sum(a.amount_minor) FROM payment_allocation a WHERE a.payment_id = p.id), 0) AS credit_minor
+        FROM payment p WHERE p.client_id = ${clientId} AND p.status = 'posted'
+      )
+      SELECT c.currency,
+             coalesce((SELECT sum(open_minor) FROM inv WHERE inv.currency = c.currency), 0)::text AS open_minor,
+             coalesce((SELECT sum(open_minor) FROM inv WHERE inv.currency = c.currency AND inv.overdue), 0)::text AS overdue_minor,
+             coalesce((SELECT sum(credit_minor) FROM cr WHERE cr.currency = c.currency), 0)::text AS credit_minor
+      FROM (SELECT currency FROM inv UNION SELECT currency FROM cr) c
+      ORDER BY c.currency`);
+    const counts = await this.db.execute<{ open_invoices: string; overdue_invoices: string; last_payment_on: string | null }>(sql`
+      SELECT (SELECT count(*) FROM invoice WHERE client_id = ${clientId} AND status = 'issued') AS open_invoices,
+             (SELECT count(*) FROM invoice WHERE client_id = ${clientId} AND status = 'issued'
+                AND due_date < (now() AT TIME ZONE 'Europe/Belgrade')::date) AS overdue_invoices,
+             (SELECT max(received_on)::text FROM payment WHERE client_id = ${clientId} AND status = 'posted') AS last_payment_on`);
+    return {
+      currencies: money.rows.map((r) => ({
+        currency: r.currency,
+        openMinor: safeInt(r.open_minor),
+        overdueMinor: safeInt(r.overdue_minor),
+        creditMinor: safeInt(r.credit_minor),
+      })),
+      openInvoices: Number(counts.rows[0].open_invoices),
+      overdueInvoices: Number(counts.rows[0].overdue_invoices),
+      lastPaymentOn: counts.rows[0].last_payment_on,
+    };
   }
 }
