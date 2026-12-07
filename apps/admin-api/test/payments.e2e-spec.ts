@@ -401,6 +401,23 @@ describe('payments (e2e)', () => {
     });
   });
 
+  describe('post-exact amount check (F10)', () => {
+    it('refuses a line whose flag went stale: the open amount is larger than the line now', async () => {
+      const b = await seedBillable(db, { periodEnd: new Date(Date.now() + 2 * DAY) });
+      const inv = await seedIssuedInvoice(db, { subscriptionId: b.subscriptionId, totalMinor: 10_000 });
+      const earlier = await seedPayment(db, { clientId: b.clientId, invoiceId: inv.invoiceId, amountMinor: 4_000 });
+      // Open amount was 6 000 when the import flagged the line as exact ...
+      const line = await seedBankImportLine(db, finance.op.id, { amountMinor: 6_000, reference: inv.reference, status: 'suggested', suggestedInvoiceId: inv.invoiceId, matchExact: true });
+      // ... and the 4 000 payment is reversed afterwards, so the line no longer pays the invoice in full.
+      await db.execute(sql`UPDATE payment SET status = 'reversed', reversed_at = now(), reverse_reason = 'test' WHERE id = ${earlier.paymentId}`);
+      const res = await http().post(`/admin/v1/bank-imports/${line.importId}/post-exact`).set('Authorization', `Bearer ${finance.token}`);
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ posted: 0, failed: [{ lineId: line.lineId, code: 'amount_mismatch' }] });
+      expect(await rowsOf('payment')).toBe(1);
+      expect(await count(sql`SELECT count(*) AS n FROM bank_statement_line WHERE id = ${line.lineId} AND status = 'suggested'`)).toBe(1);
+    });
+  });
+
   describe('reads', () => {
     it('lists and pages payments, filters by client, and 404s an unknown id', async () => {
       const b = await seedBillable(db);
