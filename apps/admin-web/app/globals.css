@@ -2063,6 +2063,96 @@ input[type='radio'] {
   }
 }
 
+/*
+ * Phase 3 (weba): Back to top, the 30-day uptime strip and the shell focus target.
+ */
+:root {
+  --dock-clearance: 0px;
+}
+@layer components {
+  .shell-content:focus {
+    outline: none;
+  }
+  /* Opaque enough to read over any table or card in both themes; the ring and edge keep it findable. */
+  .back-to-top {
+    position: fixed;
+    right: max(22px, env(safe-area-inset-right));
+    bottom: calc(max(22px, env(safe-area-inset-bottom)) + var(--dock-clearance));
+    z-index: 45;
+    display: grid;
+    place-items: center;
+    width: 46px;
+    height: 46px;
+    border: 1px solid var(--edge);
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--accent) 24%, var(--bg-2));
+    color: var(--text);
+    box-shadow: var(--shadow);
+    cursor: pointer;
+    animation: back-to-top-in 220ms var(--ease-out, ease-out);
+  }
+  .back-to-top:hover {
+    background: color-mix(in srgb, var(--accent) 38%, var(--bg-2));
+  }
+  .back-to-top:focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: 3px;
+  }
+  @keyframes back-to-top-in {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+  }
+
+  .uptime-strip {
+    display: flex;
+    align-items: flex-end;
+    gap: 3px;
+    height: 56px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .uptime-bar {
+    flex: 1 1 0;
+    min-width: 4px;
+    border-radius: 3px;
+    background: var(--ok);
+  }
+  .uptime-bar[data-tone='warn'] {
+    background: var(--warn);
+  }
+  .uptime-bar[data-tone='bad'] {
+    background: var(--danger);
+  }
+  .uptime-bar[data-tone='none'] {
+    height: 4px;
+    background: var(--edge-soft);
+  }
+}
+@media (max-width: 900px) {
+  /* The dock spans the bottom edge here: dock height (~62px) plus its inset and a 12px gap. */
+  :root {
+    --dock-clearance: 76px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .back-to-top {
+    animation: none;
+  }
+}
+@media (forced-colors: active) {
+  .back-to-top {
+    border-color: ButtonText;
+    background: ButtonFace;
+    color: ButtonText;
+  }
+  .uptime-bar {
+    background: Highlight;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .toggle,
   .toggle-knob {

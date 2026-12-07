@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
+import BackToTop from '@/components/BackToTop';
 import CommandPalette from '@/components/CommandPalette';
 import DashboardHeader from '@/components/DashboardHeader';
 import { GlassBackdrop } from '@/components/glass/GlassBackdrop';
@@ -90,12 +91,13 @@ export default function AppShell({ children }: { children: ReactNode }) {
         <PermittedSidebar />
         <div className="shell-main" inert={navOpen && phone}>
           <DashboardHeader onOpenSearch={() => setPaletteOpen(true)} />
-          <main className="shell-content">
+          <main className="shell-content" id="main-content">
             <div className="page-enter">{children}</div>
           </main>
         </div>
       </div>
       <QuickActionsDock inert={navOpen && phone} />
+      <BackToTop inert={navOpen && phone} />
       {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} />}
     </NavDrawerProvider>
   );

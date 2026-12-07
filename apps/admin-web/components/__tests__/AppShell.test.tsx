@@ -185,3 +185,24 @@ describe('AppShell drawer isolation: the quick-action dock', () => {
     expect(dock).not.toHaveAttribute('inert');
   });
 });
+
+describe('AppShell back to top', () => {
+  it('renders exactly one Back to top button once scrolled, and it is inert while the phone drawer is open', async () => {
+    window.matchMedia = ((q: string) => ({
+      matches: q.includes('max-width: 900px'),
+      media: q,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })) as unknown as typeof window.matchMedia;
+    Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true });
+    Object.defineProperty(window, 'scrollY', { value: 2000, configurable: true });
+    const { container } = renderShell();
+    await screen.findByRole('navigation', { name: 'Brze akcije' });
+    const buttons = container.ownerDocument.querySelectorAll('.back-to-top');
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]).not.toHaveAttribute('inert');
+    await userEvent.click(screen.getByRole('button', { name: 'Meni' }));
+    expect(buttons[0]).toHaveAttribute('inert');
+    Object.defineProperty(window, 'scrollY', { value: 0, configurable: true });
+  });
+});
