@@ -7,7 +7,7 @@ import request from 'supertest';
 import { Db } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
 import { KeysService } from '../src/keys/keys.service';
-import { createTestApp } from './app-harness';
+import { createTestApp, seedOperator } from './app-harness';
 import { resetDb, testDatabaseUrl } from './db-harness';
 import { activatedInstallation, ActivatedInstallation, signedRequest } from './installation-fixtures';
 
@@ -202,23 +202,23 @@ describe('POST /v1/heartbeat, phase 3 (e2e)', () => {
     expect(await rowsOf(other.installationId)).toHaveLength(1);
   });
 
-  // The resolver is called with the protocol this heartbeat reports, not the
-  // one stored before it; the real resolver arrives with Task 4, so the seam is
-  // observed through a spy.
-  it('the resolver gets the protocol version of THIS heartbeat', async () => {
+  // Review T1: the real resolver, through the real route. A protocol version reported in THIS heartbeat
+  // decides whether the target is in this same response (the beat writes it before the resolver reads it).
+  it('a heartbeat reporting an incompatible protocol gets target null in the same response; a compatible one gets the view', async () => {
     const i = await inst();
-    await db.update(schema.installation).set({ protocolVersion: 5 }).where(eq(schema.installation.id, i.installationId));
-    const { TargetResolver } = await import('../src/releases/target-resolver');
-    const resolver = app.get(TargetResolver);
-    const spy = jest.spyOn(resolver, 'resolve');
-    try {
-      await beat(i, { version: '1.0.0', protocolVersion: 1 }).expect(200);
-      expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ id: i.installationId, protocolVersion: 1 }));
-      await beat(i, { version: '1.0.0' }).expect(200);
-      expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ id: i.installationId, protocolVersion: 1 }));
-      expect(spy).toHaveBeenCalledTimes(2);
-    } finally {
-      spy.mockRestore();
-    }
+    const op = await seedOperator(db, { email: 'hb-target@example.com', roles: ['owner'] });
+    const artifacts = [{ name: 'site-gateway', ref: 'https://example.com/bundle.zip', digest: `sha256:${'a'.repeat(64)}` }];
+    const [release] = await db
+      .insert(schema.release)
+      .values({ productId: i.seed.productId, version: '1.5.0', channel: 'stable', artifacts, protocolMin: 2, protocolMax: 3, notes: 'n' })
+      .returning();
+    await db.insert(schema.releaseTarget).values({ productId: i.seed.productId, installationId: i.installationId, releaseId: release.id, createdBy: op.id });
+
+    expect((await beat(i, { version: '1.0.0', protocolVersion: 1 }).expect(200)).body.target).toBeNull();
+    expect((await beat(i, { version: '1.0.0', protocolVersion: 4 }).expect(200)).body.target).toBeNull();
+    const ok = await beat(i, { version: '1.0.0', protocolVersion: 3 }).expect(200);
+    expect(ok.body.target).toEqual({ version: '1.5.0', channel: 'stable', artifacts, protocolMin: 2, protocolMax: 3, notes: 'n' });
+    // A beat that does not report a protocol uses the stored one (3, compatible).
+    expect((await beat(i, { version: '1.0.0' }).expect(200)).body.target).not.toBeNull();
   });
 });
