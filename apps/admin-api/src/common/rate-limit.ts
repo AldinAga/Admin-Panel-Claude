@@ -40,6 +40,10 @@ const BEARER = /^Bearer (pk_[A-Za-z0-9_-]{43})$/;
 // (lower-cased so one id cannot be spelled two ways); anything else, including
 // a missing header, falls back to the client address, so junk cannot mint an
 // unlimited supply of fresh buckets.
+// Accepted limit (review M7): anyone who knows an installation id can use up its
+// bucket with unsigned requests, which can delay that installation's heartbeats,
+// target delivery and crash intake. Only the per-IP backstop bounds it; moving the
+// bucket after authentication would be the upgrade.
 export function installationTracker(req: Record<string, any>): Promise<string> {
   const raw = req?.headers?.['x-installation-id'];
   if (typeof raw === 'string' && UUID.test(raw)) return Promise.resolve(`installation:${raw.toLowerCase()}`);
