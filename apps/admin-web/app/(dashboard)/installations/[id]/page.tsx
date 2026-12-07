@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import DataState from '@/components/DataState';
+import HeartbeatPanel from '@/components/HeartbeatPanel';
 import { RevokeDialog } from '@/components/RevokeDialog';
 import StatusBadge from '@/components/StatusBadge';
 import { useInstallation, useInstallationActions } from '@/hooks/useInstallations';
@@ -98,6 +99,8 @@ function InstallationBody({ detail }: { detail: InstallationDetail }) {
           ))}
         </dl>
       </GlassCard>
+      {/* Hosted installations use a service token and never send heartbeats. */}
+      {detail.kind === 'on_prem' && <HeartbeatPanel installationId={detail.id} />}
       <GlassCard as="section" className="card-pad">
         <h2 className="card-title">Licence</h2>
         {licenses.length === 0 ? (

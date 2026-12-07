@@ -367,3 +367,48 @@ describe('DashboardPage', () => {
     expect(within(keys).queryByRole('progressbar')).toBeNull();
   });
 });
+
+describe('DashboardPage silent banner', () => {
+  const withSilent = (silent: number): Dashboard => ({ ...base, installations: { ...base.installations, silent } });
+
+  it('names the count, the threshold and links to the silent part of the fleet', async () => {
+    dashboard = withSilent(2);
+    renderPage();
+    const banner = await screen.findByTestId('silent-banner');
+    expect(banner).toHaveAttribute('role', 'status');
+    expect(banner.textContent).toContain('2 instalacije su utihnule (bez signala duže od 30 min).');
+    await waitFor(() => expect(within(banner).getByRole('link', { name: 'Pogledaj flotu' })).toHaveAttribute('href', '/fleet?state=silent'));
+    expect(screen.getByRole('link', { name: 'Utihnule instalacije' })).toHaveAttribute('href', '/fleet?state=silent');
+  });
+
+  it('has no banner when nothing is silent', async () => {
+    dashboard = withSilent(0);
+    renderPage();
+    await screen.findByTestId('kpi-clients');
+    expect(screen.queryByTestId('silent-banner')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Utihnule instalacije' })).toBeNull();
+  });
+
+  it('does not offer the fleet link to an operator who cannot read installations', async () => {
+    permissions = ['outbox.manage'];
+    dashboard = withSilent(2);
+    renderPage();
+    const banner = await screen.findByTestId('silent-banner');
+    await waitFor(() => expect(called('/api/auth/me')).toBe(true));
+    expect(within(banner).queryByRole('link')).toBeNull();
+  });
+
+  it.each([
+    [1, '1 instalacija je utihnula'],
+    [3, '3 instalacije su utihnule'],
+    [5, '5 instalacija je utihnulo'],
+    [11, '11 instalacija je utihnulo'],
+    [21, '21 instalacija je utihnula'],
+    [12, '12 instalacija je utihnulo'],
+    [22, '22 instalacije su utihnule'],
+  ])('uses the right Serbian form for %i', async (n, text) => {
+    dashboard = withSilent(n);
+    renderPage();
+    expect((await screen.findByTestId('silent-banner')).textContent).toContain(text);
+  });
+});
