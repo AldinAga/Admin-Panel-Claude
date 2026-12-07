@@ -56,6 +56,10 @@ describe('POST invoices/:id/retry-delivery (e2e)', () => {
     expect([pending.status, pending.body.code]).toEqual([409, 'not_failed']);
     const missing = await post('invoices/00000000-0000-0000-0000-000000000001/retry-delivery', { channel: 'sef' });
     expect([missing.status, missing.body.code]).toEqual([404, 'invoice_not_found']);
+    for (const malformed of ['not-a-uuid', '123']) {
+      const res = await post(`invoices/${malformed}/retry-delivery`, { channel: 'sef' });
+      expect([malformed, res.status, res.body.code]).toEqual([malformed, 404, 'invoice_not_found']);
+    }
     const bad = await post(`invoices/${id}/retry-delivery`, { channel: 'fax' });
     expect([bad.status, bad.body.code]).toEqual([400, 'validation_error']);
     const none = await post(`invoices/${id}/retry-delivery`, {});
