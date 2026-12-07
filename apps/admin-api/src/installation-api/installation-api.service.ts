@@ -129,9 +129,25 @@ export class InstallationApiService {
       // but before this write is refused (and nothing is recorded), not stored
       // as alive. Fields that were not sent keep their column (undefined is
       // skipped by drizzle). silent_since belongs to the worker.
+      // A seq at or below the stored one is a repeat of a beat already counted: only
+      // the liveness stamp moves. The seq claim takes the row lock, so two copies
+      // of one beat cannot both pass.
+      let fresh = true;
+      if (fields.seq !== undefined) {
+        const claimed = await tx
+          .update(schema.installation)
+          .set({ lastHeartbeatSeq: fields.seq })
+          .where(and(
+            eq(schema.installation.id, installation.id),
+            eq(schema.installation.status, 'active'),
+            sql`(${schema.installation.lastHeartbeatSeq} IS NULL OR ${schema.installation.lastHeartbeatSeq} < ${fields.seq})`,
+          ))
+          .returning({ id: schema.installation.id });
+        fresh = claimed.length > 0;
+      }
       const updated = await tx
         .update(schema.installation)
-        .set({
+        .set(fresh ? {
           version: fields.version,
           // clock_timestamp, not now(): a beat that waited on the row lock behind the silent sweep must
           // be stamped after the sweep's silent_since, or the recovery is missed for a beat.
@@ -139,12 +155,12 @@ export class InstallationApiService {
           protocolVersion: fields.protocolVersion,
           lastBackupAt: fields.lastBackupAt,
           lastUpdateResult: fields.updateResult,
-        })
+        } : { lastHeartbeatAt: sql`clock_timestamp()` })
         .where(and(eq(schema.installation.id, installation.id), eq(schema.installation.status, 'active')))
         .returning({ id: schema.installation.id });
       if (updated.length === 0) throw new DomainError('installation_revoked', 'Instalacija je opozvana.', 403);
 
-      await tx.insert(schema.heartbeat).values({
+      if (fresh) await tx.insert(schema.heartbeat).values({
         installationId: installation.id,
         version: fields.version,
         protocolVersion: fields.protocolVersion,

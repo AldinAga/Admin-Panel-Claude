@@ -243,4 +243,43 @@ describe('POST /v1/heartbeat, phase 3 (e2e)', () => {
     // A beat that does not report a protocol uses the stored one (3, compatible).
     expect((await beat(i, { version: '1.0.0' }).expect(200)).body.target).not.toBeNull();
   });
+
+  // Idempotency: an optional `seq` lets a client resend a beat whose answer was lost without double counting.
+  describe('seq', () => {
+    it('a repeated or older seq is answered like a normal beat but adds no history row; a higher seq is stored', async () => {
+      const i = await inst();
+      const first = await beat(i, { version: '1.0.0', errorCount: 3, seq: 5 }).expect(200);
+      const dup = await beat(i, { version: '1.0.0', errorCount: 3, seq: 5 }).expect(200);
+      const old = await beat(i, { version: '1.0.0', errorCount: 9, seq: 4 }).expect(200);
+      expect(Object.keys(dup.body).sort()).toEqual(Object.keys(first.body).sort());
+      expect(dup.body.latestRevision).toBe(first.body.latestRevision);
+      expect(old.body.releaseChannel).toBe('stable');
+      expect(await rowsOf(i.installationId)).toHaveLength(1);
+      await beat(i, { version: '1.0.0', errorCount: 1, seq: 6 }).expect(200);
+      expect(await rowsOf(i.installationId)).toHaveLength(2);
+      expect((await installationOf(i.installationId)).lastHeartbeatSeq).toBe(6);
+    });
+
+    it('seq 0 is valid; a negative, fractional or text seq is 422', async () => {
+      const i = await inst();
+      await beat(i, { version: '1.0.0', seq: 0 }).expect(200);
+      for (const seq of [-1, 1.5, '3']) await beat(i, { version: '1.0.0', seq }).expect(422);
+      expect(await rowsOf(i.installationId)).toHaveLength(1);
+    });
+
+    it('beats without seq always store a row, also after a seq beat', async () => {
+      const i = await inst();
+      await beat(i, { version: '1.0.0', seq: 2 }).expect(200);
+      await beat(i, { version: '1.0.0' }).expect(200);
+      await beat(i, { version: '1.0.0' }).expect(200);
+      expect(await rowsOf(i.installationId)).toHaveLength(3);
+    });
+
+    it('a duplicate beat from a revoked installation is still 403', async () => {
+      const i = await inst();
+      await beat(i, { version: '1.0.0', seq: 1 }).expect(200);
+      await db.update(schema.installation).set({ status: 'revoked' }).where(eq(schema.installation.id, i.installationId));
+      await beat(i, { version: '1.0.0', seq: 1 }).expect(403);
+    });
+  });
 });

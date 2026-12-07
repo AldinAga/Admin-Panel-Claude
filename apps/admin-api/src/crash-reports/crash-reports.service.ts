@@ -31,7 +31,7 @@ export interface CrashReportDetail extends CrashReportItem {
 }
 
 export const MAX_BODY_BYTES = 65_536;
-const FIELDS = ['product', 'version', 'occurredAt', 'message', 'stack', 'context'] as const;
+const FIELDS = ['product', 'version', 'occurredAt', 'message', 'stack', 'context', 'reportId'] as const;
 // Same allowance as the heartbeat timestamps: a clock a little ahead is not a lie.
 const FUTURE_SKEW_MS = 5 * 60_000;
 const ISO_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -89,6 +89,10 @@ export class CrashReportsService {
     const when = occurredAt(b.occurredAt);
     const message = requiredText('message', b.message, 2000);
     const stack = optionalText('stack', b.stack, 32_000);
+    const reportId = b.reportId === undefined ? null : b.reportId;
+    if (reportId !== null && (typeof reportId !== 'string' || !UUID.test(reportId))) {
+      throw unprocessable('Polje "reportId" mora biti UUID.');
+    }
     const context = b.context ?? {};
     if (typeof context !== 'object' || context === null || Array.isArray(context)) {
       throw unprocessable('Polje "context" mora biti JSON objekat.');
@@ -107,9 +111,16 @@ export class CrashReportsService {
 
     const [row] = await this.db
       .insert(schema.crashReport)
-      .values({ installationId: installation.id, product, version, occurredAt: when, message, stack, context: scrub(context) as Record<string, unknown> })
+      .values({ installationId: installation.id, product, version, occurredAt: when, message, stack, context: scrub(context) as Record<string, unknown>, reportId })
+      .onConflictDoNothing()
       .returning({ id: schema.crashReport.id });
-    return { id: row.id };
+    if (row) return { id: row.id };
+    // Only (installation, reportId) can conflict: a repeat of an earlier delivery.
+    const [seen] = await this.db
+      .select({ id: schema.crashReport.id })
+      .from(schema.crashReport)
+      .where(and(eq(schema.crashReport.installationId, installation.id), eq(schema.crashReport.reportId, reportId!)));
+    return { id: seen.id };
   }
 
   private select() {

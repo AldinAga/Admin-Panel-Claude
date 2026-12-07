@@ -226,6 +226,8 @@ export const installation = pgTable(
     lastUpdateResult: jsonb('last_update_result'),
     // Written only by the worker's silent sweep; the live predicate in fleet/silent.ts decides "silent" for readers.
     silentSince: ts('silent_since'),
+    // Highest heartbeat `seq` accepted; null until a client sends one.
+    lastHeartbeatSeq: bigint('last_heartbeat_seq', { mode: 'number' }),
   },
   (t) => [index('installation_subscription_idx').on(t.subscriptionId)],
 );
@@ -414,4 +416,6 @@ export const crashReport = pgTable('crash_report', {
   message: text('message').notNull(),
   stack: text('stack'),
   context: jsonb('context').notNull().default({}),
-});
+  // Client idempotency key; unique per installation (NULLs are distinct).
+  reportId: uuid('report_id'),
+}, (t) => [uniqueIndex('crash_report_installation_report_id_idx').on(t.installationId, t.reportId)]);

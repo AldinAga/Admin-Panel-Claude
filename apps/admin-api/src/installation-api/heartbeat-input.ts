@@ -19,10 +19,11 @@ export interface HeartbeatFields {
   services?: Record<string, ServiceState>;
   lastBackupAt?: Date;
   errorCount?: number;
+  seq?: number;
   updateResult?: UpdateResult;
 }
 
-const TOP_FIELDS = ['version', 'protocolVersion', 'uptimeSec', 'services', 'lastBackupAt', 'errorCount', 'updateResult', 'metrics'];
+const TOP_FIELDS = ['version', 'protocolVersion', 'uptimeSec', 'services', 'lastBackupAt', 'errorCount', 'seq', 'updateResult', 'metrics'];
 const SERVICE_KEY = /^[a-z][a-z0-9_.-]{0,63}$/;
 const SERVICE_STATES: readonly string[] = ['ok', 'degraded', 'down'];
 const UPDATE_STATUSES: readonly string[] = ['succeeded', 'failed', 'rolled_back', 'skipped'];
@@ -125,6 +126,7 @@ export function parseHeartbeat(
   // Optional telemetry never fails the beat for being too big: a counter that keeps
   // climbing while the printer is down must still reach 200 so it can reset.
   if (b.errorCount !== undefined) fields.errorCount = Math.min(integer('errorCount', b.errorCount, 0, Number.MAX_SAFE_INTEGER), 1_000_000);
+  if (b.seq !== undefined) fields.seq = integer('seq', b.seq, 0, Number.MAX_SAFE_INTEGER);
   if (b.services !== undefined) fields.services = parseServices(b.services);
   if (b.lastBackupAt !== undefined) fields.lastBackupAt = timestamp('lastBackupAt', b.lastBackupAt, now);
   let optionalDropped = 0;

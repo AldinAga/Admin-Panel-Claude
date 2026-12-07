@@ -298,5 +298,36 @@ describe('crash reports (e2e)', () => {
       expect((await send('/v1/heartbeat', { version: '1.0.0' })).status).toBe(200);
       expect(await tdb.select().from(schema.crashReport)).toHaveLength(2);
     });
+
+    describe('reportId', () => {
+      const RID = '5f0c7f0e-3b1c-4c8e-9d58-6f1d2a7b9c11';
+
+      it('a repeated reportId returns the same id with 202 and stores one row; no reportId always stores', async () => {
+        const i = await inst();
+        const a = await report(i, good(i.seed.productKey, { reportId: RID }));
+        const b = await report(i, good(i.seed.productKey, { reportId: RID }));
+        expect(a.status).toBe(202);
+        expect(b.status).toBe(202);
+        expect(b.body).toEqual(a.body);
+        expect(await rows()).toHaveLength(1);
+        await report(i, good(i.seed.productKey));
+        await report(i, good(i.seed.productKey));
+        expect(await rows()).toHaveLength(3);
+      });
+
+      it('the same reportId from another installation is a separate report', async () => {
+        const i = await inst();
+        const j = await inst();
+        await report(i, good(i.seed.productKey, { reportId: RID })).expect(202);
+        await report(j, good(j.seed.productKey, { reportId: RID })).expect(202);
+        expect(await rows()).toHaveLength(2);
+      });
+
+      it.each([['text', 'abc'], ['a number', 5]])('a reportId that is %s is 422', async (_n, reportId) => {
+        const i = await inst();
+        expect((await report(i, good(i.seed.productKey, { reportId }))).status).toBe(422);
+        expect(await rows()).toHaveLength(0);
+      });
+    });
   });
 });

@@ -182,6 +182,7 @@ is optional; a field that is not sent leaves the stored value as it was.
   "services": { "api": "ok", "printer": "degraded" },
   "lastBackupAt": "2026-12-07T01:00:00Z",
   "errorCount": 2,
+  "seq": 118,
   "updateResult": { "status": "failed", "version": "1.5.0", "reason": "health check timeout", "at": "2026-12-07T02:10:00Z" },
   "metrics": { "orders_open": 4 }
 }
@@ -195,6 +196,7 @@ is optional; a field that is not sent leaves the stored value as it was.
 | `services`        | Object with at most 20 keys. A key is lower-case, starts with a letter and may contain letters, digits, `_`, `.` and `-` (at most 64 characters). A value is `ok`, `degraded` or `down`. |
 | `lastBackupAt`    | ISO 8601 time with an offset (`Z` or `+02:00`), at most 5 minutes in the future.       |
 | `errorCount`      | Integer, at least 0. A value above 1000000 is stored as 1000000 (clamped, still `200`), so a counter that keeps climbing while the gateway waits for a `200` cannot lock itself out. |
+| `seq`             | Optional integer, at least 0: the client's own heartbeat counter, rising with each beat it means to count. The server keeps the highest `seq` accepted per installation. A beat with `seq` at or below that value is a repeat (for example a resend after a lost answer): it gets the same `200` answer as a normal beat, but its values are not applied and no history row is added, so `errorCount` and the daily summary are not counted twice; only the time of the last heartbeat moves. Without `seq` every beat is stored, as before. After a restart the client must not go back below its last acknowledged `seq`. |
 | `updateResult`    | Object `{ status, at, version?, reason? }`. `status` is `succeeded`, `failed`, `rolled_back` or `skipped`; `at` follows the `lastBackupAt` rule; `version` is 1 to 64 characters, `reason` 1 to 500. Any other key is `422 unknown_field`. A `version` or `reason` that is too long or contains a NUL character is left out of the stored result and counted in `metricsDropped`; the heartbeat is still `200`. |
 | `metrics`         | Object of product metrics, see below.                                                  |
 
@@ -298,7 +300,8 @@ Signed. An installation reports a crash. Body:
   "occurredAt": "2026-12-07T02:10:00Z",
   "message": "Unhandled rejection in print queue",
   "stack": "Error: ...",
-  "context": { "module": "printer" }
+  "context": { "module": "printer" },
+  "reportId": "5f0c7f0e-3b1c-4c8e-9d58-6f1d2a7b9c11"
 }
 ```
 
@@ -310,6 +313,7 @@ Signed. An installation reports a crash. Body:
 | `message`    | Text, 1 to 2000 characters.                                                     |
 | `stack`      | Optional text, up to 32000 characters.                                          |
 | `context`    | Optional JSON object (default `{}`).                                            |
+| `reportId`   | Optional UUID chosen by the client, once per crash and kept for every resend. Unique per installation: a report with a `reportId` already stored for that installation answers the same `202` and the same `id`, and stores nothing. Without `reportId` every report is stored. A malformed value is `422 validation_error`. |
 
 Response `202`: `{ "id": "<uuid>" }`. The report is stored and shown to operators; it is
 kept 90 days.
