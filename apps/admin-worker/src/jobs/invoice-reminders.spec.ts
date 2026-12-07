@@ -45,10 +45,65 @@ describe('invoice-reminders job', () => {
     return inv.invoiceId;
   }
 
-  it('sends one reminder to an overdue invoice and records the Noop error', async () => {
+  it('with the Noop mailer an attempt is not recorded, so a week of Noop does not use up the cap', async () => {
     const id = await overdue();
-    expect(await run()).toBe(1);
-    expect(await notices(id)).toEqual([{ error: 'email_not_configured' }]);
+    for (let i = 0; i < 5; i++) {
+      expect(await run()).toBe(1);
+      expect(await notices(id)).toEqual([]);
+      await ageNotices(id, 1);
+    }
+    // The mailer is configured: the invoice is still reminded.
+    const { providers, sent } = working();
+    expect(await run(providers)).toBe(1);
+    expect(sent).toHaveLength(1);
+    expect(await notices(id)).toEqual([{ error: null }]);
+  });
+
+  it('a reminder in outcome_unknown holds the 7-day gap but is not one of the 3', async () => {
+    const id = await overdue();
+    await run(working().providers);
+    await db.execute(sql`UPDATE invoice_notice SET error = 'outcome_unknown' WHERE invoice_id = ${id}`);
+    await ageNotices(id, 1);
+    expect(await run(working().providers)).toBe(0);
+    await ageNotices(id, 6); // 7 days ago
+    expect(await run(working().providers)).toBe(1);
+    // Three unknown outcomes never close the invoice for good.
+    await db.execute(sql`UPDATE invoice_notice SET error = 'outcome_unknown'`);
+    await ageNotices(id, 8);
+    expect(await run(working().providers)).toBe(1);
+  });
+
+  it('does not mail an invoice that was voided after the claim committed', async () => {
+    const id = await overdue();
+    const { providers, sent } = working();
+    const racing: Providers = { ...providers, mailer: { send: providers.mailer.send } };
+    const job: Job = {
+      name: 'invoice-reminders',
+      everyMs: 0,
+      run: async (tx, env) => {
+        const out = await sweepInvoiceReminders(tx, env, racing);
+        if (typeof out === 'number') throw new Error('expected an afterCommit outcome');
+        const send = out.afterCommit!;
+        return {
+          ...out,
+          afterCommit: async (d: Db, e: NodeJS.ProcessEnv) => {
+            await d.execute(sql`UPDATE invoice SET status = 'void', voided_at = now(), void_reason = 'test' WHERE id = ${id}`);
+            await send(d, e);
+          },
+        };
+      },
+    };
+    await runDueJobs(db, [job], new Map(), {});
+    expect(sent).toHaveLength(0);
+    expect(await notices(id)).toEqual([{ error: 'invoice_not_issued' }]);
+  });
+
+  it('a mailer that hangs ends as outcome_unknown instead of stalling the batch', async () => {
+    const id = await overdue();
+    const hang: Providers = { ...working().providers, mailer: { send: () => new Promise<void>(() => undefined) } };
+    const job: Job = { name: 'invoice-reminders', everyMs: 0, run: (tx, env) => sweepInvoiceReminders(tx, env, hang, 50) };
+    await runDueJobs(db, [job], new Map(), {});
+    expect(await notices(id)).toEqual([{ error: 'outcome_unknown' }]);
   });
 
   it('does not repeat on the same day, repeats after 8 days, stops after 3', async () => {
@@ -81,7 +136,7 @@ describe('invoice-reminders job', () => {
     await overdue({ status: 'paid' });
     await overdue({ email: null });
     await overdue({ email: '' });
-    expect(await run()).toBe(1);
+    expect(await run(working().providers)).toBe(1);
     const { rows } = await db.execute<{ invoice_id: string }>(sql`SELECT invoice_id FROM invoice_notice`);
     expect(rows).toEqual([{ invoice_id: ok }]);
   });
