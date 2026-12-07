@@ -133,7 +133,9 @@ export class InstallationApiService {
         .update(schema.installation)
         .set({
           version: fields.version,
-          lastHeartbeatAt: sql`now()`,
+          // clock_timestamp, not now(): a beat that waited on the row lock behind the silent sweep must
+          // be stamped after the sweep's silent_since, or the recovery is missed for a beat.
+          lastHeartbeatAt: sql`clock_timestamp()`,
           protocolVersion: fields.protocolVersion,
           lastBackupAt: fields.lastBackupAt,
           lastUpdateResult: fields.updateResult,

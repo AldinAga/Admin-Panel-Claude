@@ -1,5 +1,5 @@
 import { INestApplication } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -60,6 +60,28 @@ describe('POST /v1/heartbeat, phase 3 (e2e)', () => {
     expect(res.body.latestRevision).toBe(1);
     expect(res.body).toMatchObject({ releaseChannel: 'stable', target: null, metricsDropped: 0 });
     expect(await rowsOf(i.installationId)).toHaveLength(1);
+  });
+
+  // Review M3: a beat that waits on the row lock behind the silent sweep must still
+  // be stamped later than the sweep's silent_since, or the recovery is missed.
+  it('a heartbeat that waited on the row lock is stamped after the silent_since written meanwhile', async () => {
+    const i = await inst();
+    let pending: Promise<unknown> = Promise.resolve();
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT 1 FROM installation WHERE id = ${i.installationId} FOR NO KEY UPDATE`);
+      pending = beat(i, { version: '1.4.2' }).then((r) => r);
+      // Wait until the beat is really blocked on our row lock (not just slow to start).
+      for (let n = 0; n < 100; n++) {
+        const { rows } = await tx.execute(sql`SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE 'update "installation"%'`);
+        if (rows.length > 0) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      await new Promise((r) => setTimeout(r, 100));
+      await tx.execute(sql`UPDATE installation SET silent_since = clock_timestamp() WHERE id = ${i.installationId}`);
+    });
+    expect(((await pending) as { status: number }).status).toBe(200);
+    const row = await installationOf(i.installationId);
+    expect(row.lastHeartbeatAt!.getTime()).toBeGreaterThan(row.silentSince!.getTime());
   });
 
   it('a full body writes one heartbeat row with every field and updates the installation', async () => {
