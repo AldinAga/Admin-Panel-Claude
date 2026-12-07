@@ -24,7 +24,20 @@ export interface ParsedRow {
   fingerprint: string;
 }
 
-const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
+// Serbian bank exports are still often Windows-1250: valid UTF-8 stays UTF-8, anything else is read as 1250
+// (never as U+FFFD garbage). Needs the raw bytes, so the API takes them as base64 (contentBase64).
+export function decodeBankCsvBytes(bytes: Buffer): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder('windows-1250').decode(bytes);
+  }
+}
+
+// Whitespace and case in free text differ between two exports of the same transaction.
+const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
+
+const sha256 =(s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
 
 // B15 / review I3. With a bank id the line is identified by id + booked date + amount + currency: the
 // same transaction in an overlapping export has all four equal (free text may be formatted differently,
@@ -38,14 +51,19 @@ export function fingerprint(
   ordinal: number,
 ): string {
   if (row.bankTxId) return sha256(JSON.stringify(['tx', row.bankTxId, row.bookedOn, row.amountMinor, row.currency]));
-  return sha256(JSON.stringify([row.bookedOn, row.amountMinor, row.currency, row.payerAccount, row.reference, row.purpose, ordinal]));
+  return sha256(JSON.stringify([row.bookedOn, row.amountMinor, row.currency, norm(row.payerAccount), norm(row.reference), norm(row.purpose), ordinal]));
 }
 
 // Same rules as admin-web toMinor (decimal comma or dot, grouped thousands, nothing ambiguous), plus a leading '-'.
 export function parseAmountMinor(input: string): number {
   let raw = input.trim();
-  const negative = raw.startsWith('-');
-  if (negative) raw = raw.slice(1).trim();
+  // Debits come as -100,00, (100,00) or 100,00-.
+  const paren = /^\((.*)\)$/s.exec(raw);
+  if (paren) raw = paren[1].trim();
+  const trailing = !paren && raw.endsWith('-');
+  if (trailing) raw = raw.slice(0, -1).trim();
+  const negative = Boolean(paren) || trailing || raw.startsWith('-');
+  if (raw.startsWith('-')) raw = raw.slice(1).trim();
   if (raw === '') throw new Error('Iznos je obavezan.');
   if (!/^[\d.,]+$/.test(raw)) throw new Error('Iznos sme da sadrži samo cifre, tačku i zarez.');
   const commas = (raw.match(/,/g) ?? []).length;
