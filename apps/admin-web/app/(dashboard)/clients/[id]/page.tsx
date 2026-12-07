@@ -4,8 +4,10 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import ClientForm from '@/components/ClientForm';
+import { ClientBillingCard } from '@/components/ClientBillingCard';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import DataState from '@/components/DataState';
+import { InvoiceCreateDialog } from '@/components/InvoiceCreateDialog';
 import StatusBadge from '@/components/StatusBadge';
 import { RELATED_LIMIT, useClient, useClientInstallations, useClientSubscriptions, useUpdateClient } from '@/hooks/useClients';
 import { useMe } from '@/hooks/useMe';
@@ -29,8 +31,9 @@ function MoreNote({ nextCursor }: { nextCursor: string | null }) {
   return <p className="table-note">Prikazano je prvih {RELATED_LIMIT} stavki.</p>;
 }
 
-function Subscriptions({ clientId, canWrite }: { clientId: string; canWrite: boolean }) {
+function Subscriptions({ clientId, canWrite, canInvoice }: { clientId: string; canWrite: boolean; canInvoice: boolean }) {
   const { data, isLoading, error, refetch } = useClientSubscriptions(clientId);
+  const [invoicing, setInvoicing] = useState<{ id: string; periodEnd: string } | null>(null);
   return (
     <GlassCard as="section" className="card-pad">
       <div className="card-head">
@@ -57,6 +60,11 @@ function Subscriptions({ clientId, canWrite }: { clientId: string; canWrite: boo
                   <th scope="col">Status</th>
                   <th scope="col">Period do</th>
                   <th scope="col">Instalacije</th>
+                  {canInvoice && (
+                    <th scope="col">
+                      <span className="sr-only">Akcije</span>
+                    </th>
+                  )}
                 </tr>
               </thead>
               <tbody>
@@ -72,6 +80,19 @@ function Subscriptions({ clientId, canWrite }: { clientId: string; canWrite: boo
                     </td>
                     <td>{formatDate(s.currentPeriodEnd)}</td>
                     <td>{s.installationCount}</td>
+                    {canInvoice && (
+                      <td>
+                        {s.status !== 'cancelled' && (
+                          <button
+                            type="button"
+                            className="btn-glass btn-sm"
+                            onClick={() => setInvoicing({ id: s.id, periodEnd: s.currentPeriodEnd })}
+                          >
+                            Izdaj fakturu
+                          </button>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -80,6 +101,9 @@ function Subscriptions({ clientId, canWrite }: { clientId: string; canWrite: boo
           </div>
         )}
       </DataState>
+      {invoicing && (
+        <InvoiceCreateDialog subscriptionId={invoicing.id} currentPeriodEnd={invoicing.periodEnd} onClose={() => setInvoicing(null)} />
+      )}
     </GlassCard>
   );
 }
@@ -194,7 +218,12 @@ export default function ClientDetailPage() {
                 ))}
               </GlassCard>
             )}
-            <Subscriptions clientId={client.id} canWrite={can(me, 'subscription.write') && client.status !== 'archived'} />
+            <Subscriptions
+              clientId={client.id}
+              canWrite={can(me, 'subscription.write') && client.status !== 'archived'}
+              canInvoice={can(me, 'invoice.write')}
+            />
+            <ClientBillingCard clientId={client.id} />
             <Installations clientId={client.id} />
             <ConfirmDialog
               open={archiving}
