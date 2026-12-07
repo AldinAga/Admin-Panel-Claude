@@ -210,14 +210,20 @@ describe('final-review fixes (e2e)', () => {
   describe('request bodies and the database session (R20.10, R20.12)', () => {
     const login = () => http().post('/admin/v1/auth/login').set('Content-Type', 'application/json');
 
-    it('a 300 kB JSON body is read (the limit is an explicit 1 MB, not body-parser\'s 100 kB default)', async () => {
+    it('a 300 kB JSON body is read (the limit is an explicit 2 MB, not body-parser\'s 100 kB default)', async () => {
       const res = await login().send(JSON.stringify({ email: 'x@example.com', password: 'y'.repeat(300_000), totp: '123456' }));
       expect(res.status).not.toBe(413);
       expect(res.body.code).toBeDefined();
     });
 
-    it('a 2 MB JSON body -> 413 in the standard { code, message } shape', async () => {
-      const res = await login().send(JSON.stringify({ email: 'x@example.com', password: 'y'.repeat(2_000_000), totp: '1' }));
+    it('a 1.5 MB body is read: 512 KiB of quotes doubles when JSON-escaped and must still reach the bank-import cap', async () => {
+      const res = await login().send(JSON.stringify({ email: 'x@example.com', password: '"'.repeat(524_288), totp: '1' }));
+      expect(res.status).not.toBe(413);
+      expect(res.body.code).toBeDefined();
+    });
+
+    it('a 3 MB JSON body -> 413 in the standard { code, message } shape', async () => {
+      const res = await login().send(JSON.stringify({ email: 'x@example.com', password: 'y'.repeat(3_000_000), totp: '1' }));
       expect(res.status).toBe(413);
       expect(Object.keys(res.body).sort()).toEqual(['code', 'message']);
       expect(res.body.code).toBe('payload_too_large');

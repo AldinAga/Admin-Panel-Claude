@@ -85,6 +85,9 @@ export async function postPayment(tx: Tx, input: PostPaymentInput, actor: Actor)
     receivedOn = rows[0].booked_on;
     reference = rows[0].reference;
     bankLineId = input.bankLineId;
+    // Same rule as a manual payment: Belgrade today from the database clock. Throwing rolls the claim back.
+    const today = (await tx.execute<{ d: string }>(sql`SELECT (now() AT TIME ZONE 'Europe/Belgrade')::date::text AS d`)).rows[0].d;
+    if (receivedOn > today) throw new DomainError('validation_error', 'Datum stavke izvoda je u budućnosti.', 422);
   } else {
     ({ amountMinor, currency, receivedOn, reference } = input);
   }
