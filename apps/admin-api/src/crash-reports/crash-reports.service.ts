@@ -47,6 +47,24 @@ function occurredAt(v: unknown): Date {
   return d;
 }
 
+// Walks the decoded value: U+0000 in any string or key (not the escaped text).
+function hasNul(v: unknown): boolean {
+  if (typeof v === 'string') return v.includes('\0');
+  if (Array.isArray(v)) return v.some(hasNul);
+  if (typeof v === 'object' && v !== null) return Object.entries(v).some(([k, x]) => k.includes('\0') || hasNul(x));
+  return false;
+}
+
+const SECRET_KEY = /token|secret|password|authorization/i;
+// A POS context can carry credentials; keep the shape, drop the value.
+function scrub(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(scrub);
+  if (typeof v === 'object' && v !== null) {
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, SECRET_KEY.test(k) ? '[redacted]' : scrub(x)]));
+  }
+  return v;
+}
+
 function uuidFilter(name: string, raw: unknown): string | undefined {
   const v = single(name, raw);
   if (v === undefined) return undefined;
@@ -76,7 +94,7 @@ export class CrashReportsService {
       throw unprocessable('Polje "context" mora biti JSON objekat.');
     }
     // PostgreSQL text and jsonb cannot hold U+0000; refuse it instead of a 500.
-    if (JSON.stringify(b).includes('\\u0000')) throw unprocessable('Tekst ne sme sadržati nulti znak.');
+    if (hasNul(b)) throw unprocessable('Tekst ne sme sadržati nulti znak.');
 
     const [{ key }] = await this.db
       .select({ key: schema.product.key })
@@ -89,7 +107,7 @@ export class CrashReportsService {
 
     const [row] = await this.db
       .insert(schema.crashReport)
-      .values({ installationId: installation.id, product, version, occurredAt: when, message, stack, context })
+      .values({ installationId: installation.id, product, version, occurredAt: when, message, stack, context: scrub(context) as Record<string, unknown> })
       .returning({ id: schema.crashReport.id });
     return { id: row.id };
   }

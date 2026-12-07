@@ -129,6 +129,29 @@ describe('crash reports (e2e)', () => {
       expect(await rows()).toHaveLength(0);
     });
 
+    // Review M4: the check must look at the decoded text, not at the JSON escape.
+    it('the six characters backslash-u0000 in a stack are stored; a real NUL is 422, also in a nested context value or key', async () => {
+      const i = await inst();
+      const literal = String.raw`regex /\u0000/ in source`;
+      const ok = await report(i, good(i.seed.productKey, { stack: literal }));
+      expect(ok.status).toBe(202);
+      expect((await rows())[0].stack).toBe(literal);
+
+      for (const extra of [{ stack: 'a\0b' }, { context: { deep: [{ x: 'a\0b' }] } }, { context: { 'k\0': 1 } }]) {
+        const res = await report(i, good(i.seed.productKey, extra));
+        expect(res.status).toBe(422);
+      }
+      expect(await rows()).toHaveLength(1);
+    });
+
+    // Review M8: obvious secrets are not stored.
+    it('context values under token/secret/password/authorization keys are replaced at intake, at any depth', async () => {
+      const i = await inst();
+      const res = await report(i, good(i.seed.productKey, { context: { user: 'ana', apiToken: 'abc', nested: [{ Password: 'p', ok: 1 }], Authorization: 'Bearer x' } }));
+      expect(res.status).toBe(202);
+      expect((await rows())[0].context).toEqual({ user: 'ana', apiToken: '[redacted]', nested: [{ Password: '[redacted]', ok: 1 }], Authorization: '[redacted]' });
+    });
+
     it('occurredAt 10 minutes in the future is 422 invalid_timestamp; 1 minute ahead is accepted', async () => {
       const i = await inst();
       const res = await report(i, good(i.seed.productKey, { occurredAt: new Date(Date.now() + 10 * MINUTE).toISOString() }));
