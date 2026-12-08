@@ -37,8 +37,8 @@ function PaymentList({ clientId, status }: { clientId: string; status: PaymentSt
                 <tr>
                   <th scope="col">Datum</th>
                   <th scope="col">Klijent</th>
-                  <th scope="col" className="text-right">Iznos</th>
-                  <th scope="col" className="text-right">Raspoređeno</th>
+                  <th scope="col" className="num">Iznos</th>
+                  <th scope="col" className="num">Raspoređeno</th>
                   <th scope="col">Izvor</th>
                   <th scope="col">Status</th>
                   <th scope="col">Poziv na broj</th>
@@ -57,8 +57,8 @@ function PaymentList({ clientId, status }: { clientId: string; status: PaymentSt
                         {p.clientName}
                       </Link>
                     </td>
-                    <td className="text-right tabular-nums">{formatMoney(p.amountMinor, p.currency)}</td>
-                    <td className="text-right tabular-nums">{formatMoney(p.allocatedMinor, p.currency)}</td>
+                    <td className="num tabular">{formatMoney(p.amountMinor, p.currency)}</td>
+                    <td className="num tabular">{formatMoney(p.allocatedMinor, p.currency)}</td>
                     <td>
                       <StatusBadge status={p.source} />
                     </td>
