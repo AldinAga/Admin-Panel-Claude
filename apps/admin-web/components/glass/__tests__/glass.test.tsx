@@ -66,7 +66,7 @@ describe('GlassCard', () => {
 });
 
 describe('GlassBackdrop / SpringPress', () => {
-  it('backdrop is decorative: hidden from assistive tech, three blobs', () => {
+  it('backdrop component (no longer mounted by the shell) is decorative: hidden from assistive tech, three blobs', () => {
     const { container } = render(<GlassBackdrop />);
     const el = container.firstElementChild as HTMLElement;
     expect(el).toHaveAttribute('aria-hidden', 'true');
@@ -84,59 +84,59 @@ describe('GlassBackdrop / SpringPress', () => {
 });
 
 describe('globals.css contract', () => {
-  it('defines the prototype tokens for dark (:root) and light (html:not(.dark))', () => {
+  it('defines the cobalt tokens for light (:root) and dark (html.dark)', () => {
     for (const t of [
-      'bg-1',
-      'bg-2',
+      'bg',
+      'surface',
+      'surface-2',
+      'border',
+      'border-strong',
+      'input-border',
       'text',
-      'muted',
-      'glass',
-      'glass-strong',
-      'edge',
-      'edge-soft',
-      'accent',
-      'ok',
+      'text-muted',
+      'primary',
+      'primary-hover',
+      'on-primary',
+      'primary-soft',
+      'link',
+      'success',
       'warn',
       'danger',
-      'shadow',
-      'blob-opacity',
-      'blob-blend',
-      'glare',
-      'inset-top',
-      'row',
+      'danger-bg',
+      'scrim',
+      'r',
+      'r-card',
     ]) {
       expect(css).toContain(`--${t}:`);
     }
-    expect(css).toMatch(/html:not\(\.dark\)\s*\{/);
-    expect(css).toContain('--blob-blend: multiply');
-    expect(css).toContain('--blob-opacity: 0.28');
-    expect(css).toContain('--blob-opacity: 0.38');
+    expect(css).toMatch(/html\.dark\s*\{/);
+    expect(css).toContain('--primary: #4456c5');
+    expect(css).toMatch(/:root \{[^}]*--link: #3446b4/);
+    expect(css).toMatch(/html\.dark \{[^}]*--link: #aec2fe/);
   });
 
-  it('uses the approved glass material and spring curve', () => {
-    expect(css).toContain('backdrop-filter: blur(22px) saturate(160%)');
-    expect(css).toContain('cubic-bezier(0.34, 1.56, 0.64, 1)');
-    expect(css).toContain('radial-gradient(120px circle');
-    expect(css).toContain('blur(60px) saturate(70%)');
+  it('the legacy token names resolve to the new tokens', () => {
+    expect(css).toContain('--glass: var(--surface)');
+    expect(css).toContain('--accent: var(--link)');
+    expect(css).toContain('--bg-1: var(--bg)');
   });
 
-  it('stops the blobs drifting under prefers-reduced-motion', () => {
+  it('has no glass effects left: no blur, gradient, glow or spring curve', () => {
+    const code = css.replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(code).not.toMatch(/backdrop-filter\s*:\s*blur|linear-gradient|radial-gradient|conic-gradient|mix-blend-mode|filter:\s*blur/);
+    expect(code).not.toContain('cubic-bezier(0.34, 1.56');
+    expect(code).not.toMatch(/box-shadow:[^;]*rgba?\(/);
+  });
+
+  it('stops page and press motion under prefers-reduced-motion', () => {
     const block = mediaBlock('prefers-reduced-motion: reduce');
-    expect(block).toMatch(/\.glass-blob[^}]*animation:\s*none/);
-    expect(block).toMatch(/\.spring-press[^}]*transition:\s*none|\.spring-press[^}]*transform:\s*none/);
-  });
-
-  it('falls back to the opaque glass colour without backdrop-filter', () => {
-    const start = css.indexOf('@supports not (backdrop-filter');
-    expect(start).toBeGreaterThan(-1);
-    expect(css.slice(start, start + 200)).toMatch(/\.glass\s*\{[^}]*var\(--glass-strong\)/);
+    expect(block).toMatch(/\.spring-press:active[^}]*transform:\s*none/);
+    expect(block).toMatch(/\.back-to-top[^}]*animation:\s*none/);
   });
 
   it('keeps cards legible in forced-colors (high contrast) mode', () => {
     const block = mediaBlock('forced-colors: active');
-    expect(block).toMatch(/\.glass\s*\{[^}]*background:\s*Canvas/);
-    expect(block).toMatch(/\.glass\s*\{[^}]*border:[^;]*CanvasText/);
-    expect(block).toMatch(/backdrop-filter:\s*none/);
+    expect(block).toMatch(/\.glass[^{]*\{[^}]*border:[^;]*CanvasText/);
   });
 });
 
@@ -151,7 +151,7 @@ describe('tailwind config', () => {
 
   it('keeps the primary numeric scale and adds a variable-backed default', () => {
     const primary = colors.primary as Record<string | number, string>;
-    expect(primary[500]).toBe('#d946ef');
+    expect(primary[500]).toBe('#4456c5');
     expect(primary.DEFAULT).toBe('var(--accent)');
   });
 });

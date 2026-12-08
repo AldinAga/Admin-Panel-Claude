@@ -2,12 +2,12 @@
 
 import { Suspense, useState, type FormEvent } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { KeyRound, Lock, Mail, ShieldCheck } from 'lucide-react';
+import { KeyRound, Lock, Mail } from 'lucide-react';
 import { z } from 'zod';
 import { apiRequest, ApiError } from '@/lib/api';
 import { safeNext } from '@/lib/safe-next';
 import { FormField } from '@/components/FormField';
-import { GlassBackdrop } from '@/components/glass/GlassBackdrop';
+import BackToTop from '@/components/BackToTop';
 import { GlassCard } from '@/components/glass/GlassCard';
 import { ThemeModeSwitch } from '@/components/ThemeModeSwitch';
 
@@ -51,18 +51,26 @@ function LoginForm() {
   }
 
   return (
-    <main className="relative flex min-h-screen items-center justify-center p-4">
-      <GlassBackdrop />
-      <div className="absolute right-4 top-4 z-10">
+    <main className="login-page">
+      <div className="login-top">
         <ThemeModeSwitch />
       </div>
-      <GlassCard className="login-card relative z-10 w-full max-w-md">
-        <div className="mb-6 flex flex-col items-center gap-3 text-center">
-          <div className="login-logo-glow">
-            <ShieldCheck className="h-6 w-6" />
-          </div>
-          <h1 className="text-xl font-semibold">Centralni admin</h1>
-          <p className="text-soft text-sm">Prijavite se da biste upravljali licencama.</p>
+      <div className="login-split">
+        <div className="login-brand">
+          <span className="brand">
+            <span className="brand-mark" aria-hidden="true">
+              C
+            </span>
+            <span>Centralni admin</span>
+          </span>
+          <p className="eyebrow">Siguran pristup</p>
+          <p className="login-headline">Licence i instalacije na jednom mestu.</p>
+          <p className="text-soft">Za pristup se obratite vlasniku naloga.</p>
+        </div>
+        <GlassCard className="login-card">
+        <div className="mb-6 flex flex-col gap-2">
+          <h1>Prijava</h1>
+          <p className="text-soft">Prijavite se da biste upravljali licencama.</p>
         </div>
 
         <form onSubmit={onSubmit} className="space-y-4" noValidate>
@@ -122,7 +130,7 @@ function LoginForm() {
           </FormField>
 
           {error && (
-            <p role="alert" className="rounded-xl bg-red-500/15 px-3 py-2 text-sm text-red-800 dark:text-red-200">
+            <p role="alert" className="notice notice-danger">
               {error}
             </p>
           )}
@@ -132,7 +140,9 @@ function LoginForm() {
             {pending ? 'Prijavljivanje…' : 'Prijavi se'}
           </button>
         </form>
-      </GlassCard>
+        </GlassCard>
+      </div>
+      <BackToTop />
     </main>
   );
 }

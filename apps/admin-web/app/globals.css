@@ -3,122 +3,141 @@
 @tailwind utilities;
 
 /*
- * Design tokens, values from the approved prototype (docs/design/liquid-glass-mockup.html).
+ * Design tokens: the approved cobalt redesign (prototype in .superpowers/sdd/2026-12-07-redesign-prototype/).
  *
- * The `dark` class on <html> is the ONLY thing that decides the theme here,
- * matching tailwind.config.ts's `darkMode: 'class'`. Flipping these variables
- * from `@media (prefers-color-scheme: dark)` instead would put them on a
- * different switch from every `dark:` utility in the app, which can only
- * disagree. The class is the RESOLVED theme, so it is correct in all three
- * modes (Sistem / Svetla / Tamna): ThemeProvider and theme-script.tsx compute it
- * from `prefers-color-scheme` when the user has made no explicit choice.
+ * Calm operator console: white and cool-grey surfaces, slate text, one cobalt accent, 1px borders. No blur, no
+ * gradients, no glow, no shadows. Status colours (green/amber/red) appear only where a state is real.
  *
- * Dark is the base set; the light set is keyed off `html:not(.dark)` so that a
- * page with no class at all (script blocked) degrades to a readable light theme
- * rather than to half-defined tokens.
+ * The `dark` class on <html> is the ONLY thing that decides the theme, matching tailwind.config.ts's
+ * `darkMode: 'class'`. The class is the RESOLVED theme: light is the default whatever the OS prefers, "system"
+ * resolves through prefers-color-scheme only when the operator picks it (lib/theme.ts, theme-script.tsx and
+ * ThemeProvider compute it). The light set is the base so a page with no class at all (script blocked) is light.
+ *
+ * Contrast (WCAG 2 ratios, measured on the token pairs; AA needs 4.5:1 for text, 3:1 for control edges and focus):
+ *   text / bg 15.9 light, 16.7 dark         text-muted / surface 7.5 light, 9.3 dark
+ *   link / surface 7.8 light, 9.8 dark      white / primary 6.2 (both)
+ *   input-border / surface 3.7 light, 4.4 dark
  */
 :root {
-  --bg-1: #0b1020;
-  --bg-2: #141a33;
-  --text: #eef1ff;
-  --muted: rgba(230, 236, 255, 0.62);
-  --glass: rgba(255, 255, 255, 0.08);
-  --glass-strong: rgba(255, 255, 255, 0.14);
-  --edge: rgba(255, 255, 255, 0.38);
-  --edge-soft: rgba(255, 255, 255, 0.08);
-  --accent: #7c8cff;
-  --ok: #3ddc97;
-  --warn: #ffb547;
-  --danger: #ff6b8a;
-  --shadow: 0 20px 50px -18px rgba(0, 0, 0, 0.55);
-  --blob-opacity: 0.28;
-  --blob-blend: normal;
-  --glare: rgba(255, 255, 255, 0.18);
-  --inset-top: rgba(255, 255, 255, 0.35);
-  --row: rgba(255, 255, 255, 0.04);
+  --bg: #f3f5f8;
+  --surface: #ffffff;
+  --surface-2: #eef1f5;
+  --border: #dfe4ea;
+  --border-strong: #c5cdd7;
+  --input-border: #7b8794;
+  --text: #121b24;
+  --text-muted: #4a5664;
+  --primary: #4456c5;
+  --primary-hover: #3747b0;
+  --on-primary: #ffffff;
+  --primary-soft: #eaedfb;
+  --link: #3446b4;
+  --success: #11653a;
+  --success-bg: #e4f5ea;
+  --warn: #6b4700;
+  --warn-bg: #fff4dc;
+  --danger: #b42318;
+  --danger-hover: #9a1d14;
+  --danger-bg: #fdecee;
+  --on-danger: #ffffff;
+  --info: #1d4f91;
+  --info-bg: #e6f0fb;
+  --scrim: rgb(18 27 36 / 0.45);
+  --toggle-off: #66727f;
+  --series-1: #3446b4;
+  --series-2: #0f766e;
+  --series-3: #a02a73;
+  --series-4: #8a5a00;
 
-  /* Pre-redesign names, still read by body. */
+  --r: 12px;
+  --r-card: 16px;
+  --font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --mono: 'Cascadia Mono', 'SF Mono', Consolas, Menlo, ui-monospace, monospace;
+
+  /* Names the pages and Tailwind config already use, mapped onto the tokens above so every page restyles without edits. */
+  --bg-1: var(--bg);
+  --bg-2: var(--surface-2);
   --foreground: var(--text);
-  --background: var(--bg-1);
-}
+  --background: var(--bg);
+  --muted: var(--text-muted);
+  --text-soft: var(--text-muted);
+  --glass: var(--surface);
+  --glass-strong: var(--surface);
+  --modal: var(--surface);
+  --edge: var(--border-strong);
+  --edge-soft: var(--border);
+  --row: var(--surface-2);
+  --accent: var(--link);
+  --ok: var(--success);
+  --ok-text: var(--success);
+  --warn-text: var(--warn);
+  --danger-text: var(--danger);
+  --shadow: none;
 
-/*
- * Light theme: white glass only reads when the scene behind it is coloured and
- * the glass casts a tinted shadow; blobs multiply into the paper instead of glowing.
- */
-html:not(.dark) {
-  --bg-1: #f3f5fc;
-  --bg-2: #e6eaf8;
-  --text: #141936;
-  --muted: rgba(20, 25, 54, 0.6);
-  --glass: rgba(255, 255, 255, 0.38);
-  --glass-strong: rgba(255, 255, 255, 0.62);
-  --edge: rgba(255, 255, 255, 1);
-  --edge-soft: rgba(90, 100, 170, 0.14);
-  --shadow: 0 24px 50px -24px rgba(60, 70, 140, 0.45), 0 2px 6px rgba(60, 70, 140, 0.08);
-  --blob-opacity: 0.38;
-  --blob-blend: multiply;
-  --glare: rgba(255, 255, 255, 0.75);
-  --inset-top: rgba(255, 255, 255, 0.95);
-  --row: rgba(255, 255, 255, 0.45);
-}
-
-/* Spring overshoot shared by the press, the sliding pills and the drawer. */
-:root {
-  --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-
-/*
- * Motion tokens.
- *
- * Tailwind's default `ease` is cubic-bezier(0.4, 0, 0.2, 1), which is a mild
- * ease-in-out: it starts slowly, and the first frame is the one the user is
- * watching. These are the strong ease-out / ease-in-out variants, exposed as
- * variables so component classes and the config below name the same curves.
- *
- * `ease-in` is deliberately absent. On UI it delays the initial movement,
- * which reads as the interface being slow to respond even at identical
- * duration.
- */
-:root {
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --duration-press: 120ms;
   --duration-fast: 160ms;
   --duration-panel: 220ms;
+  --dock-clearance: 0px;
+}
+
+html.dark {
+  --bg: #0e1216;
+  --surface: #151c22;
+  --surface-2: #1d252d;
+  --border: #2b343c;
+  --border-strong: #46515b;
+  --input-border: #76838e;
+  --text: #eef2f5;
+  --text-muted: #b4c0ca;
+  --primary-hover: #3a4bb3;
+  --primary-soft: #252d40;
+  --link: #aec2fe;
+  --success: #8fdcb0;
+  --success-bg: #14291d;
+  --warn: #f0c56e;
+  --warn-bg: #2f2510;
+  --danger: #f2a3ab;
+  --danger-hover: #f7bcc2;
+  --danger-bg: #361b23;
+  --on-danger: #0e1216;
+  --info: #aec2fe;
+  --info-bg: #252d40;
+  --scrim: rgb(3 5 8 / 0.7);
+  --toggle-off: #76838e;
+  --series-1: #aec2fe;
+  --series-2: #5fd3c0;
+  --series-3: #f0a0cf;
+  --series-4: #f0c56e;
+}
+
+html {
+  color-scheme: light;
+  scroll-padding-top: 120px;
+  -webkit-text-size-adjust: 100%;
+}
+html.dark {
+  color-scheme: dark;
 }
 
 body {
+  margin: 0;
+  background: var(--bg);
   color: var(--text);
-  background: radial-gradient(1200px 800px at 10% -10%, var(--bg-2), var(--bg-1));
-  background-color: var(--bg-1);
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font: 14px/1.5 var(--font);
+  overflow-x: clip;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
 @layer base {
-  /*
-   * A single focus ring for everything focusable that does not already
-   * declare one. `:focus-visible` rather than `:focus`, so a mouse press on
-   * a button leaves nothing behind while keyboard and assistive navigation
-   * always show where they are.
-   *
-   * Text inputs keep their own `focus:` rings on purpose — a clicked input
-   * is about to receive typing, so its ring belongs on plain focus. This
-   * rule does not override them; it only covers what has nothing.
-   */
+  /* One focus ring for everything focusable that has nothing of its own; the --link colour clears 3:1 in both themes. */
   :focus-visible {
-    outline: 2px solid theme('colors.primary.500');
+    outline: 2px solid var(--link);
     outline-offset: 2px;
   }
-
-  /*
-   * Numbers that are read down a column — money, counts, percentages,
-   * timestamps — get tabular figures so the digits share a width and the
-   * columns line up. Without it a total re-rendering from 1.290,00 to 990,00
-   * shifts sideways, which reads as the figure being unstable.
-   */
+  /* Digits that are read down a column share a width, so a re-rendered total does not shift sideways. */
   table,
   td,
   th,
@@ -126,143 +145,136 @@ body {
   [data-numeric] {
     font-variant-numeric: tabular-nums;
   }
-
-  /* Headings tighten slightly as they grow; at display sizes the default
-     tracking looks loose. */
   h1,
   h2 {
     letter-spacing: -0.01em;
   }
+  ::placeholder {
+    color: var(--text-muted);
+    opacity: 1;
+  }
 }
 
 @layer utilities {
-  /*
-   * Press feedback. Applied by class rather than to every <button>, because
-   * an icon-only toggle in a dense toolbar should not shrink — this is for
-   * the deliberate, primary-action buttons.
-   *
-   * In the utilities layer, not components: the buttons carrying this class also
-   * carry Tailwind's transition-colors utility, which lives in that same layer
-   * and therefore beat a components-layer rule outright — the transition
-   * shorthand was being dropped entirely and the press snapped instead of
-   * easing. Measured in the browser, not assumed.
-   *
-   * The property list keeps the colour properties alongside transform, so
-   * whichever of the two rules the cascade picks, hover colours still
-   * animate.
-   */
+  /* Press feedback: a one-pixel nudge, no scaling. */
   .press {
     transition-property: transform, color, background-color, border-color;
     transition-duration: var(--duration-press);
     transition-timing-function: var(--ease-out);
   }
-
   .press:active:not(:disabled) {
-    transform: scale(0.97);
+    transform: translateY(1px);
   }
-
-  /*
-   * Login submit: lifts toward the pointer on hover (real pointers only —
-   * touch fires sticky hovers), and its shadow grows with it so the lift
-   * reads as elevation, not a nudge. Declared after .press in the same layer
-   * so it wins the transition-property list and the :active rule below
-   * wins over :hover while pressed.
-   */
   .login-submit {
-    transition-property: transform, box-shadow, color, background-color, border-color;
+    transition-property: transform, color, background-color, border-color;
     transition-duration: var(--duration-fast);
     transition-timing-function: var(--ease-out);
   }
-
-  @media (hover: hover) and (pointer: fine) {
-    .login-submit:hover:not(:disabled) {
-      transform: translateY(-1px);
-      box-shadow: 0 10px 24px -6px theme('colors.primary.600 / 55%');
-    }
-  }
-
   .login-submit:active:not(:disabled) {
-    transform: translateY(0) scale(0.97);
-    transition-duration: var(--duration-press);
+    transform: translateY(1px);
   }
 }
 
 @layer components {
-  /*
-   * Content entering on navigation. The admin is a page-per-route app, so a
-   * short fade-and-lift on the main region marks that the content changed
-   * without animating each of the widgets inside it.
-   */
   .page-enter {
     animation: page-enter var(--duration-panel) var(--ease-out);
   }
-
   @keyframes page-enter {
     from {
       opacity: 0;
-      transform: translateY(6px);
     }
   }
 
-  /* Icon chip -- the little rounded-square backdrop behind a Lucide nav/brand icon. */
+  /* Cobalt tile behind a logo or icon. */
   .icon-chip {
-    @apply flex items-center justify-center rounded-lg bg-gradient-to-br from-primary-500 to-primary-700 text-white shadow-sm shadow-primary-900/20;
+    @apply flex items-center justify-center rounded-lg text-white;
+    background: var(--primary);
+  }
+  .eyebrow {
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--link);
   }
 
-  /*
-   * Login card: a .glass surface (class added in the page) that fades in. The old rotating gradient border lived on
-   * ::before, which .glass now uses for its specular rim, so the rim replaces it.
-   */
-  .login-card {
-    padding: 2rem;
-    animation: login-card-in 0.55s var(--ease-out) both;
+  /* Login: a split card, brand panel on the left, the form on the right; stacked on a phone. */
+  .login-page {
+    position: relative;
+    display: grid;
+    place-items: center;
+    min-height: 100dvh;
+    padding: 72px max(16px, env(safe-area-inset-right)) 24px max(16px, env(safe-area-inset-left));
   }
-
-  .login-logo-glow {
-    @apply icon-chip relative h-12 w-12;
-  }
-  .login-logo-glow::after {
-    content: '';
+  .login-top {
     position: absolute;
-    inset: -6px;
-    border-radius: inherit;
-    background: inherit;
-    filter: blur(14px);
-    opacity: 0.55;
-    z-index: -1;
-    animation: login-logo-pulse 2.6s var(--ease-in-out, ease-in-out) infinite;
+    top: max(16px, env(safe-area-inset-top));
+    right: max(16px, env(safe-area-inset-right));
+    z-index: 2;
   }
-
+  .login-split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    width: 100%;
+    max-width: 1040px;
+    overflow: hidden;
+    border: 1px solid var(--border-strong);
+    border-radius: 20px;
+    background: var(--surface);
+  }
+  .login-brand {
+    display: grid;
+    align-content: start;
+    gap: 16px;
+    padding: 48px 56px;
+    border-right: 1px solid var(--border);
+    background: var(--surface-2);
+  }
+  .login-brand .brand {
+    margin-bottom: 56px;
+    font-size: 20px;
+  }
+  .login-brand .brand-mark {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    font-size: 18px;
+  }
+  .login-headline {
+    margin: 0;
+    font-size: clamp(30px, 4vw, 44px);
+    line-height: 1.1;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+  .login-split .login-card {
+    padding: 48px 56px;
+    border: 0;
+    border-radius: 0;
+  }
+  .login-card h1 {
+    font-size: 30px;
+    font-weight: 700;
+  }
+  .login-logo-glow {
+    display: none;
+  }
   .login-input {
     padding-left: 2.5rem;
   }
   .login-input-icon {
-    @apply pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400 transition-colors;
+    @apply pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2;
+    color: var(--text-muted);
   }
   .login-field:focus-within .login-input-icon {
-    @apply text-primary-500;
+    color: var(--link);
   }
-
   .btn-shine {
     position: relative;
-    overflow: hidden;
-  }
-  .btn-shine::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    left: -60%;
-    width: 40%;
-    background: linear-gradient(115deg, transparent, rgba(255, 255, 255, 0.45), transparent);
-    transform: skewX(-20deg);
-    transition: left 0.6s var(--ease-out);
-    pointer-events: none;
-  }
-  .btn-shine:hover::after {
-    left: 130%;
   }
 
-  /* In-button spinner while a submit is in flight — constant motion, so linear. */
+  /* In-button spinner while a submit is in flight. */
   .btn-spinner {
     display: inline-block;
     width: 1rem;
@@ -275,502 +287,215 @@ body {
 }
 
 /*
- * Liquid glass primitives (components/glass/*, ThemeModeSwitch).
- *
- * In the components layer so Tailwind utilities on the same element (rounded-*,
- * p-*) still win over the defaults here.
+ * Surfaces. `.glass` is the historical class name every page already carries; it is now the flat card: surface fill,
+ * 1px border, 16px radius. Kept so no page has to change to be restyled.
  */
 @layer components {
-  /*
-   * Blobs behind the glass: liquid glass only reads when there is something vivid
-   * to refract. Muted (opacity .28 dark / .38 light, blur + desaturation) so they
-   * are ambient light, not decoration competing with content; in light mode they
-   * multiply into the paper instead of glowing. They drift slowly.
-   */
-  .glass-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 0;
-    pointer-events: none;
-    filter: blur(60px) saturate(70%);
-  }
-  .glass-blob {
-    position: absolute;
-    border-radius: 50%;
-    opacity: var(--blob-opacity);
-    mix-blend-mode: var(--blob-blend);
-    animation: glass-drift 22s ease-in-out infinite alternate;
-  }
-  .glass-blob-1 {
-    width: 520px;
-    height: 520px;
-    left: -120px;
-    top: 80px;
-    background: #5b6cff;
-  }
-  .glass-blob-2 {
-    width: 460px;
-    height: 460px;
-    right: -80px;
-    top: -60px;
-    background: #ff5fa8;
-    animation-duration: 26s;
-  }
-  .glass-blob-3 {
-    width: 420px;
-    height: 420px;
-    left: 40%;
-    bottom: -160px;
-    background: #2fe0c0;
-    animation-duration: 30s;
-  }
-
-  /*
-   * The glass material: vibrancy (saturate) + blur, a bright specular rim, an
-   * inner top highlight and a soft drop shadow.
-   */
   .glass {
     position: relative;
-    isolation: isolate;
-    border-radius: 26px;
-    background: var(--glass);
-    backdrop-filter: blur(22px) saturate(160%);
-    -webkit-backdrop-filter: blur(22px) saturate(160%);
-    box-shadow:
-      var(--shadow),
-      inset 0 1px 0 var(--inset-top),
-      inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-card);
+    background: var(--surface);
+    color: var(--text);
   }
-  /* Specular rim, brighter top-left like light hitting a curved edge. */
-  .glass::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    padding: 1.2px;
-    pointer-events: none;
-    background: linear-gradient(135deg, var(--edge), var(--edge-soft) 40%, var(--edge-soft) 60%, rgba(255, 255, 255, 0.28));
-    -webkit-mask:
-      linear-gradient(#000 0 0) content-box,
-      linear-gradient(#000 0 0);
-    -webkit-mask-composite: xor;
-    mask-composite: exclude;
-  }
-  /* Glare following the pointer (--mx/--my are published by GlassCard). */
-  .glass-interactive::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    pointer-events: none;
-    opacity: 0;
-    background: radial-gradient(120px circle at var(--mx, 50%) var(--my, 0%), var(--glare), transparent 60%);
-    transition: opacity 0.3s;
-  }
-  .glass-interactive:hover::after {
-    opacity: 1;
-  }
-
-  /* Springy press: overshoots back on release, snaps down quickly on press. */
-  .spring-press {
-    transition: transform 0.45s var(--spring);
-    will-change: transform;
+  .glass-interactive:hover {
+    border-color: var(--input-border);
   }
   .spring-press:active {
-    transform: scale(0.97);
-    transition-duration: 0.12s;
+    transform: translateY(1px);
   }
 
-  /* Liquid segmented control; icon variant has fixed-width cells so the pill can be positioned by index. */
+  /* Segmented control; the icon variant has fixed-width cells so the selected pill is positioned by index. */
   .seg {
     position: relative;
     display: inline-flex;
-    padding: 4px;
+    padding: 3px;
+    gap: 2px;
+    border: 1px solid var(--border-strong);
     border-radius: 999px;
-    background: var(--glass);
+    background: var(--surface);
   }
   .seg button {
     position: relative;
     z-index: 1;
     display: grid;
     place-items: center;
+    min-height: 32px;
+    padding: 0 16px;
     border: 0;
-    background: none;
-    color: var(--muted);
-    font: inherit;
-    font-size: 13px;
-    padding: 7px 16px;
     border-radius: 999px;
+    background: none;
+    color: var(--text-muted);
+    font: inherit;
+    font-weight: 500;
     cursor: pointer;
   }
-  .seg button.on {
+  .seg button:hover {
     color: var(--text);
   }
+  .seg button.on {
+    color: var(--link);
+  }
   .seg-icons button {
-    width: 36px;
-    padding: 7px 0;
+    width: 34px;
+    padding: 0;
   }
   .seg-pill {
     position: absolute;
-    top: 4px;
-    bottom: 4px;
-    left: 4px;
-    width: 36px;
+    top: 3px;
+    bottom: 3px;
+    left: 3px;
+    width: 34px;
     border-radius: 999px;
-    background: var(--glass-strong);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.4),
-      0 4px 14px -6px rgba(0, 0, 0, 0.4);
-    transition: transform 0.5s var(--spring);
+    background: var(--primary-soft);
+    transition: transform 0.2s var(--ease-out);
   }
 }
 
-/* No backdrop-filter (older Firefox ESR): a see-through card would be unreadable over the blobs, so go more opaque. */
-@supports not (backdrop-filter: blur(1px)) {
-  .glass {
-    background: var(--glass-strong);
-  }
-}
-
-@keyframes glass-drift {
-  to {
-    transform: translate(60px, -40px) scale(1.08);
-  }
-}
-
-/*
- * Reduced motion: no drifting blobs, no spring on press or on the sliding pill.
- * Kept separate from the legacy block further down so each concern stays next
- * to the rules it switches off.
- */
-@media (prefers-reduced-motion: reduce) {
-  .glass-blob {
-    animation: none;
-  }
-  .spring-press,
-  .seg-pill {
-    transition: none;
-  }
-  .spring-press:active {
-    transform: none;
-  }
-}
-
-/*
- * The drifting blobs make the compositor re-blur the whole backdrop behind roughly a dozen backdrop-filter cards
- * every frame. A mouse-driven desktop can afford that; a touch device, a phone-width window and a user who asked for
- * less transparency should not pay for it. The blobs stay where they start.
- */
-@media (hover: none), (max-width: 900px), (prefers-reduced-transparency: reduce) {
-  .glass-blob {
-    animation: none;
-  }
-}
-
-/*
- * Windows high contrast / forced colors: the palette is replaced by the user's,
- * and translucent white-on-white glass would vanish. Give cards a solid system
- * background and a real border, and drop the effects that only exist to paint.
- */
-@media (forced-colors: active) {
-  .glass {
-    background: Canvas;
-    color: CanvasText;
-    border: 1px solid CanvasText;
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-    box-shadow: none;
-  }
-  .glass::before,
-  .glass::after,
-  .glass-backdrop {
-    display: none;
-  }
-  .seg {
-    border: 1px solid CanvasText;
-  }
-  .seg-pill {
-    background: Highlight;
-  }
-  .seg button.on {
-    color: HighlightText;
-  }
-}
-
-@keyframes btn-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes btn-spinner-pulse {
-  50% {
-    opacity: 0.4;
-  }
-}
-
-@keyframes login-card-in {
-  from {
-    opacity: 0;
-    transform: translateY(14px) scale(0.97);
-  }
-}
-
-@keyframes login-logo-pulse {
-  0%,
-  100% {
-    opacity: 0.45;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.7;
-    transform: scale(1.12);
-  }
-}
-
-/*
- * Reduced motion: movement and scaling go, opacity stays. Opacity still
- * carries meaning (something arrived), while translation and scale are the
- * parts that cause discomfort.
- */
-@media (prefers-reduced-motion: reduce) {
-  .page-enter {
-    animation: page-enter-fade var(--duration-fast) ease;
-  }
-
-  .press:active:not(:disabled) {
-    transform: none;
-  }
-
-  .login-card {
-    animation: login-card-in var(--duration-fast) ease;
-  }
-  .login-logo-glow::after {
-    animation: none;
-  }
-  .login-submit:hover:not(:disabled),
-  .login-submit:active:not(:disabled) {
-    transform: none;
-  }
-  /* Still signals "working", without rotation. */
-  .btn-spinner {
-    animation: btn-spinner-pulse 1s ease infinite;
-  }
-
-  /*
-   * Deliberately NOT the usual blanket
-   * `*, *::before, *::after { animation-duration: 0.01ms !important }`.
-   *
-   * That reset is applied by reflex and it is wrong twice over here. It kills
-   * the opacity fades this block just substituted in — !important on the
-   * universal selector outranks the rule above — so the setting that asked
-   * for gentler motion produces none at all. And it strips transitions from
-   * things that are not motion, like the colour change on a hover or the
-   * ring on a focused control, which is where a transition is doing
-   * comprehension work rather than decoration.
-   *
-   * The named rules above remove what actually causes discomfort: movement
-   * and scaling. Everything else is left alone on purpose.
-   */
-  html {
-    scroll-behavior: auto;
-  }
-}
-
-@keyframes page-enter-fade {
-  from {
-    opacity: 0;
-  }
-}
-
-/*
- * App shell (components/AppShell, DashboardSidebar, DashboardHeader, QuickActionsDock) and dialogs (ModalShell).
- *
- * Declared after the glass primitives on purpose: these rules override .glass's `position: relative`
- * (sticky/fixed shell parts) and must win by order, not by specificity.
- */
-:root {
-  /* Dialog surface. Much more opaque than --glass: a dialog carries codes and secrets that must stay legible. */
-  --modal: rgba(24, 30, 58, 0.8);
-  /* Text a notch softer than --text but still >= 4.5:1; --muted in the light theme is ~4.3:1, too faint for body copy. */
-  --text-soft: color-mix(in srgb, var(--text) 76%, transparent);
-}
-html:not(.dark) {
-  --modal: rgba(255, 255, 255, 0.86);
-}
-
+/* App shell: a sticky top app bar (brand, search, theme, account) with the pill navigation under it. */
 @layer components {
   .text-soft {
-    color: var(--text-soft);
+    color: var(--text-muted);
   }
-
   .shell {
-    position: relative;
-    z-index: 1;
-    display: grid;
-    grid-template-columns: 250px minmax(0, 1fr);
-    gap: 22px;
-    /* A landscape phone is wider than the 900px drawer breakpoint but still has a notch; on a desktop the insets are 0. */
-    padding: max(22px, env(safe-area-inset-top)) max(22px, env(safe-area-inset-right)) max(22px, env(safe-area-inset-bottom))
-      max(22px, env(safe-area-inset-left));
-    min-height: 100vh;
-  }
-  /* Every grid child may shrink below its content, or a wide table pushes the page into horizontal scroll. */
-  .shell > *,
-  .shell-main > * {
-    min-width: 0;
-  }
-  .shell-main {
     display: flex;
     flex-direction: column;
-    gap: 22px;
-    min-width: 0;
+    min-height: 100dvh;
   }
-  /* Bottom room so the floating dock never covers the last row of a table. */
-  .shell-content {
-    min-width: 0;
-    padding-bottom: 110px;
-  }
-
-  .shell-side {
+  .appbar {
     position: sticky;
-    top: 22px;
-    align-self: start;
+    top: 0;
     z-index: 40;
+    padding-top: env(safe-area-inset-top);
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .topbar {
     display: flex;
-    flex-direction: column;
-    gap: 6px;
-    height: calc(100vh - 44px);
-    padding: 22px 16px;
+    align-items: center;
+    gap: 16px;
+    width: 100%;
+    max-width: 1440px;
+    min-height: 64px;
+    margin: 0 auto;
+    padding: 0 max(24px, env(safe-area-inset-right)) 0 max(24px, env(safe-area-inset-left));
   }
   .brand {
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 0 10px 18px;
-    font-size: 17px;
-    font-weight: 700;
-  }
-  .brand-logo {
     flex: none;
-    width: 34px;
-    height: 34px;
-    border-radius: 11px;
-    background: conic-gradient(from 210deg, #7c8cff, #ff5fa8, #2fe0c0, #7c8cff);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
-  }
-  .nav-link {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 10px 12px;
-    border-radius: 14px;
-    color: var(--text-soft);
-    font-weight: 500;
-    transition:
-      color 0.2s,
-      background-color 0.2s;
-  }
-  .nav-link:hover {
-    color: var(--text);
-    background: var(--row);
-  }
-  .nav-link-active,
-  .nav-link-active:hover {
-    color: var(--text);
-    background: var(--glass-strong);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
-  }
-
-  .shell-scrim {
-    display: none;
-  }
-
-  .topbar {
-    position: sticky;
-    top: 22px;
-    z-index: 20;
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    padding: 12px 14px 12px 22px;
-  }
-  .topbar-title {
-    flex: 1 1 220px;
-    min-width: 0;
-  }
-  .topbar-title-text {
-    margin: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 22px;
+    font-size: 16px;
     font-weight: 700;
-    letter-spacing: -0.01em;
-  }
-  .topbar-sub {
-    overflow: hidden;
-    text-overflow: ellipsis;
+    color: var(--text);
+    text-decoration: none;
     white-space: nowrap;
-    font-size: 13px;
-    color: var(--text-soft);
+  }
+  .brand-mark {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: var(--primary);
+    color: var(--on-primary);
+    font-size: 14px;
+    font-weight: 700;
+  }
+  /* The page's own h1 names the screen; the bar keeps the section for screen readers only. */
+  .topbar-title {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .topbar-title-text,
+  .topbar-sub {
+    margin: 0;
   }
   .topbar-actions {
     display: flex;
-    flex: 0 1 auto;
+    flex: 1 1 auto;
     align-items: center;
-    gap: 12px;
-    margin-left: auto;
+    gap: 8px;
+    min-width: 0;
   }
   .search-pill {
     display: flex;
+    flex: 1;
     align-items: center;
-    gap: 8px;
-    min-width: 260px;
-    padding: 9px 14px;
-    border: 0;
+    gap: 10px;
+    max-width: 520px;
+    min-height: 42px;
+    margin: 0 auto;
+    padding: 0 8px 0 14px;
+    border: 1px solid var(--border-strong);
     border-radius: 999px;
-    background: var(--glass);
-    color: var(--text-soft);
+    background: var(--surface-2);
+    color: var(--text-muted);
     font: inherit;
-    font-size: 13px;
     text-align: left;
     cursor: pointer;
   }
-  .search-pill .kbd {
-    margin-left: auto;
+  .search-pill:hover {
+    border-color: var(--input-border);
+  }
+  .search-pill > span:not(.kbd) {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .kbd {
-    padding: 2px 7px;
-    border-radius: 7px;
-    background: var(--glass-strong);
-    font-size: 11px;
-    color: var(--text);
+    padding: 1px 6px;
+    border: 1px solid var(--border-strong);
+    border-bottom-width: 2px;
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--text-muted);
+    font-family: var(--mono);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .bar-end {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
   }
   .avatar {
     display: grid;
     flex: none;
     place-items: center;
-    width: 36px;
-    height: 36px;
-    border-radius: 50%;
-    background: linear-gradient(135deg, #5b6cff, #d8357e);
-    color: #fff;
+    width: 32px;
+    height: 32px;
+    border-radius: 999px;
+    background: var(--primary);
+    color: var(--on-primary);
     font-size: 13px;
     font-weight: 700;
   }
   .icon-btn {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 6px;
-    padding: 8px 10px;
-    border: 0;
-    border-radius: 12px;
-    background: var(--glass);
+    min-height: 40px;
+    padding: 0 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    background: var(--surface);
     color: var(--text);
     font: inherit;
-    font-size: 13px;
     cursor: pointer;
+  }
+  .icon-btn:hover {
+    background: var(--surface-2);
   }
   .icon-btn:disabled {
     opacity: 0.6;
@@ -783,50 +508,107 @@ html:not(.dark) {
     width: 44px;
     height: 44px;
     padding: 0;
-    border: 0;
-    border-radius: 12px;
-    background: var(--glass);
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    background: var(--surface);
     color: var(--text);
     cursor: pointer;
   }
 
-  /* Floating quick actions. */
+  /* Pill navigation: one row (wrapping on narrower screens) under the bar; the same element is the phone drawer. */
+  .shell-side {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 8px max(24px, env(safe-area-inset-right)) 8px max(24px, env(safe-area-inset-left));
+  }
+  .shell-side ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .nav-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 38px;
+    padding: 0 14px;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    color: var(--text);
+    font-weight: 500;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .nav-link:hover {
+    background: var(--surface-2);
+  }
+  .nav-link-active,
+  .nav-link-active:hover {
+    border-color: var(--border-strong);
+    background: var(--primary-soft);
+    color: var(--link);
+    font-weight: 600;
+  }
+  .nav-link svg {
+    display: none;
+  }
+
+  .shell-scrim {
+    display: none;
+  }
+  .shell-main {
+    flex: 1;
+    width: 100%;
+    max-width: 1440px;
+    margin: 0 auto;
+    min-width: 0;
+  }
+  .shell-content {
+    min-width: 0;
+    padding: 24px max(24px, env(safe-area-inset-right)) 110px max(24px, env(safe-area-inset-left));
+  }
+  .shell-content:focus {
+    outline: none;
+  }
+
+  /* Quick actions: a flat bar fixed at the bottom centre. */
   .dock {
     position: fixed;
     left: 50%;
-    bottom: 22px;
-    z-index: 30;
+    bottom: max(16px, env(safe-area-inset-bottom));
+    z-index: 25;
     display: flex;
     gap: 6px;
-    padding: 8px;
-    border-radius: 26px;
+    padding: 6px;
+    border-radius: 999px;
     transform: translateX(-50%);
   }
   .dock-action {
-    padding: 10px 16px;
-    border-radius: 18px;
+    padding: 8px 16px;
+    border-radius: 999px;
     color: var(--text);
-    font-size: 13px;
+    font-weight: 500;
+    text-decoration: none;
     white-space: nowrap;
-    /* A pill that has to shrink (phone) truncates its label instead of spilling out of the glass. */
     overflow: hidden;
     text-overflow: ellipsis;
     text-align: center;
   }
   .dock-action:hover {
-    background: var(--row);
+    background: var(--surface-2);
   }
   .dock-action-primary,
   .dock-action-primary:hover {
-    background: linear-gradient(135deg, #4b5bf0, #8645f0);
-    color: #fff;
-    box-shadow:
-      0 8px 22px -8px rgba(124, 140, 255, 0.8),
-      inset 0 1px 0 rgba(255, 255, 255, 0.45);
+    background: var(--primary);
+    color: var(--on-primary);
   }
+}
 
-  /* Dialogs: a dim layer plus one glass card. No backdrop-filter on the dim layer: a nested filter would make the
-     card's own blur sample only that (empty) layer instead of the page. */
+/* Dialogs: a solid scrim and one flat card. */
+@layer components {
   .modal-backdrop {
     position: fixed;
     inset: 0;
@@ -835,17 +617,16 @@ html:not(.dark) {
     align-items: center;
     justify-content: center;
     padding: 16px;
-    background: rgba(5, 8, 20, 0.5);
+    background: var(--scrim);
   }
   .modal-card {
     display: flex;
     flex-direction: column;
     width: 100%;
-    max-height: 90vh;
-    background: var(--modal);
+    max-height: calc(100dvh - 32px);
+    background: var(--surface);
     color: var(--text);
   }
-  /* The card itself never scrolls: its specular rim is positioned against it and would ride along with the content. */
   .modal-scroll {
     display: flex;
     flex-direction: column;
@@ -860,132 +641,179 @@ html:not(.dark) {
     font-weight: 600;
   }
 
-  /* Form controls on glass. Border is derived from the text colour so it is visible in both themes. */
+  /* Form controls. The 3:1 edge is --input-border; the text is 16px on a phone so iOS does not zoom on focus. */
   .glass-input {
     width: 100%;
+    min-height: 42px;
     padding: 8px 12px;
-    border: 1px solid color-mix(in srgb, var(--text) 24%, transparent);
-    border-radius: 12px;
-    background: var(--row);
+    border: 1px solid var(--input-border);
+    border-radius: var(--r);
+    background: var(--surface);
     color: var(--text);
-    font-size: 14px;
-    transition:
-      border-color 0.2s,
-      box-shadow 0.2s;
+    font: inherit;
+    font-size: 16px;
   }
   .glass-input::placeholder {
     color: var(--text-soft);
   }
   .glass-input:focus {
-    outline: none;
-    border-color: var(--accent);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
+    outline: 2px solid var(--link);
+    outline-offset: 1px;
+    border-color: var(--link);
+  }
+  .glass-input[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  textarea.glass-input {
+    resize: vertical;
+  }
+  .glass-input option {
+    background: var(--surface);
+    color: var(--text);
   }
 
-  /*
-   * Buttons. The primary gradient is a shade deeper than the prototype's (#6f7dff to #a35bff): white 13px text on
-   * the prototype's stops measures about 3.6:1, on these about 5:1.
-   */
+  /* Buttons: secondary, primary (cobalt) and danger; one flat rule each. */
   .btn-glass,
   .btn-glass-primary,
   .btn-glass-danger {
-    /* inline-flex so a link styled as a button (and a button with an icon) lines its content up the same way. */
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 6px;
-    text-decoration: none;
-    padding: 8px 14px;
+    gap: 8px;
+    min-height: 38px;
+    padding: 0 16px;
     border: 1px solid transparent;
-    border-radius: 14px;
+    border-radius: var(--r);
     font: inherit;
-    font-size: 14px;
     font-weight: 500;
+    text-decoration: none;
+    white-space: nowrap;
     cursor: pointer;
-    transition:
-      transform 0.45s var(--spring),
-      opacity 0.2s;
   }
   .btn-glass:active:not(:disabled),
   .btn-glass-primary:active:not(:disabled),
   .btn-glass-danger:active:not(:disabled) {
-    transform: scale(0.97);
-    transition-duration: 0.12s;
+    transform: translateY(1px);
   }
   .btn-glass:disabled,
   .btn-glass-primary:disabled,
   .btn-glass-danger:disabled {
     opacity: 0.5;
-    cursor: default;
+    cursor: not-allowed;
   }
   .btn-glass {
-    border-color: color-mix(in srgb, var(--text) 24%, transparent);
-    background: var(--row);
+    border-color: var(--border-strong);
+    background: var(--surface);
     color: var(--text);
   }
+  .btn-glass:hover:not(:disabled) {
+    background: var(--surface-2);
+  }
   .btn-glass-primary {
-    background: linear-gradient(135deg, #4b5bf0, #8645f0);
-    color: #fff;
-    box-shadow:
-      0 8px 22px -10px rgba(124, 140, 255, 0.8),
-      inset 0 1px 0 rgba(255, 255, 255, 0.4);
+    border-color: var(--primary);
+    background: var(--primary);
+    color: var(--on-primary);
+  }
+  .btn-glass-primary:hover:not(:disabled) {
+    border-color: var(--primary-hover);
+    background: var(--primary-hover);
   }
   .btn-glass-danger {
-    background: linear-gradient(135deg, #d9254f, #b3163d);
-    color: #fff;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+    border-color: var(--danger);
+    background: var(--danger);
+    color: var(--on-danger);
+  }
+  .btn-glass-danger:hover:not(:disabled) {
+    border-color: var(--danger-hover);
+    background: var(--danger-hover);
   }
   .secret-box {
     display: block;
     padding: 8px 12px;
-    border: 1px solid color-mix(in srgb, var(--text) 24%, transparent);
-    border-radius: 12px;
-    background: var(--row);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r);
+    background: var(--surface-2);
     color: var(--text);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--mono);
     font-size: 14px;
     overflow-wrap: anywhere;
     user-select: all;
   }
 }
 
-/* Tablet and below: the top bar wraps and the KPI grid (Task 3) goes to two columns. */
+@media (min-width: 900px) {
+  .glass-input {
+    font-size: 14px;
+  }
+}
+@media (pointer: coarse) {
+  .btn-glass,
+  .btn-glass-primary,
+  .btn-glass-danger,
+  .nav-link,
+  .icon-btn {
+    min-height: 44px;
+  }
+}
+
+/* Tablet and below: the search leaves the first row. */
 @media (max-width: 1100px) {
   .topbar {
     flex-wrap: wrap;
   }
-  .search-pill {
-    min-width: 0;
-    flex: 1;
-  }
 }
 
-/* Phone: the sidebar becomes a glass drawer opened from the menu button. */
-@media (max-width: 900px) {
-  .shell {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 14px;
-    /* viewport-fit=cover (app/layout.tsx) lets the page reach under a notch; on a desktop the insets are 0. */
-    padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 12px max(12px, env(safe-area-inset-left));
+/* Phone: the pill row becomes a drawer opened from the menu button, the search takes its own row. */
+@media (max-width: 899px) {
+  .topbar {
+    gap: 8px;
+    min-height: 60px;
+    padding-right: max(16px, env(safe-area-inset-right));
+    padding-left: max(16px, env(safe-area-inset-left));
   }
-  .shell-main {
-    gap: 14px;
+  .topbar-actions {
+    display: contents;
+  }
+  .menu-btn {
+    display: grid;
+  }
+  .bar-end {
+    order: 3;
+  }
+  .search-pill {
+    order: 5;
+    flex-basis: 100%;
+    max-width: none;
+    margin: 0 0 10px;
   }
   .shell-side {
     position: fixed;
-    top: max(12px, env(safe-area-inset-top));
-    left: max(12px, env(safe-area-inset-left));
-    bottom: max(12px, env(safe-area-inset-bottom));
-    width: min(280px, 80vw);
-    height: auto;
-    /* Over page content, so the drawer needs the denser glass to stay legible. */
-    background: var(--glass-strong);
-    transform: translateX(calc(-100% - 24px));
+    inset: 0 auto 0 0;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    width: min(300px, 86vw);
+    max-width: none;
+    margin: 0;
+    padding: max(16px, env(safe-area-inset-top)) 12px 16px max(12px, env(safe-area-inset-left));
+    overflow-y: auto;
+    border-right: 1px solid var(--border-strong);
+    background: var(--surface);
+    transform: translateX(-100%);
     /* Hidden (not just off-screen) while closed so its links are not tab stops; visibility flips after the slide. */
     visibility: hidden;
     transition:
-      transform 0.45s var(--spring),
-      visibility 0s 0.45s;
+      transform 0.2s var(--ease-out),
+      visibility 0s 0.2s;
+  }
+  .shell-side ul {
+    flex-direction: column;
+    gap: 2px;
+  }
+  .nav-link {
+    display: flex;
+    min-height: 44px;
+    border-radius: var(--r);
   }
   .nav-open .shell-side {
     transform: none;
@@ -993,99 +821,72 @@ html:not(.dark) {
     transition-delay: 0s;
   }
   .nav-open .shell-scrim {
-    display: block;
     position: fixed;
     inset: 0;
-    z-index: 35;
-    background: rgba(5, 8, 20, 0.35);
+    z-index: 1;
+    display: block;
+    background: var(--scrim);
   }
-  .menu-btn {
-    display: grid;
-  }
-  .topbar {
-    top: 12px;
-    gap: 10px;
-    padding: 12px;
-  }
-  .topbar-title-text {
-    font-size: 19px;
-  }
-  /* Own row beneath the title; the period selector (Task 3) joins it. */
-  .topbar-actions {
-    order: 5;
-    width: 100%;
-    justify-content: space-between;
-  }
-  /* A phone has no Ctrl K, so the pill stays as the only way into the palette: icon only, label kept for readers. */
-  /* 44 px square: the minimum comfortable touch target. */
-  .search-pill {
-    display: grid;
-    place-items: center;
-    flex: none;
-    width: 44px;
-    height: 44px;
-    min-width: 0;
-    padding: 0;
-  }
-  .search-pill > span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
+  .shell-content {
+    padding: 16px max(16px, env(safe-area-inset-right)) 120px max(16px, env(safe-area-inset-left));
   }
   .dock {
-    /* Safe insets keep the glass clear of a notch and the home indicator in landscape / on tall phones. */
     left: max(12px, env(safe-area-inset-left));
     right: max(12px, env(safe-area-inset-right));
     bottom: max(12px, env(safe-area-inset-bottom));
     justify-content: space-between;
     gap: 2px;
-    padding: 6px;
+    padding: 4px;
+    border-radius: var(--r-card);
     transform: none;
   }
   .dock-action {
     flex: 1 1 auto;
-    /* Four labels do not fit a 360 px phone at their natural width; let them shrink instead of the last pill
-       running into (and past) the dock's edge. */
     min-width: 0;
     padding: 10px 4px;
     font-size: 12px;
   }
-  .shell-content {
-    padding-bottom: 120px;
+  :root {
+    --dock-clearance: 76px;
+  }
+}
+@media (max-width: 520px) {
+  .brand-name {
+    display: none;
+  }
+  .login-brand {
+    padding: 28px 24px;
+  }
+  .login-card {
+    padding: 28px 24px;
+  }
+}
+@media (max-width: 899px) {
+  .login-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .login-brand {
+    gap: 10px;
+    padding: 28px 24px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .login-brand .brand {
+    margin-bottom: 16px;
+  }
+  .login-card {
+    padding: 28px 24px;
   }
 }
 
 /*
- * Dashboard (Task 3): KPI cards, charts, ring, lists. Series colours are tokens so the charts follow the theme;
- * the light values are darker to keep 3:1 against the pale glass (graphics need 3:1, text 4.5:1).
+ * Dashboard: KPI cards, charts, lists. Series colours are tokens so the charts follow the theme; every value reaches
+ * 3:1 against the surface in both themes (graphics need 3:1, text 4.5:1).
  */
-:root {
-  --series-1: #7c8cff;
-  --series-2: #2fe0c0;
-  --series-3: #ff5fa8;
-  --series-4: #ffb547;
-  --ok-text: var(--ok);
-  --warn-text: var(--warn);
-  --danger-text: var(--danger);
-}
-html:not(.dark) {
-  --series-1: #5163e6;
-  --series-2: #0f9d84;
-  --series-3: #d62f83;
-  --series-4: #c77700;
-  /* Status colours used as TEXT on pale glass need 4.5:1; the pastel dark-theme ones do not reach it. */
-  --ok-text: #0b6e48;
-  --warn-text: #8a4f00;
-  --danger-text: #a8203d;
-}
-
 @layer components {
   .dash {
     display: grid;
-    gap: 18px;
+    gap: 20px;
     min-width: 0;
   }
   .dash > * {
@@ -1097,7 +898,7 @@ html:not(.dark) {
   }
   .seg-period button {
     width: 84px;
-    padding: 7px 0;
+    padding: 0;
   }
   .seg-period .seg-pill {
     width: 84px;
@@ -1106,56 +907,53 @@ html:not(.dark) {
   .kpis {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 18px;
+    gap: 16px;
   }
   .kpi {
     position: relative;
     min-width: 0;
-    padding: 20px 22px;
+    padding: 18px 20px;
     overflow: hidden;
   }
   .kpi[data-tone='warning'] {
-    box-shadow:
-      var(--shadow),
-      inset 0 0 0 1px color-mix(in srgb, var(--warn) 55%, transparent);
+    border-color: var(--warn);
   }
   .kpi-label {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
-    font-size: 13px;
-    color: var(--text-soft);
+    font-weight: 600;
+    color: var(--text);
   }
   .kpi-value {
-    margin: 6px 0 2px;
-    font-size: 34px;
+    margin: 4px 0 2px;
+    font-size: 28px;
     font-weight: 700;
-    letter-spacing: -0.02em;
+    line-height: 1.2;
+    letter-spacing: -0.01em;
     font-variant-numeric: tabular-nums;
   }
   .kpi-trend {
     max-width: calc(100% - 118px);
-    font-size: 12.5px;
     font-weight: 600;
-    color: var(--text-soft);
+    color: var(--text-muted);
   }
   .kpi-trend-up {
-    color: var(--ok-text, var(--ok));
+    color: var(--ok-text);
   }
   .kpi-trend-down {
-    color: var(--danger-text, var(--danger));
+    color: var(--danger-text);
   }
   .kpi-trend[data-tone='warning'] {
-    color: var(--warn-text, var(--warn));
+    color: var(--warn-text);
   }
   .kpi-action {
     margin-top: 8px;
   }
   .kpi-link {
-    font-size: 13px;
     font-weight: 600;
-    color: var(--text);
+    color: var(--link);
     text-decoration: underline;
     text-underline-offset: 3px;
   }
@@ -1165,32 +963,31 @@ html:not(.dark) {
     bottom: 16px;
     width: 110px;
     height: 40px;
-    opacity: 0.9;
   }
   .badge {
     padding: 2px 8px;
-    border-radius: 999px;
-    background: var(--row);
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--text-soft);
+    border-radius: 4px;
+    background: var(--surface-2);
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-muted);
   }
   .badge[data-tone='warning'] {
-    background: color-mix(in srgb, var(--warn) 22%, transparent);
-    color: var(--warn-text, var(--warn));
+    background: var(--warn-bg);
+    color: var(--warn-text);
   }
 
   .row2 {
     display: grid;
     grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
-    gap: 18px;
+    gap: 20px;
   }
   .row2 > :only-child {
     grid-column: 1 / -1;
   }
   .panel {
     min-width: 0;
-    padding: 22px;
+    padding: 20px;
   }
   .panel h2 {
     margin: 0 0 4px;
@@ -1199,8 +996,7 @@ html:not(.dark) {
   }
   .panel-sub {
     margin: 0;
-    font-size: 13px;
-    color: var(--text-soft);
+    color: var(--text-muted);
   }
 
   .chart {
@@ -1214,22 +1010,21 @@ html:not(.dark) {
     display: flex;
     justify-content: space-between;
     margin-top: 6px;
-    font-size: 12px;
-    color: var(--text-soft);
+    font-size: 13px;
+    color: var(--text-muted);
   }
   .chart-note {
     margin: 8px 0 0;
-    font-size: 12px;
-    color: var(--text-soft);
+    font-size: 13px;
+    color: var(--text-muted);
   }
   .chart-empty {
     margin: 18px 0 6px;
     padding: 28px 12px;
-    border-radius: 16px;
-    background: var(--row);
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--r);
     text-align: center;
-    font-size: 14px;
-    color: var(--text-soft);
+    color: var(--text-muted);
   }
   /* The loading placeholder is as tall as the chart it stands in for (220px chart + axis), so the card does not jump. */
   .chart-loading {
@@ -1253,7 +1048,6 @@ html:not(.dark) {
   }
   .ring-svg {
     flex: none;
-    transform: rotate(0deg);
   }
   .legend {
     display: grid;
@@ -1261,7 +1055,6 @@ html:not(.dark) {
     margin: 0;
     padding: 0;
     list-style: none;
-    font-size: 13.5px;
   }
   .legend-row {
     grid-auto-flow: column;
@@ -1295,8 +1088,9 @@ html:not(.dark) {
     gap: 12px;
     min-width: 0;
     padding: 10px 12px;
-    border-radius: 14px;
-    background: var(--row);
+    border: 1px solid var(--border);
+    border-radius: var(--r);
+    background: var(--surface);
   }
   .list-link {
     min-width: 0;
@@ -1304,19 +1098,19 @@ html:not(.dark) {
     text-overflow: ellipsis;
     white-space: nowrap;
     font-weight: 500;
+    color: var(--link);
   }
   .list-link:hover {
     text-decoration: underline;
   }
   .list-sub {
     font-weight: 400;
-    color: var(--text-soft);
+    color: var(--text-muted);
   }
   .list .right {
     margin-left: auto;
     flex: none;
-    font-size: 12.5px;
-    color: var(--text-soft);
+    color: var(--text-muted);
   }
   .status-dot {
     flex: none;
@@ -1324,20 +1118,17 @@ html:not(.dark) {
     height: 9px;
     border-radius: 50%;
     background: var(--ok);
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--ok) 18%, transparent);
   }
   .status-dot-warning {
     background: var(--warn);
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--warn) 18%, transparent);
   }
   .status-dot-off {
     background: var(--danger);
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--danger) 18%, transparent);
   }
 
   .key-id {
     margin: 14px 0 4px;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--mono);
     font-size: 22px;
     font-weight: 700;
     overflow-wrap: anywhere;
@@ -1345,20 +1136,20 @@ html:not(.dark) {
   .key-sub,
   .key-sub-value {
     margin: 0;
-    font-size: 13px;
-    color: var(--text-soft);
+    color: var(--text-muted);
   }
   .key-bar {
     height: 8px;
     margin-top: 14px;
     border-radius: 999px;
-    background: var(--edge-soft);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
     overflow: hidden;
   }
   .key-bar > div {
     height: 100%;
     border-radius: inherit;
-    background: linear-gradient(90deg, var(--series-1), var(--series-3));
+    background: var(--primary);
   }
   .key-bar + .key-sub {
     margin-top: 8px;
@@ -1371,23 +1162,21 @@ html:not(.dark) {
   .dash-table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 14px;
     font-variant-numeric: tabular-nums;
   }
   .dash-table th {
-    padding: 6px 16px 6px 0;
+    padding: 8px 16px 8px 0;
     text-align: left;
     font-weight: 500;
     white-space: nowrap;
-    color: var(--text-soft);
+    color: var(--text-muted);
   }
   .dash-table td {
     padding: 8px 16px 8px 0;
-    border-top: 1px solid var(--edge-soft);
+    border-top: 1px solid var(--border);
   }
 }
 
-/* Same breakpoints as the shell: two KPI columns on tablets, one on the narrowest phones. */
 @media (max-width: 1100px) {
   .kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1396,7 +1185,7 @@ html:not(.dark) {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-@media (max-width: 900px) {
+@media (max-width: 899px) {
   .dash-toolbar {
     justify-content: stretch;
   }
@@ -1408,13 +1197,10 @@ html:not(.dark) {
     width: auto;
   }
   .dash-toolbar .seg-period .seg-pill {
-    width: calc((100% - 8px) / 3);
+    width: calc((100% - 6px) / 3);
   }
   .kpi {
     padding: 16px;
-  }
-  .kpi-value {
-    font-size: 28px;
   }
   .spark {
     right: 12px;
@@ -1437,57 +1223,13 @@ html:not(.dark) {
     gap: 8px;
   }
 }
-@media (max-width: 380px) {
+@media (max-width: 520px) {
   .kpis {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .shell-side,
-  .btn-glass,
-  .btn-glass-primary,
-  .btn-glass-danger {
-    transition: none;
-  }
-  .btn-glass:active:not(:disabled),
-  .btn-glass-primary:active:not(:disabled),
-  .btn-glass-danger:active:not(:disabled) {
-    transform: none;
-  }
-}
-
-@media (forced-colors: active) {
-  .modal-backdrop {
-    background: Canvas;
-  }
-  .nav-link.nav-link-active {
-    border: 1px solid Highlight;
-  }
-  /* Every link needs an edge of its own: the translucent fills that normally mark them are replaced. */
-  .nav-link,
-  .dock-action {
-    border: 1px solid ButtonText;
-  }
-  .dock-action-primary {
-    border-color: Highlight;
-  }
-  .glass-input,
-  .btn-glass,
-  .btn-glass-primary,
-  .btn-glass-danger,
-  .secret-box,
-  .search-pill,
-  .icon-btn,
-  .menu-btn {
-    border: 1px solid ButtonText;
-  }
-}
-
-/*
- * Command palette (Task 5). A top-aligned glass card in the shared dialog backdrop. The entry animation is the same
- * ease-out settle the login card uses; reduced motion removes it.
- */
+/* Command palette: a top-aligned flat card in the shared dialog backdrop. */
 @layer components {
   .palette-backdrop {
     align-items: flex-start;
@@ -1496,15 +1238,14 @@ html:not(.dark) {
   .palette-card {
     width: 100%;
     max-width: 600px;
-    animation: palette-in 0.28s var(--ease-out) both;
   }
   .palette-head {
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 14px 16px;
-    border-bottom: 1px solid var(--edge-soft);
-    color: var(--text-soft);
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    color: var(--text-muted);
   }
   .palette-input {
     flex: 1 1 auto;
@@ -1516,14 +1257,14 @@ html:not(.dark) {
     font-size: 16px;
   }
   .palette-input::placeholder {
-    color: var(--text-soft);
+    color: var(--text-muted);
   }
   .palette-input:focus {
     outline: none;
   }
   /* The ring moves to the whole row, since the bare input has no edge of its own. */
   .palette-head:focus-within {
-    box-shadow: inset 0 -2px 0 var(--accent);
+    box-shadow: inset 0 -2px 0 var(--primary);
   }
   .palette-close {
     display: inline-grid;
@@ -1531,16 +1272,16 @@ html:not(.dark) {
     place-items: center;
     width: 32px;
     height: 32px;
-    border: 0;
-    border-radius: 10px;
-    background: var(--glass);
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    background: var(--surface);
     color: var(--text);
     cursor: pointer;
   }
   .palette-list {
     min-height: 0;
     max-height: min(52vh, 420px);
-    padding: 6px 8px;
+    padding: 6px;
     overflow-y: auto;
   }
   .palette-list:empty {
@@ -1548,25 +1289,22 @@ html:not(.dark) {
   }
   .palette-group-title {
     margin: 8px 8px 4px;
-    font-size: 11px;
+    font-size: 13px;
     font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--text-soft);
+    color: var(--text-muted);
   }
   .palette-option {
     display: flex;
     align-items: center;
     gap: 10px;
     padding: 9px 10px;
-    border-radius: 12px;
+    border-radius: 8px;
     color: var(--text);
-    font-size: 14px;
     cursor: pointer;
   }
   .palette-option[aria-selected='true'] {
-    background: color-mix(in srgb, var(--accent) 24%, transparent);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+    background: var(--primary-soft);
+    color: var(--link);
   }
   .palette-option-label {
     min-width: 0;
@@ -1580,14 +1318,16 @@ html:not(.dark) {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 12px;
-    color: var(--text-soft);
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+  .palette-option[aria-selected='true'] .palette-option-detail {
+    color: var(--text);
   }
   .palette-status {
     margin: 0;
     padding: 0 18px;
-    font-size: 13px;
-    color: var(--text-soft);
+    color: var(--text-muted);
   }
   .palette-status:not(:empty) {
     padding-top: 14px;
@@ -1596,8 +1336,7 @@ html:not(.dark) {
   .palette-error {
     margin: 0;
     padding: 10px 18px;
-    font-size: 13px;
-    color: var(--danger-text, var(--danger));
+    color: var(--danger-text);
   }
   .palette-hint {
     display: flex;
@@ -1606,33 +1345,20 @@ html:not(.dark) {
     gap: 6px;
     margin: 0;
     padding: 10px 16px;
-    border-top: 1px solid var(--edge-soft);
-    font-size: 12px;
-    color: var(--text-soft);
+    border-top: 1px solid var(--border);
+    background: var(--surface-2);
+    font-size: 13px;
+    color: var(--text-muted);
   }
 }
-
-@keyframes palette-in {
-  from {
-    opacity: 0;
-    transform: translateY(-8px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
 @media (max-width: 600px) {
   .palette-backdrop {
     padding: 8px;
     padding-top: 8vh;
   }
-  /* A phone has no keyboard shortcuts to advertise. */
   .palette-hint {
     display: none;
   }
-  /* Touch targets of 44 px: the close button and every result row. */
   .palette-close {
     width: 44px;
     height: 44px;
@@ -1642,52 +1368,19 @@ html:not(.dark) {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .palette-card {
-    animation: none;
-  }
-}
-
-@media (forced-colors: active) {
-  .palette-option[aria-selected='true'] {
-    outline: 2px solid Highlight;
-    background: Canvas;
-  }
-  .palette-close {
-    border: 1px solid ButtonText;
-  }
-}
-
 /*
- * Pages (Task 4): every screen under app/(dashboard) except the dashboard. Tables, forms, notices, badges, the pager
- * and the liquid switch. Declared last so a page-level rule wins over the shell/dashboard rules by order.
- *
- * Class names are written out in full wherever they are used (never assembled from template strings): Tailwind scans
- * source text for class names, and a name built at runtime is invisible to it.
+ * Pages: tables, forms, notices, badges, the pager and the switch. Class names are written out in full wherever they
+ * are used (never assembled from template strings): Tailwind scans source text for class names.
  */
-:root {
-  /* Link colour: the pastel accent is only ~2.5:1 on pale glass, so links get their own token. */
-  --link: #aab4ff;
-}
-html:not(.dark) {
-  --link: #3a49c9;
-}
-html {
-  color-scheme: dark;
-}
-html:not(.dark) {
-  color-scheme: light;
-}
-/* Native checkboxes and radios follow the theme accent. */
 input[type='checkbox'],
 input[type='radio'] {
-  accent-color: var(--accent);
+  accent-color: var(--primary);
 }
 
 @layer components {
   .page {
     display: grid;
-    gap: 18px;
+    gap: 20px;
     min-width: 0;
   }
   .page > * {
@@ -1703,31 +1396,24 @@ input[type='radio'] {
   .page-title {
     margin: 0;
     font-size: 20px;
-    font-weight: 700;
-    letter-spacing: -0.01em;
+    font-weight: 600;
+    line-height: 1.3;
     overflow-wrap: anywhere;
   }
-  /* The top bar already shows the section title, so a list page's own h1 is visually hidden (still the page's one
-     accessible heading). Not display:none, which would drop it from the outline. */
+  /* Every page shows its own h1 now that the bar no longer repeats the section; the class name is historical. */
   .page-title-sr {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    padding: 0;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border: 0;
+    margin: 0;
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
   }
-  /* With the title out of the flow the lone action would slide to the start of the row. */
   .page-head > .page-title-sr + * {
     margin-left: auto;
   }
   .page-sub {
     margin: 0;
-    font-size: 13px;
-    color: var(--text-soft);
+    color: var(--text-muted);
   }
   .toolbar {
     display: flex;
@@ -1739,13 +1425,12 @@ input[type='radio'] {
   .field-label {
     display: block;
     margin-bottom: 4px;
-    font-size: 13px;
-    color: var(--text-soft);
+    font-weight: 500;
+    color: var(--text);
   }
 
-  /* Card padding for content cards; table cards pad their cells instead. */
   .card-pad {
-    padding: 20px 22px;
+    padding: 20px;
   }
   .card-title {
     margin: 0 0 8px;
@@ -1766,8 +1451,9 @@ input[type='radio'] {
   /* A tinted panel inside a card (an inline form, a preview). */
   .inset-panel {
     padding: 16px;
-    border-radius: 18px;
-    background: var(--row);
+    border: 1px solid var(--border);
+    border-radius: var(--r);
+    background: var(--surface-2);
   }
 
   /* Tables: the card clips to its radius, the scroller inside it scrolls sideways, the table has a floor width. */
@@ -1784,29 +1470,34 @@ input[type='radio'] {
     width: 100%;
     min-width: 560px;
     border-collapse: collapse;
-    font-size: 14px;
     text-align: left;
   }
   .data-table th {
-    padding: 12px 14px;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-2);
     font-weight: 500;
     white-space: nowrap;
-    color: var(--text-soft);
+    color: var(--text-muted);
   }
   .data-table td {
-    padding: 12px 14px;
-    border-top: 1px solid var(--edge-soft);
+    padding: 10px 14px;
+    border-top: 1px solid var(--border);
+    vertical-align: top;
   }
-  .data-table tbody tr:hover {
-    background: var(--row);
+  .data-table tbody tr:first-child td {
+    border-top: 0;
+  }
+  .data-table tbody tr:hover td {
+    background: var(--surface-2);
   }
   .data-table .num {
     text-align: right;
+    white-space: nowrap;
   }
-  /* A card that holds a table plus a heading and still wants the table edge to edge. */
   .table-card > .card-head,
   .table-card > .card-title {
-    padding: 16px 22px 0;
+    padding: 16px 20px 0;
   }
 
   .link-accent {
@@ -1817,26 +1508,29 @@ input[type='radio'] {
     text-decoration: underline;
     text-underline-offset: 3px;
   }
+  a {
+    text-underline-offset: 2px;
+  }
 
   .text-error {
-    color: var(--danger-text, var(--danger));
+    color: var(--danger-text);
   }
   .text-warn-strong {
-    color: var(--warn-text, var(--warn));
+    color: var(--warn-text);
   }
   .text-ok-strong {
-    color: var(--ok-text, var(--ok));
+    color: var(--ok-text);
   }
 
-  /* Messages. The wording carries the meaning; the tint is only reinforcement. */
+  /* Notices: a 1px frame with a state-coloured left edge. The wording carries the meaning; the colour reinforces it. */
   .notice {
-    --tone: var(--text);
-    padding: 12px 14px;
-    border: 1px solid color-mix(in srgb, var(--tone) 50%, transparent);
-    border-radius: 16px;
-    background: color-mix(in srgb, var(--tone) 14%, var(--glass-strong));
+    --tone: var(--border-strong);
+    padding: 12px 16px;
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--tone);
+    border-radius: var(--r);
+    background: var(--surface);
     color: var(--text);
-    font-size: 14px;
   }
   .notice-warn {
     --tone: var(--warn);
@@ -1845,44 +1539,43 @@ input[type='radio'] {
     --tone: var(--danger);
   }
   .notice-ok {
-    --tone: var(--ok);
+    --tone: var(--success);
   }
   .notice-info {
-    --tone: var(--accent);
+    --tone: var(--primary);
   }
-  /* A table card has no padding of its own, so a message directly inside it needs room. */
   .table-card > .notice {
     margin: 16px;
   }
   .notice-title {
     margin: 0;
-    font-weight: 700;
+    font-weight: 600;
   }
   .notice-title + p {
     margin: 4px 0 0;
-    font-size: 14px;
   }
 
+  /* States: empty, loading, error. */
   .empty-state {
     margin: 0;
-    padding: 44px 16px;
+    padding: 40px 16px;
     text-align: center;
-    color: var(--text-soft);
+    color: var(--text-muted);
   }
   .state-loading {
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 12px;
-    padding: 44px 16px;
-    color: var(--text-soft);
+    padding: 40px 16px;
+    color: var(--text-muted);
   }
   .spinner {
     width: 24px;
     height: 24px;
     border-radius: 50%;
-    border: 3px solid var(--edge-soft);
-    border-top-color: var(--accent);
+    border: 3px solid var(--border-strong);
+    border-top-color: var(--primary);
     animation: btn-spin 700ms linear infinite;
   }
 
@@ -1892,116 +1585,96 @@ input[type='radio'] {
     justify-content: flex-end;
     gap: 8px;
     padding: 12px 16px;
-    border-top: 1px solid var(--edge-soft);
+    border-top: 1px solid var(--border);
   }
   .table-note {
     margin: 0;
     padding: 10px 16px 14px;
-    border-top: 1px solid var(--edge-soft);
-    font-size: 12px;
-    color: var(--text-soft);
+    border-top: 1px solid var(--border);
+    font-size: 13px;
+    color: var(--text-muted);
   }
 
-  /* Status badge: words first, tone second; the dot repeats the word's meaning in shape, not only in colour. */
+  /* Status badge: square-ish and quiet; the word is the signal, the tint only reinforces it. */
   .status-badge {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    padding: 3px 10px;
-    border-radius: 999px;
-    background: var(--row);
-    color: var(--text-soft);
-    font-size: 12px;
-    font-weight: 600;
+    min-height: 22px;
+    padding: 0 7px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--surface-2);
+    color: var(--text-muted);
+    font-size: 13px;
+    font-weight: 500;
     white-space: nowrap;
   }
-  .status-badge::before {
-    content: '';
-    flex: none;
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: currentColor;
-  }
   .status-badge[data-tone='good'] {
-    background: color-mix(in srgb, var(--ok) 20%, transparent);
-    color: var(--ok-text, var(--ok));
+    border-color: transparent;
+    background: var(--success-bg);
+    color: var(--success);
   }
   .status-badge[data-tone='warn'] {
-    background: color-mix(in srgb, var(--warn) 22%, transparent);
-    color: var(--warn-text, var(--warn));
+    border-color: transparent;
+    background: var(--warn-bg);
+    color: var(--warn);
   }
   .status-badge[data-tone='bad'] {
-    background: color-mix(in srgb, var(--danger) 20%, transparent);
-    color: var(--danger-text, var(--danger));
+    border-color: transparent;
+    background: var(--danger-bg);
+    color: var(--danger);
   }
   .chip {
     display: inline-block;
     margin: 0 4px 2px 0;
-    padding: 2px 9px;
-    border-radius: 999px;
-    background: var(--row);
-    font-size: 12px;
+    padding: 1px 8px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--surface-2);
+    font-size: 13px;
   }
 
   .detail-list {
     display: grid;
     gap: 14px 18px;
     margin: 0;
-    font-size: 14px;
   }
   .detail-list dt {
-    font-size: 13px;
-    color: var(--text-soft);
+    color: var(--text-muted);
   }
   .detail-list dd {
     margin: 2px 0 0;
     overflow-wrap: anywhere;
   }
 
-  /* Small and outlined-danger buttons; links styled as buttons get their layout from the shared button rule. */
   .btn-sm {
-    padding: 5px 11px;
-    font-size: 13px;
+    min-height: 32px;
+    padding: 0 12px;
+    border-radius: 10px;
   }
   .btn-glass-outline-danger {
-    border-color: color-mix(in srgb, var(--danger) 60%, transparent);
-    color: var(--danger-text, var(--danger));
+    border-color: var(--danger);
+    color: var(--danger);
   }
   .glass-input-inline {
     width: auto;
   }
-  /* Native option lists ignore the page's colours in some browsers; give them the theme's. */
-  .glass-input option {
-    background: var(--bg-2);
-    color: var(--text);
-  }
 
-  /*
-   * Liquid switch (from the prototype): the knob stretches while it travels, like a drop of liquid, and springs
-   * into place. The label beside it ("Uključen" / "Isključen") says the state in words; the knob position says
-   * it in shape.
-   */
+  /* Switch: a flat track, the knob slides. The label beside it says the state in words. */
   .toggle {
     position: relative;
     flex: none;
-    width: 52px;
-    height: 30px;
+    width: 48px;
+    height: 28px;
     padding: 0;
     border: 0;
     border-radius: 999px;
-    background: color-mix(in srgb, var(--text) 24%, transparent);
-    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+    background: var(--toggle-off);
     cursor: pointer;
-    transition: background 0.35s;
+    transition: background-color 0.15s;
   }
   .toggle.on {
-    background: linear-gradient(135deg, #4b5bf0, #1c9f6b);
-  }
-  /* The pale light glass made the 24% wash about 1.5:1 against the knob and the surface; 50% reaches 3:1 for both
-     (pinned in page-layout.test.ts). :not(.on) keeps the On gradient above winning on specificity. */
-  html:not(.dark) .toggle:not(.on) {
-    background: color-mix(in srgb, var(--text) 50%, transparent);
+    background: var(--primary);
   }
   .toggle:disabled {
     opacity: 0.55;
@@ -2011,25 +1684,14 @@ input[type='radio'] {
     position: absolute;
     top: 3px;
     left: 3px;
-    width: 24px;
-    height: 24px;
+    width: 22px;
+    height: 22px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.95);
-    box-shadow:
-      0 2px 8px rgba(0, 0, 0, 0.35),
-      inset 0 1px 0 #fff;
-    transition:
-      left 0.5s var(--spring),
-      width 0.25s ease;
+    background: #ffffff;
+    transition: left 0.15s var(--ease-out);
   }
   .toggle.on .toggle-knob {
-    left: 25px;
-  }
-  .toggle.moving .toggle-knob {
-    width: 32px;
-  }
-  .toggle.on.moving .toggle-knob {
-    left: 17px;
+    left: 23px;
   }
   .module-list {
     display: grid;
@@ -2044,13 +1706,13 @@ input[type='radio'] {
     justify-content: space-between;
     gap: 16px;
     padding: 12px 14px;
-    border-radius: 16px;
-    background: var(--row);
-    font-size: 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--r);
+    background: var(--surface);
   }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 899px) {
   .card-pad {
     padding: 16px;
   }
@@ -2063,39 +1725,29 @@ input[type='radio'] {
   }
 }
 
-/*
- * Phase 3 (weba): Back to top, the 30-day uptime strip and the shell focus target.
- */
-:root {
-  --dock-clearance: 0px;
-}
+/* Back to top (owner standard: every page has one) and the 30-day uptime strip. */
 @layer components {
-  .shell-content:focus {
-    outline: none;
-  }
-  /* Opaque enough to read over any table or card in both themes; the ring and edge keep it findable. */
   .back-to-top {
     position: fixed;
-    right: max(22px, env(safe-area-inset-right));
-    bottom: calc(max(22px, env(safe-area-inset-bottom)) + var(--dock-clearance));
-    z-index: 45;
+    right: max(16px, env(safe-area-inset-right));
+    bottom: calc(max(16px, env(safe-area-inset-bottom)) + var(--dock-clearance));
+    z-index: 30;
     display: grid;
     place-items: center;
-    width: 46px;
-    height: 46px;
-    border: 1px solid var(--edge);
-    border-radius: 50%;
-    background: color-mix(in srgb, var(--accent) 24%, var(--bg-2));
-    color: var(--text);
-    box-shadow: var(--shadow);
+    width: 44px;
+    height: 44px;
+    border: 1px solid var(--primary);
+    border-radius: var(--r);
+    background: var(--primary);
+    color: var(--on-primary);
     cursor: pointer;
-    animation: back-to-top-in 220ms var(--ease-out, ease-out);
+    animation: back-to-top-in 150ms var(--ease-out, ease-out);
   }
   .back-to-top:hover {
-    background: color-mix(in srgb, var(--accent) 38%, var(--bg-2));
+    background: var(--primary-hover);
   }
   .back-to-top:focus-visible {
-    outline: 3px solid var(--accent);
+    outline: 3px solid var(--link);
     outline-offset: 3px;
   }
   @keyframes back-to-top-in {
@@ -2118,7 +1770,7 @@ input[type='radio'] {
     flex: 1 1 0;
     min-width: 4px;
     border-radius: 3px;
-    background: var(--ok);
+    background: var(--success);
   }
   .uptime-bar[data-tone='warn'] {
     background: var(--warn);
@@ -2128,43 +1780,93 @@ input[type='radio'] {
   }
   .uptime-bar[data-tone='none'] {
     height: 4px;
-    background: var(--edge-soft);
-  }
-}
-@media (max-width: 900px) {
-  /* The dock spans the bottom edge here: dock height (~62px) plus its inset and a 12px gap. */
-  :root {
-    --dock-clearance: 76px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .back-to-top {
-    animation: none;
-  }
-}
-@media (forced-colors: active) {
-  .back-to-top {
-    border-color: ButtonText;
-    background: ButtonFace;
-    color: ButtonText;
-  }
-  .uptime-bar {
-    background: Highlight;
+    background: var(--border-strong);
   }
 }
 
+@keyframes btn-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes btn-spinner-pulse {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+/* Reduced motion: movement goes, opacity stays. */
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .page-enter {
+    animation: none;
+  }
+  .press:active:not(:disabled),
+  .login-submit:active:not(:disabled),
+  .spring-press:active,
+  .btn-glass:active:not(:disabled),
+  .btn-glass-primary:active:not(:disabled),
+  .btn-glass-danger:active:not(:disabled) {
+    transform: none;
+  }
+  .btn-spinner,
+  .spinner {
+    animation: btn-spinner-pulse 1s ease infinite;
+  }
+  .shell-side,
+  .seg-pill,
+  .back-to-top {
+    transition: none;
+    animation: none;
+  }
   .toggle,
   .toggle-knob {
     transition: none;
   }
-  /* Still says "working", without rotation. */
-  .spinner {
-    animation: btn-spinner-pulse 1s ease infinite;
-  }
 }
 
+/* Windows high contrast / forced colors: the palette is the user's; give surfaces and controls a real edge. */
 @media (forced-colors: active) {
+  .glass,
+  .notice,
+  .status-badge,
+  .chip {
+    border: 1px solid CanvasText;
+  }
+  .modal-backdrop {
+    background: Canvas;
+  }
+  .nav-link.nav-link-active {
+    border: 1px solid Highlight;
+  }
+  .nav-link,
+  .dock-action {
+    border: 1px solid ButtonText;
+  }
+  .dock-action-primary {
+    border-color: Highlight;
+  }
+  .glass-input,
+  .btn-glass,
+  .btn-glass-primary,
+  .btn-glass-danger,
+  .secret-box,
+  .search-pill,
+  .icon-btn,
+  .menu-btn,
+  .back-to-top {
+    border: 1px solid ButtonText;
+  }
+  .back-to-top {
+    background: ButtonFace;
+    color: ButtonText;
+  }
+  .palette-option[aria-selected='true'] {
+    outline: 2px solid Highlight;
+    background: Canvas;
+  }
   .toggle {
     border: 1px solid ButtonText;
     background: Canvas;
@@ -2178,12 +1880,7 @@ input[type='radio'] {
   .toggle.on .toggle-knob {
     background: HighlightText;
   }
-  .status-badge,
-  .chip,
-  .notice {
-    border: 1px solid CanvasText;
-  }
-  .notice {
-    background: Canvas;
+  .uptime-bar {
+    background: Highlight;
   }
 }

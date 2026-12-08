@@ -54,10 +54,12 @@ function renderShell() {
 const shell = (c: HTMLElement) => c.querySelector('.shell') as HTMLElement;
 
 describe('AppShell', () => {
-  it('mounts the glass backdrop once, beside the sidebar, top bar and page content', () => {
+  it('has a top app bar holding the brand and the pill navigation, and no glass backdrop', () => {
     const { container } = renderShell();
-    expect(container.querySelectorAll('.glass-backdrop')).toHaveLength(1);
-    expect(screen.getByRole('complementary', { name: 'Bočni meni' })).toHaveClass('glass');
+    expect(container.querySelectorAll('.glass-backdrop')).toHaveLength(0);
+    const bar = container.querySelector('.appbar') as HTMLElement;
+    expect(bar.querySelector('header .brand')).not.toBeNull();
+    expect(bar.contains(screen.getByRole('complementary', { name: 'Bočni meni' }))).toBe(true);
     expect(screen.getByText('sadržaj stranice')).toBeInTheDocument();
   });
 

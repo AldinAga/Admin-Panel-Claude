@@ -1,11 +1,11 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import { LogOut, Menu, Search } from 'lucide-react';
 import { z } from 'zod';
-import { GlassCard } from '@/components/glass/GlassCard';
 import { useNavDrawer } from '@/components/NavDrawerContext';
 import { ThemeModeSwitch } from '@/components/ThemeModeSwitch';
 import { useMe } from '@/hooks/useMe';
@@ -47,7 +47,7 @@ function initials(name: string): string {
  * @param onOpenSearch Opens the command palette (AppShell owns it, and Ctrl K opens it from anywhere). Optional only so
  *   the bar can be rendered alone in tests; without it the pill has nothing to open.
  */
-export default function DashboardHeader({ onOpenSearch }: { onOpenSearch?: () => void }) {
+export default function DashboardHeader({ onOpenSearch, inert = false }: { onOpenSearch?: () => void; inert?: boolean }) {
   const { data: me } = useMe();
   const router = useRouter();
   const pathname = usePathname();
@@ -75,7 +75,7 @@ export default function DashboardHeader({ onOpenSearch }: { onOpenSearch?: () =>
   }
 
   return (
-    <GlassCard as="header" className="topbar">
+    <header className="topbar" inert={inert}>
       <button
         type="button"
         className="menu-btn spring-press"
@@ -87,6 +87,13 @@ export default function DashboardHeader({ onOpenSearch }: { onOpenSearch?: () =>
       >
         <Menu className="h-[18px] w-[18px]" aria-hidden="true" />
       </button>
+
+      <Link href="/dashboard" className="brand" aria-label="Centralni admin">
+        <span className="brand-mark" aria-hidden="true">
+          C
+        </span>
+        <span className="brand-name">Centralni admin</span>
+      </Link>
 
       <div className="topbar-title">
         {/* Not a heading: every page already has its own h1, and two would split the outline. */}
@@ -113,31 +120,33 @@ export default function DashboardHeader({ onOpenSearch }: { onOpenSearch?: () =>
           </span>
         </button>
 
-        <ThemeModeSwitch />
+        <div className="bar-end">
+          <ThemeModeSwitch />
 
-        {me && (
-          <div className="flex items-center gap-2.5">
-            <div className="hidden text-right leading-tight xl:block">
-              <p className="text-sm font-medium">{me.name}</p>
-              <p className="text-soft text-xs">{me.roles.map(roleLabel).join(', ')}</p>
+          {me && (
+            <div className="flex items-center gap-2.5">
+              <div className="hidden text-right leading-tight xl:block">
+                <p className="text-sm font-medium">{me.name}</p>
+                <p className="text-soft text-xs">{me.roles.map(roleLabel).join(', ')}</p>
+              </div>
+              <div className="avatar" aria-hidden="true" title={me.name}>
+                {initials(me.name)}
+              </div>
             </div>
-            <div className="avatar" aria-hidden="true" title={me.name}>
-              {initials(me.name)}
-            </div>
-          </div>
-        )}
+          )}
 
-        {logoutError && (
-          <p role="alert" className="text-xs text-red-700 dark:text-red-300">
-            Odjava nije uspela. Pokušajte ponovo.
-          </p>
-        )}
-        <button type="button" onClick={logout} disabled={loggingOut} className="icon-btn spring-press">
-          <LogOut className="h-4 w-4" aria-hidden="true" />
-          {/* Icon-only on narrow screens; the name stays in the accessibility tree. */}
-          <span className="sr-only sm:not-sr-only">Odjavi se</span>
-        </button>
+          {logoutError && (
+            <p role="alert" className="text-error text-xs">
+              Odjava nije uspela. Pokušajte ponovo.
+            </p>
+          )}
+          <button type="button" onClick={logout} disabled={loggingOut} className="icon-btn spring-press">
+            <LogOut className="h-4 w-4" aria-hidden="true" />
+            {/* Icon-only on narrow screens; the name stays in the accessibility tree. */}
+            <span className="sr-only sm:not-sr-only">Odjavi se</span>
+          </button>
+        </div>
       </div>
-    </GlassCard>
+    </header>
   );
 }
