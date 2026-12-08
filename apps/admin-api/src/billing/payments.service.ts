@@ -46,6 +46,7 @@ export interface BillingSummary {
 }
 
 const MAX_AMOUNT = 10_000_000_000_000; // 10^13 minor units
+const POST_EXACT_MAX = 500; // exact lines one post-exact call may post
 const PAGE_DEFAULT = 25;
 const PAGE_MAX = 100;
 const BODY_FIELDS = ['clientId', 'amountMinor', 'currency', 'receivedOn', 'reference', 'note', 'allocations'] as const;
@@ -227,7 +228,12 @@ export class PaymentsService {
                                         WHERE a.invoice_id = i.id AND p.status = 'posted'), 0))::text AS open_minor
       FROM bank_statement_line l JOIN invoice i ON i.id = l.suggested_invoice_id
       WHERE l.import_id = ${importId} AND l.status = 'suggested' AND l.match_exact
-      ORDER BY l.line_no`);
+      ORDER BY l.line_no
+      LIMIT ${POST_EXACT_MAX + 1}`);
+    // One request posts every line in its own transaction: bound it, and refuse before posting anything.
+    if (rows.length > POST_EXACT_MAX) {
+      throw new DomainError('post_exact_too_many', `Izvod ima više od ${POST_EXACT_MAX} tačnih stavki; knjižite ih pojedinačno ili podelite izvod.`, 422);
+    }
     for (const line of rows) {
       if (safeInt(line.amount_minor) !== safeInt(line.open_minor)) {
         result.failed.push({ lineId: line.id, code: 'amount_mismatch' });
