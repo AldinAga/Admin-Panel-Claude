@@ -28,6 +28,9 @@ export function isThemeMode(value: unknown): value is ThemeMode {
   return value === 'system' || value === 'light' || value === 'dark';
 }
 
+/** Light is the default whatever the OS prefers; `system` is followed only when the operator picks it. */
+export const DEFAULT_MODE: ThemeMode = 'light';
+
 /** The key the panel used before the redesign; read once, then removed (see getStoredMode). */
 const LEGACY_THEME_KEY = 'theme';
 

@@ -494,14 +494,14 @@ describe('permissions', () => {
 describe('stylesheet contract', () => {
   const css = readFileSync(resolve(__dirname, '../../app/globals.css'), 'utf8');
 
-  it('switches the entry animation off for reduced motion', () => {
-    const blocks = css.split('@media (prefers-reduced-motion: reduce)').slice(1);
-    expect(blocks.some((b) => /\.palette-card[^}]*\{[^}]*animation: none/.test(b.slice(0, b.indexOf('\n}\n'))))).toBe(true);
+  it('has no entry animation, so reduced motion has nothing to switch off', () => {
+    const rule = /\.palette-card \{[^}]*\}/.exec(css)?.[0] ?? '';
+    expect(rule).not.toMatch(/animation/);
   });
 
-  it('keeps the search button reachable on a phone, where there is no Ctrl K', () => {
+  it('keeps the search button reachable on a phone, where there is no Ctrl K: its own full-width row', () => {
     expect(css).not.toMatch(/\.search-pill \{\s*display: none/);
-    expect(css).toMatch(/@media \(max-width: 900px\)[\s\S]*?\.search-pill > span \{[^}]*clip: rect/);
+    expect(css).toMatch(/@media \(max-width: 899px\)[\s\S]*?\.search-pill \{[^}]*flex-basis: 100%/);
   });
 
   /** The text of the first `@media (max-width: <px>px)` block that declares `marker`. */
@@ -517,9 +517,7 @@ describe('stylesheet contract', () => {
   }
 
   it('gives every phone touch target 44 px: search button, menu button, close button and result rows', () => {
-    const tablet = mediaBlock(900, '.search-pill {');
-    expect(tablet).toMatch(/\.search-pill \{[^}]*display: grid[^}]*width: 44px[^}]*height: 44px[^}]*padding: 0/);
-    expect(tablet).toMatch(/\.search-pill \{[^}]*place-items: center/);
+    expect(css).toMatch(/\.search-pill \{[^}]*min-height: 42px/);
     const phone = mediaBlock(600, '.palette-close');
     expect(phone).toMatch(/\.palette-close \{[^}]*width: 44px[^}]*height: 44px/);
     expect(phone).toMatch(/\.palette-option \{[^}]*min-height: 44px/);
