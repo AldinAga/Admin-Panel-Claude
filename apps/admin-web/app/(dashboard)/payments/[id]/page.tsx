@@ -23,7 +23,8 @@ function PaymentBody({ payment }: { payment: Payment }) {
     ['Klijent', <Link key="c" href={`/clients/${payment.clientId}`} className="link-accent">{payment.clientName}</Link>],
     ['Iznos', money(payment.amountMinor)],
     ['Raspoređeno', money(payment.allocatedMinor)],
-    ['Preplata', money(payment.amountMinor - payment.allocatedMinor)],
+    // A reversed payment keeps its allocations but is no longer credit for the client.
+    ['Preplata', payment.status === 'reversed' ? '—' : money(payment.amountMinor - payment.allocatedMinor)],
     ['Datum uplate', formatDate(payment.receivedOn)],
     ['Izvor', <StatusBadge key="s" status={payment.source} />],
     ['Poziv na broj', payment.reference || '—'],
