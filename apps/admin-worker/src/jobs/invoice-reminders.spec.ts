@@ -1,4 +1,6 @@
 import { Logger } from '@nestjs/common';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { sql } from 'drizzle-orm';
 import { Pool } from 'pg';
 import type { Providers } from '../../../admin-api/src/billing/providers/providers';
@@ -71,6 +73,19 @@ describe('invoice-reminders job', () => {
     await db.execute(sql`UPDATE invoice_notice SET error = 'outcome_unknown'`);
     await ageNotices(id, 8);
     expect(await run(working().providers)).toBe(1);
+  });
+
+  // Rows written before reminders went through 'sending' have error NULL without proof the mailer returned.
+  it('migration 0015 turns legacy NULL reminders into outcome_unknown, so they stop counting as sent', async () => {
+    const id = await overdue();
+    for (const age of [20, 30, 40]) {
+      await db.execute(sql`INSERT INTO invoice_notice (invoice_id, kind, day, error) VALUES (${id}, 'reminder', (now() AT TIME ZONE 'Europe/Belgrade')::date - ${age}::int, NULL)`);
+    }
+    expect(await run(working().providers)).toBe(0); // three "sent" already: the cap closes the invoice
+    const migration = readFileSync(join(__dirname, '../../../admin-api/src/db/migrations/0015_reminder_legacy_null.sql'), 'utf8');
+    await db.execute(sql.raw(migration));
+    expect((await notices(id)).map((n) => n.error)).toEqual(['outcome_unknown', 'outcome_unknown', 'outcome_unknown']);
+    expect(await run(working().providers)).toBe(1); // unknown outcomes are not one of the 3
   });
 
   it('does not mail an invoice that was voided after the claim committed', async () => {

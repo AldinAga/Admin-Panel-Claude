@@ -449,6 +449,33 @@ describe('payments (e2e)', () => {
     });
   });
 
+  describe('post-exact cap per call', () => {
+    it('more than 500 exact lines in one import is 422 post_exact_too_many and nothing is posted', async () => {
+      const b = await seedBillable(db);
+      const inv = await seedIssuedInvoice(db, { subscriptionId: b.subscriptionId, totalMinor: 10_000 });
+      const first = await seedBankImportLine(db, finance.op.id, { amountMinor: 10_000, reference: inv.reference, status: 'suggested', suggestedInvoiceId: inv.invoiceId, matchExact: true });
+      await db.execute(sql`INSERT INTO bank_statement_line (import_id, line_no, booked_on, amount_minor, currency, reference, fingerprint, status, suggested_invoice_id, match_exact)
+        SELECT ${first.importId}, n + 1, (now() AT TIME ZONE 'Europe/Belgrade')::date, 10000, 'RSD', 'r', gen_random_uuid()::text, 'suggested', ${inv.invoiceId}, true
+        FROM generate_series(1, 500) AS n`);
+      const res = await http().post(`/admin/v1/bank-imports/${first.importId}/post-exact`).set('Authorization', `Bearer ${finance.token}`);
+      expect([res.status, res.body.code]).toEqual([422, 'post_exact_too_many']);
+      expect(await rowsOf('payment')).toBe(0);
+    });
+
+    it('exactly 500 exact lines is still accepted', async () => {
+      const b = await seedBillable(db);
+      const inv = await seedIssuedInvoice(db, { subscriptionId: b.subscriptionId, totalMinor: 10_000 });
+      const first = await seedBankImportLine(db, finance.op.id, { amountMinor: 10_000, reference: inv.reference, status: 'suggested', suggestedInvoiceId: inv.invoiceId, matchExact: true });
+      await db.execute(sql`INSERT INTO bank_statement_line (import_id, line_no, booked_on, amount_minor, currency, reference, fingerprint, status, suggested_invoice_id, match_exact)
+        SELECT ${first.importId}, n + 1, (now() AT TIME ZONE 'Europe/Belgrade')::date, 10000, 'RSD', 'r', gen_random_uuid()::text, 'suggested', ${inv.invoiceId}, true
+        FROM generate_series(1, 499) AS n`);
+      const res = await http().post(`/admin/v1/bank-imports/${first.importId}/post-exact`).set('Authorization', `Bearer ${finance.token}`);
+      expect(res.status).toBe(200);
+      expect(res.body.posted).toBe(1); // the invoice is paid by the first line; the other 499 fail alone
+      expect(res.body.failed).toHaveLength(499);
+    });
+  });
+
   describe('post-exact amount check (F10)', () => {
     it('refuses a line whose flag went stale: the open amount is larger than the line now', async () => {
       const b = await seedBillable(db, { periodEnd: new Date(Date.now() + 2 * DAY) });

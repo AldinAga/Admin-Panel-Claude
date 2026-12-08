@@ -644,7 +644,7 @@ Reversal flips invoices back to `issued` but does not roll the subscription peri
 | `GET /bank-imports/:id/lines` | `invoice.write` | `status` (`unmatched`, `suggested`, `posted`, `ignored`, `duplicate`) | Page of lines, by `lineNo`. `400 validation_error`. |
 | `POST /bank-imports/:id/lines/:lineId/ignore` | `invoice.write` | none | `200 BankLine`. `409 line_not_open` (only `unmatched` and `suggested` lines). |
 | `POST /bank-imports/:id/lines/:lineId/post` | `invoice.write` | `{ clientId, allocations?: [{ invoiceId, amountMinor }] }` (amount, date and currency come from the line, other body fields are ignored) | `201 Payment` plus `periodElapsed`. Errors as `POST /payments`, plus `409 line_not_open`. |
-| `POST /bank-imports/:id/post-exact` | `invoice.write` | none | `200 { posted, failed: [{ lineId, code }] }`. Posts every `suggested` line of the import whose `matchExact` is true, each in its own transaction. A failed line does not stop the others. |
+| `POST /bank-imports/:id/post-exact` | `invoice.write` | none | `200 { posted, failed: [{ lineId, code }] }`. Posts every `suggested` line of the import whose `matchExact` is true, each in its own transaction. A failed line does not stop the others. More than 500 exact lines in one import is `422 post_exact_too_many` and nothing is posted. |
 
 `BankImport`: `id, filename, createdAt, lineCount, creditCount, skippedDebits, duplicates, posted, suggested,
 unmatched, ignored` (the per-status counts follow later posts and ignores). `BankLine`: `id, lineNo, bookedOn,

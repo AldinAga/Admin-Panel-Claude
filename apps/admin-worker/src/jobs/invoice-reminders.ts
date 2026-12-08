@@ -28,7 +28,7 @@ type Notice = {
 // one day. The mail is sent after commit and only then is `error` set to NULL (sent) or to a code
 // (failed). A failed attempt does not count toward the 3 or the 7 days; a claim left in 'sending' by a
 // dead worker is closed as outcome_unknown after 15 minutes. NULL therefore always means the mailer returned.
-// (Rows written before this change with a NULL error are counted as sent.)
+// (Migration 0015 turned the NULL rows of the older code into outcome_unknown.)
 const SENT_OR_CLAIMED = sql`(n.error IS NULL OR n.error = 'sending')`;
 // A reminder that may have reached the client (outcome unknown) still holds the 7-day gap, but is not one of the 3.
 const HOLDS_GAP = sql`(n.error IS NULL OR n.error IN ('sending', 'outcome_unknown'))`;

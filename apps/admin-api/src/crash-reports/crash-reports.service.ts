@@ -130,6 +130,8 @@ export class CrashReportsService {
       .select({ id: schema.crashReport.id })
       .from(schema.crashReport)
       .where(and(eq(schema.crashReport.installationId, installation.id), eq(schema.crashReport.reportId, reportId!)));
+    // The earlier row is gone (a purge raced the retry): the client can resend with a new reportId.
+    if (!seen) throw new DomainError('crash_report_conflict', 'Izveštaj je već primljen, ali više nije dostupan; pošaljite ga ponovo.', 409);
     return { id: seen.id };
   }
 

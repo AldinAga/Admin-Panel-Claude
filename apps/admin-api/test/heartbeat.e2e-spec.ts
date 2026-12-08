@@ -264,11 +264,13 @@ describe('POST /v1/heartbeat, phase 3 (e2e)', () => {
       expect((await installationOf(i.installationId)).lastHeartbeatSeq).toBe(6);
     });
 
-    it('seq 0 is valid; a negative, fractional or text seq is 422', async () => {
+    // Optional telemetry never fails a beat (liveness first): an unusable seq is dropped, the beat counts as unnumbered.
+    it('seq 0 is valid; a negative, fractional or text seq is ignored and the beat is stored', async () => {
       const i = await inst();
       await beat(i, { version: '1.0.0', seq: 0 }).expect(200);
-      for (const seq of [-1, 1.5, '3']) await beat(i, { version: '1.0.0', seq }).expect(422);
-      expect(await rowsOf(i.installationId)).toHaveLength(1);
+      for (const seq of [-1, 1.5, '3']) await beat(i, { version: '1.0.0', seq }).expect(200);
+      expect(await rowsOf(i.installationId)).toHaveLength(4);
+      expect((await installationOf(i.installationId)).lastHeartbeatSeq).toBe(0);
     });
 
     it('beats without seq always store a row, also after a seq beat', async () => {
