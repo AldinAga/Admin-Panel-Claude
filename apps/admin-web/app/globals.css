@@ -896,6 +896,52 @@ body {
     display: flex;
     justify-content: flex-end;
   }
+  .welcome {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 16px;
+    padding: 16px 20px;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-card);
+  }
+  .welcome-title {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .welcome-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .howto {
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-card);
+  }
+  .howto > summary {
+    display: flex;
+    align-items: center;
+    min-height: 52px;
+    padding: 0 20px;
+    font-weight: 600;
+    color: var(--text);
+    cursor: pointer;
+  }
+  .howto-body {
+    display: grid;
+    gap: 6px;
+    padding: 0 20px 16px;
+    color: var(--text-muted);
+  }
+  .howto-body b {
+    color: var(--text);
+    font-weight: 600;
+  }
   .seg-period button {
     width: 84px;
     padding: 0;
