@@ -61,6 +61,11 @@ describe('phone layout (375 px)', () => {
 });
 
 describe('page primitives', () => {
+  it('a left-aligned toolbar keeps filters together and pushes one action to the right', () => {
+    expect(rule('.toolbar-start')).toMatch(/justify-content: flex-start/);
+    expect(rule('.toolbar-start > .toolbar-push')).toMatch(/margin-left: auto/);
+  });
+
   it('links use a contrast-safe token, not the pastel accent', () => {
     expect(rule('.link-accent')).toMatch(/color: var\(--link\)/);
     expect(css).toMatch(/:root \{[^}]*--link: #[0-9a-f]{6}/i);

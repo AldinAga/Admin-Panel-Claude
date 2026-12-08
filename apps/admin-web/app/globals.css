@@ -1468,6 +1468,14 @@ input[type='radio'] {
     justify-content: space-between;
     gap: 12px;
   }
+  /* Filters and notes stay together on the left; .toolbar-push sends one action to the right edge. */
+  .toolbar-start {
+    justify-content: flex-start;
+    gap: 12px 16px;
+  }
+  .toolbar-start > .toolbar-push {
+    margin-left: auto;
+  }
   .field-label {
     display: block;
     margin-bottom: 4px;

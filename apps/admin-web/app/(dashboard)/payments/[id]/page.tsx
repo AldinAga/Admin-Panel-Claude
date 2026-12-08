@@ -36,11 +36,11 @@ function PaymentBody({ payment }: { payment: Payment }) {
 
   return (
     <div className="space-y-4">
-      <div className="toolbar">
+      <div className="toolbar toolbar-start">
         <StatusBadge status={payment.status} />
         {payment.source === 'bank_import' && payment.bankLineId && <span className="text-sm text-soft">Proknjiženo iz bankovnog izvoda.</span>}
         {can(me, 'invoice.write') && payment.status === 'posted' && (
-          <button type="button" onClick={() => setReversing(true)} className="btn-glass-danger">
+          <button type="button" onClick={() => setReversing(true)} className="btn-glass-danger toolbar-push">
             Poništi uplatu
           </button>
         )}
