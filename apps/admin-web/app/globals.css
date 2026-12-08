@@ -1508,6 +1508,8 @@ input[type='radio'] {
     overflow: hidden;
   }
   .data-scroll {
+    /* Positioned so an absolutely placed .sr-only cell label stays inside the scroller instead of widening the page. */
+    position: relative;
     max-width: 100%;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
