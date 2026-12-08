@@ -62,7 +62,7 @@ function PaymentBody({ payment }: { payment: Payment }) {
               <thead>
                 <tr>
                   <th scope="col">Faktura</th>
-                  <th scope="col" className="text-right">Iznos</th>
+                  <th scope="col" className="num">Iznos</th>
                 </tr>
               </thead>
               <tbody>
@@ -73,7 +73,7 @@ function PaymentBody({ payment }: { payment: Payment }) {
                         {a.invoiceNumber}
                       </Link>
                     </td>
-                    <td className="text-right tabular-nums">{money(a.amountMinor)}</td>
+                    <td className="num tabular">{money(a.amountMinor)}</td>
                   </tr>
                 ))}
               </tbody>

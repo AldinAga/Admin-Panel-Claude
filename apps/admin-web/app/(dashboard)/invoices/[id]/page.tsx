@@ -250,7 +250,7 @@ function InvoiceBody({ invoice }: { invoice: InvoiceDetail }) {
               </button>
               {copyStatus('reference')}
             </dd>
-            <dd className="text-sm opacity-70">
+            <dd className="text-sm text-soft">
               Na nalogu za uplatu upišite {REFERENCE_MODEL} u polje „model“, a {reference} u polje „poziv na broj“.
             </dd>
           </div>
