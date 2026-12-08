@@ -182,13 +182,26 @@ export class PaymentsService {
     const today = (await this.db.execute<{ d: string }>(sql`SELECT (now() AT TIME ZONE 'Europe/Belgrade')::date::text AS d`)).rows[0].d;
     if (b.receivedOn > today) throw unprocessable('Datum prijema ne može biti u budućnosti.');
 
-    const posted = await withTransaction(this.db, (tx) =>
-      postPayment(
+    const posted = await withTransaction(this.db, async (tx) => {
+      // F6: a pure-credit payment has no invoice to fail on over_allocation, so a retry or a second tab would
+      // double it. Serialise per client (this tx holds no invoice lock yet, so lock order is intact), then refuse
+      // an identical posted payment from the last minute.
+      if (allocations.length === 0) {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${'payment-dup:' + (b.clientId as string).toLowerCase()}, 0))`);
+        const dup = await tx.execute(sql`
+          SELECT 1 FROM payment
+          WHERE client_id = ${b.clientId} AND amount_minor = ${amountMinor} AND currency = ${b.currency} AND received_on = ${b.receivedOn}::date
+            AND reference = ${reference} AND source = 'manual' AND status = 'posted' AND created_at > now() - interval '1 minute'
+            AND NOT EXISTS (SELECT 1 FROM payment_allocation a WHERE a.payment_id = payment.id)
+          LIMIT 1`);
+        if (dup.rows.length > 0) throw new DomainError('duplicate_payment', 'Identična uplata je upravo uneta. Proverite listu uplata.', 409);
+      }
+      return postPayment(
         tx,
         { source: 'manual', clientId: b.clientId as string, amountMinor, currency: b.currency as Currency, receivedOn: b.receivedOn as string, reference, note, allocations },
         actor,
-      ),
-    );
+      );
+    });
     return { ...(await this.load(this.db, posted.id)), periodElapsed: posted.periodElapsed };
   }
 
