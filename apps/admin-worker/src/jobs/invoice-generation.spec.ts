@@ -7,7 +7,7 @@ import { resetDb, setupTestDb } from '../../../admin-api/test/db-harness';
 import { issueInvoice } from '../../../admin-api/src/billing/invoice-issuer';
 import { parseBillingConfig } from '../../../admin-api/src/config';
 import { JOBS, runDueJobs } from '../jobs';
-import { generateInvoices } from './invoice-generation';
+import { generateInvoices, resetGenerationBackoff } from './invoice-generation';
 
 const inDays = (n: number) => new Date(Date.now() + n * 86_400_000);
 
@@ -25,6 +25,7 @@ describe('generateInvoices (real PG)', () => {
   beforeEach(async () => {
     Logger.overrideLogger(false);
     await resetDb(db);
+    resetGenerationBackoff();
   });
   afterEach(async () => {
     jest.restoreAllMocks();
@@ -120,6 +121,29 @@ describe('generateInvoices (real PG)', () => {
     expect(rows.map((r) => r.suffix)).toEqual([1, 2]);
     expect(error).toHaveBeenCalledTimes(1);
     expect(String(error.mock.calls[0][0])).toContain(bad.subscriptionId);
+  });
+
+  it('F8: a subscription that keeps failing backs off and does not starve the ones behind it', async () => {
+    const bad = await seedBillable(db, { periodEnd: inDays(4) });
+    const good = await seedBillable(db, { periodEnd: inDays(5) });
+    await db.execute(
+      sql.raw(`CREATE FUNCTION p4_fail_invoice() RETURNS trigger LANGUAGE plpgsql AS $fn$
+        BEGIN
+          IF NEW.subscription_id = '${bad.subscriptionId}' THEN RAISE EXCEPTION 'forced failure'; END IF;
+          RETURN NEW;
+        END $fn$`),
+    );
+    await db.execute(sql.raw(`CREATE TRIGGER p4_fail_invoice BEFORE INSERT ON invoice FOR EACH ROW EXECUTE FUNCTION p4_fail_invoice()`));
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+    // Batch of 1: the bad subscription is first by period end and fills the whole batch.
+    expect(await generateInvoices(db, ON, 1)).toBe(0);
+    expect(await generateInvoices(db, ON, 1)).toBe(1);
+    const rows = (await db.execute<{ subscription_id: string }>(sql`SELECT subscription_id FROM invoice`)).rows;
+    expect(rows.map((r) => r.subscription_id)).toEqual([good.subscriptionId]);
+    // Backed off: the failing one was tried once, not on every run.
+    expect(await generateInvoices(db, ON, 1)).toBe(0);
+    expect(error).toHaveBeenCalledTimes(1);
   });
 
   it('I1/B25: a manual issue holding one subscription does not deadlock with a batch, and the batch does not hold the counter', async () => {

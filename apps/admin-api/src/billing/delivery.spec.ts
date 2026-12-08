@@ -87,6 +87,20 @@ describe('invoice delivery (claim, send, record)', () => {
     expect(audits.rows[0]).toMatchObject({ before: { status: 'sending' }, after: { status: expect.stringMatching(/sent|ready/) } });
   });
 
+  it('F5: an invoice voided while its email is in flight is flagged sent_after_void and audited', async () => {
+    const id = await seed({ sef: 'not_applicable' });
+    await db.execute(sql`UPDATE invoice SET pdf_status = 'ready', pdf_ref = 'p' WHERE id = ${id}`);
+    const providers: Providers = {
+      sef: { send: async () => ({ sefId: 'x' }) },
+      pdf: { render: async () => ({ ref: 'p' }) },
+      mailer: { send: async () => { await db.execute(sql`UPDATE invoice SET status = 'void', voided_at = now(), void_reason = 'r' WHERE id = ${id}`); } },
+    };
+    await cycle(providers);
+    expect(await row(id)).toMatchObject({ email_status: 'sent', email_error: 'sent_after_void' });
+    const { rows } = await db.execute<{ action: string }>(sql`SELECT action FROM audit_event WHERE entity_id = ${id} AND action = 'invoice.email_sent_after_void'`);
+    expect(rows).toHaveLength(1);
+  });
+
   it('Noop providers: nothing is ever reported as sent', async () => {
     const ids = [await seed(), await seed(), await seed()];
     const hasEmailLess = await seed({ sef: 'not_applicable', email: 'not_applicable' });
