@@ -264,8 +264,43 @@ describe('payments (e2e)', () => {
     expect(summary.body.currencies).toEqual([{ currency: 'RSD', openMinor: 0, overdueMinor: 0, creditMinor: 77_000 }]);
   });
 
+  describe('F6: duplicate unallocated manual payment', () => {
+    it('refuses the same client, amount, currency, date and reference within a minute, with 409 and nothing written', async () => {
+      const b = await seedBillable(db);
+      expect((await pay(finance, b, 50_000, [], { reference: 'KES-1' })).status).toBe(201);
+      const res = await pay(finance, b, 50_000, [], { reference: 'KES-1' });
+      expect([res.status, res.body.code]).toEqual([409, 'duplicate_payment']);
+      expect(await rowsOf('payment')).toBe(1);
+      expect(await auditCount('payment.post')).toBe(1);
+    });
+
+    it('lets a different amount or reference through, and a reversed twin does not block a repost', async () => {
+      const b = await seedBillable(db);
+      const first = await pay(finance, b, 50_000, [], { reference: 'KES-1' });
+      expect((await pay(finance, b, 50_001, [], { reference: 'KES-1' })).status).toBe(201);
+      expect((await pay(finance, b, 50_000, [], { reference: 'KES-2' })).status).toBe(201);
+      await http().post(`/admin/v1/payments/${first.body.id}/reverse`).set('Authorization', `Bearer ${finance.token}`)
+        .set('X-TOTP', await totpFor(finance.op.totpSecret)).send({ reason: 'Greška' }).expect(200);
+      expect((await pay(finance, b, 50_000, [], { reference: 'KES-1' })).status).toBe(201);
+    });
+
+    it('two simultaneous identical requests create exactly one payment', async () => {
+      const b = await seedBillable(db);
+      const res = await Promise.all([pay(finance, b, 50_000, [], { reference: 'KES-1' }), pay(finance, b, 50_000, [], { reference: 'KES-1' })]);
+      expect(res.map((r) => r.status).sort()).toEqual([201, 409]);
+      expect(await rowsOf('payment')).toBe(1);
+    });
+
+    it('an older identical payment (over a minute) is a new payment', async () => {
+      const b = await seedBillable(db);
+      expect((await pay(finance, b, 50_000, [], { reference: 'KES-1' })).status).toBe(201);
+      await db.execute(sql`UPDATE payment SET created_at = created_at - interval '2 minutes'`);
+      expect((await pay(finance, b, 50_000, [], { reference: 'KES-1' })).status).toBe(201);
+    });
+  });
+
   describe('reverse', () => {
-    const reverse = async (w: Who, id: string, withTotp = true, body: object = { reason: 'Pogrešan iznos' }) => {
+    const reverse =async (w: Who, id: string, withTotp = true, body: object = { reason: 'Pogrešan iznos' }) => {
       const r = http().post(`/admin/v1/payments/${id}/reverse`).set('Authorization', `Bearer ${w.token}`);
       if (withTotp) r.set('X-TOTP', await totpFor(w.op.totpSecret));
       return r.send(body);
