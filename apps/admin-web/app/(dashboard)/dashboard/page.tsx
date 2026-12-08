@@ -104,6 +104,31 @@ export default function DashboardPage() {
     <div className="dash">
       {/* The top bar shows this title too, so the heading is visually hidden; it is the page's one h1, present while loading. */}
       <h1 className="page-title-sr">Kontrolna tabla</h1>
+      {me && (
+        <section
+          aria-label="Dobrodošlica"
+          className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-[var(--r-card)] border border-[var(--border-strong)] bg-[var(--surface)] px-5 py-4"
+        >
+          <p className="m-0 text-lg font-bold text-[var(--text)]">Dobro došli, {me.name}</p>
+          <div className="flex flex-wrap gap-2">
+            {can(me, 'client.read') && (
+              <Link href="/clients" className="btn-glass btn-glass-primary">
+                Klijenti
+              </Link>
+            )}
+            {can(me, 'client.read') && (
+              <Link href="/invoices" className="btn-glass">
+                Fakture
+              </Link>
+            )}
+            {can(me, 'installation.read') && (
+              <Link href="/fleet" className="btn-glass">
+                Flota
+              </Link>
+            )}
+          </div>
+        </section>
+      )}
       <DataState isLoading={isLoading} error={error} isEmpty={!data} onRetry={() => void refetch()}>
         {data && (
           <>
@@ -185,6 +210,22 @@ export default function DashboardPage() {
                 }
               />
             </section>
+
+            <details className="rounded-[var(--r-card)] border border-[var(--border-strong)] bg-[var(--surface)]">
+              <summary className="flex min-h-[52px] cursor-pointer items-center px-5 font-semibold text-[var(--text)]">Kako se računa</summary>
+              <div className="grid gap-1.5 px-5 pb-4 text-[var(--text-muted)]">
+                <p>
+                  <b className="text-[var(--text)]">Aktivni klijenti</b> su klijenti koji nisu arhivirani.
+                </p>
+                <p>
+                  <b className="text-[var(--text)]">Pretplate u radu</b> su probne, aktivne i one koje kasne s plaćanjem. Suspendovane se ne broje.
+                </p>
+                <p>
+                  <b className="text-[var(--text)]">Aktivne instalacije</b>: instalacija je utihnula kad nema signala duže od{' '}
+                  {data.installations.silentAfterMinutes} min.
+                </p>
+              </div>
+            </details>
 
             <section className="row2">
               <Panel
