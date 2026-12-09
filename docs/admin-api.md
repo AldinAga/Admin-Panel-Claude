@@ -231,7 +231,7 @@ are described under "Operator read endpoints" and below each write.
 ### Plans (`plan.write`; reads `plan.read`)
 
 - `POST /admin/v1/products/:productId/plans`: `name` (1 to 200), `priceMinor` (integer of minor units, 0 or more, else
-  `422 invalid_price`), `currency` (`RSD` or `EUR`), `period` (`month` or `year`) required; `modules` (list of module keys,
+  `422 invalid_price`), `currency` (`RSD` only; `EUR` answers `422`, and PATCH may keep an old plan's EUR but not move a plan to it), `period` (`month` or `year`) required; `modules` (list of module keys,
   default empty), `limits` (object of key to integer 0 or more, or `null` for unlimited; `422 invalid_limit`),
   `trialDays` (0 to 365, default 0), `active` (default `true`) optional. The plan must be a valid grant on its own:
   `422` with `unknown_module`, `core_module_removed`, `module_dependency`, `invalid_limit` or `unknown_limit`.
@@ -610,7 +610,7 @@ issueDate, dueDate, currency, netMinor, vatMinor, totalMinor, paidMinor, status,
 pdfStatus, emailStatus, createdAt`. `InvoiceDetail` adds `vatRateBp, vatNote, buyer, seller, sefId, pdfError,
 emailError, voidedAt, voidReason, paidAt, lines[{ position, description, quantity, unitPriceMinor, netMinor }],
 allocations[{ paymentId, amountMinor, receivedOn, paymentStatus }], notices[{ kind, day, error, createdAt }]`.
-`paidMinor` and `overdue` are computed on every read. `reference` is the 11 digits without the model.
+`paidMinor` and `overdue` are computed on every read. `reference` is the digits without the model: 17 for new invoices (control, 6-digit client number, `YYYYNNNNN`), 11 for older ones. `seller.paymentCode` is the payment code frozen at issue time. A plan in another currency than RSD answers `422 currency_not_supported` on `POST /invoices`.
 
 `confirmDuplicateRisk`: SEF may already hold an invoice whose send ended `outcome_unknown`. A retry can then create
 a duplicate there. The operator must check SEF first and send `"confirmDuplicateRisk": true`. Without it the answer is
@@ -713,7 +713,7 @@ Besides the outbox, the worker runs eight periodic jobs. Each runs in its own tr
 | `silent-installations`   | 1 minute   | Marks silent installations (`silentSince`, a `silent` event and audit), clears the mark when a heartbeat has arrived since (a `recovered` event), and clears the mark of installations that are no longer active without an event. |
 | `heartbeat-retention`    | 1 hour     | Summarises raw heartbeats per installation and UTC day, deletes raw rows older than 90 days only once their day is summarised, and deletes daily rows older than 730 days. |
 | `crash-report-retention` | 1 hour     | Deletes crash reports older than 90 days.                                    |
-| `invoice-generation`     | 1 hour     | Phase 4. Only when `BILLING_AUTO_INVOICE=true` and the seller is set: issues the next-period invoice for subscriptions whose period ends within `BILLING_LEAD_DAYS` (or ended less than the product's `graceDays` ago). At most 100 per run, one transaction per subscription. Audit `invoice.issue` with actor `system`. |
+| `invoice-generation`     | 1 hour     | Phase 4. Only when `BILLING_AUTO_INVOICE=true` and the seller is set: issues the next-period invoice for RSD subscriptions from the `BILLING_ISSUE_DAY` (15th) of the month before the period starts, Belgrade time (or whose period ended less than the product's `graceDays` ago). At most 100 per run, one transaction per subscription. Audit `invoice.issue` with actor `system`. |
 | `invoice-delivery`       | 1 minute   | Phase 4. Claims up to 10 pending invoices per channel (SEF, PDF, email), calls the provider after the claim commits, records the outcome. A claim stuck in `sending` for 15 minutes becomes `failed` with `outcome_unknown`. With the Noop providers every channel ends `failed`. |
 | `invoice-reminders`      | 24 hours   | Phase 4. For overdue `issued` invoices whose client has an email: at most 3 reminders, at least 7 days apart, one `invoice_notice` row per invoice and Belgrade day. 100 invoices per run. |
 
