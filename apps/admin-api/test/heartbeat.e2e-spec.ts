@@ -73,11 +73,17 @@ describe('POST /v1/heartbeat, phase 3 (e2e)', () => {
       await tx.execute(sql`SELECT 1 FROM installation WHERE id = ${i.installationId} FOR NO KEY UPDATE`);
       pending = beat(i, { version: '1.4.2' }).then((r) => r);
       // Wait until the beat is really blocked on our row lock (not just slow to start).
-      for (let n = 0; n < 100; n++) {
+      let blocked = false;
+      for (let n = 0; n < 100 && !blocked; n++) {
+        // pg_stat_activity is snapshotted on first read inside a transaction; without clearing it the
+        // loop keeps seeing the first answer and never notices the beat waiting (review minor 10).
+        await tx.execute(sql`SELECT pg_stat_clear_snapshot()`);
         const { rows } = await tx.execute(sql`SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE 'update "installation"%'`);
-        if (rows.length > 0) break;
-        await new Promise((r) => setTimeout(r, 50));
+        blocked = rows.length > 0;
+        if (!blocked) await new Promise((r) => setTimeout(r, 50));
       }
+      // Without this the test passes when the beat never waited, and then proves nothing about the lock.
+      expect(blocked).toBe(true);
       await new Promise((r) => setTimeout(r, 100));
       await tx.execute(sql`UPDATE installation SET silent_since = clock_timestamp() WHERE id = ${i.installationId}`);
     });
