@@ -14,7 +14,7 @@ interface PostPaymentCommon {
 
 export type PostPaymentInput = PostPaymentCommon &
   (
-    | { source: 'manual'; amountMinor: number; currency: Currency; receivedOn: string; reference: string }
+    | { source: 'manual'; amountMinor: number; currency: Currency; receivedOn: string; reference: string; forced?: boolean }
     // Amount, currency, date and reference come from the bank line, never from the caller.
     | { source: 'bank_import'; bankLineId: string }
   );
@@ -177,7 +177,7 @@ export async function postPayment(tx: Tx, input: PostPaymentInput, actor: Actor)
     entityType: 'payment',
     entityId: paymentId,
     before: null,
-    after: { clientId: input.clientId, amountMinor, currency, receivedOn, source: input.source, bankLineId, allocations, invoicesPaid: newlyPaid },
+    after: { clientId: input.clientId, amountMinor, currency, receivedOn, source: input.source, bankLineId, allocations, invoicesPaid: newlyPaid, ...(input.source === 'manual' && input.forced ? { forced: true } : {}) },
     ip: actor.ip,
   });
   return { id: paymentId, periodElapsed };

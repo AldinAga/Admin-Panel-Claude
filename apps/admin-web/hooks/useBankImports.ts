@@ -79,10 +79,13 @@ export function useBankLineActions(importId: string) {
         void invalidateBilling(queryClient);
       }
     },
-    async postExact() {
-      const result = await api('POST', `${base}/post-exact`, { schema: postExactResultSchema });
-      invalidateBilling(queryClient);
-      return result;
+    /** One batch of at most 500 lines; `after` continues where the previous batch's `next` stopped. */
+    async postExact(after?: number) {
+      try {
+        return await api('POST', `${base}/post-exact${after === undefined ? '' : `?after=${after}`}`, { schema: postExactResultSchema });
+      } finally {
+        void invalidateBilling(queryClient);
+      }
     },
   };
 }

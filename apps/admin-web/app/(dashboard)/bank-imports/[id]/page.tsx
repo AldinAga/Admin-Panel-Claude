@@ -81,11 +81,20 @@ function LineList({ importId, status }: { importId: string; status: BankLineStat
     if (exactPending) return;
     setExactPending(true);
     setNotice(null);
+    // The server posts at most 500 lines per call and hands back where to continue.
+    const total: PostExactResult = { posted: 0, failed: [], next: null };
     try {
-      setExact(await actions.postExact());
+      let after: number | undefined;
+      do {
+        const part = await actions.postExact(after);
+        total.posted += part.posted;
+        total.failed.push(...part.failed);
+        after = part.next ?? undefined;
+      } while (after !== undefined);
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : 'Knjiženje nije uspelo.');
+      setNotice(`${err instanceof Error ? err.message : 'Knjiženje nije uspelo.'}${total.posted > 0 ? ` Do prekida je proknjiženo: ${total.posted}.` : ''}`);
     } finally {
+      if (total.posted > 0 || total.failed.length > 0) setExact(total);
       setExactPending(false);
       setExactLines(null);
     }
@@ -246,6 +255,7 @@ function LineList({ importId, status }: { importId: string; status: BankLineStat
             <p>
               {`Proknjižiće se ${stavki(exactLines?.length ?? 0)} ovog izvoda, ukupno ${[...totals].map(([cur, minor]) => formatMoney(minor, cur as BankLine['currency'])).join(' i ')}.`}
             </p>
+            {(exactLines?.length ?? 0) > 500 && <p>Izvod ima više od 500 tačnih stavki, pa se knjiži u koracima po 500.</p>}
             <p>Svako knjiženje produžava pretplatu. Poništavanje uplate kasnije ne vraća produženi period.</p>
           </>
         }

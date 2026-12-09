@@ -36,6 +36,8 @@ export interface PaymentCreated extends Payment {
 export interface PostExactResult {
   posted: number;
   failed: Array<{ lineId: string; code: string }>;
+  // Set when the import has more exact lines after this batch: call again with `?after=<next>`.
+  next: number | null;
 }
 
 export interface BillingSummary {
@@ -49,7 +51,7 @@ const MAX_AMOUNT = 10_000_000_000_000; // 10^13 minor units
 const POST_EXACT_MAX = 500; // exact lines one post-exact call may post
 const PAGE_DEFAULT = 25;
 const PAGE_MAX = 100;
-const BODY_FIELDS = ['clientId', 'amountMinor', 'currency', 'receivedOn', 'reference', 'note', 'allocations'] as const;
+const BODY_FIELDS = ['clientId', 'amountMinor', 'currency', 'receivedOn', 'reference', 'note', 'allocations', 'force'] as const;
 
 const notFound = () => new DomainError('payment_not_found', 'Uplata nije pronađena.', 404);
 const badQuery = (message: string) => new DomainError('validation_error', message, 400);
@@ -179,6 +181,8 @@ export class PaymentsService {
     const reference = b.reference === undefined || b.reference === null ? '' : requiredText('reference', b.reference, 200);
     const note = b.note === undefined || b.note === null || b.note === '' ? '' : requiredText('note', b.note, 500);
     const allocations = allocationsOf(b.allocations);
+    if (b.force !== undefined && typeof b.force !== 'boolean') throw unprocessable('Polje "force" mora biti true ili false.');
+    const forced = b.force === true;
     // Belgrade "today" from the database clock (B24): a payment cannot be received tomorrow.
     const today = (await this.db.execute<{ d: string }>(sql`SELECT (now() AT TIME ZONE 'Europe/Belgrade')::date::text AS d`)).rows[0].d;
     if (b.receivedOn > today) throw unprocessable('Datum prijema ne može biti u budućnosti.');
@@ -186,8 +190,8 @@ export class PaymentsService {
     const posted = await withTransaction(this.db, async (tx) => {
       // F6: a pure-credit payment has no invoice to fail on over_allocation, so a retry or a second tab would
       // double it. Serialise per client (this tx holds no invoice lock yet, so lock order is intact), then refuse
-      // an identical posted payment from the last minute.
-      if (allocations.length === 0) {
+      // an identical posted payment from the last minute, unless the operator says it is deliberate (`force`, audited).
+      if (allocations.length === 0 && !forced) {
         await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${'payment-dup:' + (b.clientId as string).toLowerCase()}, 0))`);
         const dup = await tx.execute(sql`
           SELECT 1 FROM payment
@@ -199,7 +203,7 @@ export class PaymentsService {
       }
       return postPayment(
         tx,
-        { source: 'manual', clientId: b.clientId as string, amountMinor, currency: b.currency as Currency, receivedOn: b.receivedOn as string, reference, note, allocations },
+        { source: 'manual', clientId: b.clientId as string, amountMinor, currency: b.currency as Currency, receivedOn: b.receivedOn as string, reference, note, allocations, forced },
         actor,
       );
     });
@@ -231,21 +235,25 @@ export class PaymentsService {
 
   // B14 and B25: each line in its own transaction, so a failure never blocks the rest and no invoice
   // lock is held across lines.
-  async postExact(importId: string, actor: Actor): Promise<PostExactResult> {
-    const result: PostExactResult = { posted: 0, failed: [] };
+  async postExact(importId: string, actor: Actor, afterRaw?: unknown): Promise<PostExactResult> {
+    const result: PostExactResult = { posted: 0, failed: [], next: null };
+    const after = afterRaw === undefined ? 0 : /^\d{1,9}$/.test(String(afterRaw)) ? Number(afterRaw) : -1;
+    if (after < 0) throw badQuery('Parametar "after" nije ispravan.');
     if (!isUuid(importId)) return result;
     // F10: match_exact was computed at import time; the open amount is read again here, and the line must still pay it in full.
-    const { rows } = await this.db.execute<{ id: string; amount_minor: string; invoice_id: string; client_id: string; open_minor: string }>(sql`
-      SELECT l.id, l.amount_minor::text AS amount_minor, i.id AS invoice_id, i.client_id,
+    const { rows } = await this.db.execute<{ id: string; line_no: number; amount_minor: string; invoice_id: string; client_id: string; open_minor: string }>(sql`
+      SELECT l.id, l.line_no, l.amount_minor::text AS amount_minor, i.id AS invoice_id, i.client_id,
              (i.total_minor - coalesce((SELECT sum(a.amount_minor) FROM payment_allocation a JOIN payment p ON p.id = a.payment_id
                                         WHERE a.invoice_id = i.id AND p.status = 'posted'), 0))::text AS open_minor
       FROM bank_statement_line l JOIN invoice i ON i.id = l.suggested_invoice_id
-      WHERE l.import_id = ${importId} AND l.status = 'suggested' AND l.match_exact
+      WHERE l.import_id = ${importId} AND l.status = 'suggested' AND l.match_exact AND l.line_no > ${after}
       ORDER BY l.line_no
       LIMIT ${POST_EXACT_MAX + 1}`);
-    // One request posts every line in its own transaction: bound it, and refuse before posting anything.
+    // One request posts at most POST_EXACT_MAX lines, each in its own transaction. `next` is the line to pass as
+    // `after` for the rest (lines that stay suggested after a failure are skipped by `after`, so the walk ends).
     if (rows.length > POST_EXACT_MAX) {
-      throw new DomainError('post_exact_too_many', `Izvod ima više od ${POST_EXACT_MAX} tačnih stavki; knjižite ih pojedinačno ili podelite izvod.`, 422);
+      rows.length = POST_EXACT_MAX;
+      result.next = rows[POST_EXACT_MAX - 1].line_no;
     }
     for (const line of rows) {
       if (safeInt(line.amount_minor) !== safeInt(line.open_minor)) {

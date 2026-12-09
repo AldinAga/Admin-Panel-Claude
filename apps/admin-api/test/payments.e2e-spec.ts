@@ -291,6 +291,24 @@ describe('payments (e2e)', () => {
       expect(await rowsOf('payment')).toBe(1);
     });
 
+    it('force: true records a deliberate identical payment and the audit says it was forced', async () => {
+      const b = await seedBillable(db);
+      expect((await pay(finance, b, 50_000, [], { reference: 'KES-1' })).status).toBe(201);
+      const res = await pay(finance, b, 50_000, [], { reference: 'KES-1', force: true });
+      expect(res.status).toBe(201);
+      expect(await rowsOf('payment')).toBe(2);
+      const forced = (await db.execute<{ after: { forced?: boolean } }>(sql`SELECT after FROM audit_event WHERE action = 'payment.post' AND entity_id = ${res.body.id}`)).rows;
+      expect(forced[0].after.forced).toBe(true);
+      const plain = (await db.execute<{ after: { forced?: boolean } }>(sql`SELECT after FROM audit_event WHERE action = 'payment.post' AND entity_id <> ${res.body.id}`)).rows;
+      expect(plain[0].after.forced).toBeUndefined();
+    });
+
+    it('force must be a boolean', async () => {
+      const b = await seedBillable(db);
+      const res = await pay(finance, b, 50_000, [], { force: 'yes' });
+      expect([res.status, res.body.code]).toEqual([422, 'validation_error']);
+    });
+
     it('an older identical payment (over a minute) is a new payment', async () => {
       const b = await seedBillable(db);
       expect((await pay(finance, b, 50_000, [], { reference: 'KES-1' })).status).toBe(201);
@@ -438,7 +456,7 @@ describe('payments (e2e)', () => {
 
       const res = await http().post(`/admin/v1/bank-imports/${l1.importId}/post-exact`).set('Authorization', `Bearer ${finance.token}`);
       expect(res.status).toBe(200);
-      expect(res.body).toEqual({ posted: 2, failed: [{ lineId: l3, code: 'invoice_not_open' }] });
+      expect(res.body).toEqual({ posted: 2, failed: [{ lineId: l3, code: 'invoice_not_open' }], next: null });
       const statuses = Object.fromEntries(
         (await db.execute<{ id: string; status: string }>(sql`SELECT id, status FROM bank_statement_line WHERE import_id = ${l1.importId}`)).rows.map((r) => [r.id, r.status]),
       );
@@ -450,16 +468,23 @@ describe('payments (e2e)', () => {
   });
 
   describe('post-exact cap per call', () => {
-    it('more than 500 exact lines in one import is 422 post_exact_too_many and nothing is posted', async () => {
+    it('more than 500 exact lines: a call handles the first 500 and says where to continue, `after` handles the rest', async () => {
       const b = await seedBillable(db);
       const inv = await seedIssuedInvoice(db, { subscriptionId: b.subscriptionId, totalMinor: 10_000 });
       const first = await seedBankImportLine(db, finance.op.id, { amountMinor: 10_000, reference: inv.reference, status: 'suggested', suggestedInvoiceId: inv.invoiceId, matchExact: true });
       await db.execute(sql`INSERT INTO bank_statement_line (import_id, line_no, booked_on, amount_minor, currency, reference, fingerprint, status, suggested_invoice_id, match_exact)
         SELECT ${first.importId}, n + 1, (now() AT TIME ZONE 'Europe/Belgrade')::date, 10000, 'RSD', 'r', gen_random_uuid()::text, 'suggested', ${inv.invoiceId}, true
         FROM generate_series(1, 500) AS n`);
-      const res = await http().post(`/admin/v1/bank-imports/${first.importId}/post-exact`).set('Authorization', `Bearer ${finance.token}`);
-      expect([res.status, res.body.code]).toEqual([422, 'post_exact_too_many']);
-      expect(await rowsOf('payment')).toBe(0);
+      const url = `/admin/v1/bank-imports/${first.importId}/post-exact`;
+      const one = await http().post(url).set('Authorization', `Bearer ${finance.token}`);
+      expect(one.status).toBe(200);
+      expect(one.body.posted + one.body.failed.length).toBe(500);
+      expect(one.body.next).toBe(await count(sql`SELECT max(line_no) AS n FROM (SELECT line_no FROM bank_statement_line WHERE import_id = ${first.importId} ORDER BY line_no LIMIT 500) t`));
+      const two = await http().post(`${url}?after=${one.body.next}`).set('Authorization', `Bearer ${finance.token}`);
+      expect(two.status).toBe(200);
+      expect(two.body.next).toBeNull();
+      expect(two.body.posted + two.body.failed.length).toBe(1);
+      expect((await http().post(`${url}?after=abc`).set('Authorization', `Bearer ${finance.token}`)).status).toBe(400);
     });
 
     it('exactly 500 exact lines is still accepted', async () => {
@@ -471,6 +496,7 @@ describe('payments (e2e)', () => {
         FROM generate_series(1, 499) AS n`);
       const res = await http().post(`/admin/v1/bank-imports/${first.importId}/post-exact`).set('Authorization', `Bearer ${finance.token}`);
       expect(res.status).toBe(200);
+      expect(res.body.next).toBeNull();
       expect(res.body.posted).toBe(1); // the invoice is paid by the first line; the other 499 fail alone
       expect(res.body.failed).toHaveLength(499);
     });
@@ -487,7 +513,7 @@ describe('payments (e2e)', () => {
       await db.execute(sql`UPDATE payment SET status = 'reversed', reversed_at = now(), reverse_reason = 'test' WHERE id = ${earlier.paymentId}`);
       const res = await http().post(`/admin/v1/bank-imports/${line.importId}/post-exact`).set('Authorization', `Bearer ${finance.token}`);
       expect(res.status).toBe(200);
-      expect(res.body).toEqual({ posted: 0, failed: [{ lineId: line.lineId, code: 'amount_mismatch' }] });
+      expect(res.body).toEqual({ posted: 0, failed: [{ lineId: line.lineId, code: 'amount_mismatch' }], next: null });
       expect(await rowsOf('payment')).toBe(1);
       expect(await count(sql`SELECT count(*) AS n FROM bank_statement_line WHERE id = ${line.lineId} AND status = 'suggested'`)).toBe(1);
     });

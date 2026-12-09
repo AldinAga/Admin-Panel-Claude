@@ -62,6 +62,7 @@ const STATUSES: Record<string, StatusInfo> = {
   provider_error: { label: 'Greška dobavljača', tone: 'bad' },
   invoice_void: { label: 'Faktura je stornirana', tone: 'neutral' },
   invoice_not_issued: { label: 'Faktura nije izdata', tone: 'warn' },
+  sent_after_void: { label: 'Poslato nakon storniranja', tone: 'warn' },
 };
 
 export function statusLabel(status: string | null | undefined): string {

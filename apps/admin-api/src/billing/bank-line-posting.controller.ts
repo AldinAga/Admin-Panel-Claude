@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, HttpCode, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { OperatorAuthGuard, OperatorRequest } from '../operators/operator-auth.guard';
 import { Actor } from '../operators/operators.service';
 import { RequirePermission } from '../operators/permissions';
@@ -24,7 +24,7 @@ export class BankLinePostingController {
   @Post('bank-imports/:id/post-exact')
   @HttpCode(200)
   @RequirePermission('invoice.write')
-  postExact(@Param('id') id: string, @Req() req: OperatorRequest) {
-    return this.payments.postExact(id, actorOf(req));
+  postExact(@Param('id') id: string, @Query('after') after: unknown, @Req() req: OperatorRequest) {
+    return this.payments.postExact(id, actorOf(req), after);
   }
 }
