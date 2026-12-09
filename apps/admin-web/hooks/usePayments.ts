@@ -7,15 +7,18 @@ import { invoicePageSchema, paymentPageSchema, paymentSchema } from '@/lib/schem
 
 export type PaymentStatusFilter = 'posted' | 'reversed' | '';
 
-export interface PaymentInput {
+interface PaymentInputBase {
   clientId: string;
-  amountMinor: number;
-  currency: 'RSD' | 'EUR';
   receivedOn: string;
   reference?: string;
   note?: string;
   allocations: { invoiceId: string; amountMinor: number }[];
 }
+
+/** RSD: the amount. EUR (cash): the EUR amount and the NBS rate; the server derives the RSD amount. */
+export type PaymentInput =
+  | (PaymentInputBase & { currency: 'RSD'; amountMinor: number })
+  | (PaymentInputBase & { currency: 'EUR'; eurMinor: number; nbsRate: string });
 
 export function usePayments(clientId: string, status: PaymentStatusFilter, cursor?: string) {
   const params = new URLSearchParams();

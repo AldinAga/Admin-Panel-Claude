@@ -5,6 +5,7 @@ import { FormField } from '@/components/FormField';
 import { ModalShell, actionsClass, inputClass, primaryButtonClass, secondaryButtonClass } from '@/components/ModalShell';
 import { useClient, useClientSearch, useClients } from '@/hooks/useClients';
 import { useCreatePayment, useOpenInvoices } from '@/hooks/usePayments';
+import { deriveRsdMinor, parseNbsRate } from '@/lib/eur-cash';
 import { belgradeDay, formatDate } from '@/lib/format';
 import { formatMoney, toMinor } from '@/lib/money';
 import type { InvoiceListItem, Payment } from '@/lib/schemas';
@@ -171,6 +172,15 @@ function readAmount(raw: string): { minor: number | null; error: string | null }
   }
 }
 
+/** The preview must never throw while the operator is typing. */
+function safeDerive(eurMinor: number, rateE4: bigint): number | null {
+  try {
+    return deriveRsdMinor(eurMinor, rateE4);
+  } catch {
+    return null;
+  }
+}
+
 export function PaymentDialog({
   onClose,
   onCreated,
@@ -185,6 +195,7 @@ export function PaymentDialog({
   const [clientId, setClientId] = useState(initialClientId);
   const [amount, setAmount] = useState('');
   const [currency, setCurrency] = useState<Currency>('RSD');
+  const [rate, setRate] = useState('');
   const [receivedOn, setReceivedOn] = useState(todayInput);
   const [reference, setReference] = useState('');
   const [note, setNote] = useState('');
@@ -201,15 +212,20 @@ export function PaymentDialog({
     if (prefilled.current || !initialInvoiceId || !invoices.data) return;
     const target = invoices.data.items.find((i) => i.id === initialInvoiceId);
     if (!target) return;
+    // A EUR invoice cannot be paid here any more: EUR in this form means cash in EUR, booked in RSD.
+    if (target.currency !== 'RSD') return;
     prefilled.current = true;
-    setCurrency(target.currency);
     setValues((v) => ({ ...v, [target.id]: minorToInput(openMinor(target)) }));
     setAmount((a) => (a === '' ? minorToInput(openMinor(target)) : a));
   }, [initialInvoiceId, invoices.data]);
 
+  const isEur = currency === 'EUR';
   const amountRead = readAmount(amount);
+  const rateRead = isEur && rate.trim() !== '' ? parseNbsRate(rate) : null;
+  // The amount that is allocated and credited is always RSD: the derived one for cash in EUR.
+  const rsdMinor = isEur ? (amountRead.minor !== null && amountRead.minor > 0 && rateRead?.ok ? safeDerive(amountRead.minor, rateRead.e4) : null) : amountRead.minor;
   const split = parseAllocations(values);
-  const exceeds = amountRead.minor !== null && split.sum > amountRead.minor;
+  const exceeds = rsdMinor !== null && split.sum > rsdMinor;
 
   function changeClient(id: string) {
     setClientId(id);
@@ -224,19 +240,26 @@ export function PaymentDialog({
     // An unreadable amount already shows its own message under the field.
     if (amountRead.minor === null) return setFormError(amountRead.error ? null : 'Iznos je obavezan.');
     if (amountRead.minor <= 0) return setFormError('Iznos mora biti veći od nule.');
+    const eurRate = isEur ? parseNbsRate(rate) : null;
+    // A rate that is typed but unreadable already shows its own message under the field.
+    if (eurRate && !eurRate.ok) return setFormError(rate.trim() === '' ? eurRate.error : null);
+    if (isEur && rsdMinor === null) return setFormError('Iznos u dinarima se ne može izračunati.');
     if (!receivedOn || receivedOn > todayInput()) return setFormError('Datum uplate ne može biti u budućnosti.');
     if (split.error) return setFormError(split.error);
     inFlight.current = true;
     try {
-      const payment = await create.mutateAsync({
+      const common = {
         clientId,
-        amountMinor: amountRead.minor,
-        currency,
         receivedOn,
         ...(reference.trim() ? { reference: reference.trim() } : {}),
         ...(note.trim() ? { note: note.trim() } : {}),
         allocations: split.allocations,
-      });
+      };
+      const payment = await create.mutateAsync(
+        eurRate && eurRate.ok
+          ? { ...common, currency: 'EUR', eurMinor: amountRead.minor, nbsRate: eurRate.text }
+          : { ...common, currency: 'RSD', amountMinor: amountRead.minor },
+      );
       onCreated(payment);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Uplata nije evidentirana.');
@@ -250,17 +273,22 @@ export function PaymentDialog({
       <h2>Nova uplata</h2>
       <ClientPicker value={clientId} onChange={changeClient} />
       <div className="grid gap-3 sm:grid-cols-2">
-        <FormField label="Iznos" error={amountRead.error}>
+        <FormField label={isEur ? 'Iznos u EUR' : 'Iznos'} error={amountRead.error}>
           {(p) => <input {...p} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} className={inputClass} />}
         </FormField>
         <FormField label="Valuta">
           {(p) => (
-            <select {...p} value={currency} onChange={(e) => { setCurrency(e.target.value as Currency); setValues({}); }} className={inputClass}>
+            <select {...p} value={currency} onChange={(e) => { setCurrency(e.target.value as Currency); setValues({}); setRate(''); }} className={inputClass}>
               <option value="RSD">RSD</option>
               <option value="EUR">EUR</option>
             </select>
           )}
         </FormField>
+        {isEur && (
+          <FormField label="Kurs NBS (RSD za 1 EUR)" error={rateRead && !rateRead.ok ? rateRead.error : null}>
+            {(p) => <input {...p} inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} className={inputClass} />}
+          </FormField>
+        )}
         <FormField label="Datum uplate">
           {(p) => <input {...p} type="date" max={todayInput()} value={receivedOn} onChange={(e) => setReceivedOn(e.target.value)} className={inputClass} />}
         </FormField>
@@ -271,9 +299,14 @@ export function PaymentDialog({
       <FormField label="Napomena">
         {(p) => <input {...p} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} className={inputClass} />}
       </FormField>
+      {isEur && (
+        <p className="text-sm">
+          {rsdMinor !== null ? `Iznos u dinarima: ${formatMoney(rsdMinor, 'RSD')}` : 'Iznos u dinarima: unesite iznos u EUR i kurs.'}
+        </p>
+      )}
       <AllocationTable
         clientId={clientId}
-        currency={currency}
+        currency="RSD"
         values={values}
         onChange={(id, v) => setValues((cur) => ({ ...cur, [id]: v }))}
         invoices={invoices.data?.items ?? []}
@@ -281,7 +314,7 @@ export function PaymentDialog({
         error={invoices.error}
         hasMore={Boolean(invoices.data?.nextCursor)}
       />
-      <UnallocatedLine amountMinor={amountRead.minor} sum={split.sum} currency={currency} />
+      <UnallocatedLine amountMinor={rsdMinor} sum={split.sum} currency="RSD" />
       {formError && (
         <p role="alert" className="text-sm text-error">
           {formError}

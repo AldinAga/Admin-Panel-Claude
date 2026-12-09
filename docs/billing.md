@@ -163,6 +163,7 @@ Rules:
 - The rest of the payment stays unallocated and is shown as credit on the client (`creditMinor` on the payment, `creditMinor` in the client billing summary). An overpayment is booked this way for the full excess; nothing allocates it automatically.
 - The operator moves credit to a later invoice with `POST /payments/:id/allocations` (`{ invoiceId, amountMinor }`, `invoice.write`, audit `payment.allocate`). The amount may not exceed the payment's remaining credit or the invoice's open amount (`409 over_allocation`); a reversed payment answers `409 payment_reversed`. Lock order: payment row, invoice, subscription, feed lock.
 - Invoice reminders stop only when allocations leave the invoice with no open amount. Credit on the account that nobody allocated does not stop them.
+- Cash paid in EUR (switch `BILLING_EUR_CASH=true`): the operator sends `currency: "EUR"`, `eurMinor` (euro cents) and `nbsRate` (the NBS middle rate: a string with a dot and at most 4 decimals, 50 to 300) instead of `amountMinor`. The server derives the RSD amount as `eurMinor x nbsRate`, rounded half up to the para, books the payment in RSD and keeps `eurMinor` and `nbsRate` on it (migration 0016). Allocations and credit are RSD and use the derived amount. Invoices are RSD only, so a EUR invoice cannot be paid this way. A reversal reverses the RSD amount and leaves the EUR amount and the rate on the payment. The payment is only recorded, nothing is fiscalised. With the switch off, any `currency: "EUR"` request answers `422 eur_cash_disabled`. Bank import lines in EUR are never matched to an RSD invoice and cannot be allocated to one (`422 currency_mismatch`); nothing in the bank line post body converts them.
 - Every invoice must belong to the same client (`422 client_mismatch`), be in the payment's currency (`422 currency_mismatch`) and not be void (`422 invoice_not_open`).
 - A `paid` invoice has an open amount of 0.
 - A manual payment cannot be dated in the future (Belgrade date).
@@ -317,6 +318,7 @@ Job `invoice-reminders`, every 24 hours (and on the first tick after a worker st
 | `BILLING_SELLER_VAT_STATUS` | `payer` | API, worker | `payer` or `non_payer`. A non-payer has VAT 0 and needs `BILLING_VAT_NOTE`; an explicit non-zero `BILLING_VAT_RATE_BP` is refused. |
 | `BILLING_SEF_MODE` | `off` | API, worker | `off` or `on`. Only `on` lets invoices to buyers with a PIB start as SEF `pending`. |
 | `BILLING_PAYMENT_CODE` | `221` | API, worker | Three-digit payment code (sifra placanja) stored in the invoice's seller snapshot. **Not confirmed with the accountant.** |
+| `BILLING_EUR_CASH` | `false` | API (read on every payment request) | Exactly `true` allows manual payments with `currency: "EUR"`. Anything else, or unset, refuses them with `422 eur_cash_disabled`. |
 | `BILLING_VAT_RATE_BP` | `2000` | API, worker | VAT in basis points, integer 0 to 10000. |
 | `BILLING_VAT_NOTE` | empty | API, worker | Exemption text. Required (non-empty) when the rate is 0, else the process stops. |
 | `BILLING_SELLER_NAME` | empty | API, worker | Seller name on the invoice. |
