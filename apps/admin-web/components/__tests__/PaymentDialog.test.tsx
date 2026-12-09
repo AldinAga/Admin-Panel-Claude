@@ -40,10 +40,12 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 let fetchMock: ReturnType<typeof vi.fn>;
 let postResponse: () => Response;
 let invoicesNext: string | null;
+let inv1Over: Record<string, unknown> = {};
 const posts = () => fetchMock.mock.calls.filter(([u, init]) => String(u).startsWith('/api/admin/payments') && init?.method === 'POST');
 
 beforeEach(() => {
   invoicesNext = null;
+  inv1Over = {};
   postResponse = () => json(created, 201);
   fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
     const u = new URL(url, 'http://x');
@@ -54,7 +56,7 @@ beforeEach(() => {
     }
     if (u.pathname === '/api/admin/clients/c-1') return json(client);
     if (u.pathname === '/api/admin/invoices') {
-      return json({ items: [invoice(1), invoice(2, { currency: 'EUR' })], nextCursor: invoicesNext });
+      return json({ items: [invoice(1, inv1Over), invoice(2, { currency: 'EUR' })], nextCursor: invoicesNext });
     }
     if (u.pathname === '/api/admin/payments' && init?.method === 'POST') return postResponse();
     return json({ code: 'not_found', message: 'nema' }, 404);
@@ -112,6 +114,13 @@ describe('PaymentDialog', () => {
     await waitFor(() => expect((screen.getByLabelText('Raspoređeno na fakturu 2026-00001') as HTMLInputElement).value).toBe('1.000,00'));
     expect((screen.getByLabelText('Iznos') as HTMLInputElement).value).toBe('1.000,00');
     expect((screen.getByLabelText('Klijent') as HTMLSelectElement).value).toBe('c-1');
+  });
+
+  it('prefills total minus paid minus credited', async () => {
+    inv1Over = { creditedMinor: 30000 };
+    renderDialog({ initialClientId: 'c-1', initialInvoiceId: 'inv-1' });
+    // 1.200,00 total - 200,00 paid - 300,00 credited.
+    await waitFor(() => expect((screen.getByLabelText('Raspoređeno na fakturu 2026-00001') as HTMLInputElement).value).toBe('700,00'));
   });
 
   it('sends one request on a double click', async () => {

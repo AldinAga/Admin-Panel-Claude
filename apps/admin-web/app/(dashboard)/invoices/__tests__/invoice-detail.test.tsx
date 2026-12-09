@@ -145,6 +145,18 @@ describe('InvoiceDetailPage', () => {
     await waitFor(() => expect(screen.queryByText('Kopirano')).toBeNull(), { timeout: 3500 });
   });
 
+  it('shows the payment code frozen on the invoice, and no row when an old invoice has none', async () => {
+    current = detail({ seller: { name: 'Prodavac doo', paymentCode: '221' } });
+    const { unmount } = renderPage();
+    const row = (await screen.findByText('Šifra plaćanja')).closest('div') as HTMLElement;
+    expect(within(row).getByText('221')).toBeTruthy();
+    unmount();
+    current = detail();
+    renderPage();
+    await screen.findByText('32-202600042');
+    expect(screen.queryByText('Šifra plaćanja')).toBeNull();
+  });
+
   it('explains where the model and the number go on a payment order', async () => {
     renderPage();
     const note = await screen.findByText(/u polje „model“.*u polje „poziv na broj“/);

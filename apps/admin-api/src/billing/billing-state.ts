@@ -72,6 +72,8 @@ export const BILLING_ERROR_CODES = [
   'currency_unsupported',
   'credit_note_not_found',
   'credit_note_number_exhausted',
+  'currency_not_supported',
+  'client_number_invalid',
 ] as const;
 export type BillingErrorCode = (typeof BILLING_ERROR_CODES)[number];
 

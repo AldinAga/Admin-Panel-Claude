@@ -257,6 +257,12 @@ function InvoiceBody({ invoice }: { invoice: InvoiceDetail }) {
               {copyStatus('model')}
             </dd>
           </div>
+          {typeof invoice.seller.paymentCode === 'string' && (
+            <div>
+              <dt>Šifra plaćanja</dt>
+              <dd className="tabular">{invoice.seller.paymentCode}</dd>
+            </div>
+          )}
           <div>
             <dt>Poziv na broj</dt>
             <dd className="flex items-center gap-2">

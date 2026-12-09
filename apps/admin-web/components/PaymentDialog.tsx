@@ -12,7 +12,7 @@ import type { InvoiceListItem, Payment } from '@/lib/schemas';
 
 type Currency = 'RSD' | 'EUR';
 
-export const openMinor = (i: InvoiceListItem) => i.totalMinor - i.paidMinor;
+export const openMinor = (i: InvoiceListItem) => Math.max(i.totalMinor - i.creditedMinor - i.paidMinor, 0);
 
 /** `100000` -> `1.000,00`: the form toMinor reads back, so a prefilled field round-trips. */
 export const minorToInput = (minor: number) => formatMoney(minor, 'RSD').replace(/ RSD$/, '');

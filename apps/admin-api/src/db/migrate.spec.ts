@@ -65,7 +65,8 @@ describe('migrate (real Postgres)', () => {
       await rebuildSchema(pool);
       await migrate(pool, dir);
       await pool.query(`insert into client (name) values ('Prvi'), ('Drugi'), ('Treci')`);
-      expect(await migrate(pool)).toEqual(['0015_billing_policy.sql']);
+      // A database already at 0014 gets the three billing migrations, in lane order.
+      expect(await migrate(pool)).toEqual(['0015_billing_policy.sql', '0016_payment_eur_cash.sql', '0017_credit_note.sql']);
       const first = (await pool.query('select name, client_number from client order by name')).rows;
       expect(first.map((r) => r.client_number).sort()).toEqual([1, 2, 3]);
       // Same file again, by hand: nothing moves and nothing fails.
@@ -98,6 +99,15 @@ describe('migrate (real Postgres)', () => {
       expect(rows.map((r) => r.column_name)).toEqual(['eur_minor', 'nbs_rate']);
       const { rows: n } = await pool.query(`select count(*)::int as n from pg_constraint where conname = 'payment_eur_cash_chk'`);
       expect(n[0].n).toBe(1);
+    });
+    it('0017 can run again without error and leaves one credited column and one status check', async () => {
+      const text = readFileSync(join(__dirname, 'migrations', '0017_credit_note.sql'), 'utf8');
+      await pool.query(text);
+      await pool.query(text);
+      const { rows } = await pool.query(`select count(*)::int as n from information_schema.columns where table_name = 'invoice' and column_name = 'credited_minor'`);
+      expect(rows[0].n).toBe(1);
+      const { rows: c } = await pool.query(`select count(*)::int as n from pg_constraint where conname in ('invoice_status_check', 'invoice_credited_range')`);
+      expect(c[0].n).toBe(2);
     });
     it('creates the core tables', async () => {
       const { rows } = await pool.query(
