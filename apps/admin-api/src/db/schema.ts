@@ -462,6 +462,30 @@ export const invoice = pgTable('invoice', {
   emailError: text('email_error'),
   emailClaimedAt: ts('email_claimed_at'),
   createdBy: uuid('created_by').references(() => operator.id),
+  // 0017: sum of the invoice's credit notes.
+  creditedMinor: bigint('credited_minor', { mode: 'number' }).notNull().default(0),
+});
+
+export const creditNoteNumberCounter = pgTable('credit_note_number_counter', {
+  year: integer('year').primaryKey(),
+  last: integer('last').notNull(),
+});
+
+// 0017_credit_note.sql
+export const creditNote = pgTable('credit_note', {
+  id: id(),
+  createdAt: createdAt(),
+  number: text('number').notNull().unique(),
+  invoiceId: uuid('invoice_id').notNull().references(() => invoice.id),
+  clientId: uuid('client_id').notNull().references(() => client.id),
+  reason: text('reason').notNull(),
+  amountMinor: bigint('amount_minor', { mode: 'number' }).notNull(),
+  currency: text('currency').notNull(),
+  sefStatus: text('sef_status').notNull(),
+  sefId: text('sef_id'),
+  sefError: text('sef_error'),
+  sefClaimedAt: ts('sef_claimed_at'),
+  createdBy: uuid('created_by').notNull().references(() => operator.id),
 });
 
 export const invoiceLine = pgTable('invoice_line', {

@@ -52,7 +52,7 @@ describe('migrate (real Postgres)', () => {
 
   it('applies every migration on a fresh schema, then reports nothing to do', async () => {
     await rebuildSchema(pool);
-    expect(await migrate(pool)).toEqual(['0001_init.sql', '0002_totp_last_step.sql', '0003_audit_seq.sql', '0004_limit_type_deprecated.sql', '0005_signing_key_retire_after.sql', '0006_outbox_backoff.sql', '0007_session_absolute_and_outbox_permission.sql', '0008_owner_invite.sql', '0009_owner_invite_attempts.sql', '0010_heartbeat_monitoring.sql', '0011_releases.sql', '0012_crash_reports.sql', '0013_idempotency.sql', '0014_billing.sql']);
+    expect(await migrate(pool)).toEqual(['0001_init.sql', '0002_totp_last_step.sql', '0003_audit_seq.sql', '0004_limit_type_deprecated.sql', '0005_signing_key_retire_after.sql', '0006_outbox_backoff.sql', '0007_session_absolute_and_outbox_permission.sql', '0008_owner_invite.sql', '0009_owner_invite_attempts.sql', '0010_heartbeat_monitoring.sql', '0011_releases.sql', '0012_crash_reports.sql', '0013_idempotency.sql', '0014_billing.sql', '0017_credit_note.sql']);
     expect(await migrate(pool)).toEqual([]);
   });
 

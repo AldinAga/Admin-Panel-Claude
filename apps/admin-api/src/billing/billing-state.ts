@@ -13,7 +13,7 @@ export interface Page<T> {
 // The status unions of the phase 4 state table and the error codes of the wire contract.
 // SQL CHECK constraints in 0014_billing.sql are the source of truth; these arrays type the code.
 
-export const INVOICE_STATUSES = ['issued', 'paid', 'void'] as const;
+export const INVOICE_STATUSES = ['issued', 'paid', 'void', 'credited'] as const;
 export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
 
 export const SEF_STATUSES = ['not_applicable', 'pending', 'sending', 'sent', 'failed'] as const;
@@ -68,6 +68,10 @@ export const BILLING_ERROR_CODES = [
   'payload_too_large',
   'csv_invalid',
   'line_not_open',
+  'over_credit',
+  'currency_unsupported',
+  'credit_note_not_found',
+  'credit_note_number_exhausted',
 ] as const;
 export type BillingErrorCode = (typeof BILLING_ERROR_CODES)[number];
 

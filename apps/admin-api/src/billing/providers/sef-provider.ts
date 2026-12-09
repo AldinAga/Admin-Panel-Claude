@@ -1,12 +1,28 @@
 import { InvoiceForDelivery, ProviderError } from '../billing-state';
 
+// What SEF needs to book a credit note: the note itself and the invoice it corrects.
+export interface CreditNoteForDelivery {
+  id: string;
+  number: string;
+  amountMinor: number;
+  currency: string;
+  reason: string;
+  invoiceNumber: string;
+}
+
 export interface SefProvider {
   send(invoice: InvoiceForDelivery): Promise<{ sefId: string }>;
+  // Optional so an adapter that predates credit notes (and every hand-built test double) still type-checks;
+  // a missing method is treated as "not configured".
+  sendCreditNote?(note: CreditNoteForDelivery): Promise<{ sefId: string }>;
 }
 
 // Fails closed: with no real adapter an invoice must never look sent to SEF (B18).
 export class NoopSefProvider implements SefProvider {
   async send(_invoice: InvoiceForDelivery): Promise<{ sefId: string }> {
+    throw new ProviderError('sef_not_configured');
+  }
+  async sendCreditNote(_note: CreditNoteForDelivery): Promise<{ sefId: string }> {
     throw new ProviderError('sef_not_configured');
   }
 }

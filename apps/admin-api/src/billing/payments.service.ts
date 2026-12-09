@@ -257,7 +257,7 @@ export class PaymentsService {
     // F10: match_exact was computed at import time; the open amount is read again here, and the line must still pay it in full.
     const { rows } = await this.db.execute<{ id: string; line_no: number; amount_minor: string; invoice_id: string; client_id: string; open_minor: string }>(sql`
       SELECT l.id, l.line_no, l.amount_minor::text AS amount_minor, i.id AS invoice_id, i.client_id,
-             (i.total_minor - coalesce((SELECT sum(a.amount_minor) FROM payment_allocation a JOIN payment p ON p.id = a.payment_id
+             (i.total_minor - i.credited_minor - coalesce((SELECT sum(a.amount_minor) FROM payment_allocation a JOIN payment p ON p.id = a.payment_id
                                         WHERE a.invoice_id = i.id AND p.status = 'posted'), 0))::text AS open_minor
       FROM bank_statement_line l JOIN invoice i ON i.id = l.suggested_invoice_id
       WHERE l.import_id = ${importId} AND l.status = 'suggested' AND l.match_exact AND l.line_no > ${after}
@@ -301,7 +301,7 @@ export class PaymentsService {
     }
     const money = await this.db.execute<{ currency: Currency; open_minor: string; overdue_minor: string; credit_minor: string }>(sql`
       WITH inv AS (
-        SELECT i.currency, i.total_minor - coalesce(pa.paid, 0) AS open_minor,
+        SELECT i.currency, i.total_minor - i.credited_minor - coalesce(pa.paid, 0) AS open_minor,
                i.due_date < (now() AT TIME ZONE 'Europe/Belgrade')::date AS overdue
         FROM invoice i
         LEFT JOIN LATERAL (SELECT sum(a.amount_minor) AS paid FROM payment_allocation a JOIN payment p ON p.id = a.payment_id
