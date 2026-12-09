@@ -57,6 +57,19 @@ export function useCreatePayment() {
   });
 }
 
+/** F9: moves part of a payment's unallocated credit onto one open invoice of the same client. */
+export function useAllocateCredit(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { invoiceId: string; amountMinor: number }) =>
+      api('POST', `payments/${encodeURIComponent(id)}/allocations`, { body: input, schema: paymentSchema }),
+    // Also after a refusal: the credit or the invoice may have changed under the page.
+    onSettled: () => {
+      void invalidateBilling(queryClient);
+    },
+  });
+}
+
 export function useReversePayment(id: string) {
   const queryClient = useQueryClient();
   return {

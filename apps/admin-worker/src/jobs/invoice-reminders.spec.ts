@@ -84,6 +84,23 @@ describe('invoice-reminders job', () => {
     expect((await notices(id)).map((n) => n.error)).toEqual([null, null, null]);
   });
 
+  // F9: unallocated credit alone never silences a reminder; only an allocation the operator made does.
+  it('credit on the account does not stop reminders; an allocation that covers the invoice does', async () => {
+    const id = await overdue();
+    const clientId = (await db.execute<{ client_id: string }>(sql`SELECT client_id FROM invoice WHERE id = ${id}`)).rows[0].client_id;
+    const op = (await db.execute<{ id: string }>(sql`INSERT INTO operator (email, display_name, password_hash) VALUES ('credit@example.rs', 'c', 'x') RETURNING id`)).rows[0].id;
+    const payment = (await db.execute<{ id: string }>(sql`
+      INSERT INTO payment (client_id, amount_minor, currency, received_on, source, created_by)
+      SELECT ${clientId}::uuid, 500000, i.currency, (now() AT TIME ZONE 'Europe/Belgrade')::date, 'manual', ${op}::uuid FROM invoice i WHERE i.id = ${id} RETURNING id`)).rows[0].id;
+    const ok = working().providers;
+    // 500000 of credit against an open 100000, nothing allocated: still reminded.
+    expect(await run(ok)).toBe(1);
+    await ageNotices(id, 8);
+    // Allocated but the invoice row was left 'issued' (a state the posting code never writes): the open amount is 0, no reminder.
+    await db.execute(sql`INSERT INTO payment_allocation (payment_id, invoice_id, amount_minor) VALUES (${payment}, ${id}, 100000)`);
+    expect(await run(ok)).toBe(0);
+  });
+
   it('does not mail an invoice that was voided after the claim committed', async () => {
     const id = await overdue();
     const { providers, sent } = working();

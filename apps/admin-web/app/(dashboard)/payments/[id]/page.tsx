@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
+import { AllocateCreditDialog } from '@/components/AllocateCreditDialog';
 import DataState from '@/components/DataState';
 import { ReversePaymentDialog } from '@/components/ReversePaymentDialog';
 import StatusBadge from '@/components/StatusBadge';
@@ -17,6 +18,7 @@ import type { Payment } from '@/lib/schemas';
 function PaymentBody({ payment }: { payment: Payment }) {
   const { data: me } = useMe();
   const [reversing, setReversing] = useState(false);
+  const [allocating, setAllocating] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const money = (m: number) => formatMoney(m, payment.currency);
   const fields: [string, React.ReactNode][] = [
@@ -40,6 +42,11 @@ function PaymentBody({ payment }: { payment: Payment }) {
       <div className="toolbar">
         <StatusBadge status={payment.status} />
         {payment.source === 'bank_import' && payment.bankLineId && <span className="text-sm text-soft">Proknjiženo iz bankovnog izvoda.</span>}
+        {can(me, 'invoice.write') && payment.status === 'posted' && payment.amountMinor > payment.allocatedMinor && (
+          <button type="button" onClick={() => setAllocating(true)} className="btn-glass">
+            Rasporedi preplatu
+          </button>
+        )}
         {can(me, 'invoice.write') && payment.status === 'posted' && (
           <button type="button" onClick={() => setReversing(true)} className="btn-glass-danger">
             Poništi uplatu
@@ -87,6 +94,7 @@ function PaymentBody({ payment }: { payment: Payment }) {
           {refusal}
         </p>
       )}
+      {allocating && <AllocateCreditDialog payment={payment} onClose={() => setAllocating(false)} />}
       <ReversePaymentDialog open={reversing} paymentId={payment.id} onClose={() => setReversing(false)} onRefused={setRefusal} />
     </div>
   );

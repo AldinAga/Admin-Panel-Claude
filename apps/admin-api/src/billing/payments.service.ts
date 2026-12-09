@@ -7,7 +7,7 @@ import { DB, Db, Tx, withTransaction } from '../db/database.module';
 import type { Actor } from '../operators/operators.service';
 import type { Currency, Page, PaymentSource, PaymentStatus } from './billing-state';
 import { CURRENCIES, PAYMENT_STATUSES } from './billing-state';
-import { lineNotOpen, postPayment, reversePayment, safeInt } from './payment-posting';
+import { allocateCredit, lineNotOpen, postPayment, reversePayment, safeInt } from './payment-posting';
 
 export interface Payment {
   id: string;
@@ -15,6 +15,8 @@ export interface Payment {
   clientName: string;
   amountMinor: number;
   allocatedMinor: number;
+  // F9: amount not yet allocated to an invoice (0 once reversed). Only the operator moves it.
+  creditMinor: number;
   currency: Currency;
   receivedOn: string;
   source: PaymentSource;
@@ -96,6 +98,7 @@ const view = (r: Row): Payment => ({
   clientName: r.client_name,
   amountMinor: safeInt(r.amount_minor),
   allocatedMinor: safeInt(r.allocated_minor),
+  creditMinor: r.status === 'reversed' ? 0 : safeInt(r.amount_minor) - safeInt(r.allocated_minor),
   currency: r.currency,
   receivedOn: r.received_on,
   source: r.source,
@@ -208,6 +211,17 @@ export class PaymentsService {
       );
     });
     return { ...(await this.load(this.db, posted.id)), periodElapsed: posted.periodElapsed };
+  }
+
+  // F9: the operator moves (part of) a payment's unallocated credit onto one invoice of the same client.
+  async allocate(id: string, body: unknown, actor: Actor): Promise<PaymentCreated> {
+    const b = asRecord(body);
+    rejectUnknownFields(b, ['invoiceId', 'amountMinor']);
+    if (!isUuid(b.invoiceId)) throw unprocessable('Polje "invoiceId" nije ispravno.');
+    const amountMinor = amountOf('amountMinor', b.amountMinor);
+    if (!isUuid(id)) throw notFound();
+    const done = await withTransaction(this.db, (tx) => allocateCredit(tx, id.toLowerCase(), { invoiceId: b.invoiceId as string, amountMinor }, actor));
+    return { ...(await this.load(this.db, id.toLowerCase())), periodElapsed: done.periodElapsed };
   }
 
   async reverse(id: string, body: unknown, actor: Actor): Promise<Payment> {
