@@ -1551,6 +1551,22 @@ input[type='radio'] {
     text-align: right;
     white-space: nowrap;
   }
+  /* Bank imports: a long filename is cut with an ellipsis (full name in the title) and the date never wraps, so the
+     ten-column table keeps fitting at 1280 px. */
+  .import-file {
+    display: inline-block;
+    max-width: 32ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: bottom;
+  }
+  .import-file:focus-visible {
+    outline-offset: -2px; /* overflow: hidden would clip a ring drawn outside the box */
+  }
+  .import-date {
+    white-space: nowrap;
+  }
   .table-card > .card-head,
   .table-card > .card-title {
     padding: 16px 20px 0;

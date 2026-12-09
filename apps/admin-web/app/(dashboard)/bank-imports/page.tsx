@@ -46,11 +46,11 @@ function ImportList() {
                 {data.items.map((i) => (
                   <tr key={i.id}>
                     <td>
-                      <Link href={`/bank-imports/${i.id}`} className="link-accent">
+                      <Link href={`/bank-imports/${i.id}`} className="link-accent import-file" title={i.filename}>
                         {i.filename}
                       </Link>
                     </td>
-                    <td>{formatDateTime(i.createdAt)}</td>
+                    <td className="import-date">{formatDateTime(i.createdAt)}</td>
                     <td className="num tabular">{i.lineCount}</td>
                     <td className="num tabular">{i.creditCount}</td>
                     <td className="num tabular">{i.suggested}</td>

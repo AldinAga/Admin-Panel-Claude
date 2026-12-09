@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
@@ -97,6 +99,21 @@ describe('BankImportsPage', () => {
     expect(screen.getAllByRole('row').length).toBe(3); // header + two imports
     expect(await screen.findByLabelText('CSV izvod')).toBeTruthy();
     expect(screen.getByText(/poziv_na_broj/)).toBeTruthy();
+  });
+
+  it('truncates a long filename with a title and keeps the date on one line', async () => {
+    const long = `${'izvod-banka-'.repeat(8)}.csv`;
+    listResponse = () => json({ items: [{ ...imp(1), filename: long }], nextCursor: null });
+    renderWith(<BankImportsPage />);
+    const link = await screen.findByRole('link', { name: long });
+    expect(link.getAttribute('title')).toBe(long);
+    expect(link.classList.contains('import-file')).toBe(true);
+    const cells = link.closest('tr')!.querySelectorAll('td');
+    expect(cells[1].classList.contains('import-date')).toBe(true);
+    const css = readFileSync(resolve(__dirname, '../../../globals.css'), 'utf8');
+    expect(css).toMatch(/\.import-file \{[^}]*text-overflow: ellipsis/);
+    expect(css).toMatch(/\.import-file \{[^}]*max-width:/);
+    expect(css).toMatch(/\.import-date \{[^}]*white-space: nowrap/);
   });
 
   it('hides the upload without invoice.write but still lists', async () => {
