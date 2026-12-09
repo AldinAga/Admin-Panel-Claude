@@ -35,22 +35,24 @@ describe('BackToTop', () => {
     expect(screen.queryByRole('button', { name: 'Nazad na vrh' })).toBeNull();
   });
 
-  it('appears after a small scroll (240 px), also on pages only 1 to 2 screens tall, and goes again at the top', () => {
+  it('appears after a small scroll (120 px), also on short pages, and goes again at the top', () => {
     render(<BackToTop />);
-    scrollPast(240);
+    scrollPast(119);
     expect(screen.queryByRole('button', { name: 'Nazad na vrh' })).toBeNull();
-    scrollPast(241);
+    scrollPast(120);
+    expect(screen.queryByRole('button', { name: 'Nazad na vrh' })).toBeNull();
+    scrollPast(121);
     expect(screen.getByRole('button', { name: 'Nazad na vrh' })).toHaveAttribute('type', 'button');
     scrollPast(0);
     expect(screen.queryByRole('button', { name: 'Nazad na vrh' })).toBeNull();
   });
 
   it('on a very short window the threshold is the window height, never more than a screen', () => {
-    Object.defineProperty(window, 'innerHeight', { value: 150, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: 100, configurable: true });
     render(<BackToTop />);
-    scrollPast(150);
+    scrollPast(100);
     expect(screen.queryByRole('button', { name: 'Nazad na vrh' })).toBeNull();
-    scrollPast(151);
+    scrollPast(101);
     expect(screen.getByRole('button', { name: 'Nazad na vrh' })).toBeTruthy();
   });
 
