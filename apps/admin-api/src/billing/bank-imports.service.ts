@@ -133,7 +133,7 @@ function selectLines(db: Db | Tx, where: SQL, limit: number) {
                l.payer_account, l.reference, l.purpose, l.bank_tx_id, l.status, l.match_exact,
                (SELECT p.id FROM payment p WHERE p.bank_line_id = l.id AND p.status = 'posted') AS payment_id,
                i.id AS inv_id, i.number AS inv_number, i.client_id AS inv_client_id, c.name AS inv_client_name,
-               (i.total_minor - coalesce((SELECT sum(a.amount_minor) FROM payment_allocation a
+               (i.total_minor - i.credited_minor - coalesce((SELECT sum(a.amount_minor) FROM payment_allocation a
                                             JOIN payment p ON p.id = a.payment_id
                                             WHERE a.invoice_id = i.id AND p.status = 'posted'), 0))::text AS inv_open_minor
         FROM bank_statement_line l

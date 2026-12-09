@@ -43,7 +43,7 @@ export async function sweepInvoiceReminders(tx: Tx, _env: NodeJS.ProcessEnv, pro
       SELECT i.id, i.number, c.contact_email AS email, to_char(i.due_date, 'YYYY-MM-DD') AS due
       FROM invoice i JOIN client c ON c.id = i.client_id, today
       WHERE i.status = 'issued' AND i.due_date < today.d AND coalesce(c.contact_email, '') <> ''
-        AND i.total_minor > coalesce((SELECT sum(a.amount_minor) FROM payment_allocation a JOIN payment p ON p.id = a.payment_id
+        AND i.total_minor - i.credited_minor > coalesce((SELECT sum(a.amount_minor) FROM payment_allocation a JOIN payment p ON p.id = a.payment_id
                                       WHERE a.invoice_id = i.id AND p.status = 'posted'), 0)
         AND (SELECT count(*) FROM invoice_notice n WHERE n.invoice_id = i.id AND n.kind = 'reminder' AND ${SENT_OR_CLAIMED}) < 3
         AND (SELECT count(*) FROM invoice_notice n WHERE n.invoice_id = i.id AND n.kind = 'reminder' AND n.error IS NOT NULL AND n.error NOT IN (${sql.join(NOT_COUNTED.map((c) => sql`${c}`), sql`, `)})) < ${MAX_FAILED}

@@ -102,7 +102,7 @@ function InvoicesView() {
   const rawStatus = params.get('status');
   const filters: InvoiceFilters = {
     clientId: params.get('clientId') ?? '',
-    status: rawStatus === 'issued' || rawStatus === 'paid' || rawStatus === 'void' ? rawStatus : '',
+    status: rawStatus === 'issued' || rawStatus === 'paid' || rawStatus === 'void' || rawStatus === 'credited' ? rawStatus : '',
     overdue: params.get('overdue') === 'true',
     sefFailed: params.get('sef') === 'failed',
   };
@@ -125,6 +125,7 @@ function InvoicesView() {
             <option value="issued">{statusLabel('issued')}</option>
             <option value="paid">{statusLabel('paid')}</option>
             <option value="void">{statusLabel('void')}</option>
+            <option value="credited">{statusLabel('credited')}</option>
           </select>
         </label>
         <label className="flex items-center gap-2 text-sm">

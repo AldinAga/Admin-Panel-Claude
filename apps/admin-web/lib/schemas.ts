@@ -517,7 +517,8 @@ export const invoiceListItemSchema = z.object({
   vatMinor: z.number(),
   totalMinor: z.number(),
   paidMinor: z.number(),
-  status: z.enum(['issued', 'paid', 'void']),
+  creditedMinor: z.number().default(0),
+  status: z.enum(['issued', 'paid', 'void', 'credited']),
   overdue: z.boolean(),
   sefStatus: deliveryStatusSchema,
   sefError: z.string().nullable(),
@@ -527,6 +528,23 @@ export const invoiceListItemSchema = z.object({
 });
 export type InvoiceListItem = z.infer<typeof invoiceListItemSchema>;
 export const invoicePageSchema = pageSchema(invoiceListItemSchema);
+
+export const creditNoteSchema = z.object({
+  id: z.string(),
+  number: z.string(),
+  invoiceId: z.string(),
+  invoiceNumber: z.string(),
+  clientId: z.string(),
+  amountMinor: z.number(),
+  currency: z.literal('RSD'),
+  reason: z.string(),
+  sefStatus: deliveryStatusSchema,
+  sefId: z.string().nullable(),
+  sefError: z.string().nullable(),
+  createdBy: z.string(),
+  createdAt: z.string(),
+});
+export type CreditNote = z.infer<typeof creditNoteSchema>;
 
 export const invoiceDetailSchema = invoiceListItemSchema.extend({
   vatRateBp: z.number(),
@@ -544,6 +562,7 @@ export const invoiceDetailSchema = invoiceListItemSchema.extend({
   ),
   allocations: z.array(z.object({ paymentId: z.string(), amountMinor: z.number(), receivedOn: z.string(), paymentStatus: z.string() })),
   notices: z.array(z.object({ kind: z.string(), day: z.string(), error: z.string().nullable(), createdAt: z.string() })),
+  creditNotes: z.array(creditNoteSchema).default([]),
 });
 export type InvoiceDetail = z.infer<typeof invoiceDetailSchema>;
 

@@ -54,7 +54,7 @@ type InvoiceState = {
 // locking statement could miss the allocation the lock holder just committed.
 async function readInvoiceState(tx: Tx, ids: string[]): Promise<Map<string, InvoiceState>> {
   const { rows } = await tx.execute<InvoiceState>(sql`
-    SELECT i.id, i.client_id, i.status, i.currency, i.total_minor::text AS total_minor,
+    SELECT i.id, i.client_id, i.status, i.currency, (i.total_minor - i.credited_minor)::text AS total_minor, -- payable total: credit notes already deducted (0017)
            coalesce((SELECT sum(a.amount_minor) FROM payment_allocation a JOIN payment p ON p.id = a.payment_id
                      WHERE a.invoice_id = i.id AND p.status = 'posted'), 0)::text AS paid_minor
     FROM invoice i WHERE i.id IN (${idList(ids)})`);

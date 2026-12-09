@@ -11,6 +11,7 @@ import type { Actor } from '../operators/operators.service';
 import type { Currency, EmailStatus, InvoiceStatus, Page, PdfStatus, SefStatus } from './billing-state';
 import { INVOICE_MODES, INVOICE_STATUSES } from './billing-state';
 import { BILLING_CONFIG } from './billing-tokens';
+import { type CreditNoteView, creditNotesOf } from './credit-notes.service';
 import { issueInvoice } from './invoice-issuer';
 
 // Wire contract (plan, "Wire contract"). Money is integer minor units, dates YYYY-MM-DD, timestamps ISO strings.
@@ -31,6 +32,7 @@ export interface InvoiceListItem {
   vatMinor: number;
   totalMinor: number;
   paidMinor: number;
+  creditedMinor: number;
   status: InvoiceStatus;
   overdue: boolean;
   sefStatus: SefStatus;
@@ -54,6 +56,7 @@ export interface InvoiceDetail extends InvoiceListItem {
   lines: Array<{ position: number; description: string; quantity: number; unitPriceMinor: number; netMinor: number }>;
   allocations: Array<{ paymentId: string; amountMinor: number; receivedOn: string; paymentStatus: string }>;
   notices: Array<{ kind: string; day: string; error: string | null; createdAt: string }>;
+  creditNotes: CreditNoteView[];
 }
 
 const DEFAULT_PAGE = 25;
@@ -64,7 +67,7 @@ const VOIDABLE_SEF: readonly string[] = ['not_applicable', 'pending', 'failed'];
 const invalid = (message: string) => new DomainError('validation_error', message, 400);
 const notFound = () => new DomainError('invoice_not_found', 'Faktura nije pronađena.', 404);
 const locked = () =>
-  new DomainError('invoice_locked', 'Faktura se ne može stornirati: plaćena je, ima uplatu, ili je SEF već prihvatio.', 409);
+  new DomainError('invoice_locked', 'Faktura se ne može stornirati: plaćena je, ima uplatu, ima knjižno odobrenje ili je SEF već prihvatio. Izdajte knjižno odobrenje.', 409);
 
 // bigint columns arrive as text; a value past 2^53 would silently lose cents, so refuse it.
 function money(v: string | null): number {
@@ -90,6 +93,7 @@ type Row = {
   vat_minor: string;
   total_minor: string;
   paid_minor: string;
+  credited_minor: string;
   status: InvoiceStatus;
   overdue: boolean;
   sef_status: SefStatus;
@@ -123,6 +127,7 @@ const SELECT_INVOICE: SQL = sql`
          invoice.total_minor::text AS total_minor,
          coalesce((SELECT sum(a.amount_minor) FROM payment_allocation a JOIN payment pay ON pay.id = a.payment_id
                    WHERE a.invoice_id = invoice.id AND pay.status = 'posted'), 0)::text AS paid_minor,
+         invoice.credited_minor::text AS credited_minor,
          invoice.status, ${OVERDUE} AS overdue,
          invoice.sef_status, invoice.sef_error, invoice.pdf_status, invoice.email_status,
          ${isoSql('invoice.created_at')} AS created_at, invoice.created_at::text AS ts,
@@ -150,6 +155,7 @@ const itemOf = (r: Row): InvoiceListItem => ({
   vatMinor: money(r.vat_minor),
   totalMinor: money(r.total_minor),
   paidMinor: money(r.paid_minor),
+  creditedMinor: money(r.credited_minor),
   status: r.status,
   overdue: r.overdue,
   sefStatus: r.sef_status,
@@ -181,7 +187,7 @@ export class InvoicesService {
     const clientId = uuidFilter('clientId', query.clientId);
     const status = single('status', query.status);
     if (status !== undefined && !(INVOICE_STATUSES as readonly string[]).includes(status)) {
-      throw invalid('Status mora biti "issued", "paid" ili "void".');
+      throw invalid('Status mora biti "issued", "paid", "void" ili "credited".');
     }
     const overdue = single('overdue', query.overdue);
     if (overdue !== undefined && overdue !== 'true') throw invalid('Parametar "overdue" može imati samo vrednost "true".');
@@ -248,6 +254,7 @@ export class InvoicesService {
         paymentStatus: a.status,
       })),
       notices: notices.rows.map((n) => ({ kind: n.kind, day: n.day, error: n.error, createdAt: n.created_at })),
+      creditNotes: await creditNotesOf(this.db, id),
     };
   }
 
@@ -274,8 +281,8 @@ export class InvoicesService {
     await withTransaction(this.db, async (tx) => {
       // B25: the invoice row is locked first, then (in a new statement, so it sees any payment that
       // committed while we waited) the allocations are counted.
-      const { rows } = await tx.execute<{ status: string; sef_status: string; sef_error: string | null }>(
-        sql`SELECT status, sef_status, sef_error FROM invoice WHERE id = ${id}::uuid FOR UPDATE`,
+      const { rows } = await tx.execute<{ status: string; sef_status: string; sef_error: string | null; credited: string }>(
+        sql`SELECT status, sef_status, sef_error, credited_minor::text AS credited FROM invoice WHERE id = ${id}::uuid FOR UPDATE`,
       );
       if (rows.length === 0) throw notFound();
       const allocated = await tx.execute<{ n: number }>(sql`
@@ -283,7 +290,7 @@ export class InvoicesService {
         WHERE a.invoice_id = ${id}::uuid AND p.status = 'posted'`);
       // delivery.ts marks a stuck send `failed: outcome_unknown`: SEF may already hold the invoice, so it stays.
       const sefMayHold = rows[0].sef_status === 'failed' && rows[0].sef_error === 'outcome_unknown';
-      if (rows[0].status !== 'issued' || !VOIDABLE_SEF.includes(rows[0].sef_status) || sefMayHold || allocated.rows[0].n > 0) throw locked();
+      if (rows[0].status !== 'issued' || !VOIDABLE_SEF.includes(rows[0].sef_status) || sefMayHold || allocated.rows[0].n > 0 || Number(rows[0].credited) > 0) throw locked();
       const done = await tx.execute(sql`
         UPDATE invoice SET status = 'void', voided_at = now(), void_reason = ${reason}::text
         WHERE id = ${id}::uuid AND status = 'issued' RETURNING id`);

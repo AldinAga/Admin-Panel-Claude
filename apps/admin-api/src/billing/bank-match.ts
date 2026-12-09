@@ -33,7 +33,7 @@ export async function suggest(tx: Tx, rows: MatchInput[]): Promise<Array<Match |
   if (refs.length === 0) return rows.map(() => null);
   const { rows: found } = await tx.execute<{ id: string; reference: string; currency: Currency; open_minor: string }>(
     sql`SELECT i.id, i.reference, i.currency,
-               (i.total_minor - coalesce((SELECT sum(a.amount_minor) FROM payment_allocation a
+               (i.total_minor - i.credited_minor - coalesce((SELECT sum(a.amount_minor) FROM payment_allocation a
                                            JOIN payment p ON p.id = a.payment_id
                                            WHERE a.invoice_id = i.id AND p.status = 'posted'), 0))::text AS open_minor
         FROM invoice i

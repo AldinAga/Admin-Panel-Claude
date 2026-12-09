@@ -40,6 +40,7 @@ const STATUSES: Record<string, StatusInfo> = {
   issued: { label: 'Izdata', tone: 'warn' },
   paid: { label: 'Plaćena', tone: 'good' },
   void: { label: 'Stornirana', tone: 'neutral' },
+  credited: { label: 'Odobrena', tone: 'neutral' },
   overdue: { label: 'Dospela', tone: 'bad' },
   not_applicable: { label: 'Ne primenjuje se', tone: 'neutral' },
   sending: { label: 'Šalje se', tone: 'warn' },
