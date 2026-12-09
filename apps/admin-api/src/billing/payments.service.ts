@@ -7,6 +7,7 @@ import { DB, Db, Tx, withTransaction } from '../db/database.module';
 import type { Actor } from '../operators/operators.service';
 import type { Currency, Page, PaymentSource, PaymentStatus } from './billing-state';
 import { CURRENCIES, PAYMENT_STATUSES } from './billing-state';
+import { deriveRsdMinor, eurCashEnabled, parseNbsRate } from './eur-cash';
 import { allocateCredit, lineNotOpen, postPayment, reversePayment, safeInt } from './payment-posting';
 
 export interface Payment {
@@ -17,7 +18,10 @@ export interface Payment {
   allocatedMinor: number;
   // F9: amount not yet allocated to an invoice (0 once reversed). Only the operator moves it.
   creditMinor: number;
+  // Always RSD for cash paid in EUR: amountMinor is then the derived RSD amount and these two are its record.
   currency: Currency;
+  eurMinor: number | null;
+  nbsRate: string | null;
   receivedOn: string;
   source: PaymentSource;
   bankLineId: string | null;
@@ -53,7 +57,7 @@ const MAX_AMOUNT = 10_000_000_000_000; // 10^13 minor units
 const POST_EXACT_MAX = 500; // exact lines one post-exact call may post
 const PAGE_DEFAULT = 25;
 const PAGE_MAX = 100;
-const BODY_FIELDS = ['clientId', 'amountMinor', 'currency', 'receivedOn', 'reference', 'note', 'allocations', 'force'] as const;
+const BODY_FIELDS = ['clientId', 'amountMinor', 'eurMinor', 'nbsRate', 'currency', 'receivedOn', 'reference', 'note', 'allocations', 'force'] as const;
 
 const notFound = () => new DomainError('payment_not_found', 'Uplata nije pronađena.', 404);
 const badQuery = (message: string) => new DomainError('validation_error', message, 400);
@@ -66,6 +70,8 @@ type Row = {
   amount_minor: string;
   allocated_minor: string;
   currency: Currency;
+  eur_minor: string | null;
+  nbs_rate: string | null;
   received_on: string;
   source: PaymentSource;
   bank_line_id: string | null;
@@ -80,7 +86,7 @@ type Row = {
 };
 
 const SELECT = sql`
-  SELECT p.id, p.client_id, c.name AS client_name, p.amount_minor::text AS amount_minor, p.currency,
+  SELECT p.id, p.client_id, c.name AS client_name, p.amount_minor::text AS amount_minor, p.currency, p.eur_minor::text AS eur_minor, p.nbs_rate::text AS nbs_rate,
          p.received_on::text AS received_on, p.source, p.bank_line_id, p.reference, p.note, p.status,
          p.reversed_at, p.reverse_reason, p.created_at, p.created_at::text AS ts,
          coalesce((SELECT sum(a.amount_minor) FROM payment_allocation a WHERE a.payment_id = p.id), 0)::text AS allocated_minor,
@@ -100,6 +106,8 @@ const view = (r: Row): Payment => ({
   allocatedMinor: safeInt(r.allocated_minor),
   creditMinor: r.status === 'reversed' ? 0 : safeInt(r.amount_minor) - safeInt(r.allocated_minor),
   currency: r.currency,
+  eurMinor: r.eur_minor === null ? null : safeInt(r.eur_minor),
+  nbsRate: r.nbs_rate,
   receivedOn: r.received_on,
   source: r.source,
   bankLineId: r.bank_line_id,
@@ -177,9 +185,29 @@ export class PaymentsService {
   async create(body: unknown, actor: Actor): Promise<PaymentCreated> {
     const b = asRecord(body);
     rejectUnknownFields(b, BODY_FIELDS);
+    // Cash in EUR is refused first and whole while the switch is off, whatever else is wrong with the body.
+    const isEur = b.currency === 'EUR';
+    if (isEur && !eurCashEnabled(process.env)) {
+      throw new DomainError('eur_cash_disabled', 'Evidencija gotovinskih uplata u EUR nije uključena.', 422);
+    }
     if (!isUuid(b.clientId)) throw unprocessable('Polje "clientId" nije ispravno.');
-    const amountMinor = amountOf('amountMinor', b.amountMinor);
     if (!(CURRENCIES as readonly unknown[]).includes(b.currency)) throw unprocessable('Valuta mora biti RSD ili EUR.');
+    // EUR: the operator gives the EUR amount and the NBS rate, the RSD amount is derived and is what posts.
+    // RSD: the plain amount, and no EUR fields.
+    let amountMinor: number;
+    let eur: { eurMinor: number; nbsRate: string } | undefined;
+    if (isEur) {
+      if (b.amountMinor !== undefined) throw unprocessable('Za uplatu u EUR unesite iznos u EUR i kurs; iznos u dinarima se izračunava.');
+      const eurMinor = amountOf('eurMinor', b.eurMinor);
+      const rate = parseNbsRate(b.nbsRate);
+      amountMinor = deriveRsdMinor(eurMinor, rate.e4);
+      if (amountMinor > MAX_AMOUNT) throw unprocessable(`Izračunati iznos u dinarima prelazi ${MAX_AMOUNT}.`);
+      eur = { eurMinor, nbsRate: rate.text };
+    } else {
+      if (b.eurMinor !== undefined || b.nbsRate !== undefined) throw unprocessable('Polja "eurMinor" i "nbsRate" važe samo za uplatu u EUR.');
+      amountMinor = amountOf('amountMinor', b.amountMinor);
+    }
+    const currency: Currency = isEur ? 'RSD' : (b.currency as Currency);
     if (typeof b.receivedOn !== 'string' || !dateOk(b.receivedOn)) throw unprocessable('Polje "receivedOn" mora biti datum (GGGG-MM-DD).');
     const reference = b.reference === undefined || b.reference === null ? '' : requiredText('reference', b.reference, 200);
     const note = b.note === undefined || b.note === null || b.note === '' ? '' : requiredText('note', b.note, 500);
@@ -198,7 +226,8 @@ export class PaymentsService {
         await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${'payment-dup:' + (b.clientId as string).toLowerCase()}, 0))`);
         const dup = await tx.execute(sql`
           SELECT 1 FROM payment
-          WHERE client_id = ${b.clientId} AND amount_minor = ${amountMinor} AND currency = ${b.currency} AND received_on = ${b.receivedOn}::date
+          WHERE client_id = ${b.clientId} AND amount_minor = ${amountMinor} AND currency = ${currency} AND received_on = ${b.receivedOn}::date
+            AND eur_minor IS NOT DISTINCT FROM ${eur?.eurMinor ?? null}::bigint AND nbs_rate IS NOT DISTINCT FROM ${eur?.nbsRate ?? null}::numeric
             AND reference = ${reference} AND source = 'manual' AND status = 'posted' AND created_at > now() - interval '1 minute'
             AND NOT EXISTS (SELECT 1 FROM payment_allocation a WHERE a.payment_id = payment.id)
           LIMIT 1`);
@@ -206,7 +235,7 @@ export class PaymentsService {
       }
       return postPayment(
         tx,
-        { source: 'manual', clientId: b.clientId as string, amountMinor, currency: b.currency as Currency, receivedOn: b.receivedOn as string, reference, note, allocations, forced },
+        { source: 'manual', clientId: b.clientId as string, amountMinor, currency, receivedOn: b.receivedOn as string, reference, note, allocations, forced, eur },
         actor,
       );
     });

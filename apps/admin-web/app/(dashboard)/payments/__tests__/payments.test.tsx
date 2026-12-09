@@ -169,6 +169,31 @@ describe('PaymentDetailPage', () => {
     expect(overpayment()).toBe('234,56 RSD');
   });
 
+  it('shows the EUR amount and the NBS rate of cash paid in EUR next to the RSD amount that was booked', async () => {
+    detailOverride = { amountMinor: 1172000, allocatedMinor: 1000000, eurMinor: 10000, nbsRate: '117.2000', note: 'Gotovina' };
+    renderWith(<PaymentDetailPage />);
+    await screen.findByRole('link', { name: '2026-00001' });
+    const value = (label: string) => screen.getByText(label, { selector: 'dt' }).nextElementSibling?.textContent;
+    expect(value('Iznos')).toBe('11.720,00 RSD');
+    expect(value('Primljeno u EUR')).toBe('100,00 EUR');
+    expect(value('Kurs NBS')).toBe('117,2000');
+    expect(overpayment()).toBe('1.720,00 RSD');
+  });
+
+  it('shows no EUR record for a payment made in RSD', async () => {
+    renderWith(<PaymentDetailPage />);
+    await screen.findByRole('link', { name: '2026-00001' });
+    expect(screen.queryByText('Primljeno u EUR')).toBeNull();
+    expect(screen.queryByText('Kurs NBS')).toBeNull();
+  });
+
+  it('keeps the EUR record on a reversed payment', async () => {
+    detailOverride = { status: 'reversed', reversedAt: '2026-12-02T10:00:00.000Z', reverseReason: 'Pogrešan kurs', eurMinor: 10000, nbsRate: '117.2000' };
+    renderWith(<PaymentDetailPage />);
+    await screen.findByRole('link', { name: '2026-00001' });
+    expect(screen.getByText('Primljeno u EUR').nextElementSibling?.textContent).toBe('100,00 EUR');
+    expect(screen.getByText('Kurs NBS').nextElementSibling?.textContent).toBe('117,2000');
+  });
   // F9: the credit is allocated by the operator, never automatically.
   describe('allocating the credit', () => {
     const openInvoice = (n: number, totalMinor: number, over: Record<string, unknown> = {}) => ({

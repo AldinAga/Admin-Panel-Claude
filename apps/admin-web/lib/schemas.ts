@@ -553,7 +553,10 @@ export const paymentSchema = z.object({
   clientName: z.string(),
   amountMinor: z.number(),
   allocatedMinor: z.number(),
+  // For cash paid in EUR the currency is still RSD: amountMinor is the derived RSD amount, these two are its record.
   currency: currencySchema,
+  eurMinor: z.number().nullable().optional(),
+  nbsRate: z.string().nullable().optional(),
   receivedOn: z.string(),
   source: z.enum(['manual', 'bank_import']),
   bankLineId: z.string().nullable(),

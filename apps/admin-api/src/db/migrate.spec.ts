@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Pool } from 'pg';
@@ -52,7 +52,7 @@ describe('migrate (real Postgres)', () => {
 
   it('applies every migration on a fresh schema, then reports nothing to do', async () => {
     await rebuildSchema(pool);
-    expect(await migrate(pool)).toEqual(['0001_init.sql', '0002_totp_last_step.sql', '0003_audit_seq.sql', '0004_limit_type_deprecated.sql', '0005_signing_key_retire_after.sql', '0006_outbox_backoff.sql', '0007_session_absolute_and_outbox_permission.sql', '0008_owner_invite.sql', '0009_owner_invite_attempts.sql', '0010_heartbeat_monitoring.sql', '0011_releases.sql', '0012_crash_reports.sql', '0013_idempotency.sql', '0014_billing.sql']);
+    expect(await migrate(pool)).toEqual(['0001_init.sql', '0002_totp_last_step.sql', '0003_audit_seq.sql', '0004_limit_type_deprecated.sql', '0005_signing_key_retire_after.sql', '0006_outbox_backoff.sql', '0007_session_absolute_and_outbox_permission.sql', '0008_owner_invite.sql', '0009_owner_invite_attempts.sql', '0010_heartbeat_monitoring.sql', '0011_releases.sql', '0012_crash_reports.sql', '0013_idempotency.sql', '0014_billing.sql', '0016_payment_eur_cash.sql']);
     expect(await migrate(pool)).toEqual([]);
   });
 
@@ -61,6 +61,17 @@ describe('migrate (real Postgres)', () => {
       await resetDb(t.db);
     });
 
+    it('0016 can run again without error and leaves its two columns and one check', async () => {
+      const text = readFileSync(join(__dirname, 'migrations', '0016_payment_eur_cash.sql'), 'utf8');
+      await pool.query(text);
+      await pool.query(text);
+      const { rows } = await pool.query(
+        `select column_name from information_schema.columns where table_name = 'payment' and column_name in ('eur_minor', 'nbs_rate') order by 1`,
+      );
+      expect(rows.map((r) => r.column_name)).toEqual(['eur_minor', 'nbs_rate']);
+      const { rows: n } = await pool.query(`select count(*)::int as n from pg_constraint where conname = 'payment_eur_cash_chk'`);
+      expect(n[0].n).toBe(1);
+    });
     it('creates the core tables', async () => {
       const { rows } = await pool.query(
         `select table_name from information_schema.tables where table_schema = 'public'`,

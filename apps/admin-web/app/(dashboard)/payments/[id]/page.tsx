@@ -28,6 +28,10 @@ function PaymentBody({ payment }: { payment: Payment }) {
     // A reversed payment keeps its allocations but is no longer credit for the client.
     ['Preplata', payment.status === 'reversed' ? '—' : money(payment.amountMinor - payment.allocatedMinor)],
     ['Datum uplate', formatDate(payment.receivedOn)],
+    // Cash paid in EUR: the amounts above are the RSD booked from this EUR amount at the NBS rate the operator entered.
+    ...(payment.eurMinor != null && payment.nbsRate != null
+      ? ([['Primljeno u EUR', formatMoney(payment.eurMinor, 'EUR')], ['Kurs NBS', payment.nbsRate.replace('.', ',')]] as [string, React.ReactNode][])
+      : []),
     ['Izvor', <StatusBadge key="s" status={payment.source} />],
     ['Poziv na broj', payment.reference || '—'],
     ['Napomena', payment.note || '—'],

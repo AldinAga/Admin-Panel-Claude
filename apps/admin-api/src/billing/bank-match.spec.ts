@@ -67,6 +67,8 @@ describe('suggest', () => {
         { reference: REF4, currency: 'RSD', amountMinor: 100_000 },
         { reference: REF4, currency: 'EUR', amountMinor: 100_000 },
         { reference: '', currency: 'RSD', amountMinor: 100_000 },
+        // A EUR line is never matched to an RSD invoice, whatever the reference says (EUR cash is entered by hand).
+        { reference: REF1, currency: 'EUR', amountMinor: 100_000 },
       ]),
     );
     expect(out).toEqual([
@@ -76,6 +78,7 @@ describe('suggest', () => {
       null,
       null,
       { invoiceId: eur.invoiceId, matchExact: true },
+      null,
       null,
     ]);
   });

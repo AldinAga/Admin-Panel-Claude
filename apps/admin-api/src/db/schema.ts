@@ -11,6 +11,7 @@ import {
   index,
   integer,
   jsonb,
+  numeric,
   pgTable,
   primaryKey,
   text,
@@ -520,6 +521,10 @@ export const payment = pgTable('payment', {
   reversedAt: ts('reversed_at'),
   reverseReason: text('reverse_reason'),
   createdBy: uuid('created_by').notNull().references(() => operator.id),
+  // 0016: cash paid in EUR. amountMinor is the derived RSD amount; these two are the record of the conversion.
+  eurMinor: bigint('eur_minor', { mode: 'number' }),
+  // numeric(7,4) in the database; the schema spec compares the bare type name.
+  nbsRate: numeric('nbs_rate'),
 });
 
 export const paymentAllocation = pgTable(
