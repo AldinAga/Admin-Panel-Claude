@@ -115,6 +115,8 @@ html.dark {
 html {
   color-scheme: light;
   scroll-padding-top: 120px;
+  /* Keeps a focused or scrolled-to last row clear of the fixed phone dock. */
+  scroll-padding-bottom: calc(var(--dock-clearance) + env(safe-area-inset-bottom));
   -webkit-text-size-adjust: 100%;
 }
 html.dark {
@@ -828,7 +830,7 @@ body {
     background: var(--scrim);
   }
   .shell-content {
-    padding: 16px max(16px, env(safe-area-inset-right)) 120px max(16px, env(safe-area-inset-left));
+    padding: 16px max(16px, env(safe-area-inset-right)) calc(120px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
   }
   .dock {
     left: max(12px, env(safe-area-inset-left));
