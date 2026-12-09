@@ -65,8 +65,10 @@ describe('invoices (e2e)', () => {
         emailStatus: 'pending',
       });
       expect(res.body.number).toMatch(/^\d{4}-00001$/);
-      expect(res.body.reference).toMatch(/^[0-9]{11}$/);
-      expect(res.body.reference.slice(2)).toBe(res.body.number.replace('-', ''));
+      expect(res.body.reference).toMatch(/^[0-9]{17}$/);
+      // Six digits of client number, then the invoice number's digits (model 97 control in front).
+      expect(res.body.reference.slice(8)).toBe(res.body.number.replace('-', ''));
+      expect(res.body.seller).toMatchObject({ paymentCode: '221' });
       expect(res.body.buyer).toMatchObject({ pib: '101010101', email: 'kupac@example.rs' });
       expect(res.body.seller).toMatchObject({ pib: '100000001', account: '160-0000000000001-00' });
       expect(res.body.lines).toHaveLength(1);

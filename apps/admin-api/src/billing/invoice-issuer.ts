@@ -8,7 +8,7 @@ import type { Actor } from '../operators/operators.service';
 import type { InvoiceMode } from './billing-state';
 import { nextInvoiceNumber } from './invoice-number';
 import { vatOf } from './invoice-math';
-import { reference97 } from './reference97';
+import { clientReferenceBase, reference97 } from './reference97';
 
 const audit = new AuditService();
 
@@ -35,6 +35,8 @@ type Loaded = {
   product_name: string;
   plan_name: string;
   plan_id: string;
+  currency: string;
+  client_number: number;
   client_name: string;
   legal_name: string | null;
   pib: string | null;
@@ -43,9 +45,20 @@ type Loaded = {
   contact_email: string | null;
 }
 
-// Shared by the manual route and the worker job. The caller owns the transaction (or savepoint): the
-// number, the invoice, its line and the audit row commit together or not at all.
-export async function issueInvoice(
+// Shared by the manual route and the worker job. The caller owns the transaction. The number, the invoice, its
+// line and the audit row commit together or not at all, and that holds even when the caller catches our error and
+// keeps its transaction: the whole issue runs in its own savepoint, so a claimed number is given back with it
+// (the invoice numbers must have no gaps, owner rule).
+export function issueInvoice(
+  tx: Tx,
+  input: { subscriptionId: string; mode: InvoiceMode; force?: boolean },
+  actor: Actor | null,
+  config: BillingConfig,
+): Promise<{ id: string }> {
+  return tx.transaction((sp) => issueInSavepoint(sp, input, actor, config));
+}
+
+async function issueInSavepoint(
   tx: Tx,
   input: { subscriptionId: string; mode: InvoiceMode; force?: boolean },
   actor: Actor | null,
@@ -56,7 +69,7 @@ export async function issueInvoice(
 
   // B25: the subscription row is the only lock held before the counter, and no invoice row is locked here.
   const { rows: found } = await tx.execute<Loaded>(sql`
-    SELECT s.status, s.current_period_end > now() AS running, s.client_id, p.price_minor::text AS price, pr.name AS product_name, p.name AS plan_name, p.id AS plan_id,
+    SELECT s.status, s.current_period_end > now() AS running, s.client_id, p.price_minor::text AS price, pr.name AS product_name, p.name AS plan_name, p.id AS plan_id, p.currency, c.client_number,
            c.name AS client_name, c.legal_name, c.pib, c.registration_number, c.address, c.contact_email
     FROM subscription s
     JOIN plan p ON p.id = s.plan_id
@@ -68,6 +81,12 @@ export async function issueInvoice(
   if (!sub) throw notFound();
   const net = Number(sub.price);
   if (!Number.isSafeInteger(net) || net <= 0 || sub.status === 'cancelled') throw notBillable();
+  // Owner decision: invoices are in dinars only. The table still allows EUR, so an old EUR plan is refused here.
+  if (sub.currency !== 'RSD') throw new DomainError('currency_not_supported', 'Fakture se izdaju samo u dinarima (RSD); plan je u drugoj valuti.', 422);
+  // Everything that can fail on our side is checked before the number is claimed.
+  if (!Number.isInteger(sub.client_number) || sub.client_number < 1 || sub.client_number > 999_999) {
+    throw new DomainError('client_number_invalid', 'Klijent nema važeći broj klijenta (1 do 999999).', 422);
+  }
   // B22: renew is for a lapsed subscription; while the paid period runs it would charge a full month for the rest of it.
   if (input.mode === 'renew' && sub.running) {
     throw new DomainError('not_billable', 'Plaćeni period još traje; za njega se izdaje faktura „next“, a „renew“ samo za istekle pretplate.', 422);
@@ -91,9 +110,13 @@ export async function issueInvoice(
   }
 
   const { number } = await nextInvoiceNumber(tx);
-  const reference = reference97(number.replace('-', ''));
+  const reference = reference97(clientReferenceBase(sub.client_number, number));
   const vat = vatOf(net, config.vatRateBp);
   const hasPib = !!sub.pib?.trim();
+  // B16: a PIB marks a legal entity (there is no client type). Only a seller that uses SEF sends anything there.
+  const sefStatus = config.sefMode === 'on' && hasPib ? 'pending' : 'not_applicable';
+  // Frozen with the invoice, like the rest of the seller.
+  const sellerSnapshot = { ...seller, paymentCode: config.paymentCode };
   const hasEmail = !!sub.contact_email?.trim();
   const buyer = {
     name: sub.legal_name?.trim() || sub.client_name,
@@ -110,8 +133,8 @@ export async function issueInvoice(
                            vat_rate_bp, vat_note, net_minor, vat_minor, total_minor, buyer, seller, sef_status, email_status, created_by)
       SELECT ${number}::text, ${reference}::text, s.client_id, s.id, x.ps, x.pe, x.today, greatest(x.today, (x.ps AT TIME ZONE 'Europe/Belgrade')::date),
              p.currency, ${config.vatRateBp}::int, ${config.vatNote}::text, ${net}::bigint, ${vat}::bigint, ${net + vat}::bigint,
-             ${JSON.stringify(buyer)}::jsonb, ${JSON.stringify(seller)}::jsonb,
-             ${hasPib ? 'pending' : 'not_applicable'}::text, ${hasEmail ? 'pending' : 'not_applicable'}::text, ${actor?.id ?? null}::uuid
+             ${JSON.stringify(buyer)}::jsonb, ${JSON.stringify(sellerSnapshot)}::jsonb,
+             ${sefStatus}::text, ${hasEmail ? 'pending' : 'not_applicable'}::text, ${actor?.id ?? null}::uuid
       FROM subscription s
       JOIN plan p ON p.id = s.plan_id
       CROSS JOIN LATERAL (SELECT ${periodStartOf(input.mode)} AS ps, (now() AT TIME ZONE 'Europe/Belgrade')::date AS today) a

@@ -1,10 +1,10 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { sql } from 'drizzle-orm';
-import { migrate } from './migrate';
+import { DEFAULT_MIGRATIONS_DIR, migrate } from './migrate';
 import { setupTestDb, resetDb, rebuildSchema, TestDb } from '../../test/db-harness';
 
 // Role -> permissions exactly as in the plan's permissions table (Ruling R2).
@@ -52,8 +52,35 @@ describe('migrate (real Postgres)', () => {
 
   it('applies every migration on a fresh schema, then reports nothing to do', async () => {
     await rebuildSchema(pool);
-    expect(await migrate(pool)).toEqual(['0001_init.sql', '0002_totp_last_step.sql', '0003_audit_seq.sql', '0004_limit_type_deprecated.sql', '0005_signing_key_retire_after.sql', '0006_outbox_backoff.sql', '0007_session_absolute_and_outbox_permission.sql', '0008_owner_invite.sql', '0009_owner_invite_attempts.sql', '0010_heartbeat_monitoring.sql', '0011_releases.sql', '0012_crash_reports.sql', '0013_idempotency.sql', '0014_billing.sql']);
+    expect(await migrate(pool)).toEqual(['0001_init.sql', '0002_totp_last_step.sql', '0003_audit_seq.sql', '0004_limit_type_deprecated.sql', '0005_signing_key_retire_after.sql', '0006_outbox_backoff.sql', '0007_session_absolute_and_outbox_permission.sql', '0008_owner_invite.sql', '0009_owner_invite_attempts.sql', '0010_heartbeat_monitoring.sql', '0011_releases.sql', '0012_crash_reports.sql', '0013_idempotency.sql', '0014_billing.sql', '0015_billing_policy.sql']);
     expect(await migrate(pool)).toEqual([]);
+  });
+
+  it('0015 numbers the clients that already exist, and running it a second time changes nothing', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mig-0015-'));
+    try {
+      for (const f of readdirSync(DEFAULT_MIGRATIONS_DIR)) {
+        if (f < '0015') writeFileSync(join(dir, f), readFileSync(join(DEFAULT_MIGRATIONS_DIR, f)));
+      }
+      await rebuildSchema(pool);
+      await migrate(pool, dir);
+      await pool.query(`insert into client (name) values ('Prvi'), ('Drugi'), ('Treci')`);
+      expect(await migrate(pool)).toEqual(['0015_billing_policy.sql']);
+      const first = (await pool.query('select name, client_number from client order by name')).rows;
+      expect(first.map((r) => r.client_number).sort()).toEqual([1, 2, 3]);
+      // Same file again, by hand: nothing moves and nothing fails.
+      await pool.query(readFileSync(join(DEFAULT_MIGRATIONS_DIR, '0015_billing_policy.sql'), 'utf8'));
+      expect((await pool.query('select name, client_number from client order by name')).rows).toEqual(first);
+      // New clients continue after the existing ones.
+      const next = (await pool.query(`insert into client (name) values ('Cetvrti') returning client_number`)).rows[0].client_number;
+      expect(next).toBeGreaterThan(3);
+      // The reference column takes the old and the new length, nothing else.
+      const defs = (await pool.query(`select pg_get_constraintdef(oid) as d from pg_constraint where conrelid = 'invoice'::regclass and contype = 'c' and conname like '%reference%'`)).rows;
+      expect(defs).toHaveLength(1);
+      expect(defs[0].d).toMatch(/\{11\}.*\{17\}/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   describe('after migration', () => {

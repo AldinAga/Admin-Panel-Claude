@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
+import { issueDueSql } from '../../../admin-api/src/billing/invoice-schedule';
 import { issueInvoice } from '../../../admin-api/src/billing/invoice-issuer';
 import { DomainError, safeErrorText } from '../../../admin-api/src/common/errors';
 import { parseBillingConfig } from '../../../admin-api/src/config';
@@ -20,16 +21,19 @@ const BATCH = 100;
 const failures = new Map<string, { n: number; until: number }>();
 export const resetGenerationBackoff = () => failures.clear();
 
-export async function generateInvoices(db: Db, env: NodeJS.ProcessEnv, batch = BATCH): Promise<number> {
+// `at` replaces now() for the selection only (tests); the issuer itself always uses the database clock.
+export async function generateInvoices(db: Db, env: NodeJS.ProcessEnv, batch = BATCH, at?: Date): Promise<number> {
   const config = parseBillingConfig(env);
   if (!config.autoInvoice) return 0;
   if (!config.seller) {
     logger.warn('Invoice generation is on but the seller is not configured (BILLING_SELLER_*); nothing was issued.');
     return 0;
   }
-  // Due: price > 0, billable status, not cancelling before the period ends, not yet invoiced for the next period,
-  // and the period end inside [now - grace, now + lead]. Older lapsed subscriptions get a manual renew invoice.
+  // Due: RSD plan with price > 0, billable status, not cancelling before the period ends, not yet invoiced for the
+  // next period, the issue day (15th of the month before the next period starts) reached, and the period end not
+  // longer ago than the grace days. Older lapsed subscriptions get a manual renew invoice.
   const now = Date.now();
+  const clock = at ? sql`${at.toISOString()}::timestamptz` : sql`now()`;
   // A pg array literal as one text parameter: drizzle would spread a JS array into separate parameters.
   const paused = `{${[...failures].filter(([, f]) => f.until > now).map(([id]) => id).join(',')}}`;
   const { rows } = await db.execute<{ id: string }>(sql`
@@ -38,9 +42,11 @@ export async function generateInvoices(db: Db, env: NodeJS.ProcessEnv, batch = B
     JOIN plan p ON p.id = s.plan_id
     JOIN product pr ON pr.id = s.product_id
     WHERE p.price_minor > 0
+      AND p.currency = 'RSD'
       AND s.status IN ('trial', 'active', 'past_due')
       AND (s.cancel_at IS NULL OR s.cancel_at > s.current_period_end)
-      AND s.current_period_end BETWEEN now() - make_interval(days => pr.grace_days) AND now() + make_interval(days => ${config.leadDays}::int)
+      AND s.current_period_end >= ${clock} - make_interval(days => pr.grace_days)
+      AND ${issueDueSql(sql`s.current_period_end`, config.issueDay, clock)}
       AND NOT EXISTS (SELECT 1 FROM invoice i WHERE i.subscription_id = s.id AND i.period_start = s.current_period_end)
       AND NOT (s.id = ANY(${paused}::uuid[]))
     ORDER BY s.current_period_end

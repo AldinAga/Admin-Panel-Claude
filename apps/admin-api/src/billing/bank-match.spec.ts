@@ -30,6 +30,13 @@ describe('normaliseReference', () => {
     ['202600051', '202600051'], // 9-digit base alone stays unmatched
     ['2026000422', '2026000422'], // 10 digits that pad to a non-reference
     ['97 4202600051', '974202600051'], // 12 digits with no valid padded reference are left alone
+    // Client-based 17-digit references (control 08, 05): same rules with 16 digits, or 18 with the model.
+    ['08000007202600006', '08000007202600006'],
+    ['97 08-000007202600006', '08000007202600006'],
+    ['8000007202600006', '08000007202600006'],
+    ['978000007202600006', '08000007202600006'],
+    ['5000007202600007', '05000007202600007'],
+    ['4000007202600007', '4000007202600007'], // padded control 04 is wrong
     ['abc', ''],
     ['12/2026', ''],
   ])('%j -> %j', (raw, expected) => expect(normaliseReference(raw)).toBe(expected));

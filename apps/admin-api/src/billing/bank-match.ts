@@ -4,15 +4,15 @@ import type { Currency } from './billing-state';
 import { isValidReference97, normaliseReference as stripReference97 } from './reference97';
 
 // The shared strip, plus: anything that is not all digits afterwards cannot be a payment reference.
-// A bank export that stored the field as a number loses the zero of control digits 02-09 (10 digits,
-// or 12 with the model 97 in front). The zero is put back only when the padded value is a correct
+// A bank export that stored the field as a number loses the zero of control digits 02-09 (10 or 16 digits,
+// or 12 or 18 with the model 97 in front). The zero is put back only when the padded value is a correct
 // model 97 reference, so no other digit string is ever turned into a match.
 export const normaliseReference = (raw: string): string => {
   const n = stripReference97(raw);
   if (!/^\d+$/.test(n)) return '';
-  const lost = n.length === 12 && n.startsWith('97') ? n.slice(2) : n;
+  const lost = (n.length === 12 || n.length === 18) && n.startsWith('97') ? n.slice(2) : n;
   const padded = `0${lost}`;
-  return lost.length === 10 && isValidReference97(padded) ? padded : n;
+  return (lost.length === 10 || lost.length === 16) && isValidReference97(padded) ? padded : n;
 };
 
 export interface MatchInput {

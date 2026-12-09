@@ -113,6 +113,8 @@ export const auditEvent = pgTable(
 export const client = pgTable('client', {
   id: id(),
   createdAt: createdAt(),
+  // Stable number shown as the first six digits of the payment reference (migration 0015).
+  clientNumber: integer('client_number').generatedByDefaultAsIdentity().notNull(),
   name: text('name').notNull(),
   legalName: text('legal_name'),
   pib: text('pib'),

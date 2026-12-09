@@ -12,6 +12,8 @@ export const BILLING_ENV: NodeJS.ProcessEnv = {
   BILLING_SELLER_MB: '20000001',
   BILLING_SELLER_ADDRESS: 'Bulevar test 1, 11000 Beograd',
   BILLING_SELLER_ACCOUNT: '160-0000000000001-00',
+  // SEF is switched on here so invoices to buyers with a PIB start as pending; the product default is off.
+  BILLING_SEF_MODE: 'on',
 };
 
 export interface Billable {
