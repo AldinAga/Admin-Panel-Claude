@@ -40,7 +40,7 @@ let listResponse: () => Response;
 let linesResponse: () => Response;
 let ignoreResponse: () => Response;
 let suggestedPages: { items: unknown[]; nextCursor: string | null }[];
-let postExactResult: { posted: number; failed: { lineId: string; code: string }[] };
+let postExactResult: { posted: number; failed: { lineId: string; code: string }[]; next?: number | null };
 const posts = (suffix: string) => fetchMock.mock.calls.filter(([u, init]) => String(u).endsWith(suffix) && init?.method === 'POST');
 
 beforeEach(() => {
@@ -73,7 +73,7 @@ beforeEach(() => {
     }
     if (u.pathname === '/api/admin/bank-imports/imp-1/lines' && method === 'GET') return linesResponse();
     if (u.pathname === '/api/admin/bank-imports/imp-1/post-exact') {
-      return json(postExactResult);
+      return json(u.searchParams.get('after') ? { posted: 1, failed: [], next: null } : postExactResult);
     }
     if (u.pathname === '/api/admin/bank-imports/imp-1/lines/l-3/ignore') return ignoreResponse();
     if (u.pathname === '/api/auth/me') return json({ id: 'o', email: 'o@x', name: 'O', roles: [], permissions, expiresAt: '2099-01-01T00:00:00.000Z' });
@@ -166,6 +166,20 @@ describe('BankImportDetailPage', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Proknjiži sve' }));
     expect(await screen.findByText('Proknjiženo: 2')).toBeTruthy();
     expect(posts('/post-exact').length).toBe(1);
+  });
+
+  it('501+ exact lines: says it posts in steps of 500 and keeps asking with `after` until the server is done', async () => {
+    suggestedPages = [{ items: Array.from({ length: 501 }, (_, i) => line(i + 1, { id: `x-${i + 1}`, status: 'suggested', suggestedInvoice: suggestion, matchExact: true })), nextCursor: null }];
+    postExactResult = { posted: 2, failed: [{ lineId: 'x-9', code: 'over_allocation' }], next: 500 };
+    renderWith(<BankImportDetailPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Proknjiži sve tačne' }));
+    const dialog = await screen.findByRole('dialog', { name: /Proknjiži sve tačne/ });
+    expect(within(dialog).getByText(/u koracima po 500/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Proknjiži sve' }));
+    expect(await screen.findByText('Proknjiženo: 3')).toBeTruthy(); // 2 + 1 from the second step
+    expect(posts('/post-exact').length).toBe(1);
+    expect(fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/post-exact?after=500')).length).toBe(1);
+    expect(screen.getByText(/Stavka 9: Raspodela je veća/)).toBeTruthy();
   });
 
   it('names the failed line by its row number even when it is not on the loaded page', async () => {

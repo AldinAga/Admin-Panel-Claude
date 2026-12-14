@@ -196,9 +196,9 @@ export class InstallationApiService {
       serverTime: new Date().toISOString(),
       latestRevision: latest ?? null,
       releaseChannel: installation.releaseChannel,
-      // The guard loaded the row before this heartbeat, so a protocol version
-      // reported now must be checked against the target now, not next time.
-      target: await this.targets.resolve({ ...installation, protocolVersion: fields.protocolVersion ?? installation.protocolVersion }),
+      // The resolver reads the stored protocol itself, after this beat's write: a repeated seq (not stored)
+      // is judged on the stored value, a fresh beat on the one it just reported.
+      target: await this.targets.resolve(installation),
       metricsDropped: dropped,
     };
   }

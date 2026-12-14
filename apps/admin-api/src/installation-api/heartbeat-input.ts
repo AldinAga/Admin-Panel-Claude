@@ -126,7 +126,14 @@ export function parseHeartbeat(
   // Optional telemetry never fails the beat for being too big: a counter that keeps
   // climbing while the printer is down must still reach 200 so it can reset.
   if (b.errorCount !== undefined) fields.errorCount = Math.min(integer('errorCount', b.errorCount, 0, Number.MAX_SAFE_INTEGER), 1_000_000);
-  if (b.seq !== undefined) fields.seq = integer('seq', b.seq, 0, Number.MAX_SAFE_INTEGER);
+  // An unusable seq (text, fraction, negative) is dropped like errorCount's overflow: the beat still counts, unnumbered.
+  if (b.seq !== undefined) {
+    try {
+      fields.seq = integer('seq', b.seq, 0, Number.MAX_SAFE_INTEGER);
+    } catch {
+      // liveness first
+    }
+  }
   if (b.services !== undefined) fields.services = parseServices(b.services);
   if (b.lastBackupAt !== undefined) fields.lastBackupAt = timestamp('lastBackupAt', b.lastBackupAt, now);
   let optionalDropped = 0;

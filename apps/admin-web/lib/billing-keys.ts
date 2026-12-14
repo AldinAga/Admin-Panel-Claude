@@ -9,9 +9,20 @@ export const billingKeys = {
   recentPayments: (clientId: string) => ['billing', 'recent-payments', clientId] as const,
 };
 
-const PREFIXES = [['payments'], ['invoices'], ['subscriptions'], ['bank-imports'], ['bank-lines'], [...billingKeys.card]];
+// A paid invoice extends or reactivates a subscription, which changes dashboard counts and the fleet and installation rows.
+const PREFIXES = [
+  ['payments'],
+  ['invoices'],
+  ['subscriptions'],
+  ['bank-imports'],
+  ['bank-lines'],
+  [...billingKeys.card],
+  ['dashboard'],
+  ['fleet'],
+  ['installations'],
+];
 
-/** A payment, void, reversal or delivery retry moves invoices, subscriptions, bank lines and the client card. */
+/** A payment, void, reversal or delivery retry moves invoices, subscriptions, bank lines, the client card and the fleet views. */
 export function invalidateBilling(queryClient: QueryClient): Promise<unknown> {
   return Promise.all(PREFIXES.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
 }

@@ -617,6 +617,8 @@ export type RetryDeliveryBody = z.infer<typeof retryDeliveryBodySchema>;
 export const postExactResultSchema = z.object({
   posted: z.number(),
   failed: z.array(z.object({ lineId: z.string(), code: z.string() })),
+  /** Line number to pass as `after` for the next batch of 500; null when the import is done. */
+  next: z.number().nullable().default(null),
 });
 export type PostExactResult = z.infer<typeof postExactResultSchema>;
 
