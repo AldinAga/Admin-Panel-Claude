@@ -15,7 +15,12 @@ const BATCH = 100;
 // A failure rolls back that subscription's number and invoice, is logged with its id, and the batch goes on
 // (phase 3 review finding I1). Runs after the job transaction commits (the runner's afterCommit hook);
 // a second worker racing us is harmless: the issuer re-checks the period under the subscription lock.
-export async function generateInvoices(db: Db, env: NodeJS.ProcessEnv): Promise<number> {
+// F8: a subscription that fails is skipped for a growing pause (15 min, doubling, up to 6 h), so it cannot fill the
+// batch and starve the ones behind it. shortcut: in memory, a worker restart forgets it; move to a column if restarts are frequent.
+const failures = new Map<string, { n: number; until: number }>();
+export const resetGenerationBackoff = () => failures.clear();
+
+export async function generateInvoices(db: Db, env: NodeJS.ProcessEnv, batch = BATCH): Promise<number> {
   const config = parseBillingConfig(env);
   if (!config.autoInvoice) return 0;
   if (!config.seller) {
@@ -24,6 +29,9 @@ export async function generateInvoices(db: Db, env: NodeJS.ProcessEnv): Promise<
   }
   // Due: price > 0, billable status, not cancelling before the period ends, not yet invoiced for the next period,
   // and the period end inside [now - grace, now + lead]. Older lapsed subscriptions get a manual renew invoice.
+  const now = Date.now();
+  // A pg array literal as one text parameter: drizzle would spread a JS array into separate parameters.
+  const paused = `{${[...failures].filter(([, f]) => f.until > now).map(([id]) => id).join(',')}}`;
   const { rows } = await db.execute<{ id: string }>(sql`
     SELECT s.id
     FROM subscription s
@@ -34,16 +42,20 @@ export async function generateInvoices(db: Db, env: NodeJS.ProcessEnv): Promise<
       AND (s.cancel_at IS NULL OR s.cancel_at > s.current_period_end)
       AND s.current_period_end BETWEEN now() - make_interval(days => pr.grace_days) AND now() + make_interval(days => ${config.leadDays}::int)
       AND NOT EXISTS (SELECT 1 FROM invoice i WHERE i.subscription_id = s.id AND i.period_start = s.current_period_end)
+      AND NOT (s.id = ANY(${paused}::uuid[]))
     ORDER BY s.current_period_end
-    LIMIT ${BATCH}`);
+    LIMIT ${batch}`);
   let issued = 0;
   for (const { id } of rows) {
     try {
       await withTransaction(db, (tx) => issueInvoice(tx, { subscriptionId: id, mode: 'next' }, null, config));
       issued++;
+      failures.delete(id);
     } catch (err) {
       // Someone (an operator, another worker) issued it between our select and the lock: nothing to report.
       if (err instanceof DomainError && err.code === 'invoice_exists') continue;
+      const n = (failures.get(id)?.n ?? 0) + 1;
+      failures.set(id, { n, until: Date.now() + Math.min(15 * 60_000 * 2 ** (n - 1), 6 * 3_600_000) });
       logger.error(`Invoice for subscription ${id} was skipped: ${safeErrorText(err)}`);
     }
   }

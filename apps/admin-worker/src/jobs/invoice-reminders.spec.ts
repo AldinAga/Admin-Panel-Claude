@@ -73,6 +73,17 @@ describe('invoice-reminders job', () => {
     expect(await run(working().providers)).toBe(1);
   });
 
+  // NULL is "sent" in both the old and the new code, so no migration may rewrite it: the cap of 3 must hold
+  // for rows that already exist (a rewrite to outcome_unknown would give an invoice up to 3 more reminders).
+  it('NULL reminders count as sent: three of them close the invoice and nothing rewrites them', async () => {
+    const id = await overdue();
+    for (const age of [20, 30, 40]) {
+      await db.execute(sql`INSERT INTO invoice_notice (invoice_id, kind, day, error) VALUES (${id}, 'reminder', (now() AT TIME ZONE 'Europe/Belgrade')::date - ${age}::int, NULL)`);
+    }
+    expect(await run(working().providers)).toBe(0);
+    expect((await notices(id)).map((n) => n.error)).toEqual([null, null, null]);
+  });
+
   it('does not mail an invoice that was voided after the claim committed', async () => {
     const id = await overdue();
     const { providers, sent } = working();

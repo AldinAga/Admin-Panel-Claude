@@ -218,7 +218,7 @@ Line statuses: `unmatched`, `suggested`, `posted`, `ignored`, `duplicate`.
 ### Posting lines
 
 - One line: `POST /bank-imports/:id/lines/:lineId/post` with `clientId` and optional allocations. Amount, date and currency come from the line, never from the body. The line is claimed first (`unmatched` or `suggested` to `posted`), so two posts of one line cannot both win: the loser gets `409 line_not_open`.
-- All exact lines of one import: `POST /bank-imports/:id/post-exact`. Each line runs in its own transaction, so one failure does not block the rest. The answer lists `posted` and `failed` with a code per line.
+- All exact lines of one import: `POST /bank-imports/:id/post-exact`. Each line runs in its own transaction, so one failure does not block the rest. The answer lists `posted` and `failed` with a code per line. One call takes at most 500 exact lines in line order; `next` in the answer is the line to pass as `?after=` for the rest (null when done), and the import page does that on its own. A reminder with an empty `error` always counts as sent, also one written by the older code, so the cap of 3 holds.
 - Drop a line without a payment: `POST /bank-imports/:id/lines/:lineId/ignore`.
 - A reversed payment gives its line back as `unmatched`.
 

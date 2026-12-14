@@ -622,7 +622,7 @@ a duplicate there. The operator must check SEF first and send `"confirmDuplicate
 | --- | --- | --- | --- |
 | `GET /payments` | `client.read` | `clientId`, `status` (`posted`, `reversed`) | Page of payments. `400 validation_error`. |
 | `GET /payments/:id` | `client.read` | | `Payment`. `404 payment_not_found`. |
-| `POST /payments` | `invoice.write` | `{ clientId, amountMinor (1 to 10^13), currency ("RSD" or "EUR"), receivedOn, reference?, note?, allocations?: [{ invoiceId, amountMinor }] }` (at most 50 allocations, one per invoice) | `201 Payment` plus `periodElapsed`. `404 client_not_found`. `404 invoice_not_found`. `409 over_allocation`. `422 invoice_not_open` (void), `client_mismatch`, `currency_mismatch`, `validation_error` (also a future `receivedOn`). |
+| `POST /payments` | `invoice.write` | `{ clientId, amountMinor (1 to 10^13), currency ("RSD" or "EUR"), receivedOn, reference?, note?, allocations?: [{ invoiceId, amountMinor }], force?: boolean }` (at most 50 allocations, one per invoice) | `201 Payment` plus `periodElapsed`. `404 client_not_found`. `404 invoice_not_found`. `409 over_allocation`. `409 duplicate_payment` (an identical unallocated manual payment in the last minute; send `force: true` to record it anyway, the audit entry then carries `forced: true`). `422 invoice_not_open` (void), `client_mismatch`, `currency_mismatch`, `validation_error` (also a future `receivedOn`). |
 | `POST /payments/:id/reverse` | `invoice.write`, fresh TOTP | `{ reason }` (1 to 500 characters) | `200 Payment`. `404 payment_not_found`. `409 payment_reversed`. |
 | `GET /clients/:id/billing-summary` | `client.read` | | `{ currencies: [{ currency, openMinor, overdueMinor, creditMinor }], openInvoices, overdueInvoices, lastPaymentOn }`. `404 client_not_found`. |
 
@@ -644,7 +644,7 @@ Reversal flips invoices back to `issued` but does not roll the subscription peri
 | `GET /bank-imports/:id/lines` | `invoice.write` | `status` (`unmatched`, `suggested`, `posted`, `ignored`, `duplicate`) | Page of lines, by `lineNo`. `400 validation_error`. |
 | `POST /bank-imports/:id/lines/:lineId/ignore` | `invoice.write` | none | `200 BankLine`. `409 line_not_open` (only `unmatched` and `suggested` lines). |
 | `POST /bank-imports/:id/lines/:lineId/post` | `invoice.write` | `{ clientId, allocations?: [{ invoiceId, amountMinor }] }` (amount, date and currency come from the line, other body fields are ignored) | `201 Payment` plus `periodElapsed`. Errors as `POST /payments`, plus `409 line_not_open`. |
-| `POST /bank-imports/:id/post-exact` | `invoice.write` | none | `200 { posted, failed: [{ lineId, code }] }`. Posts every `suggested` line of the import whose `matchExact` is true, each in its own transaction. A failed line does not stop the others. |
+| `POST /bank-imports/:id/post-exact` | `invoice.write` | none; query `after?` (line number) | `200 { posted, failed: [{ lineId, code }], next }`. Posts the `suggested` lines of the import whose `matchExact` is true, each in its own transaction, at most 500 per call in line order. A failed line does not stop the others. `next` is null when done; otherwise call again with `?after=<next>`. `400` for a bad `after`. |
 
 `BankImport`: `id, filename, createdAt, lineCount, creditCount, skippedDebits, duplicates, posted, suggested,
 unmatched, ignored` (the per-status counts follow later posts and ignores). `BankLine`: `id, lineNo, bookedOn,

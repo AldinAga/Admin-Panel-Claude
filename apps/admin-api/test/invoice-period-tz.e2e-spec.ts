@@ -24,6 +24,13 @@ describe('invoice period arithmetic is independent of the session time zone', ()
     ['month from 1 December', '2026-11-30T23:00:00.000Z', 'month', '2026-12-31T23:00:00.000Z'],
     ['year from 1 March', '2027-02-28T23:00:00.000Z', 'year', '2028-02-29T23:00:00.000Z'],
     ['month across the October clock change', '2026-09-30T22:00:00.000Z', 'month', '2026-10-31T23:00:00.000Z'],
+    // Spring-forward gap (review minor 9). The clocks go 02:00 -> 03:00 on the last Sunday of March, so 02:30 that day
+    // does not exist. It is read with the winter offset (+01:00), which is the same instant 03:30 CEST shows: never an error,
+    // never a shift into another day, and the same answer whatever the session zone.
+    ['year landing in the March gap (02:30 on 2026-03-29)', '2025-03-29T01:30:00.000Z', 'year', '2026-03-29T01:30:00.000Z'],
+    ['month landing in the March gap (02:30 on 2027-03-28)', '2027-02-28T01:30:00.000Z', 'month', '2027-03-28T01:30:00.000Z'],
+    ['month landing on the first gap minute (02:00 on 2027-03-28)', '2027-02-28T01:00:00.000Z', 'month', '2027-03-28T01:00:00.000Z'],
+    ['month landing just after the gap (03:00 on 2027-03-28)', '2027-02-28T02:00:00.000Z', 'month', '2027-03-28T01:00:00.000Z'],
   ];
   for (const zone of ['UTC', 'America/Los_Angeles', 'Europe/Belgrade']) {
     it.each(cases)(`${zone} session: %s`, async (_name, start, period, expected) => {

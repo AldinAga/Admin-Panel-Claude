@@ -121,6 +121,15 @@ export async function deliverClaims(db: Db, claims: Claim[], providers: Provider
           RETURNING id`);
         if (rows.length === 0) return false;
         await auditChannel(tx, claim.channel, claim.invoiceId, { status: 'sending' }, error === null ? { status: c.ok } : { status: 'failed', error });
+        // F5: the invoice was voided while the mail was in flight. The mail did go out, so the status stays `sent`,
+        // but the row is flagged and audited so the operator can tell the client to disregard it.
+        if (claim.channel === 'email' && error === null) {
+          const { rows: v } = await tx.execute<{ id: string }>(sql`
+            UPDATE invoice SET email_error = 'sent_after_void' WHERE id = ${claim.invoiceId} AND status = 'void' RETURNING id`);
+          if (v.length > 0) {
+            await audit.record(tx, { actorType: 'system', actorId: null, action: 'invoice.email_sent_after_void', entityType: 'invoice', entityId: claim.invoiceId, before: null, after: { status: 'sent', error: 'sent_after_void' } });
+          }
+        }
         return true;
       });
       if (done) recorded++;

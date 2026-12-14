@@ -47,8 +47,10 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 let fetchMock: ReturnType<typeof vi.fn>;
 let permissions: string[];
 let listResponse: () => Response;
+let detailOverride: Record<string, unknown>;
 
 beforeEach(() => {
+  detailOverride = {};
   params = new URLSearchParams();
   replace.mockClear();
   permissions = ['client.read', 'invoice.write'];
@@ -56,7 +58,7 @@ beforeEach(() => {
   fetchMock = vi.fn().mockImplementation(async (url: string) => {
     const u = new URL(url, 'http://x');
     if (u.pathname === '/api/admin/payments') return listResponse();
-    if (u.pathname === '/api/admin/payments/p-1') return json(payment(1));
+    if (u.pathname === '/api/admin/payments/p-1') return json(payment(1, detailOverride));
     if (u.pathname === '/api/admin/clients') return json({ items: [], nextCursor: null });
     if (u.pathname === '/api/admin/clients/c-1') return json({ id: 'c-1', createdAt: '2026-10-01T10:00:00.000Z', name: 'Klijent 1', legalName: null, pib: null, registrationNumber: null, address: null, contactEmail: null, sefId: null, status: 'active', notes: null });
     if (u.pathname === '/api/admin/invoices') return json({ items: [], nextCursor: null });
@@ -156,5 +158,21 @@ describe('PaymentDetailPage', () => {
     await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u) === '/api/auth/me')).toBe(true));
     await new Promise((r) => setTimeout(r, 30));
     expect(screen.queryByRole('button', { name: 'Poništi uplatu' })).toBeNull();
+  });
+
+  // N11: a reversed payment no longer counts as credit (billingSummary takes only posted ones).
+  const overpayment = () => screen.getByText('Preplata').nextElementSibling?.textContent;
+
+  it('shows the overpayment of a posted payment', async () => {
+    renderWith(<PaymentDetailPage />);
+    await screen.findByRole('link', { name: '2026-00001' });
+    expect(overpayment()).toBe('234,56 RSD');
+  });
+
+  it('shows no overpayment for a reversed payment, even one with nothing allocated', async () => {
+    detailOverride = { status: 'reversed', reversedAt: '2026-12-02T10:00:00.000Z', reverseReason: 'Greška', allocatedMinor: 0, allocations: [] };
+    renderWith(<PaymentDetailPage />);
+    await screen.findByText('Greška');
+    expect(overpayment()).toBe('—');
   });
 });

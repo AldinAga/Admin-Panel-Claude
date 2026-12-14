@@ -73,11 +73,17 @@ describe('POST /v1/heartbeat, phase 3 (e2e)', () => {
       await tx.execute(sql`SELECT 1 FROM installation WHERE id = ${i.installationId} FOR NO KEY UPDATE`);
       pending = beat(i, { version: '1.4.2' }).then((r) => r);
       // Wait until the beat is really blocked on our row lock (not just slow to start).
-      for (let n = 0; n < 100; n++) {
+      let blocked = false;
+      for (let n = 0; n < 100 && !blocked; n++) {
+        // pg_stat_activity is snapshotted on first read inside a transaction; without clearing it the
+        // loop keeps seeing the first answer and never notices the beat waiting (review minor 10).
+        await tx.execute(sql`SELECT pg_stat_clear_snapshot()`);
         const { rows } = await tx.execute(sql`SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE 'update "installation"%'`);
-        if (rows.length > 0) break;
-        await new Promise((r) => setTimeout(r, 50));
+        blocked = rows.length > 0;
+        if (!blocked) await new Promise((r) => setTimeout(r, 50));
       }
+      // Without this the test passes when the beat never waited, and then proves nothing about the lock.
+      expect(blocked).toBe(true);
       await new Promise((r) => setTimeout(r, 100));
       await tx.execute(sql`UPDATE installation SET silent_since = clock_timestamp() WHERE id = ${i.installationId}`);
     });
@@ -264,11 +270,13 @@ describe('POST /v1/heartbeat, phase 3 (e2e)', () => {
       expect((await installationOf(i.installationId)).lastHeartbeatSeq).toBe(6);
     });
 
-    it('seq 0 is valid; a negative, fractional or text seq is 422', async () => {
+    // Optional telemetry never fails a beat (liveness first): an unusable seq is dropped, the beat counts as unnumbered.
+    it('seq 0 is valid; a negative, fractional or text seq is ignored and the beat is stored', async () => {
       const i = await inst();
       await beat(i, { version: '1.0.0', seq: 0 }).expect(200);
-      for (const seq of [-1, 1.5, '3']) await beat(i, { version: '1.0.0', seq }).expect(422);
-      expect(await rowsOf(i.installationId)).toHaveLength(1);
+      for (const seq of [-1, 1.5, '3']) await beat(i, { version: '1.0.0', seq }).expect(200);
+      expect(await rowsOf(i.installationId)).toHaveLength(4);
+      expect((await installationOf(i.installationId)).lastHeartbeatSeq).toBe(0);
     });
 
     it('beats without seq always store a row, also after a seq beat', async () => {
