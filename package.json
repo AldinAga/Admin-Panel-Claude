@@ -6,6 +6,11 @@
   "engines": {
     "node": ">=20"
   },
+  "pnpm": {
+    "overrides": {
+      "@platform/licensing": "file:vendor/platform/platform-licensing-0.3.0.tgz"
+    }
+  },
   "scripts": {
     "test": "pnpm -r --workspace-concurrency=1 test",
     "typecheck": "pnpm -r exec tsc --noEmit",
