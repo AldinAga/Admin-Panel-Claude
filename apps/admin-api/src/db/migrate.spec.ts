@@ -52,7 +52,7 @@ describe('migrate (real Postgres)', () => {
 
   it('applies every migration on a fresh schema, then reports nothing to do', async () => {
     await rebuildSchema(pool);
-    expect(await migrate(pool)).toEqual(['0001_init.sql', '0002_totp_last_step.sql', '0003_audit_seq.sql', '0004_limit_type_deprecated.sql', '0005_signing_key_retire_after.sql', '0006_outbox_backoff.sql', '0007_session_absolute_and_outbox_permission.sql', '0008_owner_invite.sql', '0009_owner_invite_attempts.sql', '0010_heartbeat_monitoring.sql', '0011_releases.sql', '0012_crash_reports.sql', '0013_idempotency.sql', '0014_billing.sql', '0015_billing_policy.sql', '0016_payment_eur_cash.sql', '0017_credit_note.sql']);
+    expect(await migrate(pool)).toEqual(['0001_init.sql', '0002_totp_last_step.sql', '0003_audit_seq.sql', '0004_limit_type_deprecated.sql', '0005_signing_key_retire_after.sql', '0006_outbox_backoff.sql', '0007_session_absolute_and_outbox_permission.sql', '0008_owner_invite.sql', '0009_owner_invite_attempts.sql', '0010_heartbeat_monitoring.sql', '0011_releases.sql', '0012_crash_reports.sql', '0013_idempotency.sql', '0014_billing.sql', '0015_billing_policy.sql', '0016_payment_eur_cash.sql', '0017_credit_note.sql', '0018_credit_note_vat.sql']);
     expect(await migrate(pool)).toEqual([]);
   });
 
@@ -65,8 +65,8 @@ describe('migrate (real Postgres)', () => {
       await rebuildSchema(pool);
       await migrate(pool, dir);
       await pool.query(`insert into client (name) values ('Prvi'), ('Drugi'), ('Treci')`);
-      // A database already at 0014 gets the three billing migrations, in lane order.
-      expect(await migrate(pool)).toEqual(['0015_billing_policy.sql', '0016_payment_eur_cash.sql', '0017_credit_note.sql']);
+      // A database already at 0014 gets the billing migrations, in lane order.
+      expect(await migrate(pool)).toEqual(['0015_billing_policy.sql', '0016_payment_eur_cash.sql', '0017_credit_note.sql', '0018_credit_note_vat.sql']);
       const first = (await pool.query('select name, client_number from client order by name')).rows;
       expect(first.map((r) => r.client_number).sort()).toEqual([1, 2, 3]);
       // Same file again, by hand: nothing moves and nothing fails.
@@ -81,6 +81,77 @@ describe('migrate (real Postgres)', () => {
       expect(defs[0].d).toMatch(/\{11\}.*\{17\}/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // Review T2/gap: the billing migrations run against a database that already holds invoices, payments, bank lines and
+  // a credit note, so the new CHECKs and the 0018 backfill meet real old rows.
+  it('0015 to 0018 upgrade a populated database: old rows pass every new check, the credit note gets its VAT split', async () => {
+    const copyUpTo = (limit: string) => {
+      const dir = mkdtempSync(join(tmpdir(), 'mig-pop-'));
+      for (const f of readdirSync(DEFAULT_MIGRATIONS_DIR)) if (f < limit) writeFileSync(join(dir, f), readFileSync(join(DEFAULT_MIGRATIONS_DIR, f)));
+      return dir;
+    };
+    const dirs = [copyUpTo('0015'), copyUpTo('0018')];
+    try {
+      await rebuildSchema(pool);
+      await migrate(pool, dirs[0]);
+      const op = (await pool.query(`insert into operator (email, display_name, password_hash) values ('old@example.rs', 'Old', 'x') returning id`)).rows[0].id;
+      const client = (await pool.query(`insert into client (name) values ('Stari klijent') returning id`)).rows[0].id;
+      const product = (await pool.query(`insert into product (key, name) values ('pos', 'POS') returning id`)).rows[0].id;
+      const plan = (await pool.query(`insert into plan (product_id, name, price_minor, currency, period) values ($1, 'P', 1200, 'RSD', 'month') returning id`, [product])).rows[0].id;
+      const sub = (
+        await pool.query(
+          `insert into subscription (client_id, product_id, plan_id, status, current_period_start, current_period_end)
+           values ($1, $2, $3, 'active', now() - interval '1 month', now()) returning id`,
+          [client, product, plan],
+        )
+      ).rows[0].id;
+      const inv = async (n: number, status: string, paid: boolean) =>
+        (
+          await pool.query(
+            `insert into invoice (number, reference, client_id, subscription_id, period_start, period_end, issue_date, due_date, currency,
+                                  vat_rate_bp, net_minor, vat_minor, total_minor, status, paid_at, buyer, seller, sef_status, email_status)
+             values ($1, $2, $3, $4, now() - $5 * interval '1 month', now() - ($5 - 1) * interval '1 month', current_date, current_date, 'RSD',
+                     2000, 1000, 200, 1200, $6, ${paid ? 'now()' : 'null'}, '{}', '{}', 'not_applicable', 'not_applicable') returning id`,
+            [`2026-${String(n).padStart(5, '0')}`, `1234567${String(n).padStart(4, '0')}`, client, sub, n, status],
+          )
+        ).rows[0].id as string;
+      const paidInv = await inv(1, 'paid', true);
+      await inv(2, 'issued', false);
+      const imp = (await pool.query(`insert into bank_import (created_by, filename, file_sha256, line_count, credit_count, skipped_debits, duplicates) values ($1, 'a.csv', 'sha', 1, 1, 0, 0) returning id`, [op])).rows[0].id;
+      const line = (
+        await pool.query(
+          `insert into bank_statement_line (import_id, line_no, booked_on, amount_minor, currency, fingerprint, status) values ($1, 1, current_date, 1200, 'RSD', 'fp1', 'posted') returning id`,
+          [imp],
+        )
+      ).rows[0].id;
+      const pay = (
+        await pool.query(
+          `insert into payment (client_id, amount_minor, currency, received_on, source, bank_line_id, created_by) values ($1, 1200, 'RSD', current_date, 'bank_import', $2, $3) returning id`,
+          [client, line, op],
+        )
+      ).rows[0].id;
+      await pool.query(`insert into payment_allocation (payment_id, invoice_id, amount_minor) values ($1, $2, 1200)`, [pay, paidInv]);
+      const before = (await pool.query(`select count(*)::int as n from invoice`)).rows[0].n;
+
+      expect(await migrate(pool, dirs[1])).toEqual(['0015_billing_policy.sql', '0016_payment_eur_cash.sql', '0017_credit_note.sql']);
+      expect((await pool.query(`select reference from invoice where id = $1`, [paidInv])).rows[0].reference).toMatch(/^[0-9]{11}$/);
+      expect((await pool.query(`select client_number from client`)).rows).toEqual([{ client_number: 1 }]);
+      await pool.query(
+        `insert into credit_note (number, invoice_id, client_id, reason, amount_minor, currency, sef_status, created_by)
+         values ('2026-K00001', $1, $2, 'stara napomena', 600, 'RSD', 'not_applicable', $3)`,
+        [paidInv, client, op],
+      );
+
+      expect(await migrate(pool)).toEqual(['0018_credit_note_vat.sql']);
+      expect((await pool.query(`select count(*)::int as n from invoice`)).rows[0].n).toBe(before);
+      expect((await pool.query(`select net_minor::int as net, vat_minor::int as vat, vat_rate_bp as bp from credit_note`)).rows).toEqual([{ net: 500, vat: 100, bp: 2000 }]);
+      // The upgraded database enforces the new rules on the old note too.
+      await expect(pool.query(`delete from credit_note`)).rejects.toThrow(/cannot be deleted/);
+      await expect(pool.query(`update credit_note set number = '2026-K00009'`)).rejects.toThrow(/cannot be changed/);
+    } finally {
+      for (const d of dirs) rmSync(d, { recursive: true, force: true });
     }
   });
 
@@ -108,6 +179,16 @@ describe('migrate (real Postgres)', () => {
       expect(rows[0].n).toBe(1);
       const { rows: c } = await pool.query(`select count(*)::int as n from pg_constraint where conname in ('invoice_status_check', 'invoice_credited_range')`);
       expect(c[0].n).toBe(2);
+      // By name alone the old check could survive under another name: look at what it says.
+      const { rows: d } = await pool.query(`select pg_get_constraintdef(oid) as d from pg_constraint where conrelid = 'invoice'::regclass and contype = 'c' and pg_get_constraintdef(oid) like '%status%'`);
+      expect(d.some((r) => /credited/.test(r.d))).toBe(true);
+    });
+    it('0018 can run again without error, keeps one split check and one guard trigger', async () => {
+      const text = readFileSync(join(__dirname, 'migrations', '0018_credit_note_vat.sql'), 'utf8');
+      await pool.query(text);
+      await pool.query(text);
+      const { rows } = await pool.query(`select (select count(*) from pg_constraint where conname = 'credit_note_vat_split')::int as c, (select count(*) from pg_trigger where tgname = 'credit_note_guard' and not tgisinternal)::int as t`);
+      expect(rows[0]).toEqual({ c: 1, t: 1 });
     });
     it('creates the core tables', async () => {
       const { rows } = await pool.query(

@@ -4,7 +4,11 @@ import { InvoiceForDelivery, ProviderError } from '../billing-state';
 export interface CreditNoteForDelivery {
   id: string;
   number: string;
+  // Gross amount, split into tax base and VAT at the invoice's rate (basis points; 0 for a non-payer).
   amountMinor: number;
+  netMinor: number;
+  vatMinor: number;
+  vatRateBp: number;
   currency: string;
   reason: string;
   invoiceNumber: string;

@@ -483,6 +483,10 @@ export const creditNote = pgTable('credit_note', {
   clientId: uuid('client_id').notNull().references(() => client.id),
   reason: text('reason').notNull(),
   amountMinor: bigint('amount_minor', { mode: 'number' }).notNull(),
+  // 0018: the gross amount split into tax base and VAT.
+  netMinor: bigint('net_minor', { mode: 'number' }).notNull(),
+  vatMinor: bigint('vat_minor', { mode: 'number' }).notNull(),
+  vatRateBp: integer('vat_rate_bp').notNull(),
   currency: text('currency').notNull(),
   sefStatus: text('sef_status').notNull(),
   sefId: text('sef_id'),

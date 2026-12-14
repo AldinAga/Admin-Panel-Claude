@@ -40,7 +40,18 @@ Invoice list and detail carry `creditedMinor`; the detail carries `creditNotes`.
 
 ## SEF
 
-`sef_status` starts like the invoice's (`not_applicable` stays so, anything else `pending`). One attempt is made
-right after the commit through `SefProvider.sendCreditNote`. The Noop provider throws `sef_not_configured`, so the
-note is stored as `failed` with that code; it is never shown as sent. There is no retry endpoint, worker or sweep
-of rows left in `sending` yet.
+`sef_status` is `pending` only when the invoice itself reached SEF (`sef_status = sent`). For any other invoice
+(`not_applicable`, `pending`, `sending`, `failed`) the note is `not_applicable` and the `credit_note.issue` audit entry
+carries `sefSkipped`; a note is not sent later if the invoice reaches SEF afterwards. One attempt is made right after
+the commit through `SefProvider.sendCreditNote`, with gross, net, VAT and rate. The Noop provider throws
+`sef_not_configured`, so the note is stored as `failed` with that code; it is never shown as sent. There is no retry
+endpoint, worker or sweep of rows left in `pending` or `sending` yet. That must be closed (reuse the invoice delivery
+claim and `outcome_unknown` rules) before a real SEF adapter is switched on.
+
+## VAT split and protection (migration `0018_credit_note_vat.sql`)
+
+Each note stores `net_minor`, `vat_minor` and `vat_rate_bp` (the invoice's rate). VAT is the invoice VAT in proportion
+to the credited amount, half up; the credit that uses up the invoice takes exactly the VAT that is left, so the notes
+of one invoice never carry more than the invoice. A non-payer invoice (rate 0) gives VAT 0. A trigger refuses DELETE
+of a credit note and any change of its number, invoice, client, reason, amounts, rate, currency or creator; only the
+SEF delivery columns can move.

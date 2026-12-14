@@ -91,9 +91,16 @@ model 97 reference (10 or 16 digits, 12 or 18 with the model).
 
 `BILLING_PAYMENT_CODE`, three digits, default `221`. It is copied into the invoice's `seller` snapshot as
 `paymentCode` when the invoice is issued, so a later change does not touch invoices already out.
-**Unconfirmed:** 221 (the code the NBS guide names for goods and services bought by legal entities) was not
-agreed with the accountant. Confirm it, or set the variable, before the first invoice goes to a client. Nothing prints it yet
-(PDF is Noop); it is stored so the PDF and the IPS QR can use it.
+
+**Status: predlog, ceka knjigovodju (proposal, waiting for the accountant).** 221 (the code the NBS guide names for
+goods and services bought by legal entities) is a working default, not an agreed value, and it is not frozen as a
+decision. Until the accountant answers, the rule is the same for every buyer: one code per invoice, the configured
+one, whether or not the buyer has a PIB. A buyer without a PIB (an individual) therefore also gets 221 for now; if
+the accountant wants a different code for individuals, the issuer will choose it per buyer type, and only invoices
+issued after that change carry it. Invoices issued meanwhile keep the code they were issued with (the snapshot is
+immutable); correcting one means a credit note and a new invoice. Because of that, confirm the code, or set the
+variable explicitly, before `BILLING_AUTO_INVOICE` is switched on and before the first invoice goes to a client.
+Nothing prints it yet (PDF is Noop); it is stored so the PDF and the IPS QR can use it.
 
 The code accepts only digits in the base. The NBS rule also has a letter conversion table, which an invoice reference never needs.
 
@@ -317,7 +324,7 @@ Job `invoice-reminders`, every 24 hours (and on the first tick after a worker st
 | `BILLING_ISSUE_DAY` | `15` | worker | Day of the month before the period start from which the worker issues that period's invoice (Belgrade time). Integer 1 to 28. Replaces `BILLING_LEAD_DAYS`, which now stops the process if it is still set. |
 | `BILLING_SELLER_VAT_STATUS` | `payer` | API, worker | `payer` or `non_payer`. A non-payer has VAT 0 and needs `BILLING_VAT_NOTE`; an explicit non-zero `BILLING_VAT_RATE_BP` is refused. |
 | `BILLING_SEF_MODE` | `off` | API, worker | `off` or `on`. Only `on` lets invoices to buyers with a PIB start as SEF `pending`. |
-| `BILLING_PAYMENT_CODE` | `221` | API, worker | Three-digit payment code (sifra placanja) stored in the invoice's seller snapshot. **Not confirmed with the accountant.** |
+| `BILLING_PAYMENT_CODE` | `221` | API, worker | Three-digit payment code (sifra placanja) stored in the invoice's seller snapshot. **Predlog, ceka knjigovodju** (see "Payment code"); the same code for buyers with and without a PIB. |
 | `BILLING_EUR_CASH` | `false` | API (read on every payment request) | Exactly `true` allows manual payments with `currency: "EUR"`. Anything else, or unset, refuses them with `422 eur_cash_disabled`. |
 | `BILLING_VAT_RATE_BP` | `2000` | API, worker | VAT in basis points, integer 0 to 10000. |
 | `BILLING_VAT_NOTE` | empty | API, worker | Exemption text. Required (non-empty) when the rate is 0, else the process stops. |
