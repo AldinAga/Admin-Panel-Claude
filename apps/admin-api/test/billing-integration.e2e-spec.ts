@@ -98,12 +98,23 @@ describe('billing lanes together (e2e)', () => {
       expect(await q(sql`SELECT 1 FROM audit_event WHERE action = 'credit_note.sef'`)).toHaveLength(0);
     });
 
-    it('mode on: the invoice is pending, and its credit note goes to the provider (Noop, so it fails visibly)', async () => {
+    it('mode on: while the invoice is still pending at SEF its credit note is not_applicable (SEF holds no invoice to credit)', async () => {
       await boot({ sefMode: 'on' });
       const b = await billable('101010101');
       const res = await issue(b);
       expect(res.status).toBe(201);
       expect(res.body.sefStatus).toBe('pending');
+      const note = await credit(res.body.id, 100_000);
+      expect(note.status).toBe(201);
+      expect(note.body).toMatchObject({ sefStatus: 'not_applicable', sefError: null });
+    });
+
+    it('mode on: once SEF holds the invoice, its credit note goes to the provider (Noop, so it fails visibly)', async () => {
+      await boot({ sefMode: 'on' });
+      const b = await billable('101010101');
+      const res = await issue(b);
+      expect(res.status).toBe(201);
+      await q(sql`UPDATE invoice SET sef_status = 'sent', sef_id = 'sef-1' WHERE id = ${res.body.id}`);
       const note = await credit(res.body.id, 100_000);
       expect(note.status).toBe(201);
       expect(note.body).toMatchObject({ sefStatus: 'failed', sefError: 'sef_not_configured' });
