@@ -16,8 +16,7 @@ proizvod objavljuje kroz svoj manifest.
 | [Ugostiteljski-POS-Claude](https://github.com/AldinAga/Ugostiteljski-POS-Claude) | Prvi klijent Centralnog admina |
 | [Hotelski-System-Claude](https://github.com/AldinAga/Hotelski-System-Claude) | Drugi klijent Centralnog admina |
 
-Paketi `@platform/*` se instaliraju sa privatnog registra na NAS-u
-(`http://192.168.1.199:4873`, samo lokalna mreža).
+Paket `@platform/licensing` je u repou kao tarball (`vendor/platform/`), bez privatnog registra.
 
 ## Dokumentacija
 
@@ -35,24 +34,18 @@ Paketi `@platform/*` se instaliraju sa privatnog registra na NAS-u
 - Node.js 20 ili noviji
 - pnpm 9.6.0 (`corepack enable` pa `corepack prepare pnpm@9.6.0 --activate`)
 - PostgreSQL 16
-- Pristup NAS registru (samo lokalna mreža). Jednom se prijavite:
+### `@platform/licensing`
 
-  ```bash
-  npm login --auth-type=legacy --registry http://192.168.1.199:4873
-  ```
+Paket je commitovan kao tarball u `vendor/platform/` i povezan kroz `pnpm.overrides` u
+korenskom `package.json`, pa `pnpm install` ne traži registar ni token. Za novu verziju
+(pakuje se sa NAS registra, samo lokalna mreža):
 
-  Token ostaje u vašem `~/.npmrc`; nikad ga ne kopirajte u repo.
-
-### `.npmrc`
-
-Korenski `.npmrc` je commitovan i sadrži samo liniju koja usmerava pakete `@platform/*`
-na NAS registar:
-
-```
-@platform:registry=http://192.168.1.199:4873/
+```bash
+npm pack @platform/licensing@<verzija> --registry http://192.168.1.199:4873 --pack-destination vendor/platform
 ```
 
-Tokena u njemu nema i ne sme ga biti (autentikacija dolazi iz `~/.npmrc`).
+Zatim ažurirajte naziv fajla u `pnpm.overrides` i u `apps/admin-api/package.json` i
+`apps/admin-worker/package.json`, pa pokrenite `pnpm install`.
 
 ### `.env`
 
