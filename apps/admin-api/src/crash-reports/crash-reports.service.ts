@@ -47,6 +47,15 @@ function occurredAt(v: unknown): Date {
   return d;
 }
 
+// Deeper than any real context; the walkers below recurse, so this keeps a nested body from a 500.
+const MAX_DEPTH = 64;
+
+function depthOk(v: unknown, d = 0): boolean {
+  if (typeof v !== 'object' || v === null) return true;
+  if (d >= MAX_DEPTH) return false;
+  return (Array.isArray(v) ? v : Object.values(v)).every((x) => depthOk(x, d + 1));
+}
+
 // Walks the decoded value: U+0000 in any string or key (not the escaped text).
 function hasNul(v: unknown): boolean {
   if (typeof v === 'string') return v.includes('\0');
@@ -55,7 +64,7 @@ function hasNul(v: unknown): boolean {
   return false;
 }
 
-const SECRET_KEY = /token|secret|password|authorization/i;
+const SECRET_KEY = /token|secret|password|authorization|api_?key|cookie|session|private_?key/i;
 // A POS context can carry credentials; keep the shape, drop the value.
 function scrub(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(scrub);
@@ -97,6 +106,7 @@ export class CrashReportsService {
     if (typeof context !== 'object' || context === null || Array.isArray(context)) {
       throw unprocessable('Polje "context" mora biti JSON objekat.');
     }
+    if (!depthOk(b)) throw unprocessable('Polje "context" je previše duboko ugneždeno.');
     // PostgreSQL text and jsonb cannot hold U+0000; refuse it instead of a 500.
     if (hasNul(b)) throw unprocessable('Tekst ne sme sadržati nulti znak.');
 

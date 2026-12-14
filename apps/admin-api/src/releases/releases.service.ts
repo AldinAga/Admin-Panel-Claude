@@ -353,6 +353,16 @@ export class ReleasesService {
     if (!UUID.test(installationId)) throw installationNotFound();
     return withTransaction(this.db, async (tx) => {
       const i = schema.installation;
+      // Lock order, same as the channel setTarget: product row first, then the installation row.
+      // Without the product lock a switch and a target change can each pass their check against
+      // the other's old state and commit an incompatible pair.
+      const [owner] = await tx
+        .select({ productId: schema.subscription.productId })
+        .from(i)
+        .innerJoin(schema.subscription, eq(schema.subscription.id, i.subscriptionId))
+        .where(eq(i.id, installationId));
+      if (!owner) throw installationNotFound();
+      await tx.select({ id: schema.product.id }).from(schema.product).where(eq(schema.product.id, owner.productId)).for('no key update');
       const [row] = await tx
         .select({ releaseChannel: i.releaseChannel, kind: i.kind, status: i.status, protocolVersion: i.protocolVersion, productId: schema.subscription.productId })
         .from(i)
