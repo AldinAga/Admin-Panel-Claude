@@ -119,7 +119,7 @@ Every error is JSON `{ "code": "...", "message": "..." }` (message in Serbian) w
 | 401    | `request_unauthenticated` | Missing or malformed header, unknown or pending installation, timestamp outside the window, bad signature, or replayed nonce. Deliberately one code and one message for all of them; the server logs the specific reason. |
 | 403    | `installation_revoked`    | The installation was revoked. Sent only to a request with a valid signature. |
 | 404    | `license_not_found`       | `GET /v1/license` and no licence has been issued for the installation yet. |
-| 422    | `validation_error` / `unknown_field` / `invalid_timestamp` / `product_mismatch` | The body of `POST /v1/heartbeat` or `POST /v1/crash-reports` is invalid; see those sections. |
+| 422    | `validation_error` / `unknown_field` / `invalid_timestamp` / `product_mismatch` / `seq_out_of_range` | The body of `POST /v1/heartbeat` or `POST /v1/crash-reports` is invalid; see those sections. |
 | 429    | `rate_limited`            | Over the per-minute limit of the route (see each section). |
 
 ### Example
@@ -276,7 +276,7 @@ Response `200`, `Cache-Control: no-store`:
    product and the installation's `releaseChannel`. If neither exists, `target` is `null`.
 2. The target has an update window: local start and end time (`HH:MM`) in an IANA time zone,
    start inclusive and end exclusive, wrapping over midnight when start is later than end.
-   Outside the window `target` is `null`. No window means any time.
+   Outside the window `target` is `null`. No window means any time. A window is at least 10 minutes wide (an operator cannot set a shorter one), because a gateway beats every 5 minutes and could miss it every night.
 3. If the installation has reported a `protocolVersion` and it lies outside
    `protocolMin` to `protocolMax`, `target` is `null`. An installation that has never
    reported one is not held back.
@@ -312,7 +312,7 @@ Signed. An installation reports a crash. Body:
 | `occurredAt` | ISO 8601 time with an offset, at most 5 minutes in the future.                  |
 | `message`    | Text, 1 to 2000 characters.                                                     |
 | `stack`      | Optional text, up to 32000 characters.                                          |
-| `context`    | Optional JSON object (default `{}`).                                            |
+| `context`    | Optional JSON object (default `{}`), nested at most 64 levels deep. Before it is stored, the value of every key whose name contains `token`, `secret`, `password`, `authorization`, `api_key`, `apikey`, `cookie`, `session`, `private_key` or `privatekey` (any case, at any depth) is replaced by `[redacted]`; the keys stay. |
 | `reportId`   | Optional UUID chosen by the client, once per crash and kept for every resend. Unique per installation: a report with a `reportId` already stored for that installation answers the same `202` and the same `id`, and stores nothing. Without `reportId` every report is stored. A malformed value is `422 validation_error`. |
 
 Response `202`: `{ "id": "<uuid>" }`. The report is stored and shown to operators; it is
@@ -322,7 +322,7 @@ kept 90 days.
 | ------ | --------------------------------------- | --------------------------------------------------------------- |
 | 413    | `payload_too_large`                     | The raw body is over 65536 bytes (checked before anything else). |
 | 422    | `unknown_field`                         | A field outside the table.                                      |
-| 422    | `validation_error`                      | A missing or over-long field, a `context` that is not an object, or a NUL character in the text. |
+| 422    | `validation_error`                      | A missing or over-long field, a `context` that is not an object or is nested deeper than 64 levels, a `reportId` that is not a UUID, or a NUL character in the text. |
 | 422    | `invalid_timestamp`                     | `occurredAt` is not ISO 8601 with an offset, or lies in the future. |
 | 422    | `product_mismatch`                      | `product` is not the installation's product.                    |
 | 429    | `rate_limited`                          | More than 30 reports per minute from one installation, or the 600 per minute address backstop it shares with the heartbeat. |
