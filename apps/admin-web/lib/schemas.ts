@@ -40,7 +40,8 @@ export const dashboardSchema = z.object({
     pending: z.number(),
     active: z.number(),
     revoked: z.number(),
-    silentOver24h: z.number(),
+    silent: z.number(),
+    silentAfterMinutes: z.number(),
   }),
   outbox: z.object({ pending: z.number(), stuck: z.number() }),
   keys: z.object({ activeKeyId: z.string().nullable(), lastRotationAt: z.string().nullable() }),
@@ -129,6 +130,8 @@ export const installationListItemSchema = z.object({
   createdAt: z.string(),
   latestRevision: z.number().nullable(),
   latestValidUntil: z.string().nullable(),
+  /** The server's silent verdict (D1); optional so an older API reads as not silent. */
+  silent: z.boolean().optional(),
 });
 export type InstallationListItem = z.infer<typeof installationListItemSchema>;
 export const installationPageSchema = pageSchema(installationListItemSchema);
@@ -345,3 +348,149 @@ export const ownerInviteIssuedSchema = z.object({
   expiresAt: z.string(),
 });
 export type OwnerInviteIssued = z.infer<typeof ownerInviteIssuedSchema>;
+
+// ---------------------------------------------------------------- phase 3
+// Mirrors the "Wire contract" of the phase 3 plan. Timestamps are ISO strings.
+
+const jsonObjectSchema = z.record(z.unknown());
+
+/** `GET /admin/v1/fleet` item and `GET /admin/v1/fleet/:installationId`. `warnings` holds silent, stale_backup, old_version, lease_expiring. */
+export const fleetItemSchema = z.object({
+  installationId: z.string(),
+  name: z.string(),
+  clientId: z.string(),
+  clientName: z.string(),
+  productId: z.string(),
+  productKey: z.string(),
+  kind: z.string(),
+  status: z.string(),
+  version: z.string().nullable(),
+  releaseChannel: z.string(),
+  protocolVersion: z.number().nullable(),
+  lastHeartbeatAt: z.string().nullable(),
+  silentSince: z.string().nullable(),
+  lastBackupAt: z.string().nullable(),
+  lastUpdateResult: jsonObjectSchema.nullable(),
+  latestValidUntil: z.string().nullable(),
+  targetVersion: z.string().nullable(),
+  warnings: z.array(z.string()),
+});
+export type FleetItem = z.infer<typeof fleetItemSchema>;
+export const fleetPageSchema = pageSchema(fleetItemSchema);
+
+/** `GET /admin/v1/installations/:id/heartbeats` item, newest first; `id` is the sequence cursor. */
+export const heartbeatItemSchema = z.object({
+  id: z.number(),
+  receivedAt: z.string(),
+  version: z.string(),
+  protocolVersion: z.number().nullable(),
+  uptimeSec: z.number().nullable(),
+  services: jsonObjectSchema.nullable(),
+  lastBackupAt: z.string().nullable(),
+  errorCount: z.number().nullable(),
+  updateResult: jsonObjectSchema.nullable(),
+  metrics: jsonObjectSchema,
+  metricsDropped: z.number(),
+});
+export type HeartbeatItem = z.infer<typeof heartbeatItemSchema>;
+export const heartbeatPageSchema = pageSchema(heartbeatItemSchema);
+
+/** `GET /admin/v1/installations/:id/heartbeats/daily?days=30|90|730`; oldest first, missing days omitted. */
+export const heartbeatDailySchema = z.object({
+  days: z.number(),
+  points: z.array(
+    z.object({
+      day: z.string(),
+      beats: z.number(),
+      uptimeShare: z.number(),
+      errorCount: z.number(),
+      lastVersion: z.string(),
+      lastBackupAt: z.string().nullable(),
+    })
+  ),
+});
+export type HeartbeatDaily = z.infer<typeof heartbeatDailySchema>;
+
+/** `GET /admin/v1/silent-events` item. `notifyError` is the honest Noop failure until phase 4. */
+export const silentEventSchema = z.object({
+  id: z.string(),
+  installationId: z.string(),
+  installationName: z.string(),
+  clientName: z.string(),
+  kind: z.enum(['silent', 'recovered']),
+  lastHeartbeatAt: z.string().nullable(),
+  notifyError: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type SilentEvent = z.infer<typeof silentEventSchema>;
+export const silentEventPageSchema = pageSchema(silentEventSchema);
+
+export const artifactSchema = z.object({ name: z.string(), ref: z.string(), digest: z.string() });
+export type Artifact = z.infer<typeof artifactSchema>;
+
+/** `GET /admin/v1/releases` item. */
+export const releaseSchema = z.object({
+  id: z.string(),
+  productId: z.string(),
+  productKey: z.string(),
+  version: z.string(),
+  channel: z.string(),
+  artifacts: z.array(artifactSchema),
+  protocolMin: z.number(),
+  protocolMax: z.number(),
+  notes: z.string(),
+  publishedAt: z.string(),
+});
+export type Release = z.infer<typeof releaseSchema>;
+export const releasePageSchema = pageSchema(releaseSchema);
+
+/** `GET /admin/v1/release-targets` item: for one installation (`installationId`) or one channel (`channel`), never both. */
+export const releaseTargetSchema = z.object({
+  id: z.string(),
+  productId: z.string(),
+  productKey: z.string(),
+  installationId: z.string().nullable(),
+  installationName: z.string().nullable(),
+  channel: z.string().nullable(),
+  releaseId: z.string(),
+  version: z.string(),
+  windowStart: z.string().nullable(),
+  windowEnd: z.string().nullable(),
+  windowTz: z.string(),
+  updatedAt: z.string(),
+});
+export type ReleaseTarget = z.infer<typeof releaseTargetSchema>;
+export const releaseTargetListSchema = z.object({ items: z.array(releaseTargetSchema) });
+
+/** `POST /admin/v1/release-targets`. `protocolUnknown` counts installations that never reported a protocol version. */
+export const setTargetResultSchema = z.object({
+  target: releaseTargetSchema,
+  protocolUnknown: z.number(),
+});
+export type SetTargetResult = z.infer<typeof setTargetResultSchema>;
+
+/** `PATCH /admin/v1/installations/:id/channel`. */
+export const channelResultSchema = z.object({ id: z.string(), releaseChannel: z.string() });
+export type ChannelResult = z.infer<typeof channelResultSchema>;
+
+/** `GET /admin/v1/crash-reports` item. */
+export const crashReportItemSchema = z.object({
+  id: z.string(),
+  installationId: z.string(),
+  installationName: z.string(),
+  clientName: z.string(),
+  product: z.string(),
+  version: z.string(),
+  occurredAt: z.string(),
+  receivedAt: z.string(),
+  message: z.string(),
+});
+export type CrashReportItem = z.infer<typeof crashReportItemSchema>;
+export const crashReportPageSchema = pageSchema(crashReportItemSchema);
+
+/** `GET /admin/v1/crash-reports/:id`: the list item plus the stack and the free-form context. */
+export const crashReportDetailSchema = crashReportItemSchema.extend({
+  stack: z.string().nullable(),
+  context: jsonObjectSchema,
+});
+export type CrashReportDetail = z.infer<typeof crashReportDetailSchema>;

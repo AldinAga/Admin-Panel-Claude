@@ -8,7 +8,7 @@ import { NONCE_RETENTION_MS } from '@platform/licensing';
 // replayed in-window and its row is dead weight; without this the
 // table would grow with every installation request, forever. The cutoff is
 // computed by the database clock, the same one that stamped seen_at.
-export async function pruneNonces(db: Db, retentionMs = NONCE_RETENTION_MS): Promise<number> {
+export async function pruneNonces(db: Pick<Db, 'execute'>, retentionMs = NONCE_RETENTION_MS): Promise<number> {
   const { rowCount } = await db.execute(
     sql`DELETE FROM request_nonce WHERE seen_at < now() - ${retentionMs} * interval '1 millisecond'`,
   );

@@ -17,6 +17,20 @@ import { useRecentInstallations } from '@/hooks/useRecentInstallations';
 import type { DashboardTrends } from '@/lib/schemas';
 import { can } from '@/lib/permissions';
 
+/** Serbian plural: 1, 21, 31 ... take "one"; 2-4, 22-24 ... take "few"; everything else (0, 5-20, 11-14, 25 ...) takes "many". */
+function pluralSr(n: number, one: string, few: string, many: string): string {
+  const last = n % 10;
+  const lastTwo = n % 100;
+  if (last === 1 && lastTwo !== 11) return one;
+  if (last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14)) return few;
+  return many;
+}
+
+/** "1 instalacija je utihnula" / "3 instalacije su utihnule" / "5 instalacija je utihnulo". */
+function silentSentence(n: number): string {
+  return `${n} ${pluralSr(n, 'instalacija je utihnula', 'instalacije su utihnule', 'instalacija je utihnulo')}`;
+}
+
 function Panel({ title, subtitle, children, className }: { title: string; subtitle?: string; children: ReactNode; className?: string }) {
   return (
     <GlassCard as="section" aria-label={title} className={`panel ${className ?? ''}`}>
@@ -93,6 +107,16 @@ export default function DashboardPage() {
       <DataState isLoading={isLoading} error={error} isEmpty={!data} onRetry={() => void refetch()}>
         {data && (
           <>
+            {data.installations.silent > 0 && (
+              <p role="status" className="notice notice-warn" data-testid="silent-banner">
+                {silentSentence(data.installations.silent)} (bez signala duže od {data.installations.silentAfterMinutes} min).{' '}
+                {can(me, 'installation.read') && (
+                  <Link href="/fleet?state=silent" className="link-accent">
+                    Pogledaj flotu
+                  </Link>
+                )}
+              </p>
+            )}
             <div className="dash-toolbar">
               <PeriodSwitch value={period} onChange={setPeriod} />
             </div>
@@ -120,18 +144,25 @@ export default function DashboardPage() {
                 testId="kpi-installations"
                 label="Aktivne instalacije"
                 value={data.installations.active}
-                tone={data.installations.silentOver24h > 0 ? 'warning' : 'normal'}
+                tone={data.installations.silent > 0 ? 'warning' : 'normal'}
                 trend={{
                   testId: 'installations-silent',
-                  tone: data.installations.silentOver24h > 0 ? 'warning' : 'normal',
-                  direction: data.installations.silentOver24h > 0 ? 'down' : 'flat',
+                  tone: data.installations.silent > 0 ? 'warning' : 'normal',
+                  direction: data.installations.silent > 0 ? 'down' : 'flat',
                   text:
-                    data.installations.silentOver24h > 0
-                      ? `▼ ${data.installations.silentOver24h} utihnule preko 24 h`
-                      : 'nijedna utihnula preko 24 h',
+                    data.installations.silent > 0
+                      ? `▼ ${data.installations.silent} · Utihnule (> ${data.installations.silentAfterMinutes} min)`
+                      : `0 · Utihnule (> ${data.installations.silentAfterMinutes} min)`,
                 }}
                 spark={trends?.series.installationsActive}
                 sparkColor="var(--series-3)"
+                action={
+                  data.installations.silent > 0 && can(me, 'installation.read') ? (
+                    <Link href="/fleet?state=silent" className="kpi-link">
+                      Utihnule instalacije
+                    </Link>
+                  ) : undefined
+                }
               />
               <KpiCard
                 testId="kpi-outbox"

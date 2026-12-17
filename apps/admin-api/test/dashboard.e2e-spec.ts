@@ -68,6 +68,7 @@ describe('GET /admin/v1/dashboard (e2e)', () => {
     return s;
   }
   const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000);
+  const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000);
 
   it('reports every number exactly for known fixtures', async () => {
     const hotel = await product('hotel');
@@ -85,10 +86,12 @@ describe('GET /admin/v1/dashboard (e2e)', () => {
     // active+fresh, active+stale, active+never, pending, revoked (stale)
     const fresh = await seedInstallation(db, hotelA.id, 'active');
     const stale = await seedInstallation(db, hotelA.id, 'active');
-    await seedInstallation(db, hotelA.id, 'active');
+    const never = await seedInstallation(db, hotelA.id, 'active');
     await seedInstallation(db, hotelA.id, 'pending');
     const revoked = await seedInstallation(db, hotelA.id, 'revoked');
-    await db.update(schema.installation).set({ lastHeartbeatAt: hoursAgo(1) }).where(eq(schema.installation.id, fresh));
+    await db.update(schema.installation).set({ lastHeartbeatAt: minutesAgo(10) }).where(eq(schema.installation.id, fresh));
+    // Never heartbeated and created long ago: silent by the created_at fallback.
+    await db.update(schema.installation).set({ createdAt: hoursAgo(2) }).where(eq(schema.installation.id, never));
     await db.update(schema.installation).set({ lastHeartbeatAt: hoursAgo(30) }).where(eq(schema.installation.id, stale));
     await db.update(schema.installation).set({ lastHeartbeatAt: hoursAgo(90) }).where(eq(schema.installation.id, revoked));
 
@@ -107,7 +110,7 @@ describe('GET /admin/v1/dashboard (e2e)', () => {
       { productKey: 'pos', trial: 0, active: 0, pastDue: 1, suspended: 0 },
       { productKey: 'unused', trial: 0, active: 0, pastDue: 0, suspended: 0 },
     ]);
-    expect(res.body.installations).toEqual({ pending: 1, active: 3, revoked: 1, silentOver24h: 2 });
+    expect(res.body.installations).toEqual({ pending: 1, active: 3, revoked: 1, silent: 2, silentAfterMinutes: 30 });
     expect(res.body.outbox).toEqual({ pending: 3, stuck: 1 });
     expect(res.body.keys).toEqual({ activeKeyId: null, lastRotationAt: null });
   });
@@ -118,7 +121,7 @@ describe('GET /admin/v1/dashboard (e2e)', () => {
     expect(res.body).toEqual({
       clients: { active: 0, archived: 0 },
       subscriptions: [],
-      installations: { pending: 0, active: 0, revoked: 0, silentOver24h: 0 },
+      installations: { pending: 0, active: 0, revoked: 0, silent: 0, silentAfterMinutes: 30 },
       outbox: { pending: 0, stuck: 0 },
       keys: { activeKeyId: null, lastRotationAt: null },
     });
@@ -139,16 +142,71 @@ describe('GET /admin/v1/dashboard (e2e)', () => {
     expect(res.body.keys).toEqual({ activeKeyId: 'k-new', lastRotationAt: t(10).toISOString() });
   });
 
-  it('silentOver24h is judged at the 24 hour mark: 23h is fine, 25h is silent', async () => {
+  it('silent is judged at the 30 minute mark: 29 min is fine, 31 min is silent', async () => {
     const p = await product('hotel');
     const s = await sub((await client('A')).id, p, 'active');
     const ok = await seedInstallation(db, s.id, 'active');
     const late = await seedInstallation(db, s.id, 'active');
-    await db.update(schema.installation).set({ lastHeartbeatAt: hoursAgo(23) }).where(eq(schema.installation.id, ok));
-    await db.update(schema.installation).set({ lastHeartbeatAt: hoursAgo(25) }).where(eq(schema.installation.id, late));
+    await db.update(schema.installation).set({ lastHeartbeatAt: minutesAgo(29) }).where(eq(schema.installation.id, ok));
+    await db.update(schema.installation).set({ lastHeartbeatAt: minutesAgo(31) }).where(eq(schema.installation.id, late));
     const res = await get();
     expect(res.status).toBe(200);
-    expect(res.body.installations).toMatchObject({ active: 2, silentOver24h: 1 });
+    expect(res.body.installations).toMatchObject({ active: 2, silent: 1, silentAfterMinutes: 30 });
+  });
+
+  describe('a never-heartbeated installation is judged from its first licence, not its creation', () => {
+    async function withLicence(issuedMinutesAgo: number) {
+      const p = await product('hotel');
+      const s = await sub((await client('A')).id, p, 'active');
+      const inst = await seedInstallation(db, s.id, 'active');
+      // Created long ago, so only the licence time can keep it from being silent.
+      await db.update(schema.installation).set({ createdAt: hoursAgo(5) }).where(eq(schema.installation.id, inst));
+      await db.insert(schema.signingKey).values({ keyId: 'k1', publicKey: 'x', activeFrom: new Date(0) });
+      await db.insert(schema.license).values({
+        installationId: inst, revision: 1, payload: {}, envelope: {}, keyId: 'k1',
+        issuedAt: minutesAgo(issuedMinutesAgo), validUntil: new Date(Date.now() + 86_400_000),
+      });
+    }
+
+    it('licence issued 5 min ago: not silent', async () => {
+      await withLicence(5);
+      expect((await get()).body.installations).toMatchObject({ active: 1, silent: 0 });
+    });
+
+    it('licence issued 31 min ago: silent', async () => {
+      await withLicence(31);
+      expect((await get()).body.installations).toMatchObject({ active: 1, silent: 1 });
+    });
+  });
+
+  it('a hosted installation without heartbeats is never silent', async () => {
+    const p = await product('hotel');
+    const s = await sub((await client('A')).id, p, 'active');
+    const [h] = await db
+      .insert(schema.installation)
+      .values({ subscriptionId: s.id, kind: 'hosted', name: 'Hosted', status: 'active', createdAt: hoursAgo(5) })
+      .returning();
+    const res = await get();
+    expect(res.body.installations).toMatchObject({ active: 1, silent: 0 });
+    expect(h.kind).toBe('hosted');
+  });
+
+  it('SILENT_AFTER_MINUTES moves the mark', async () => {
+    const saved = process.env.SILENT_AFTER_MINUTES;
+    process.env.SILENT_AFTER_MINUTES = '60';
+    try {
+      const p = await product('hotel');
+      const s = await sub((await client('A')).id, p, 'active');
+      const ok = await seedInstallation(db, s.id, 'active');
+      const late = await seedInstallation(db, s.id, 'active');
+      await db.update(schema.installation).set({ lastHeartbeatAt: minutesAgo(45) }).where(eq(schema.installation.id, ok));
+      await db.update(schema.installation).set({ lastHeartbeatAt: minutesAgo(61) }).where(eq(schema.installation.id, late));
+      const res = await get();
+      expect(res.body.installations).toMatchObject({ active: 2, silent: 1, silentAfterMinutes: 60 });
+    } finally {
+      if (saved === undefined) delete process.env.SILENT_AFTER_MINUTES;
+      else process.env.SILENT_AFTER_MINUTES = saved;
+    }
   });
 
   it('every role with client.read gets 200; no session is 401; no secret material in the response', async () => {

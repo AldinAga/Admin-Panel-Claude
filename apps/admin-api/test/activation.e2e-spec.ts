@@ -186,6 +186,14 @@ describe('installations and activation (e2e)', () => {
   });
 
   describe('POST /v1/installations/activate', () => {
+    it('activation resets the heartbeat seq so a reinstalled client counting from 1 is not ignored', async () => {
+      await rotateKeys();
+      const { id, code } = await pendingInstallation();
+      await db.update(schema.installation).set({ lastHeartbeatSeq: 4000 }).where(eq(schema.installation.id, id));
+      await activate({ code, publicKey: newPublicKey() }).expect(200);
+      expect((await installations())[0].lastHeartbeatSeq).toBeNull();
+    });
+
     it('activates with the code, binds the key, and returns a licence a verifier rates VALID with the returned key set', async () => {
       await rotateKeys();
       const { id, code, seed } = await pendingInstallation();

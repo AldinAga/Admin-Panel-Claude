@@ -2,7 +2,8 @@
 
 Public and installation-facing endpoints of Centralni admin: the public key sets
 (`GET /v1/keys`), activation, and the signed-request endpoints a running
-installation uses (`GET /v1/license`, `POST /v1/heartbeat`).
+installation uses (`GET /v1/license`, `POST /v1/heartbeat`, `GET /v1/releases/target`,
+`POST /v1/crash-reports`).
 
 ## GET /v1/keys
 
@@ -39,8 +40,8 @@ trust. A key missing from an accepted set is revoked.
 ## Signed requests
 
 After activation (`POST /v1/installations/activate`, which binds the installation's
-Ed25519 public key) every call to `/v1/license` and `/v1/heartbeat` is
-authenticated by a signature made with the installation's private key. There is
+Ed25519 public key) every call to `/v1/license`, `/v1/heartbeat`, `/v1/releases/target`
+and `/v1/crash-reports` is authenticated by a signature made with the installation's private key. There is
 no session and no token.
 
 ### Headers
@@ -118,7 +119,8 @@ Every error is JSON `{ "code": "...", "message": "..." }` (message in Serbian) w
 | 401    | `request_unauthenticated` | Missing or malformed header, unknown or pending installation, timestamp outside the window, bad signature, or replayed nonce. Deliberately one code and one message for all of them; the server logs the specific reason. |
 | 403    | `installation_revoked`    | The installation was revoked. Sent only to a request with a valid signature. |
 | 404    | `license_not_found`       | `GET /v1/license` and no licence has been issued for the installation yet. |
-| 422    | `validation_error` / `unknown_field` | `POST /v1/heartbeat` body is invalid.                 |
+| 422    | `validation_error` / `unknown_field` / `invalid_timestamp` / `product_mismatch` | The body of `POST /v1/heartbeat` or `POST /v1/crash-reports` is invalid; see those sections. |
+| 429    | `rate_limited`            | Over the per-minute limit of the route (see each section). |
 
 ### Example
 
@@ -168,18 +170,191 @@ It never returns another installation's licence.
 
 ## POST /v1/heartbeat
 
-Body: `{ "version": "<string, 1-64 characters>" }`, `Content-Type: application/json`.
-Unknown fields are rejected with `422 unknown_field`. The server stores the version
-and the time of the call.
+Signed. `Content-Type: application/json`. Only `version` is required, so a gateway
+that sends just `{ "version": "1.4.2" }` keeps working unchanged. Every other field
+is optional; a field that is not sent leaves the stored value as it was.
+
+```json
+{
+  "version": "1.4.2",
+  "protocolVersion": 3,
+  "uptimeSec": 86400,
+  "services": { "api": "ok", "printer": "degraded" },
+  "lastBackupAt": "2026-12-07T01:00:00Z",
+  "errorCount": 2,
+  "seq": 118,
+  "updateResult": { "status": "failed", "version": "1.5.0", "reason": "health check timeout", "at": "2026-12-07T02:10:00Z" },
+  "metrics": { "orders_open": 4 }
+}
+```
+
+| Field             | Rule                                                                                   |
+| ----------------- | -------------------------------------------------------------------------------------- |
+| `version`         | Text, 1 to 64 characters. Required.                                                    |
+| `protocolVersion` | Integer, 1 to 1000000. The wire protocol the installation speaks.                      |
+| `uptimeSec`       | Integer, 0 to 315360000.                                                               |
+| `services`        | Object with at most 20 keys. A key is lower-case, starts with a letter and may contain letters, digits, `_`, `.` and `-` (at most 64 characters). A value is `ok`, `degraded` or `down`. |
+| `lastBackupAt`    | ISO 8601 time with an offset (`Z` or `+02:00`), at most 5 minutes in the future.       |
+| `errorCount`      | Integer, at least 0. A value above 1000000 is stored as 1000000 (clamped, still `200`), so a counter that keeps climbing while the gateway waits for a `200` cannot lock itself out. |
+| `seq`             | Optional integer, at least 0: the client's own heartbeat counter, rising with each beat it means to count. The server keeps the highest `seq` accepted per installation. A beat with `seq` at or below that value is a repeat (for example a resend after a lost answer): it gets the same `200` answer as a normal beat, but its values are not applied and no history row is added, so `errorCount` and the daily summary are not counted twice; only the time of the last heartbeat moves. Without `seq` every beat is stored, as before. Activation (including a reinstall that activates again) resets the stored `seq`, so a client may count from 1 again. A `seq` more than 1,000,000 above the stored value (or above 1,000,000 on the first counted beat) is refused with `422` and code `seq_out_of_range`, so one bad value cannot freeze the installation. After a restart without re-activation the client must not go back below its last acknowledged `seq`. |
+| `updateResult`    | Object `{ status, at, version?, reason? }`. `status` is `succeeded`, `failed`, `rolled_back` or `skipped`; `at` follows the `lastBackupAt` rule; `version` is 1 to 64 characters, `reason` 1 to 500. Any other key is `422 unknown_field`. A `version` or `reason` that is too long or contains a NUL character is left out of the stored result and counted in `metricsDropped`; the heartbeat is still `200`. |
+| `metrics`         | Object of product metrics, see below.                                                  |
+
+Any top-level field outside this table is `422 unknown_field`; nothing is stored.
+A value outside its limits is `422 validation_error`; a timestamp that is not ISO 8601
+with an offset, or lies more than 5 minutes ahead, is `422 invalid_timestamp`.
+
+**Metrics.** A product declares its metrics in the `metric_types` of its newest published
+manifest (`{ key, name, type, unit?, warnAbove?, warnBelow? }`, `type` is `number`, `string` or
+`boolean`; a manifest stored before `type` existed reads as `number`). The server keeps a
+metric only when its key is declared and its value has the declared type (a `number` must be
+finite). Every other key is dropped and counted in `metricsDropped`. Liveness comes first:
+an unknown, mistyped, too large (over 4096 bytes of JSON) or too many (over 50 keys)
+metrics object never fails the heartbeat. In the last two cases `metrics` is stored empty and
+every key counts as dropped. A product with no manifest declares no metrics, so all are
+dropped. Only a `metrics` value that is not an object is `422`.
+
+What is stored: the installation row takes `version`, the time of the call, and every
+of `protocolVersion`, `lastBackupAt` and `updateResult` that was sent. Each accepted heartbeat
+also adds one row of history (all fields, `metrics` and `metricsDropped`). Operators read
+that history in the admin API; the server keeps raw rows 90 days and a per-day summary
+(UTC days) for 2 years. A heartbeat does not mark the installation as recovered by itself:
+the worker does that within a minute.
+
+Response `200`, `Cache-Control: no-store`:
+
+```json
+{
+  "serverTime": "2026-12-07T02:15:00.000Z",
+  "latestRevision": 7,
+  "releaseChannel": "stable",
+  "target": null,
+  "metricsDropped": 0
+}
+```
+
+- `serverTime` lets a client detect its own clock drift before the five-minute window rejects it.
+- `latestRevision` is the highest licence revision issued for the installation, or `null`.
+  When it is higher than the revision the client holds, call `GET /v1/license`.
+- `releaseChannel` is `stable` or `beta`. Only an operator changes it.
+- `target` is `null` or the same object `GET /v1/releases/target` returns, decided by
+  the same rules (next section). A `protocolVersion` sent in this very heartbeat counts.
+- `metricsDropped` is the number of optional values not stored: metric keys, string metrics containing NUL, and an `updateResult` `version` or `reason` that was too long or contained NUL.
+- Optional telemetry never fails a heartbeat for size or content. Only `version` (required, 1 to 64 characters, no NUL), an unknown top-level field and a malformed field of the wrong type or range stay `422`.
+
+Errors: `403 installation_revoked` (the installation was revoked, nothing is stored),
+`422` as above, `429 rate_limited`. All signed-request errors apply too.
+The limit is 120 requests per minute per installation, one bucket shared with
+`GET /v1/license` and `GET /v1/releases/target`, plus a 600 per minute backstop per address.
+
+An older server answers `422 unknown_field` to the fields above, so an installation should
+send them only to a centre that has been updated; a client ignoring response fields it does
+not know is safe against the newer centre.
+
+## GET /v1/releases/target
+
+Signed, no body. Answers which release this installation should move to, if any.
+Response `200`, `Cache-Control: no-store`:
+
+```json
+{
+  "releaseChannel": "stable",
+  "target": {
+    "version": "1.5.0",
+    "channel": "stable",
+    "artifacts": [{ "name": "site-gateway", "ref": "https://example.test/bundle.zip", "digest": "sha256:<64 hex characters>" }],
+    "protocolMin": 2,
+    "protocolMax": 3,
+    "notes": "Release notes text."
+  }
+}
+```
+
+`target` is `null` when there is nothing to do. The server picks the target like this:
+
+1. A target an operator set for this installation wins. Otherwise the target set for the
+   product and the installation's `releaseChannel`. If neither exists, `target` is `null`.
+2. The target has an update window: local start and end time (`HH:MM`) in an IANA time zone,
+   start inclusive and end exclusive, wrapping over midnight when start is later than end.
+   Outside the window `target` is `null`. No window means any time.
+3. If the installation has reported a `protocolVersion` and it lies outside
+   `protocolMin` to `protocolMax`, `target` is `null`. An installation that has never
+   reported one is not held back.
+
+A target chosen for one installation is not replaced by the channel target when it is
+withheld by rule 2 or 3. The installation downloads the `artifacts` itself and checks each
+`digest` (`sha256:` followed by 64 lower-case hex characters); the centre never calls an
+installation. Report the outcome in the next heartbeat's `updateResult`.
+
+Errors and throttle: as for the heartbeat (`403 installation_revoked`, `429 rate_limited`,
+signed-request errors).
+
+## POST /v1/crash-reports
+
+Signed. An installation reports a crash. Body:
+
+```json
+{
+  "product": "pos",
+  "version": "1.4.2",
+  "occurredAt": "2026-12-07T02:10:00Z",
+  "message": "Unhandled rejection in print queue",
+  "stack": "Error: ...",
+  "context": { "module": "printer" },
+  "reportId": "5f0c7f0e-3b1c-4c8e-9d58-6f1d2a7b9c11"
+}
+```
+
+| Field        | Rule                                                                            |
+| ------------ | ------------------------------------------------------------------------------- |
+| `product`    | Text, 1 to 64 characters, and it must equal the key of the installation's product. |
+| `version`    | Text, 1 to 64 characters.                                                       |
+| `occurredAt` | ISO 8601 time with an offset, at most 5 minutes in the future.                  |
+| `message`    | Text, 1 to 2000 characters.                                                     |
+| `stack`      | Optional text, up to 32000 characters.                                          |
+| `context`    | Optional JSON object (default `{}`).                                            |
+| `reportId`   | Optional UUID chosen by the client, once per crash and kept for every resend. Unique per installation: a report with a `reportId` already stored for that installation answers the same `202` and the same `id`, and stores nothing. Without `reportId` every report is stored. A malformed value is `422 validation_error`. |
+
+Response `202`: `{ "id": "<uuid>" }`. The report is stored and shown to operators; it is
+kept 90 days.
+
+| Status | `code`                                  | Meaning                                                         |
+| ------ | --------------------------------------- | --------------------------------------------------------------- |
+| 413    | `payload_too_large`                     | The raw body is over 65536 bytes (checked before anything else). |
+| 422    | `unknown_field`                         | A field outside the table.                                      |
+| 422    | `validation_error`                      | A missing or over-long field, a `context` that is not an object, or a NUL character in the text. |
+| 422    | `invalid_timestamp`                     | `occurredAt` is not ISO 8601 with an offset, or lies in the future. |
+| 422    | `product_mismatch`                      | `product` is not the installation's product.                    |
+| 429    | `rate_limited`                          | More than 30 reports per minute from one installation, or the 600 per minute address backstop it shares with the heartbeat. |
+
+A crash loop therefore cannot starve the heartbeat: reports have their own per-installation bucket.
+
+## POST /v1/installations/activate
+
+The first call of a new installation. It carries no signature: the one-time activation code
+the operator (or the product, for its own client) obtained is the credential.
+
+Body: `{ "code": "<activation code>", "publicKey": "<Ed25519 public key>" }`. `publicKey` is
+the canonical base64url (no padding) text of exactly 32 bytes; the installation keeps the private key.
+Unknown fields are `422 unknown_field`.
 
 Response `200`:
 
 ```json
-{ "serverTime": "2026-10-10T10:00:00.123Z", "latestRevision": 4 }
+{ "installationId": "<uuid>", "license": { "format": "...", "key_id": "...", "payload": {}, "signature": "..." }, "keySet": { "format": "...", "key_id": "...", "payload": {}, "signature": "..." } }
 ```
 
-`latestRevision` is the highest licence revision issued for the installation, or
-`null` if there is none. A client can compare it with the revision it holds and
-call `GET /v1/license` when it is higher. `serverTime` lets a client detect its own
-clock drift before the five-minute window rejects it. `403 installation_revoked`
-if the installation was revoked.
+`license` is the first licence envelope (see `GET /v1/license`) and `keySet` the latest signed key set
+(see `GET /v1/keys`), so the installation can verify the licence at once. Everything runs in one
+transaction: when issuing fails, the code is not used up.
+
+| Status | `code`                  | Meaning                                                                 |
+| ------ | ----------------------- | ----------------------------------------------------------------------- |
+| 404    | `activation_code_unknown` | No such code.                                                         |
+| 409    | `activation_code_used`  | The code was used or has expired (one answer for both).                 |
+| 409    | `subscription_not_live` | The subscription is no longer trial or active; the code stays valid.   |
+| 409    | `installation_not_pending` | The installation was revoked or already activated.                  |
+| 409    | `installation_busy`     | A rare lock conflict with a parallel change; retry.                     |
+| 422    | `invalid_public_key` / `validation_error` / `unknown_field` | The body is invalid.      |
+| 429    | `rate_limited`          | More than 10 attempts per minute from one address.                      |
+

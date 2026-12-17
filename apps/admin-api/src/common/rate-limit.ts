@@ -19,12 +19,14 @@ export const THROTTLER = {
   hostedIp: 'hosted-ip',
   publisher: 'publisher',
   publisherIp: 'publisher-ip',
+  crash: 'crash',
 } as const;
 
 export const INSTALLATION_LIMIT = 120;
 export const KEYS_LIMIT = 60;
 export const HOSTED_LIMIT = 600;
 export const PUBLISHER_LIMIT = 60;
+export const CRASH_REPORT_LIMIT = 30;
 // Per-address backstop on the three surfaces whose main bucket is keyed on a value
 // the caller chooses (an installation id, a bearer token): rotating those mints
 // a fresh bucket per request, so only the address bounds the total.
@@ -38,6 +40,10 @@ const BEARER = /^Bearer (pk_[A-Za-z0-9_-]{43})$/;
 // (lower-cased so one id cannot be spelled two ways); anything else, including
 // a missing header, falls back to the client address, so junk cannot mint an
 // unlimited supply of fresh buckets.
+// Accepted limit (review M7): anyone who knows an installation id can use up its
+// bucket with unsigned requests, which can delay that installation's heartbeats,
+// target delivery and crash intake. Only the per-IP backstop bounds it; moving the
+// bucket after authentication would be the upgrade.
 export function installationTracker(req: Record<string, any>): Promise<string> {
   const raw = req?.headers?.['x-installation-id'];
   if (typeof raw === 'string' && UUID.test(raw)) return Promise.resolve(`installation:${raw.toLowerCase()}`);
@@ -107,5 +113,13 @@ export class HostedThrottlerGuard extends NamedThrottlerGuard {
 @Injectable()
 export class PublisherThrottlerGuard extends NamedThrottlerGuard {
   protected readonly throttlerNames = [THROTTLER.publisher, THROTTLER.publisherIp];
+  protected readonly message = V1_MESSAGE;
+}
+
+// Crash reports get their own per-installation bucket (a crash loop must not
+// starve heartbeats), but share the installation IP backstop on purpose.
+@Injectable()
+export class CrashReportThrottlerGuard extends NamedThrottlerGuard {
+  protected readonly throttlerNames = [THROTTLER.crash, THROTTLER.installationIp];
   protected readonly message = V1_MESSAGE;
 }

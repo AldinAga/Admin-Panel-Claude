@@ -7,6 +7,7 @@ import {
   bigserial,
   boolean,
   customType,
+  date,
   index,
   integer,
   jsonb,
@@ -220,6 +221,13 @@ export const installation = pgTable(
     version: text('version'),
     lastHeartbeatAt: ts('last_heartbeat_at'),
     releaseChannel: text('release_channel').notNull().default('stable'),
+    protocolVersion: integer('protocol_version'),
+    lastBackupAt: ts('last_backup_at'),
+    lastUpdateResult: jsonb('last_update_result'),
+    // Written only by the worker's silent sweep; the live predicate in fleet/silent.ts decides "silent" for readers.
+    silentSince: ts('silent_since'),
+    // Highest heartbeat `seq` accepted; null until a client sends one.
+    lastHeartbeatSeq: bigint('last_heartbeat_seq', { mode: 'number' }),
   },
   (t) => [index('installation_subscription_idx').on(t.subscriptionId)],
 );
@@ -332,3 +340,82 @@ export const subscriptionChange = pgTable('subscription_change', {
   subscriptionId: uuid('subscription_id').notNull(),
   kind: text('kind').notNull(),
 });
+
+export const heartbeat = pgTable('heartbeat', {
+  id: bigserial('id', { mode: 'number' }).primaryKey(),
+  installationId: uuid('installation_id').notNull().references(() => installation.id),
+  receivedAt: ts('received_at').notNull().defaultNow(),
+  version: text('version').notNull(),
+  protocolVersion: integer('protocol_version'),
+  uptimeSec: bigint('uptime_sec', { mode: 'number' }),
+  services: jsonb('services'),
+  lastBackupAt: ts('last_backup_at'),
+  errorCount: integer('error_count'),
+  updateResult: jsonb('update_result'),
+  metrics: jsonb('metrics').notNull().default({}),
+  metricsDropped: integer('metrics_dropped').notNull().default(0),
+});
+
+export const heartbeatDaily = pgTable(
+  'heartbeat_daily',
+  {
+    installationId: uuid('installation_id').notNull().references(() => installation.id),
+    day: date('day', { mode: 'string' }).notNull(),
+    beats: integer('beats').notNull(),
+    errorCount: integer('error_count').notNull().default(0),
+    lastVersion: text('last_version').notNull(),
+    lastBackupAt: ts('last_backup_at'),
+  },
+  (t) => [primaryKey({ columns: [t.installationId, t.day] })],
+);
+
+export const silentEvent = pgTable('silent_event', {
+  id: id(),
+  createdAt: createdAt(),
+  installationId: uuid('installation_id').notNull().references(() => installation.id),
+  kind: text('kind').notNull(),
+  lastHeartbeatAt: ts('last_heartbeat_at'),
+  notifyError: text('notify_error'),
+});
+
+export const release = pgTable('release', {
+  id: id(),
+  createdAt: createdAt(),
+  productId: uuid('product_id').notNull().references(() => product.id),
+  version: text('version').notNull(),
+  channel: text('channel').notNull(),
+  artifacts: jsonb('artifacts').notNull(),
+  protocolMin: integer('protocol_min').notNull(),
+  protocolMax: integer('protocol_max').notNull(),
+  manifest: jsonb('manifest'),
+  notes: text('notes').notNull().default(''),
+  publishedBy: uuid('published_by').references(() => serviceToken.id),
+});
+
+export const releaseTarget = pgTable('release_target', {
+  id: id(),
+  createdAt: createdAt(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+  productId: uuid('product_id').notNull().references(() => product.id),
+  installationId: uuid('installation_id').references(() => installation.id),
+  channel: text('channel'),
+  releaseId: uuid('release_id').notNull().references(() => release.id),
+  windowStart: text('window_start'),
+  windowEnd: text('window_end'),
+  windowTz: text('window_tz').notNull().default('Europe/Belgrade'),
+  createdBy: uuid('created_by').notNull().references(() => operator.id),
+});
+
+export const crashReport = pgTable('crash_report', {
+  id: id(),
+  createdAt: createdAt(),
+  installationId: uuid('installation_id').notNull().references(() => installation.id),
+  product: text('product').notNull(),
+  version: text('version').notNull(),
+  occurredAt: ts('occurred_at').notNull(),
+  message: text('message').notNull(),
+  stack: text('stack'),
+  context: jsonb('context').notNull().default({}),
+  // Client idempotency key; unique per installation (NULLs are distinct).
+  reportId: uuid('report_id'),
+}, (t) => [uniqueIndex('crash_report_installation_report_id_idx').on(t.installationId, t.reportId)]);

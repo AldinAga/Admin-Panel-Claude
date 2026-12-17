@@ -21,6 +21,21 @@ const STATUSES: Record<string, StatusInfo> = {
   past_due: { label: 'Kasni plaćanje', tone: 'warn' },
   suspended: { label: 'Suspendovana', tone: 'bad' },
   cancelled: { label: 'Otkazana', tone: 'neutral' },
+  // Phase 3: silent events, fleet warnings, release channels, update results, service states.
+  silent: { label: 'Utihnula', tone: 'bad' },
+  recovered: { label: 'Ponovo se javila', tone: 'good' },
+  stale_backup: { label: 'Zastareo backup', tone: 'warn' },
+  old_version: { label: 'Stara verzija', tone: 'warn' },
+  lease_expiring: { label: 'Ističe zakup', tone: 'warn' },
+  stable: { label: 'Stabilan', tone: 'good' },
+  beta: { label: 'Beta', tone: 'warn' },
+  succeeded: { label: 'Uspelo', tone: 'good' },
+  failed: { label: 'Neuspelo', tone: 'bad' },
+  rolled_back: { label: 'Vraćeno', tone: 'warn' },
+  skipped: { label: 'Preskočeno', tone: 'neutral' },
+  ok: { label: 'Radi', tone: 'good' },
+  degraded: { label: 'Otežano', tone: 'warn' },
+  down: { label: 'Ne radi', tone: 'bad' },
 };
 
 export function statusLabel(status: string | null | undefined): string {

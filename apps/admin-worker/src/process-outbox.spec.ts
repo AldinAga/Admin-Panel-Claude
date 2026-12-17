@@ -11,7 +11,7 @@ import type { KeysService } from '../../admin-api/src/keys/keys.service';
 import { resetDb, setupTestDb } from '../../admin-api/test/db-harness';
 import { makeKeys, publishedKeySet, seedInstallation, seedSubscription } from '../../admin-api/test/license-fixtures';
 import { IssueFn, processOutboxBatch, warnStuckEvents } from './process-outbox';
-import { tick } from './tick';
+import { BATCH_SIZE, tick } from './tick';
 
 const actor = { id: '00000000-0000-4000-8000-000000000001', ip: '10.0.0.1' };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -333,7 +333,7 @@ describe('processOutboxBatch', () => {
 
       // What the loop does with no sleeping at all between iterations.
       for (let i = 0; i < 5; i++) {
-        const r = await tick(db, failing);
+        const r = await tick(db, failing, BATCH_SIZE, new Map(), process.env, []);
         expect(r.again).toBe(false);
       }
 
@@ -375,8 +375,8 @@ describe('processOutboxBatch', () => {
       await changed(a.seed.subscriptionId);
       await changed(a.seed.subscriptionId);
       await changed(a.seed.subscriptionId);
-      expect((await tick(db, realIssue, 2)).again).toBe(true);
-      expect((await tick(db, realIssue, 2)).again).toBe(false); // one left: not full
+      expect((await tick(db, realIssue, 2, new Map(), process.env, [])).again).toBe(true);
+      expect((await tick(db, realIssue, 2, new Map(), process.env, [])).again).toBe(false); // one left: not full
     });
   });
 });

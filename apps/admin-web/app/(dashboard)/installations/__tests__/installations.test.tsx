@@ -87,6 +87,11 @@ const detail = (over: Record<string, unknown> = {}) => ({
 });
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+const fleet = {
+  installationId: 'i-1', name: 'Kasa 1', clientId: 'c-1', clientName: 'Klijent 1', productId: 'p-1', productKey: 'pos', kind: 'on_prem', status: 'active',
+  version: '1.0.0', releaseChannel: 'stable', protocolVersion: null, lastHeartbeatAt: null, silentSince: null, lastBackupAt: null, lastUpdateResult: null,
+  latestValidUntil: null, targetVersion: null, warnings: [],
+};
 let fetchMock: ReturnType<typeof vi.fn>;
 let permissions: string[];
 let current: Record<string, unknown>;
@@ -138,6 +143,9 @@ beforeEach(() => {
         201
       );
     }
+    if (p === '/api/admin/installations/i-1/heartbeats') return json({ items: [], nextCursor: null });
+    if (p === '/api/admin/installations/i-1/heartbeats/daily') return json({ days: 30, points: [] });
+    if (p === '/api/admin/fleet/i-1') return json(fleet);
     if (p === '/api/admin/subscriptions/s-1') return json(subscription);
     if (p === '/api/admin/clients/c-1') return json({ id: 'c-1', createdAt: '2026-10-01T00:00:00.000Z', name: 'Klijent 1', legalName: null, pib: null, registrationNumber: null, address: null, contactEmail: null, sefId: null, status: 'active', notes: null });
     if (p === '/api/admin/products/p-1') return json(product);
@@ -171,6 +179,30 @@ describe('InstallationPage', () => {
     expect(within(rows[0]).getByText('key-5')).toBeInTheDocument();
     expect(within(rows[0]).getByText('base, kds')).toBeInTheDocument();
     expect(screen.queryByText('Aktivacioni kod je aktivan')).toBeNull();
+  });
+
+  it('offers "Promeni kanal" only with release.target, and PATCHes the chosen channel', async () => {
+    permissions = ['installation.read'];
+    const first = renderWith(<InstallationPage />);
+    await screen.findByRole('heading', { name: 'Restoran Centar' });
+    expect(screen.queryByRole('button', { name: 'Promeni kanal' })).toBeNull();
+    first.unmount();
+
+    permissions = ['installation.read', 'release.target'];
+    const patch = vi.fn();
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (new URL(url, 'http://x').pathname === '/api/admin/installations/i-1/channel') {
+        patch(init?.method, init?.body);
+        return json({ id: 'i-1', releaseChannel: 'beta' });
+      }
+      return base(url, init);
+    });
+    renderWith(<InstallationPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Promeni kanal' }, SLOW));
+    fireEvent.change(screen.getByLabelText('Kanal izdanja'), { target: { value: 'beta' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sačuvaj' }));
+    await waitFor(() => expect(patch).toHaveBeenCalledWith('PATCH', JSON.stringify({ channel: 'beta' })));
   });
 
   it('says so when an unused activation code exists', async () => {
@@ -363,5 +395,21 @@ describe('Nova instalacija on the subscription page', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Napravi instalaciju' }));
     expect(await within(dialog).findByText(/Dostignut je najveći broj instalacija/)).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: 'Aktivacioni kod' })).toBeNull();
+  });
+});
+
+describe('InstallationPage health panel', () => {
+  it('shows the heartbeat panel for a local installation', async () => {
+    renderWith(<InstallationPage />);
+    expect(await screen.findByRole('region', { name: 'Zdravlje instalacije' })).toBeInTheDocument();
+    expect(await screen.findByText('Instalacija se još nije javila.')).toBeInTheDocument();
+  });
+
+  it('has no heartbeat panel for a hosted installation, which never heartbeats', async () => {
+    current = detail({ kind: 'hosted' });
+    renderWith(<InstallationPage />);
+    await screen.findByRole('heading', { name: 'Restoran Centar' });
+    expect(screen.queryByRole('region', { name: 'Zdravlje instalacije' })).toBeNull();
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/heartbeats'))).toBe(false);
   });
 });

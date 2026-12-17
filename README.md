@@ -235,6 +235,10 @@ uzastopne radnje sa kodom ne smeju osloniti na isti.
   objava manifesta i IP rezerve). Postoji samo zato da E2E testovi mogu da šalju mnogo zahteva sa
   jedne adrese; **nikad ga ne postavljajte u produkciji**. Nevažeća vrednost zaustavlja pokretanje
   porukom koja imenuje promenljivu.
+- **`SILENT_AFTER_MINUTES`.** Ceo broj 5-10080 (podrazumevano 30): posle toliko minuta bez signala aktivna
+  on-prem instalacija važi za utihnulu. Čitaju ga `admin-api` i `admin-worker` i **oba kontejnera moraju imati istu
+  vrednost**, inače se baner na kontrolnoj tabli i događaji utihnuća razilaze. Nevažeća vrednost zaustavlja
+  pokretanje obe aplikacije porukom koja imenuje promenljivu.
 - **`ADMIN_WEB_INSECURE_COOKIES` (samo za staging).** U produkciji (`NODE_ENV=production`, što
   `node server.js` postavlja sam) `admin-web` šalje kolačiće sesije sa atributom `Secure`, pa ih
   pregledač vraća samo preko HTTPS-a. Staging na NAS-u (`http://192.168.1.199:3100`) radi preko

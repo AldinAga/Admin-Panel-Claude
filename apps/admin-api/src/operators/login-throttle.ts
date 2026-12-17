@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ThrottlerOptions } from '@nestjs/throttler';
 import {
+  CRASH_REPORT_LIMIT,
   HOSTED_LIMIT,
   INSTALLATION_LIMIT,
   installationTracker,
@@ -41,6 +42,7 @@ export interface ThrottleLimits {
   installationIpLimit?: number;
   hostedIpLimit?: number;
   publisherIpLimit?: number;
+  crashLimit?: number;
   // Test-only (THROTTLE_MULTIPLIER): scales every limit below, defaults included.
   multiplier?: number;
 }
@@ -67,6 +69,7 @@ export function loginThrottlers(limits: ThrottleLimits = {}): ThrottlerOptions[]
     { name: THROTTLER.installationIp, ttl: V1_TTL_MS, limit: (limits.installationIpLimit ?? V1_IP_BACKSTOP_LIMIT) * m },
     { name: THROTTLER.hostedIp, ttl: V1_TTL_MS, limit: (limits.hostedIpLimit ?? V1_IP_BACKSTOP_LIMIT) * m },
     { name: THROTTLER.publisherIp, ttl: V1_TTL_MS, limit: (limits.publisherIpLimit ?? V1_IP_BACKSTOP_LIMIT) * m },
+    { name: THROTTLER.crash, ttl: V1_TTL_MS, limit: (limits.crashLimit ?? CRASH_REPORT_LIMIT) * m, getTracker: installationTracker },
     { name: THROTTLER.keys, ttl: V1_TTL_MS, limit: (limits.keysLimit ?? KEYS_LIMIT) * m },
     { name: THROTTLER.hosted, ttl: V1_TTL_MS, limit: (limits.hostedLimit ?? HOSTED_LIMIT) * m, getTracker: tokenTracker },
     { name: THROTTLER.publisher, ttl: V1_TTL_MS, limit: (limits.publisherLimit ?? PUBLISHER_LIMIT) * m, getTracker: tokenTracker },

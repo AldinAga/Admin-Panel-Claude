@@ -5,6 +5,8 @@ import { afterCursor, parseCursor, parseLimit, single, toPage } from '../common/
 import { UUID } from '../common/validation';
 import { DB, Db } from '../db/database.module';
 import * as schema from '../db/schema';
+import { parseSilentAfterMinutes } from '../config';
+import { silentPredicate } from '../fleet/silent';
 
 export const INSTALLATION_STATUSES = ['pending', 'active', 'revoked'] as const;
 const DETAIL_LICENSES = 50;
@@ -24,6 +26,8 @@ export interface InstallationListItem {
   createdAt: string;
   latestRevision: number | null;
   latestValidUntil: string | null;
+  // The shared D1 rule (fleet/silent.ts), so no screen recomputes it.
+  silent: boolean;
 }
 
 export interface LicenseSummary {
@@ -90,6 +94,7 @@ export class InstallationsReadService {
         ts: sql<string>`${i.createdAt}::text`,
         // Same query, no N+1: the newest licence per installation.
         latestRevision: sql<number | null>`(SELECT max(l.revision) FROM license l WHERE l.installation_id = ${i.id})`,
+        silent: sql<boolean>`${silentPredicate(sql`installation`, parseSilentAfterMinutes(process.env))}`,
         latestValidUntil: sql<string | null>`(SELECT l.valid_until::text FROM license l WHERE l.installation_id = ${i.id} ORDER BY l.revision DESC LIMIT 1)`,
       })
       .from(i)
@@ -113,6 +118,7 @@ export class InstallationsReadService {
       lastHeartbeatAt: iso(r.lastHeartbeatAt),
       createdAt: r.createdAt.toISOString(),
       latestRevision: r.latestRevision === null ? null : Number(r.latestRevision),
+      silent: r.silent,
       // The subquery is cast to text above, so it must be re-parsed to ISO.
       latestValidUntil: r.latestValidUntil === null ? null : new Date(r.latestValidUntil).toISOString(),
     };

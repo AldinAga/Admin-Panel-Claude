@@ -6,7 +6,8 @@ import * as schema from '../../admin-api/src/db/schema';
 import { resetDb, setupTestDb } from '../../admin-api/test/db-harness';
 import { seedInstallation, seedSubscription } from '../../admin-api/test/license-fixtures';
 import { pruneNonces } from './prune-nonces';
-import { tick } from './tick';
+import { JOBS } from './jobs';
+import { BATCH_SIZE, tick } from './tick';
 
 describe('pruneNonces', () => {
   let pool: Pool;
@@ -55,9 +56,19 @@ describe('pruneNonces', () => {
   it('is a step of every worker tick', async () => {
     await nonceAged('old', 20);
     await nonceAged('new', 1);
-    const result = await tick(db, async () => {
-      throw new Error('no outbox events expected');
-    });
+    // Only the nonce job: the other jobs are stubs or belong to their own specs.
+    const nonceJobs = JOBS.filter((j) => j.name === 'prune-nonces');
+    expect(nonceJobs).toHaveLength(1);
+    const result = await tick(
+      db,
+      async () => {
+        throw new Error('no outbox events expected');
+      },
+      BATCH_SIZE,
+      new Map(),
+      process.env,
+      nonceJobs,
+    );
     expect(result).toMatchObject({ processed: 0, failed: 0, again: false, pruned: 1 });
     expect(await remaining()).toEqual(['new']);
   });

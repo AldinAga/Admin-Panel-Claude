@@ -117,6 +117,56 @@ product: the same version again is `409 manifest_version_exists`, an older one i
 `409 manifest_version_not_newer`. Nothing is written in either case, so re-running an
 old CI job cannot deprecate modules a newer manifest introduced.
 
+Success is `201 { version, moduleCount, limitTypeCount, deprecatedModules,
+deprecatedLimitTypes }`. The body has the top-level fields `version`, `modules`,
+`limit_types`, `metric_types` and `expiry_modes`; any other field is a problem. More than
+500 modules or 200 limit types is `422 manifest_too_large`. A metric type is
+`{ key, name, type, unit?, warnAbove?, warnBelow? }`: `type` (`number`, `string` or `boolean`)
+is required, and `warnAbove` and `warnBelow` are allowed only for `number`. The heartbeat
+keeps only the metrics a product's newest manifest declares (see `installation-api.md`).
+`422 manifest_invalid` lists every problem found, not just the first.
+
+## POST /v1/products/:productKey/releases
+
+Product CI publishes a release here, with a `product_publisher` service token
+(`Authorization: Bearer pk_...`) of that product, like manifests. The same per-token
+throttle applies (60 per minute, plus an address backstop). Audited as `release.publish`
+(actor: the token). Body, no other field is accepted (`422 unknown_field`):
+
+```json
+{
+  "version": "1.5.0",
+  "channel": "stable",
+  "artifacts": [{ "name": "site-gateway", "ref": "https://example.test/bundle.zip", "digest": "sha256:<64 hex characters>" }],
+  "protocolMin": 2,
+  "protocolMax": 3,
+  "manifest": { "version": "1.5.0", "modules": [], "limit_types": [], "metric_types": [], "expiry_modes": ["hard_lock"] },
+  "notes": "Release notes text."
+}
+```
+
+- `version`: `x.y.z`, same form as for manifests.
+- `channel`: `stable` or `beta`.
+- `artifacts`: 1 to 20 objects `{ name, ref, digest }` and nothing else. `name` is 1 to 64 characters,
+  `ref` 1 to 500, `digest` is `sha256:` followed by 64 lower-case hex characters.
+- `protocolMin`, `protocolMax`: integers, 1 to 1000000, `protocolMin` at most `protocolMax`.
+- `manifest` (optional): checked like a manifest publish (and stored with the release), but it does
+  not change the product catalogue; publish a manifest through its own route for that.
+- `notes` (optional): up to 10000 characters, default empty.
+
+Success `201 { id, version, channel, publishedAt }`. Unlike manifests, a release may be older than
+one already published; only the same `version` twice is refused.
+
+| Status | `code`                | Meaning                                                              |
+| ------ | --------------------- | -------------------------------------------------------------------- |
+| 401    | `token_invalid`       | Missing, malformed, unknown or revoked token.                        |
+| 403    | `forbidden_role`      | The token is not a `product_publisher` token.                        |
+| 403    | `forbidden_product`   | The token belongs to another product than `:productKey`.             |
+| 409    | `release_exists`      | This version is already published for the product. Nothing is written. |
+| 409    | `product_archived`    | The product is archived.                                             |
+| 422    | `validation_error`    | The message lists every problem found in the body or the manifest.   |
+| 422    | `unknown_field`       | A top-level field outside the list above.                            |
+
 ## Archived products and clients; delivery kinds
 
 An `archived` product takes no new plans, subscriptions, installations or manifests
@@ -141,7 +191,105 @@ not valid JSON is `400 invalid_json`; both use the usual `{ code, message }` sha
 never echo the body. Database failures are logged by SQLSTATE, message and constraint
 only, never with the statement parameters.
 
-## Operator read endpoints (phase 1b-api)
+## Operator write endpoints
+
+Every route needs an operator session and the permission named. `POST` answers `201` unless
+stated; `PATCH` answers `200` with the changed object. A body is checked as a whole, no
+field outside the lists below is accepted (`422 unknown_field`), and a `PATCH` must name at
+least one field (`422 validation_error`). A `PATCH` that changes nothing writes no audit
+event. Routes marked TOTP need a fresh `X-TOTP` code (`401 totp_required`).
+Malformed ids in a path answer the `404` of that object. Lists and reads of these objects
+are described under "Operator read endpoints" and below each write.
+
+### Session
+
+- `POST /admin/v1/auth/login { email, password, totp }` (no session needed): `200 { token, expiresAt, absoluteExpiresAt }`.
+  One answer, `401 invalid_credentials`, for a wrong email, password or code. `429 rate_limited` after repeated attempts.
+- `POST /admin/v1/auth/logout`: `204`, ends the session.
+- `GET /admin/v1/auth/me`: `{ id, email, name, roles, permissions }` (both lists sorted).
+
+### Clients (`client.write`; reads `client.read`)
+
+- `POST /admin/v1/clients`: `name` (1 to 200, required), and optional `legalName` (300), `pib` (exactly 9 digits,
+  else `422 invalid_pib`), `registrationNumber` (50), `address` (500), `contactEmail` (254, must look like an email),
+  `sefId` (100), `notes` (5000), `status` (`active` default, or `archived`). Response: the client
+  `{ id, createdAt, name, legalName, pib, registrationNumber, address, contactEmail, sefId, status, notes }`.
+- `PATCH /admin/v1/clients/:id`: any of the same fields. `404 client_not_found`. An empty string or `null` clears an optional field.
+- `GET /admin/v1/clients/:id`: the same object (an archived client stays readable), `404 client_not_found`.
+
+### Products (`product.write`; reads `product.read`)
+
+- `POST /admin/v1/products`: `key` (lower-case letter first, then lower-case letters, digits and `_`, 2 to 32 characters,
+  else `422 invalid_product_key`), `name` (1 to 200), and optional `status`, `defaultExpiryMode` (`hard_lock` default or
+  `safe_mode`), `deliveryKinds` (non-empty list of `on_prem` and `hosted`, default both), `leaseDays`, `graceDays`
+  (see "Products: lease and grace"). Response `{ id, createdAt, key, name, status, defaultExpiryMode, deliveryKinds, leaseDays, graceDays }`.
+  `409 product_key_taken`.
+- `PATCH /admin/v1/products/:id`: any of the fields except `key` (`422 product_key_immutable`). `404 product_not_found`.
+  Changing lease, grace or expiry mode re-issues licences (see "Archived products and clients").
+- `GET /admin/v1/products` (`status`, `limit`, `cursor`) and `GET /admin/v1/products/:id`: the same object, `404 product_not_found`.
+
+### Plans (`plan.write`; reads `plan.read`)
+
+- `POST /admin/v1/products/:productId/plans`: `name` (1 to 200), `priceMinor` (integer of minor units, 0 or more, else
+  `422 invalid_price`), `currency` (`RSD` or `EUR`), `period` (`month` or `year`) required; `modules` (list of module keys,
+  default empty), `limits` (object of key to integer 0 or more, or `null` for unlimited; `422 invalid_limit`),
+  `trialDays` (0 to 365, default 0), `active` (default `true`) optional. The plan must be a valid grant on its own:
+  `422` with `unknown_module`, `core_module_removed`, `module_dependency`, `invalid_limit` or `unknown_limit`.
+  Errors: `404 product_not_found`, `409 product_archived`. Response
+  `{ id, createdAt, productId, name, modules, limits, priceMinor, currency, period, trialDays, active }`.
+- `PATCH /admin/v1/products/:productId/plans/:id`: any of the fields. `404 plan_not_found`. A change of modules or limits
+  announces `updated` to every non-cancelled subscription on the plan, and a module change that would break one of them is
+  refused with the entitlement code and the subscription id in the message.
+- `GET /admin/v1/products/:productId/plans` (`limit`, `cursor`) and `GET /admin/v1/products/:productId/plans/:id`.
+
+### Subscriptions (`subscription.write`; reads `subscription.read`)
+
+- `POST /admin/v1/clients/:clientId/subscriptions`: `planId`, `status` (`trial`, `active`, `past_due`, `suspended`; not
+  `cancelled`), `currentPeriodStart`, `currentPeriodEnd` (ISO 8601 with a time zone, end after start, else
+  `422 invalid_period`) required; `extraModules`, `removedModules` (module-key lists), `limitOverrides` (as plan `limits`) optional.
+  Response: the subscription, as in `GET /admin/v1/subscriptions/:id` without `effective`. A client has one live (not cancelled)
+  subscription per product: `409 subscription_exists`.
+- `PATCH /admin/v1/clients/:clientId/subscriptions/:id`: any of `planId`, `extraModules`, `removedModules`, `limitOverrides`,
+  `status`, `currentPeriodStart`, `currentPeriodEnd`. Setting `status` to `cancelled` is final: a cancelled subscription is
+  `409 subscription_cancelled` for every later change, and the audit action is `subscription.cancel`.
+  The rights are recomputed and a `subscription.changed` event is queued, so the worker re-issues the licences. Status-only or period-only edits do not
+  recompute rights, so a catalogue drift cannot block a suspend or cancel.
+- `GET /admin/v1/clients/:clientId/subscriptions` (`status`, `limit`, `cursor`) and `.../:id`: `404 subscription_not_found`.
+- Refusals shared by both writes (and by `POST /admin/v1/subscriptions/preview`, which names the same code): `404 client_not_found`;
+  `409 client_archived`; `409 product_archived`; `422` with `plan_not_found`, `plan_inactive` (only when moving onto it),
+  `plan_product_mismatch`, `invalid_status`, `module_not_remote_toggle`, and the entitlement codes of the plan list above.
+
+### Installations (`installation.create`; revoke is described at the top of this file)
+
+`POST /admin/v1/subscriptions/:subscriptionId/installations { kind, name }`: `kind` is `on_prem` or `hosted`
+(`422 invalid_kind`), `name` 1 to 200. Response `{ id, subscriptionId, kind, name, status: "pending", createdAt, activationCode,
+activationCodeExpiresAt }`. The activation code is shown only here and works for 72 hours on
+`POST /v1/installations/activate`. A pending or active installation holds a slot of the subscription's installation limit.
+Errors: `404 subscription_not_found`, `409 subscription_not_live` (only trial and active subscriptions), `409 product_archived`,
+`409 installation_limit`, `422 delivery_kind_not_allowed`.
+
+### Operators (`operator.manage`, TOTP on both writes)
+
+- `POST /admin/v1/operators { email, name, password, roles }`: `password` at least 12 characters, `roles` a non-empty list of role
+  keys. Response `201 { id, email, name, status, roles, otpauthUri }`; the `otpauthUri` carries the new operator's TOTP secret and is
+  shown only here. Errors: `400 validation_error` (bad email, name, password or an unknown role), `409 email_taken`.
+- `PATCH /admin/v1/operators/:id { roles?, status? }`: `status` is `active` or `disabled`. Disabling ends every session of the
+  operator. `409 last_owner` when it would leave no active owner. `404 operator_not_found`.
+
+### Signing keys (`key.rotate`)
+
+`POST /admin/v1/keys/rotate` (TOTP): creates a new signing key, retires the active one after every licence it signed has
+run out, and publishes a new signed key set. Response `201 { newKeyId }`. Only key ids are audited, never key material.
+
+### Service tokens (`service_token.manage`)
+
+- `POST /admin/v1/products/:productId/service-tokens { role, name }` (TOTP): `role` is `product_publisher` or `hosted_service`,
+  `name` 1 to 100. Response `201 { id, createdAt, productId, role, name, revokedAt, token }`. The `token` is shown only here; only
+  its hash is stored. `404 product_not_found`.
+- `DELETE /admin/v1/products/:productId/service-tokens/:tokenId` (TOTP): `200` with the token (without `token`) and `revokedAt` set.
+  `404 service_token_not_found`, `409 token_already_revoked`.
+
+## Operator read endpoints
 
 Every route below needs an operator session. Timestamps are ISO 8601 UTC. Lists
 return `{ items, nextCursor }`: `limit` is 1-200 (default 50, larger values are
@@ -173,7 +321,8 @@ themselves, not as wildcards. A blank, repeated or over-long `q` is `400 validat
 `status` (`pending` | `active` | `revoked`), `limit`, `cursor`. Newest first.
 Item: `{ id, subscriptionId, clientId, clientName, productKey, kind, name, status,
 version, releaseChannel, lastHeartbeatAt, createdAt, latestRevision,
-latestValidUntil }`. A client filter never returns another client's installation,
+latestValidUntil, silent }`. `silent` is the same rule as the dashboard count and the fleet
+(active on-prem only, a fresh activation is not silent), so a screen never recomputes it. A client filter never returns another client's installation,
 even with a `subscriptionId` of someone else's (empty list). Errors:
 `400 validation_error` (malformed uuid, unknown status or cursor).
 
@@ -265,9 +414,10 @@ publicKey }], latestKeySetIssuedAt }`, newest first. Only public keys.
 
 `client.read`. `{ clients: { active, archived }, subscriptions: [{ productKey,
 trial, active, pastDue, suspended }], installations: { pending, active, revoked,
-silentOver24h }, outbox: { pending, stuck }, keys: { activeKeyId,
-lastRotationAt } }`. `silentOver24h` counts active installations with no
-heartbeat in 24 hours (or never).
+silent, silentAfterMinutes }, outbox: { pending, stuck }, keys: { activeKeyId,
+lastRotationAt } }`. `silent` counts active on-prem installations whose last
+heartbeat (or, before the first one, first licence or creation) is older than
+`silentAfterMinutes` (env `SILENT_AFTER_MINUTES`, default 30).
 
 ### GET /admin/v1/dashboard/trends
 
@@ -295,3 +445,156 @@ entityType, entityId, before, after, ip }`. The cursor is keyed on the event's
 sequence number, so events written in one transaction are neither skipped nor
 repeated across pages. Errors: `400 validation_error` (`entityId` alone, bad
 limit, bad cursor).
+
+## Phase 3: monitoring and updates
+
+Operator routes, same conventions as the read endpoints above (pages are `{ items,
+nextCursor }`, a malformed uuid in a filter is `400 validation_error`, a malformed uuid in a
+path is the `404` of that object).
+
+### GET /admin/v1/fleet
+
+`installation.read`. One row per installation, newest first. Query: `productId`,
+`state` (`all` default, `silent`, or `ok` = active and not silent), `warning`
+(`silent`, `stale_backup`, `old_version` or `lease_expiring`: only rows that carry it),
+`limit`, `cursor`. Any other value is `400 validation_error`. Item:
+
+```
+{ installationId, name, clientId, clientName, productId, productKey, kind, status, version,
+  releaseChannel, protocolVersion, lastHeartbeatAt, silentSince, lastBackupAt,
+  lastUpdateResult, latestValidUntil, targetVersion, warnings }
+```
+
+`lastUpdateResult` is the last `updateResult` the installation sent. `targetVersion` is the version of the
+release an operator set for the installation, or else for its product and channel (`null`
+if none; it ignores the update window and the protocol check, so it is what is planned, not what the
+installation is being offered now). `warnings` lists the labels that apply:
+
+- `silent`: the installation is silent (see the dashboard below).
+- `stale_backup`: it has sent a heartbeat, and `lastBackupAt` is missing or older than 48 hours.
+- `old_version`: its `version` is `x.y.z` and lower than the newest `stable` release of the product.
+- `lease_expiring`: the newest licence ends within 7 days or has already ended.
+
+### GET /admin/v1/fleet/:installationId
+
+`installation.read`. The same item. `404 installation_not_found`.
+
+### GET /admin/v1/installations/:id/heartbeats
+
+`installation.read`. The history of accepted heartbeats, newest first, with `limit` and `cursor`.
+Item `{ id, receivedAt, version, protocolVersion, uptimeSec, services, lastBackupAt, errorCount,
+updateResult, metrics, metricsDropped }` (`null` for a field the heartbeat did not carry; `metrics` is `{}`
+when none). Raw rows are kept 90 days. `404 installation_not_found`, `400 validation_error` (bad limit or cursor).
+
+### GET /admin/v1/installations/:id/heartbeats/daily
+
+`installation.read`. Query `days` is required and must be `30`, `90` or `730` (else
+`400 validation_error`). Response `{ days, points: [{ day, beats, uptimeShare, errorCount, lastVersion,
+lastBackupAt }] }`, oldest first. A point is one UTC day (`YYYY-MM-DD`); a day without heartbeats has no point.
+`uptimeShare` is `beats` divided by 288 (one heartbeat per 5 minutes), at most 1. `errorCount` is the sum of
+the day's `errorCount` values. The summary is built hourly from the raw rows, so today may be missing or partial.
+`404 installation_not_found`.
+
+### GET /admin/v1/silent-events
+
+`installation.read`. Newest first. Query: `installationId`, `limit`, `cursor`. Item
+`{ id, installationId, installationName, clientName, kind, lastHeartbeatAt, notifyError, createdAt }`.
+`kind` is `silent` (the worker marked the installation silent) or `recovered` (a heartbeat arrived afterwards).
+`notifyError` is the text of a failed notification, `null` when none failed. Until a notification channel is configured
+(a later phase), every event carries `channel_not_configured`: the in-app list is the only alert.
+
+### GET /admin/v1/releases
+
+`product.read`. Published releases, newest first. Query: `productId`, `channel` (`stable` or `beta`), `limit`, `cursor`.
+Item `{ id, productId, productKey, version, channel, artifacts, protocolMin, protocolMax, notes, publishedAt }`.
+Releases arrive through `POST /v1/products/:productKey/releases` (see above); an operator cannot create one.
+
+### GET /admin/v1/release-targets
+
+`product.read`. `{ items }` (all targets, most recently changed first, no paging). Query: `productId`. Item
+`{ id, productId, productKey, installationId, installationName, channel, releaseId, version, windowStart,
+windowEnd, windowTz, updatedAt }`. A target is for one installation (`installationId` set, `channel` `null`)
+or for a channel of a product (`channel` set, `installationId` `null`). `windowStart` and `windowEnd` are `HH:MM` or `null`.
+
+### POST /admin/v1/release-targets
+
+`release.target`. Sets which release an installation, or every installation of a channel, should move to.
+Body `{ releaseId, installationId?, channel?, windowStart?, windowEnd?, windowTz? }`, exactly one of `installationId` and
+`channel` (`stable` or `beta`). The update window is local time in an IANA zone (`windowTz`, default
+`Europe/Belgrade`): both `windowStart` and `windowEnd` as `HH:MM`, start inclusive, end exclusive, not equal, wrapping over
+midnight when start is later; or neither, for any time. Response `200`:
+
+```json
+{ "target": { "id": "...", "version": "1.5.0" }, "protocolUnknown": 0 }
+```
+
+`target` is the full item of the previous route. It is an upsert: an installation has at most one target and a product
+channel has at most one, and setting it again replaces the release and the window. Audited as `release_target.set`
+with the previous and new item.
+
+`protocolUnknown` is the number of installations covered that have not reported a `protocolVersion` yet (1 or 0 for an
+installation; for a channel, the count among its active installations). They are allowed through; only a known incompatible
+protocol is refused.
+
+| Status | `code`                  | Meaning                                                                 |
+| ------ | ----------------------- | ----------------------------------------------------------------------- |
+| 404    | `release_not_found`     | Unknown or malformed `releaseId`.                                       |
+| 404    | `installation_not_found` | Unknown or malformed `installationId`.                                 |
+| 409    | `protocol_incompatible` | The installation reports a protocol outside the release's `protocolMin` to `protocolMax`; for a channel: at least one active installation of the channel does (the message gives the count). Nothing is written. |
+| 422    | `product_mismatch`      | The release belongs to another product than the installation.           |
+| 422    | `window_invalid`        | Only one bound, a bound that is not `HH:MM`, equal bounds or an unknown time zone. |
+| 422    | `validation_error` / `unknown_field` | Missing `releaseId`, none or both of `installationId` and `channel`, a channel that is not `stable` or `beta`, an extra field. |
+
+### DELETE /admin/v1/release-targets/:id
+
+`release.target`. `204`, no body. Audited as `release_target.clear`. `404 release_target_not_found`.
+Afterwards the installations get `target: null` again.
+
+### PATCH /admin/v1/installations/:id/channel
+
+`release.target`. Body `{ channel }` (`stable` or `beta`), response `{ id, releaseChannel }`. This is the only way a channel
+changes. Audited as `installation.channel`. `404 installation_not_found`, `422 validation_error`. It does not look at existing
+targets: the installation is offered the target of its new channel from its next heartbeat.
+
+### GET /admin/v1/crash-reports and GET /admin/v1/crash-reports/:id
+
+`installation.read`. The list is newest first by receive time, with `productId`, `installationId`, `limit` and `cursor`. Item
+`{ id, installationId, installationName, clientName, product, version, occurredAt, receivedAt, message }`. The detail adds
+`stack` (`null` when not sent) and `context`. `404 crash_report_not_found`. Reports come from
+`POST /v1/crash-reports` and are deleted after 90 days.
+
+### GET /admin/v1/dashboard (changed)
+
+The dashboard installation counts carry `silent` and `silentAfterMinutes`; see the dashboard section above.
+`silent` is the number of installations the fleet list shows with the `silent` warning, so the dashboard banner and the list
+agree.
+
+### Audit actions
+
+| Action                          | Actor    | When                                                     |
+| ------------------------------- | -------- | -------------------------------------------------------- |
+| `release.publish`               | service  | A release is published (`entityType` `release`).         |
+| `release_target.set`, `release_target.clear` | operator | A target is set or removed.                |
+| `installation.channel`          | operator | An installation's channel changes.                       |
+| `installation.silent`, `installation.recovered` | system | The worker marks or clears silent.        |
+| `subscription.expire`           | system   | The worker moves a subscription to `past_due` or `suspended`. |
+| `subscription.cancel`           | system   | The worker cancels a subscription whose `cancelAt` has passed (an operator cancel carries the same action with the operator as actor). |
+
+Heartbeats and crash reports are never audited.
+
+## Worker (admin-worker)
+
+Besides the outbox, the worker runs five periodic jobs. Each runs in its own transaction behind one advisory lock, so two workers
+(for example during a deploy) never run the same job twice at once. A job that fails is logged and tried again at its next turn.
+
+| Job                      | Every      | What it does                                                                 |
+| ------------------------ | ---------- | ---------------------------------------------------------------------------- |
+| `prune-nonces`           | each poll  | Deletes request nonces older than 15 minutes.                                |
+| `subscription-expiry`    | 5 minutes  | Cancels subscriptions past `cancelAt`; moves `trial` and `active` past `currentPeriodEnd` to `past_due`; moves `past_due` past `currentPeriodEnd` plus the product's `graceDays` to `suspended`. At most 100 rows per step per run, so a row moves one step per run. Each change is audited, queues a `subscription.changed` event and a change-feed row. |
+| `silent-installations`   | 1 minute   | Marks silent installations (`silentSince`, a `silent` event and audit), clears the mark when a heartbeat has arrived since (a `recovered` event), and clears the mark of installations that are no longer active without an event. |
+| `heartbeat-retention`    | 1 hour     | Summarises raw heartbeats per installation and UTC day, deletes raw rows older than 90 days only once their day is summarised, and deletes daily rows older than 730 days. |
+| `crash-report-retention` | 1 hour     | Deletes crash reports older than 90 days.                                    |
+
+`SILENT_AFTER_MINUTES` (integer 5 to 10080, default 30) is read by the API and the worker. An installation is silent when it is `active`,
+of kind `on_prem`, and its last heartbeat (before the first one: its first licence, or its creation) is older than that. Hosted
+installations never heartbeat, so they are never silent. `WORKER_POLL_MS` (50 to 3600000, default 2000) sets how often the worker polls.

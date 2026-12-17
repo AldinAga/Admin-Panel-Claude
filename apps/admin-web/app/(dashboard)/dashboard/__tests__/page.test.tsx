@@ -11,7 +11,7 @@ const base: Dashboard = {
     { productKey: 'hotel', trial: 3, active: 21, pastDue: 5, suspended: 2 },
     { productKey: 'pos', trial: 6, active: 31, pastDue: 7, suspended: 1 },
   ],
-  installations: { pending: 8, active: 42, revoked: 9, silentOver24h: 3 },
+  installations: { pending: 8, active: 42, revoked: 9, silent: 3, silentAfterMinutes: 30 },
   outbox: { pending: 11, stuck: 2 },
   keys: { activeKeyId: 'key-2026-10', lastRotationAt: '2026-09-15T08:30:00.000Z' },
 };
@@ -30,7 +30,7 @@ const baseTrends = (days: 7 | 30): DashboardTrends => {
 const emptyDashboard: Dashboard = {
   clients: { active: 0, archived: 0 },
   subscriptions: [],
-  installations: { pending: 0, active: 0, revoked: 0, silentOver24h: 0 },
+  installations: { pending: 0, active: 0, revoked: 0, silent: 0, silentAfterMinutes: 30 },
   outbox: { pending: 0, stuck: 0 },
   keys: { activeKeyId: null, lastRotationAt: null },
 };
@@ -60,6 +60,7 @@ const installationItems = [
     createdAt: '2026-10-01T10:00:00.000Z',
     latestRevision: 1,
     latestValidUntil: null,
+    silent: false,
   },
   {
     id: 'i2',
@@ -76,6 +77,7 @@ const installationItems = [
     createdAt: '2026-09-01T10:00:00.000Z',
     latestRevision: 1,
     latestValidUntil: null,
+    silent: true,
   },
 ];
 const me = {
@@ -188,11 +190,11 @@ describe('DashboardPage', () => {
     expect((await screen.findByTestId('outbox-stuck')).getAttribute('data-tone')).toBe('warning');
     const silent = screen.getByTestId('installations-silent');
     expect(silent.getAttribute('data-tone')).toBe('warning');
-    expect(silent.textContent).toContain('utihnule preko 24 h');
+    expect(silent.textContent).toContain('Utihnule (> 30 min)');
   });
 
   it('does not warn when nothing is stuck or silent', async () => {
-    dashboard = { ...base, outbox: { pending: 0, stuck: 0 }, installations: { ...base.installations, silentOver24h: 0 } };
+    dashboard = { ...base, outbox: { pending: 0, stuck: 0 }, installations: { ...base.installations, silent: 0 } };
     renderPage();
     expect((await screen.findByTestId('outbox-stuck')).getAttribute('data-tone')).toBe('normal');
     expect(screen.getByTestId('installations-silent').getAttribute('data-tone')).toBe('normal');
@@ -365,5 +367,50 @@ describe('DashboardPage', () => {
     const keys = await screen.findByRole('region', { name: 'Ključ za potpisivanje' });
     expect(within(keys).getByText('Nema aktivnog ključa')).toBeTruthy();
     expect(within(keys).queryByRole('progressbar')).toBeNull();
+  });
+});
+
+describe('DashboardPage silent banner', () => {
+  const withSilent = (silent: number): Dashboard => ({ ...base, installations: { ...base.installations, silent } });
+
+  it('names the count, the threshold and links to the silent part of the fleet', async () => {
+    dashboard = withSilent(2);
+    renderPage();
+    const banner = await screen.findByTestId('silent-banner');
+    expect(banner).toHaveAttribute('role', 'status');
+    expect(banner.textContent).toContain('2 instalacije su utihnule (bez signala duže od 30 min).');
+    await waitFor(() => expect(within(banner).getByRole('link', { name: 'Pogledaj flotu' })).toHaveAttribute('href', '/fleet?state=silent'));
+    expect(screen.getByRole('link', { name: 'Utihnule instalacije' })).toHaveAttribute('href', '/fleet?state=silent');
+  });
+
+  it('has no banner when nothing is silent', async () => {
+    dashboard = withSilent(0);
+    renderPage();
+    await screen.findByTestId('kpi-clients');
+    expect(screen.queryByTestId('silent-banner')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Utihnule instalacije' })).toBeNull();
+  });
+
+  it('does not offer the fleet link to an operator who cannot read installations', async () => {
+    permissions = ['outbox.manage'];
+    dashboard = withSilent(2);
+    renderPage();
+    const banner = await screen.findByTestId('silent-banner');
+    await waitFor(() => expect(called('/api/auth/me')).toBe(true));
+    expect(within(banner).queryByRole('link')).toBeNull();
+  });
+
+  it.each([
+    [1, '1 instalacija je utihnula'],
+    [3, '3 instalacije su utihnule'],
+    [5, '5 instalacija je utihnulo'],
+    [11, '11 instalacija je utihnulo'],
+    [21, '21 instalacija je utihnula'],
+    [12, '12 instalacija je utihnulo'],
+    [22, '22 instalacije su utihnule'],
+  ])('uses the right Serbian form for %i', async (n, text) => {
+    dashboard = withSilent(n);
+    renderPage();
+    expect((await screen.findByTestId('silent-banner')).textContent).toContain(text);
   });
 });

@@ -2,7 +2,9 @@ import { Controller, Get, Inject, Injectable, Module, Query, UseGuards } from '@
 import { sql } from 'drizzle-orm';
 import { single } from '../common/pagination';
 import { DomainError } from '../common/errors';
+import { parseSilentAfterMinutes } from '../config';
 import { DB, Db } from '../db/database.module';
+import { silentPredicate } from '../fleet/silent';
 import { OperatorAuthGuard } from '../operators/operator-auth.guard';
 import { OperatorsModule } from '../operators/operators.module';
 import { RequirePermission } from '../operators/permissions';
@@ -11,7 +13,7 @@ import { STUCK_AFTER_ATTEMPTS } from '../outbox/stuck';
 export interface DashboardView {
   clients: { active: number; archived: number };
   subscriptions: Array<{ productKey: string; trial: number; active: number; pastDue: number; suspended: number }>;
-  installations: { pending: number; active: number; revoked: number; silentOver24h: number };
+  installations: { pending: number; active: number; revoked: number; silent: number; silentAfterMinutes: number };
   // `pending` is every unprocessed event; `stuck` is the subset that has failed
   // STUCK_AFTER_ATTEMPTS times or more.
   outbox: { pending: number; stuck: number };
@@ -54,6 +56,7 @@ export class DashboardService {
   constructor(@Inject(DB) private readonly db: Db) {}
 
   async summary(): Promise<DashboardView> {
+    const silentAfterMinutes = parseSilentAfterMinutes(process.env);
     const [clients, subs, installs, outbox, activeKey, rotation] = await Promise.all([
       this.db.execute<{ active: number; archived: number }>(sql`
         SELECT count(*) FILTER (WHERE status = 'active')::int AS active,
@@ -69,14 +72,13 @@ export class DashboardService {
         FROM product p LEFT JOIN subscription s ON s.product_id = p.id
         GROUP BY p.id, p.key
         ORDER BY p.key`),
-      // "Silent" uses the database clock, the same one that stamps heartbeats, so
-      // an app server with a skewed clock cannot misreport it.
+      // "Silent" is the shared predicate of fleet/silent.ts (database clock, the same one
+      // that stamps heartbeats, so an app server with a skewed clock cannot misreport it).
       this.db.execute<{ pending: number; active: number; revoked: number; silent: number }>(sql`
         SELECT count(*) FILTER (WHERE status = 'pending')::int AS pending,
                count(*) FILTER (WHERE status = 'active')::int AS active,
                count(*) FILTER (WHERE status = 'revoked')::int AS revoked,
-               count(*) FILTER (WHERE status = 'active'
-                 AND (last_heartbeat_at IS NULL OR last_heartbeat_at < now() - interval '24 hours'))::int AS silent
+               count(*) FILTER (WHERE ${silentPredicate(sql`installation`, silentAfterMinutes)})::int AS silent
         FROM installation`),
       this.db.execute<{ pending: number; stuck: number }>(sql`
         SELECT count(*)::int AS pending,
@@ -99,7 +101,7 @@ export class DashboardService {
         pastDue: r.past_due,
         suspended: r.suspended,
       })),
-      installations: { pending: i.pending, active: i.active, revoked: i.revoked, silentOver24h: i.silent },
+      installations: { pending: i.pending, active: i.active, revoked: i.revoked, silent: i.silent, silentAfterMinutes },
       outbox: { pending: o.pending, stuck: o.stuck },
       keys: {
         activeKeyId: activeKey.rows[0]?.key_id ?? null,

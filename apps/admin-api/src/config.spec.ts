@@ -1,6 +1,6 @@
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadConfig } from './config';
+import { loadConfig, parseSilentAfterMinutes } from './config';
 import { generateSigningKeyPair } from '@platform/licensing';
 
 const KEYS = join(tmpdir(), 'admin-panel-keys');
@@ -14,6 +14,7 @@ describe('loadConfig', () => {
       signingKeysDir: KEYS,
       trustProxy: false,
       throttleMultiplier: 1,
+      silentAfterMinutes: 30,
     });
   });
 
@@ -73,6 +74,28 @@ describe('loadConfig', () => {
   it('accepts the port bounds 1 and 65535', () => {
     expect(loadConfig({ ...base, ADMIN_API_PORT: '1' }).port).toBe(1);
     expect(loadConfig({ ...base, ADMIN_API_PORT: '65535' }).port).toBe(65535);
+  });
+});
+
+// Review M2: the API and the worker both start through loadConfig, so a bad value stops them at boot
+// instead of answering 500 on every dashboard call and failing the silent sweep every minute.
+describe('loadConfig SILENT_AFTER_MINUTES', () => {
+  it('reads an override', () => {
+    expect(loadConfig({ ...base, SILENT_AFTER_MINUTES: '45' }).silentAfterMinutes).toBe(45);
+  });
+  it.each(['3', '10081', 'abc', ''])('fails at start naming the variable for %p', (bad) => {
+    expect(() => loadConfig({ ...base, SILENT_AFTER_MINUTES: bad })).toThrow(/SILENT_AFTER_MINUTES/);
+  });
+});
+
+describe('parseSilentAfterMinutes', () => {
+  it('defaults to 30 and reads an override', () => {
+    expect(parseSilentAfterMinutes({})).toBe(30);
+    expect(parseSilentAfterMinutes({ SILENT_AFTER_MINUTES: '45' })).toBe(45);
+  });
+
+  it.each(['', '4', '10081', '3x'])('throws naming SILENT_AFTER_MINUTES for %p', (bad) => {
+    expect(() => parseSilentAfterMinutes({ SILENT_AFTER_MINUTES: bad })).toThrow(/SILENT_AFTER_MINUTES/);
   });
 });
 
