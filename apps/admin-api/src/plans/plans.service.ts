@@ -36,7 +36,10 @@ type Row = typeof schema.plan.$inferSelect;
 type Fields = Omit<PlanView, 'id' | 'createdAt' | 'productId'>;
 
 const FIELDS = ['name', 'modules', 'limits', 'priceMinor', 'currency', 'period', 'trialDays', 'active'] as const;
-const CURRENCIES = ['RSD', 'EUR'];
+// Owner decision: plans are priced in RSD only. Old EUR plans (the table still allows them) can be edited as
+// long as their currency stays what it is; nothing can be moved to EUR or created in it.
+const CURRENCIES = ['RSD'];
+const LEGACY_CURRENCIES = ['RSD', 'EUR'];
 const PERIODS = ['month', 'year'];
 
 const fieldsOf = (r: Row): Fields => ({
@@ -179,7 +182,7 @@ export class PlansService {
     if (b.modules !== undefined) changes.modules = moduleListOf('modules', b.modules);
     if (b.limits !== undefined) changes.limits = limitMapOf('limits', b.limits);
     if (b.priceMinor !== undefined) changes.priceMinor = priceOf(b.priceMinor);
-    if (b.currency !== undefined) changes.currency = oneOf('currency', b.currency, CURRENCIES);
+    if (b.currency !== undefined) changes.currency = oneOf('currency', b.currency, LEGACY_CURRENCIES);
     if (b.period !== undefined) changes.period = oneOf('period', b.period, PERIODS);
     if (b.trialDays !== undefined) changes.trialDays = trialDaysOf(b.trialDays);
     if (b.active !== undefined) changes.active = activeOf(b.active);
@@ -200,6 +203,7 @@ export class PlansService {
           .for('no key update');
         if (!current) throw this.notFound();
         const before = fieldsOf(current);
+        if (changes.currency !== undefined && changes.currency !== before.currency) oneOf('currency', changes.currency, CURRENCIES);
         const after: Fields = { ...before, ...changes };
         if (JSON.stringify(before) === JSON.stringify(after)) return view(current);
 

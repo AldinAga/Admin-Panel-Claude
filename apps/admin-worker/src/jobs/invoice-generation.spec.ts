@@ -55,28 +55,36 @@ describe('generateInvoices (real PG)', () => {
     expect(String(warn.mock.calls[0][0])).toMatch(/seller/i);
   });
 
-  it('invoices exactly the subscriptions inside the window (lead days and grace days)', async () => {
-    const due = await seedBillable(db, { periodEnd: inDays(5) });
-    await seedBillable(db, { periodEnd: inDays(20) });
-    await seedBillable(db, { periodEnd: inDays(5), price: 0 });
-    const cancelling = await seedBillable(db, { periodEnd: inDays(5) });
+  // A fixed clock: Belgrade 10 February 2027, 11:00. Issue day 15 means a period ending (starting the next one) in
+  // February was due from 15 January, one ending in March is due from 15 February.
+  const AT = new Date('2027-02-10T10:00:00Z');
+  const atDays = (n: number) => new Date(AT.getTime() + n * 86_400_000);
+
+  it('invoices exactly the subscriptions that reached their issue day and are inside the grace days', async () => {
+    const due = await seedBillable(db, { periodEnd: atDays(5) });
+    await seedBillable(db, { periodEnd: atDays(20) });
+    await seedBillable(db, { periodEnd: atDays(5), price: 0 });
+    const cancelling = await seedBillable(db, { periodEnd: atDays(5) });
     await db.execute(sql`UPDATE subscription SET cancel_at = current_period_end - interval '1 day' WHERE id = ${cancelling.subscriptionId}`);
-    await seedBillable(db, { periodEnd: inDays(5), status: 'suspended' });
-    await seedBillable(db, { periodEnd: inDays(5), status: 'cancelled' });
-    const lapsed = await seedBillable(db, { periodEnd: inDays(-3), status: 'past_due', graceDays: 7 });
-    await seedBillable(db, { periodEnd: inDays(-30), status: 'past_due', graceDays: 7 });
-    const cancelAfter = await seedBillable(db, { periodEnd: inDays(5) });
+    await seedBillable(db, { periodEnd: atDays(5), status: 'suspended' });
+    await seedBillable(db, { periodEnd: atDays(5), status: 'cancelled' });
+    // RSD only: a legacy EUR plan is skipped instead of failing every hour.
+    await seedBillable(db, { periodEnd: atDays(5), currency: 'EUR' });
+    const lapsed = await seedBillable(db, { periodEnd: atDays(-3), status: 'past_due', graceDays: 7 });
+    await seedBillable(db, { periodEnd: atDays(-30), status: 'past_due', graceDays: 7 });
+    const cancelAfter = await seedBillable(db, { periodEnd: atDays(5) });
     await db.execute(sql`UPDATE subscription SET cancel_at = current_period_end + interval '1 day' WHERE id = ${cancelAfter.subscriptionId}`);
 
-    expect(await sweep()).toBe(3);
+    expect(await generateInvoices(db, ON, 100, AT)).toBe(3);
     const rows = (await db.execute<{ subscription_id: string }>(sql`SELECT subscription_id FROM invoice`)).rows.map((r) => r.subscription_id).sort();
     expect(rows).toEqual([due.subscriptionId, lapsed.subscriptionId, cancelAfter.subscriptionId].sort());
   });
 
-  it('writes the invoice with a system audit row and respects the lead-days setting', async () => {
-    await seedBillable(db, { periodEnd: inDays(5) });
-    expect(await sweep({ ...ON, BILLING_LEAD_DAYS: '2' })).toBe(0);
-    expect(await sweep({ ...ON, BILLING_LEAD_DAYS: '6' })).toBe(1);
+  it('writes the invoice with a system audit row and waits for the 15th of the month before the period', async () => {
+    // The period starts 1 March 00:00 Belgrade (28 February 23:00 UTC): issued from 15 February 00:00 Belgrade.
+    await seedBillable(db, { periodEnd: new Date('2027-02-28T23:00:00Z') });
+    expect(await generateInvoices(db, ON, 100, new Date('2027-02-14T22:59:59Z'))).toBe(0);
+    expect(await generateInvoices(db, ON, 100, new Date('2027-02-14T23:00:00Z'))).toBe(1);
     const audits = (await db.execute<{ action: string; actor_type: string; actor_id: string | null }>(sql`SELECT action, actor_type, actor_id FROM audit_event`)).rows;
     expect(audits).toEqual([{ action: 'invoice.issue', actor_type: 'system', actor_id: null }]);
     const inv = (await db.execute<{ created_by: string | null; status: string }>(sql`SELECT created_by, status FROM invoice`)).rows;

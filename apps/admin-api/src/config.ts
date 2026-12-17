@@ -76,8 +76,15 @@ export interface BillingSeller {
 export interface BillingConfig {
   // false until the owner switches invoicing on (B2).
   autoInvoice: boolean;
-  // Days before current_period_end at which the worker issues the next invoice (B1).
-  leadDays: number;
+  // Day of the month BEFORE the period's start month on which the worker may issue that period's invoice
+  // (15: an invoice for a period starting on 1 April goes out on 15 March, Belgrade time).
+  issueDay: number;
+  // payer: charges VAT at vatRateBp. non_payer: VAT 0 and vatNote on every invoice.
+  sellerVatStatus: 'payer' | 'non_payer';
+  // on: invoices to buyers with a PIB start as SEF pending. off: nothing goes to SEF.
+  sefMode: 'off' | 'on';
+  // Sifra placanja (3 digits) printed with the payment instructions. 221 is NOT confirmed with the accountant.
+  paymentCode: string;
   vatRateBp: number;
   // Legal exemption text, required when vatRateBp is 0 (B3).
   vatNote: string | null;
@@ -87,6 +94,13 @@ export interface BillingConfig {
 }
 
 const SELLER_VARS = ['BILLING_SELLER_NAME', 'BILLING_SELLER_PIB', 'BILLING_SELLER_MB', 'BILLING_SELLER_ADDRESS', 'BILLING_SELLER_ACCOUNT'] as const;
+
+function enumOf<T extends string>(env: NodeJS.ProcessEnv, name: string, allowed: readonly T[], fallback: T): T {
+  const raw = env[name];
+  if (raw === undefined) return fallback;
+  if (!(allowed as readonly string[]).includes(raw)) throw new Error(`Environment variable ${name} must be one of ${allowed.join(', ')}, got "${raw}"`);
+  return raw as T;
+}
 
 // Only Noop exists; any other name must stop the process at deploy, not at the first invoice (B18).
 function providerName(env: NodeJS.ProcessEnv, name: string): 'noop' {
@@ -102,10 +116,23 @@ export function parseBillingConfig(env: NodeJS.ProcessEnv): Readonly<BillingConf
   if (rawAuto !== undefined && rawAuto !== 'true' && rawAuto !== 'false') {
     throw new Error(`Environment variable BILLING_AUTO_INVOICE must be "true" or "false", got "${rawAuto}"`);
   }
-  const vatRateBp = intInRange(env, 'BILLING_VAT_RATE_BP', 2000, 0, 10000);
+  if (env.BILLING_LEAD_DAYS !== undefined) {
+    throw new Error('BILLING_LEAD_DAYS was replaced by BILLING_ISSUE_DAY (invoices go out on that day of the month before the period); remove BILLING_LEAD_DAYS');
+  }
+  const sellerVatStatus = enumOf(env, 'BILLING_SELLER_VAT_STATUS', ['payer', 'non_payer'], 'payer');
+  const sefMode = enumOf(env, 'BILLING_SEF_MODE', ['off', 'on'], 'off');
+  const paymentCode = env.BILLING_PAYMENT_CODE === undefined ? '221' : env.BILLING_PAYMENT_CODE.trim();
+  if (!/^[0-9]{3}$/.test(paymentCode)) {
+    throw new Error(`Environment variable BILLING_PAYMENT_CODE must be three digits, got "${env.BILLING_PAYMENT_CODE}"`);
+  }
+  // A non-payer charges no VAT: an explicit non-zero rate contradicts it and is refused, not overridden.
+  if (sellerVatStatus === 'non_payer' && env.BILLING_VAT_RATE_BP !== undefined && intInRange(env, 'BILLING_VAT_RATE_BP', 0, 0, 10000) !== 0) {
+    throw new Error('BILLING_VAT_RATE_BP must be 0 or unset when BILLING_SELLER_VAT_STATUS is non_payer');
+  }
+  const vatRateBp = sellerVatStatus === 'non_payer' ? 0 : intInRange(env, 'BILLING_VAT_RATE_BP', 2000, 0, 10000);
   const note = env.BILLING_VAT_NOTE?.trim();
   if (vatRateBp === 0 && !note) {
-    throw new Error('BILLING_VAT_NOTE (the legal exemption text printed on the invoice) is required when BILLING_VAT_RATE_BP is 0');
+    throw new Error('BILLING_VAT_NOTE (the legal exemption text printed on the invoice) is required when BILLING_VAT_RATE_BP is 0 or the seller is a non_payer');
   }
   const set = SELLER_VARS.filter((v) => env[v] !== undefined && env[v]!.trim() !== '');
   if (set.length !== 0 && set.length !== SELLER_VARS.length) {
@@ -124,7 +151,10 @@ export function parseBillingConfig(env: NodeJS.ProcessEnv): Readonly<BillingConf
         };
   return Object.freeze({
     autoInvoice: rawAuto === 'true',
-    leadDays: intInRange(env, 'BILLING_LEAD_DAYS', 10, 0, 60),
+    issueDay: intInRange(env, 'BILLING_ISSUE_DAY', 15, 1, 28),
+    sellerVatStatus,
+    sefMode,
+    paymentCode,
     vatRateBp,
     vatNote: vatRateBp === 0 ? note! : note || null,
     seller,

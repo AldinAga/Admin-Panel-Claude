@@ -176,7 +176,8 @@ export function PlanForm({
           {(p) => (
             <select {...p} value={currency} onChange={(e) => setCurrency(e.target.value)} className={inputClass}>
               <option value="RSD">RSD</option>
-              <option value="EUR">EUR</option>
+              {/* Plans are priced in dinars only; an old plan keeps showing the currency it already has. */}
+              {initial && initial.currency !== 'RSD' && <option value={initial.currency}>{initial.currency}</option>}
             </select>
           )}
         </FormField>

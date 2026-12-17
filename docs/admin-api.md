@@ -231,7 +231,7 @@ are described under "Operator read endpoints" and below each write.
 ### Plans (`plan.write`; reads `plan.read`)
 
 - `POST /admin/v1/products/:productId/plans`: `name` (1 to 200), `priceMinor` (integer of minor units, 0 or more, else
-  `422 invalid_price`), `currency` (`RSD` or `EUR`), `period` (`month` or `year`) required; `modules` (list of module keys,
+  `422 invalid_price`), `currency` (`RSD` only; `EUR` answers `422`, and PATCH may keep an old plan's EUR but not move a plan to it), `period` (`month` or `year`) required; `modules` (list of module keys,
   default empty), `limits` (object of key to integer 0 or more, or `null` for unlimited; `422 invalid_limit`),
   `trialDays` (0 to 365, default 0), `active` (default `true`) optional. The plan must be a valid grant on its own:
   `422` with `unknown_module`, `core_module_removed`, `module_dependency`, `invalid_limit` or `unknown_limit`.
@@ -614,7 +614,7 @@ issueDate, dueDate, currency, netMinor, vatMinor, totalMinor, paidMinor, status,
 pdfStatus, emailStatus, createdAt`. `InvoiceDetail` adds `vatRateBp, vatNote, buyer, seller, sefId, pdfError,
 emailError, voidedAt, voidReason, paidAt, lines[{ position, description, quantity, unitPriceMinor, netMinor }],
 allocations[{ paymentId, amountMinor, receivedOn, paymentStatus }], notices[{ kind, day, error, createdAt }]`.
-`paidMinor` and `overdue` are computed on every read. `reference` is the 11 digits without the model.
+`paidMinor` and `overdue` are computed on every read. `reference` is the digits without the model: 17 for new invoices (control, 6-digit client number, `YYYYNNNNN`), 11 for older ones. `seller.paymentCode` is the payment code frozen at issue time. A plan in another currency than RSD answers `422 currency_not_supported` on `POST /invoices`.
 
 `confirmDuplicateRisk`: SEF may already hold an invoice whose send ended `outcome_unknown`. A retry can then create
 a duplicate there. The operator must check SEF first and send `"confirmDuplicateRisk": true`. Without it the answer is
@@ -626,7 +626,8 @@ a duplicate there. The operator must check SEF first and send `"confirmDuplicate
 | --- | --- | --- | --- |
 | `GET /payments` | `client.read` | `clientId`, `status` (`posted`, `reversed`) | Page of payments. `400 validation_error`. |
 | `GET /payments/:id` | `client.read` | | `Payment`. `404 payment_not_found`. |
-| `POST /payments` | `invoice.write` | `{ clientId, amountMinor (1 to 10^13), currency ("RSD" or "EUR"), receivedOn, reference?, note?, allocations?: [{ invoiceId, amountMinor }], force?: boolean }` (at most 50 allocations, one per invoice) | `201 Payment` plus `periodElapsed`. `404 client_not_found`. `404 invoice_not_found`. `409 over_allocation`. `409 duplicate_payment` (an identical unallocated manual payment in the last minute; send `force: true` to record it anyway, the audit entry then carries `forced: true`). `422 invoice_not_open` (void), `client_mismatch`, `currency_mismatch`, `validation_error` (also a future `receivedOn`). |
+| `POST /payments` | `invoice.write` | `{ clientId, amountMinor (1 to 10^13) for RSD, or for cash in EUR (needs BILLING_EUR_CASH=true, else 422 eur_cash_disabled) eurMinor (euro cents) and nbsRate (string, dot, at most 4 decimals, 50 to 300) with no amountMinor; the RSD amount is derived, rounded half up, and the Payment then carries eurMinor and nbsRate; currency ("RSD" or "EUR"), receivedOn, reference?, note?, allocations?: [{ invoiceId, amountMinor }], force?: boolean }` (at most 50 allocations, one per invoice) | `201 Payment` plus `periodElapsed`. `404 client_not_found`. `404 invoice_not_found`. `409 over_allocation`. `409 duplicate_payment` (an identical unallocated manual payment in the last minute; send `force: true` to record it anyway, the audit entry then carries `forced: true`). `422 invoice_not_open` (void), `client_mismatch`, `currency_mismatch`, `validation_error` (also a future `receivedOn`). |
+| `POST /payments/:id/allocations` | `invoice.write` | `{ invoiceId, amountMinor }` | `201 Payment` (with `periodElapsed`). `404 payment_not_found`, `404 invoice_not_found`. `409 over_allocation` (more than the payment's credit or the invoice's open amount), `409 payment_reversed`. `422 client_mismatch`, `currency_mismatch`, `invoice_not_open`. Audit `payment.allocate`. |
 | `POST /payments/:id/reverse` | `invoice.write`, fresh TOTP | `{ reason }` (1 to 500 characters) | `200 Payment`. `404 payment_not_found`. `409 payment_reversed`. |
 | `GET /clients/:id/billing-summary` | `client.read` | | `{ currencies: [{ currency, openMinor, overdueMinor, creditMinor }], openInvoices, overdueInvoices, lastPaymentOn }`. `404 client_not_found`. |
 

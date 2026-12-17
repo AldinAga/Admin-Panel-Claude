@@ -6,6 +6,8 @@ import { BankImportsService } from './bank-imports.service';
 import { BankLinePostingController } from './bank-line-posting.controller';
 import { BILLING_CONFIG, BILLING_PROVIDERS } from './billing-tokens';
 import { ClientBillingController } from './client-billing.controller';
+import { CreditNotesController } from './credit-notes.controller';
+import { CreditNotesService } from './credit-notes.service';
 import { InvoiceDeliveryController } from './invoice-delivery.controller';
 import { InvoicesController } from './invoices.controller';
 import { InvoicesService } from './invoices.service';
@@ -19,6 +21,7 @@ export { BILLING_CONFIG, BILLING_PROVIDERS };
   imports: [OperatorsModule],
   controllers: [
     InvoicesController,
+    CreditNotesController,
     InvoiceDeliveryController,
     PaymentsController,
     BankImportsController,
@@ -27,6 +30,7 @@ export { BILLING_CONFIG, BILLING_PROVIDERS };
   ],
   providers: [
     InvoicesService,
+    CreditNotesService,
     PaymentsService,
     BankImportsService,
     // Services read billing settings only through this token, never from process.env,

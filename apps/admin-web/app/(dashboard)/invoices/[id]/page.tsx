@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { CreditNoteDialog } from '@/components/CreditNoteDialog';
 import DataState from '@/components/DataState';
 import StatusBadge from '@/components/StatusBadge';
 import { VoidInvoiceDialog } from '@/components/VoidInvoiceDialog';
@@ -147,6 +148,7 @@ function Delivery({ invoice, canRetry }: { invoice: InvoiceDetail; canRetry: boo
 function InvoiceBody({ invoice }: { invoice: InvoiceDetail }) {
   const { data: me } = useMe();
   const [voiding, setVoiding] = useState(false);
+  const [crediting, setCrediting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [lockedMessage, setLockedMessage] = useState<string | null>(null);
   const [copied, setCopied] = useState<{ which: 'model' | 'reference'; ok: boolean } | null>(null);
@@ -154,11 +156,15 @@ function InvoiceBody({ invoice }: { invoice: InvoiceDetail }) {
   useEffect(() => () => clearTimeout(copiedTimer.current), []);
 
   const canWrite = can(me, 'invoice.write');
-  const mayVoid = canWrite && invoice.status === 'issued' && VOIDABLE_SEF.includes(invoice.sefStatus) && invoice.paidMinor === 0;
+  const mayVoid =
+    canWrite && invoice.status === 'issued' && VOIDABLE_SEF.includes(invoice.sefStatus) && invoice.paidMinor === 0 && invoice.creditedMinor === 0;
+  // What a credit note may still take off; the server holds the real cap (and only RSD invoices get one for now).
+  const creditable = invoice.currency === 'RSD' && (invoice.status === 'issued' || invoice.status === 'paid') ? invoice.totalMinor - invoice.creditedMinor : 0;
+  const mayCredit = canWrite && creditable > 0;
   const money = (m: number) => formatMoney(m, invoice.currency);
   const reference = formatReference(invoice.reference);
   const ratePercent = String(invoice.vatRateBp / 100).replace('.', ',');
-  const open = Math.max(invoice.totalMinor - invoice.paidMinor, 0);
+  const open = invoice.status === 'credited' ? 0 : Math.max(invoice.totalMinor - invoice.creditedMinor - invoice.paidMinor, 0);
 
   async function copy(which: 'model' | 'reference', text: string) {
     const ok = await copyText(text);
@@ -192,6 +198,11 @@ function InvoiceBody({ invoice }: { invoice: InvoiceDetail }) {
               Evidentiraj uplatu
             </Link>
           )}
+          {mayCredit && (
+            <button type="button" onClick={() => setCrediting(true)} className="btn-glass btn-sm">
+              Izdaj knjižno odobrenje
+            </button>
+          )}
           {mayVoid && (
             <button type="button" onClick={() => setVoiding(true)} className="btn-glass btn-glass-outline-danger btn-sm">
               Storniraj
@@ -205,9 +216,14 @@ function InvoiceBody({ invoice }: { invoice: InvoiceDetail }) {
         </p>
       )}
       {lockedMessage && (
-        <p role="alert" className="notice notice-danger">
-          {lockedMessage}
-        </p>
+        <div role="alert" className="notice notice-danger">
+          <p>{lockedMessage}</p>
+          {mayCredit && (
+            <button type="button" onClick={() => setCrediting(true)} className="btn-glass btn-sm">
+              Izdaj knjižno odobrenje
+            </button>
+          )}
+        </div>
       )}
       {invoice.status === 'void' && (
         <p className="notice notice-warn">
@@ -241,6 +257,12 @@ function InvoiceBody({ invoice }: { invoice: InvoiceDetail }) {
               {copyStatus('model')}
             </dd>
           </div>
+          {typeof invoice.seller.paymentCode === 'string' && (
+            <div>
+              <dt>Šifra plaćanja</dt>
+              <dd className="tabular">{invoice.seller.paymentCode}</dd>
+            </div>
+          )}
           <div>
             <dt>Poziv na broj</dt>
             <dd className="flex items-center gap-2">
@@ -307,7 +329,7 @@ function InvoiceBody({ invoice }: { invoice: InvoiceDetail }) {
       </GlassCard>
 
       <GlassCard as="section" className="card-pad" aria-label="Iznosi">
-        <dl className="detail-list sm:grid-cols-5">
+        <dl className="detail-list sm:grid-cols-6">
           <div>
             <dt>Osnovica</dt>
             <dd className="tabular">{money(invoice.netMinor)}</dd>
@@ -324,6 +346,12 @@ function InvoiceBody({ invoice }: { invoice: InvoiceDetail }) {
             <dt>Plaćeno</dt>
             <dd className="tabular" data-field="placeno">
               {money(invoice.paidMinor)}
+            </dd>
+          </div>
+          <div>
+            <dt>Odobreno</dt>
+            <dd className="tabular" data-field="odobreno">
+              {money(invoice.creditedMinor)}
             </dd>
           </div>
           <div>
@@ -374,6 +402,44 @@ function InvoiceBody({ invoice }: { invoice: InvoiceDetail }) {
         )}
       </GlassCard>
 
+      <GlassCard as="section" className="card-pad" aria-label="Knjižna odobrenja">
+        <h2 className="card-title">Knjižna odobrenja</h2>
+        {invoice.creditNotes.length === 0 ? (
+          <p className="text-sm text-soft">Nema knjižnih odobrenja.</p>
+        ) : (
+          <div className="data-scroll">
+            <table aria-label="Knjižna odobrenja fakture" className="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">Broj</th>
+                  <th scope="col">Datum</th>
+                  <th scope="col" className="num">
+                    Iznos
+                  </th>
+                  <th scope="col">Razlog</th>
+                  <th scope="col">SEF</th>
+                  <th scope="col">Greška</th>
+                </tr>
+              </thead>
+              <tbody>
+                {invoice.creditNotes.map((n) => (
+                  <tr key={n.id}>
+                    <td className="tabular">{n.number}</td>
+                    <td>{formatDate(n.createdAt)}</td>
+                    <td className="num tabular">{money(n.amountMinor)}</td>
+                    <td>{n.reason}</td>
+                    <td>
+                      <StatusBadge status={n.sefStatus} />
+                    </td>
+                    <td>{n.sefError ? deliveryErrorLabel(n.sefError, 'sef') : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </GlassCard>
+
       <GlassCard as="section" className="card-pad" aria-label="Podsetnici">
         <h2 className="card-title">Podsetnici</h2>
         {invoice.notices.length === 0 ? (
@@ -395,6 +461,16 @@ function InvoiceBody({ invoice }: { invoice: InvoiceDetail }) {
         onClose={() => setVoiding(false)}
         onDone={() => setNotice('Faktura je stornirana.')}
         onLocked={setLockedMessage}
+      />
+      <CreditNoteDialog
+        invoiceId={invoice.id}
+        maxMinor={creditable}
+        open={crediting}
+        onClose={() => setCrediting(false)}
+        onDone={(number) => {
+          setLockedMessage(null);
+          setNotice(`Knjižno odobrenje ${number} je izdato.`);
+        }}
       />
     </>
   );

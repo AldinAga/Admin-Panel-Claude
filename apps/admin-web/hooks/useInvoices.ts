@@ -3,11 +3,11 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { invalidateBilling } from '@/lib/billing-keys';
-import { invoiceDetailSchema, invoicePageSchema, retryDeliveryBodySchema, type RetryDeliveryBody } from '@/lib/schemas';
+import { creditNoteSchema, invoiceDetailSchema, invoicePageSchema, retryDeliveryBodySchema, type RetryDeliveryBody } from '@/lib/schemas';
 
 export interface InvoiceFilters {
   clientId: string;
-  status: '' | 'issued' | 'paid' | 'void';
+  status: '' | 'issued' | 'paid' | 'void' | 'credited';
   overdue: boolean;
   sefFailed: boolean;
 }
@@ -76,6 +76,16 @@ export function useRetryDelivery(id: string) {
   return useMutation({
     mutationFn: (body: RetryDeliveryBody) =>
       api('POST', `invoices/${encodeURIComponent(id)}/retry-delivery`, { body: retryDeliveryBodySchema.parse(body), schema: invoiceDetailSchema }),
+    onSuccess: refresh,
+  });
+}
+
+/** Credit note (knjižno odobrenje): amount in para, reason and a fresh TOTP, like a void. */
+export function useIssueCreditNote(id: string) {
+  const refresh = useRefreshBilling();
+  return useMutation({
+    mutationFn: ({ amountMinor, reason, totp }: { amountMinor: number; reason: string; totp: string }) =>
+      api('POST', `invoices/${encodeURIComponent(id)}/credit-notes`, { body: { amountMinor, reason }, totp, schema: creditNoteSchema }),
     onSuccess: refresh,
   });
 }
