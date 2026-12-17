@@ -17,7 +17,9 @@ export interface CreditNoteForDelivery {
 export interface SefProvider {
   send(invoice: InvoiceForDelivery): Promise<{ sefId: string }>;
   // Optional so an adapter that predates credit notes (and every hand-built test double) still type-checks;
-  // a missing method is treated as "not configured".
+  // a missing method is treated as "not configured". The worker sends the same note again after a `failed` or
+  // outcome_unknown attempt, so an adapter must use `note.id` as the idempotency key and answer a repeat with the
+  // existing document's sefId.
   sendCreditNote?(note: CreditNoteForDelivery): Promise<{ sefId: string }>;
 }
 
