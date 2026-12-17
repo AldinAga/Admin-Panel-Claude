@@ -47,9 +47,10 @@ describe('login page', () => {
     })) as unknown as typeof window.matchMedia;
   });
 
-  it('sits on the glass backdrop in a glass card and offers the theme switch', () => {
+  it('is a split card with a brand panel, offers the theme switch and has no glass backdrop', () => {
     const { container } = renderLogin();
-    expect(container.querySelectorAll('.glass-backdrop')).toHaveLength(1);
+    expect(container.querySelectorAll('.glass-backdrop')).toHaveLength(0);
+    expect(container.querySelector('.login-split .login-brand')).not.toBeNull();
     expect(container.querySelector('.login-card')).toHaveClass('glass');
     expect(container.querySelector('.mesh-bg')).toBeNull();
     expect(screen.getByRole('radiogroup', { name: 'Tema' })).toBeInTheDocument();

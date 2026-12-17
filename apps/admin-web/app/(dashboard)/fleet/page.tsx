@@ -117,7 +117,7 @@ function FleetView() {
 
   return (
     <div className="space-y-4">
-      <div className="toolbar">
+      <div className="toolbar toolbar-start">
         <label className="text-sm">
           <span className="field-label">Proizvod</span>
           <select

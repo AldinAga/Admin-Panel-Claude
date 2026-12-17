@@ -32,33 +32,33 @@ function ImportList() {
                 <tr>
                   <th scope="col">Datoteka</th>
                   <th scope="col">Uvezeno</th>
-                  <th scope="col" className="text-right">Stavki</th>
-                  <th scope="col" className="text-right">Uplata</th>
-                  <th scope="col" className="text-right">Predlog</th>
-                  <th scope="col" className="text-right">Nepovezano</th>
-                  <th scope="col" className="text-right">Proknjiženo</th>
-                  <th scope="col" className="text-right">Zanemareno</th>
-                  <th scope="col" className="text-right">Duplikati</th>
-                  <th scope="col" className="text-right">Zaduženja</th>
+                  <th scope="col" className="num">Stavki</th>
+                  <th scope="col" className="num">Uplata</th>
+                  <th scope="col" className="num">Predlog</th>
+                  <th scope="col" className="num">Nepovezano</th>
+                  <th scope="col" className="num">Proknjiženo</th>
+                  <th scope="col" className="num">Zanemareno</th>
+                  <th scope="col" className="num">Duplikati</th>
+                  <th scope="col" className="num">Zaduženja</th>
                 </tr>
               </thead>
               <tbody>
                 {data.items.map((i) => (
                   <tr key={i.id}>
                     <td>
-                      <Link href={`/bank-imports/${i.id}`} className="link-accent">
+                      <Link href={`/bank-imports/${i.id}`} className="link-accent import-file" title={i.filename}>
                         {i.filename}
                       </Link>
                     </td>
-                    <td>{formatDateTime(i.createdAt)}</td>
-                    <td className="text-right tabular-nums">{i.lineCount}</td>
-                    <td className="text-right tabular-nums">{i.creditCount}</td>
-                    <td className="text-right tabular-nums">{i.suggested}</td>
-                    <td className="text-right tabular-nums">{i.unmatched}</td>
-                    <td className="text-right tabular-nums">{i.posted}</td>
-                    <td className="text-right tabular-nums">{i.ignored}</td>
-                    <td className="text-right tabular-nums">{i.duplicates}</td>
-                    <td className="text-right tabular-nums">{i.skippedDebits}</td>
+                    <td className="import-date">{formatDateTime(i.createdAt)}</td>
+                    <td className="num tabular">{i.lineCount}</td>
+                    <td className="num tabular">{i.creditCount}</td>
+                    <td className="num tabular">{i.suggested}</td>
+                    <td className="num tabular">{i.unmatched}</td>
+                    <td className="num tabular">{i.posted}</td>
+                    <td className="num tabular">{i.ignored}</td>
+                    <td className="num tabular">{i.duplicates}</td>
+                    <td className="num tabular">{i.skippedDebits}</td>
                   </tr>
                 ))}
               </tbody>

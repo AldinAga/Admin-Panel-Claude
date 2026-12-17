@@ -5,7 +5,6 @@ import { usePathname } from 'next/navigation';
 import BackToTop from '@/components/BackToTop';
 import CommandPalette from '@/components/CommandPalette';
 import DashboardHeader from '@/components/DashboardHeader';
-import { GlassBackdrop } from '@/components/glass/GlassBackdrop';
 import { NavDrawerProvider } from '@/components/NavDrawerContext';
 import PermittedSidebar from '@/components/PermittedSidebar';
 import QuickActionsDock from '@/components/QuickActionsDock';
@@ -84,13 +83,15 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <NavDrawerProvider value={{ open: navOpen, setOpen: setNavOpen }}>
-      <GlassBackdrop />
       <div className={navOpen ? 'shell nav-open' : 'shell'}>
-        {/* The scrim exists only while the drawer is open, and CSS shows it only at phone width. */}
-        {navOpen && <div className="shell-scrim" aria-hidden="true" onClick={dismiss} />}
-        <PermittedSidebar />
+        {/* Sticky top app bar: brand, search, theme, account, then the pill navigation (the phone drawer). The scrim
+            lives inside it so it shares the bar's stacking context with the drawer; CSS shows it only at phone width. */}
+        <div className="appbar">
+          {navOpen && <div className="shell-scrim" aria-hidden="true" onClick={dismiss} />}
+          <DashboardHeader onOpenSearch={() => setPaletteOpen(true)} inert={navOpen && phone} />
+          <PermittedSidebar />
+        </div>
         <div className="shell-main" inert={navOpen && phone}>
-          <DashboardHeader onOpenSearch={() => setPaletteOpen(true)} />
           <main className="shell-content" id="main-content">
             <div className="page-enter">{children}</div>
           </main>

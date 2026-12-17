@@ -104,6 +104,28 @@ export default function DashboardPage() {
     <div className="dash">
       {/* The top bar shows this title too, so the heading is visually hidden; it is the page's one h1, present while loading. */}
       <h1 className="page-title-sr">Kontrolna tabla</h1>
+      {me && (
+        <section aria-label="Dobrodošlica" className="welcome">
+          <p className="welcome-title">Dobro došli, {me.name}</p>
+          <div className="welcome-actions">
+            {can(me, 'client.read') && (
+              <Link href="/clients" className="btn-glass btn-glass-primary">
+                Klijenti
+              </Link>
+            )}
+            {can(me, 'client.read') && (
+              <Link href="/invoices" className="btn-glass">
+                Fakture
+              </Link>
+            )}
+            {can(me, 'installation.read') && (
+              <Link href="/fleet" className="btn-glass">
+                Flota
+              </Link>
+            )}
+          </div>
+        </section>
+      )}
       <DataState isLoading={isLoading} error={error} isEmpty={!data} onRetry={() => void refetch()}>
         {data && (
           <>
@@ -185,6 +207,22 @@ export default function DashboardPage() {
                 }
               />
             </section>
+
+            <details className="howto">
+              <summary>Kako se računa</summary>
+              <div className="howto-body">
+                <p>
+                  <b>Aktivni klijenti</b> su klijenti koji nisu arhivirani.
+                </p>
+                <p>
+                  <b>Pretplate u radu</b> su probne, aktivne i one koje kasne s plaćanjem. Suspendovane se ne broje.
+                </p>
+                <p>
+                  <b>Aktivne instalacije</b>: instalacija je utihnula kad nema signala duže od{' '}
+                  {data.installations.silentAfterMinutes} min.
+                </p>
+              </div>
+            </details>
 
             <section className="row2">
               <Panel
