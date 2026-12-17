@@ -13,10 +13,19 @@ export function formatDateTime(iso?: string | null): string {
   }
 }
 
+const BELGRADE_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Belgrade', year: 'numeric', month: '2-digit', day: '2-digit' });
+
+/** The calendar day (YYYY-MM-DD) in Belgrade, the day the server counts in; the browser clock's zone does not matter. */
+export function belgradeDay(date: Date = new Date()): string {
+  return BELGRADE_DAY.format(date);
+}
+
 export function formatDate(iso?: string | null): string {
   if (!iso) return '—';
   try {
-    return format(parseISO(iso), 'dd.MM.yyyy', { locale: srLatn });
+    // A timestamp is shown as its Belgrade day; a bare date is already a calendar day.
+    const day = iso.includes('T') ? belgradeDay(parseISO(iso)) : iso;
+    return format(parseISO(day), 'dd.MM.yyyy', { locale: srLatn });
   } catch {
     return iso;
   }

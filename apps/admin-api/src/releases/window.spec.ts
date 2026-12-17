@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { DomainError } from '../common/errors';
 import { assertWindow, inWindow } from './window';
 
@@ -60,6 +61,17 @@ describe('inWindow', () => {
 describe('inWindow with a zone that is no longer valid', () => {
   it('is outside the window instead of throwing (review M6)', () => {
     expect(inWindow(local('02:30'), '02:00', '04:00', 'Mars/Base')).toBe(false);
+  });
+
+  it('says why, once per zone, so an operator who sees "no target" can find the cause (review m9)', () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      for (let n = 0; n < 3; n++) inWindow(local('02:30'), '02:00', '04:00', 'Mars/Gale');
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0][0])).toContain('Mars/Gale');
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 

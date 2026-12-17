@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import AppShell from '@/components/AppShell';
 import CommandPalette, { PALETTE_DEBOUNCE_MS } from '@/components/CommandPalette';
@@ -17,6 +17,7 @@ const OWNER = [
   'subscription.write',
   'installation.read',
   'installation.create',
+  'invoice.write',
   'key.rotate',
   'operator.manage',
   'outbox.manage',
@@ -443,6 +444,18 @@ describe('permissions', () => {
       expect(screen.queryByRole('option', { name })).not.toBeInTheDocument();
     }
     expect(screen.getByRole('option', { name: /Klijenti/ })).toBeInTheDocument();
+  });
+
+  it('offers "Nova uplata" only with invoice.write', async () => {
+    renderPalette();
+    await ready();
+    expect(screen.getByRole('option', { name: /Nova uplata/ })).toHaveAttribute('data-href', '/payments?new=1');
+    cleanup();
+    permissions = OWNER.filter((p) => p !== 'invoice.write');
+    renderPalette();
+    await ready();
+    expect(screen.getByRole('option', { name: /Novi klijent/ })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /Nova uplata/ })).not.toBeInTheDocument();
   });
 
   it('does not search clients for an operator who may not read them', async () => {

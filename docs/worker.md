@@ -62,6 +62,9 @@ tried again at its next turn and never in a hot loop. A failing job never stops 
 | `silent-installations`   | 1 minute   | Marks an installation silent (sets `silentSince`, writes a `silent` event and an audit row), clears the mark when a heartbeat has arrived since (a `recovered` event), and clears the mark of installations that are no longer active without an event. Each transition is a conditional update, so two sweeps cannot both emit it. |
 | `heartbeat-retention`    | 1 hour     | Summarises raw heartbeats per installation and UTC day, deletes raw rows older than 90 days only once their day is summarised, and deletes daily rows older than 730 days. |
 | `crash-report-retention` | 1 hour     | Deletes crash reports older than 90 days.                                                              |
+| `invoice-generation`     | 1 hour     | Phase 4. Only when `BILLING_AUTO_INVOICE=true` and the seller is set: issues the next-period invoice for subscriptions whose period ends within `BILLING_LEAD_DAYS` (or ended less than the product's `graceDays` ago). At most 100 per run, one transaction per subscription. Audit `invoice.issue` with actor `system`. |
+| `invoice-delivery`       | 1 minute   | Phase 4. Claims up to 10 pending invoices per channel (SEF, PDF, email), calls the provider after the claim commits, records the outcome. A claim stuck in `sending` for 15 minutes becomes `failed` with `outcome_unknown`. With the Noop providers every channel ends `failed`. |
+| `invoice-reminders`      | 24 hours   | Phase 4. For overdue `issued` invoices whose client has an email: at most 3 reminders, at least 7 days apart, one `invoice_notice` row per invoice and Belgrade day. 100 invoices per run. |
 
 Intervals are measured from the last run in the process, so a restart runs every job once on its first turn.
 

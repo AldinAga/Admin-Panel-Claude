@@ -1,6 +1,6 @@
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadConfig, parseSilentAfterMinutes } from './config';
+import { loadConfig, parseBillingConfig, parseSilentAfterMinutes } from './config';
 import { generateSigningKeyPair } from '@platform/licensing';
 
 const KEYS = join(tmpdir(), 'admin-panel-keys');
@@ -96,6 +96,81 @@ describe('parseSilentAfterMinutes', () => {
 
   it.each(['', '4', '10081', '3x'])('throws naming SILENT_AFTER_MINUTES for %p', (bad) => {
     expect(() => parseSilentAfterMinutes({ SILENT_AFTER_MINUTES: bad })).toThrow(/SILENT_AFTER_MINUTES/);
+  });
+});
+
+const SELLER_ENV = {
+  BILLING_SELLER_NAME: 'Firma doo',
+  BILLING_SELLER_PIB: '123456789',
+  BILLING_SELLER_MB: '12345678',
+  BILLING_SELLER_ADDRESS: 'Ulica 1, Beograd',
+  BILLING_SELLER_ACCOUNT: '160-0000000000000-00',
+};
+
+describe('parseBillingConfig', () => {
+  it('has safe defaults: invoicing off, 10 days lead, 20 % VAT, no seller, Noop providers', () => {
+    const c = parseBillingConfig({});
+    expect(c).toEqual({
+      autoInvoice: false,
+      leadDays: 10,
+      vatRateBp: 2000,
+      vatNote: null,
+      seller: null,
+      providers: { sef: 'noop', pdf: 'noop', mail: 'noop' },
+    });
+    expect(Object.isFrozen(c)).toBe(true);
+  });
+
+  it('accepts 0 and 60 for BILLING_LEAD_DAYS', () => {
+    expect(parseBillingConfig({ BILLING_LEAD_DAYS: '0' }).leadDays).toBe(0);
+    expect(parseBillingConfig({ BILLING_LEAD_DAYS: '60' }).leadDays).toBe(60);
+  });
+
+  it.each(['61', '-1', 'x', ''])('rejects BILLING_LEAD_DAYS=%p', (bad) => {
+    expect(() => parseBillingConfig({ BILLING_LEAD_DAYS: bad })).toThrow(/BILLING_LEAD_DAYS/);
+  });
+
+  it.each(['10001', '-1', 'x'])('rejects BILLING_VAT_RATE_BP=%p', (bad) => {
+    expect(() => parseBillingConfig({ BILLING_VAT_RATE_BP: bad })).toThrow(/BILLING_VAT_RATE_BP/);
+  });
+
+  it('VAT 0 needs the exemption text', () => {
+    expect(() => parseBillingConfig({ BILLING_VAT_RATE_BP: '0' })).toThrow(/BILLING_VAT_NOTE/);
+    const ok = parseBillingConfig({ BILLING_VAT_RATE_BP: '0', BILLING_VAT_NOTE: 'Nije u sistemu PDV-a' });
+    expect(ok.vatRateBp).toBe(0);
+    expect(ok.vatNote).toBe('Nije u sistemu PDV-a');
+  });
+
+  it('BILLING_AUTO_INVOICE accepts only true and false', () => {
+    expect(parseBillingConfig({ BILLING_AUTO_INVOICE: 'true' }).autoInvoice).toBe(true);
+    expect(parseBillingConfig({ BILLING_AUTO_INVOICE: 'false' }).autoInvoice).toBe(false);
+    for (const bad of ['1', 'TRUE', 'yes', '']) {
+      expect(() => parseBillingConfig({ BILLING_AUTO_INVOICE: bad })).toThrow(/BILLING_AUTO_INVOICE/);
+    }
+  });
+
+  it('the seller is all five variables or none', () => {
+    expect(parseBillingConfig({ ...SELLER_ENV }).seller).toEqual({
+      name: 'Firma doo',
+      pib: '123456789',
+      mb: '12345678',
+      address: 'Ulica 1, Beograd',
+      account: '160-0000000000000-00',
+    });
+    for (const key of Object.keys(SELLER_ENV)) {
+      const { [key]: _omitted, ...four } = SELLER_ENV as Record<string, string>;
+      expect(() => parseBillingConfig(four)).toThrow(/BILLING_SELLER/);
+    }
+  });
+
+  it.each(['SEF_PROVIDER', 'INVOICE_PDF_PROVIDER', 'MAIL_PROVIDER'])('%s accepts only noop', (name) => {
+    expect(() => parseBillingConfig({ [name]: 'efaktura' })).toThrow(/unknown provider/);
+    expect(parseBillingConfig({ [name]: 'noop' }).providers).toEqual({ sef: 'noop', pdf: 'noop', mail: 'noop' });
+  });
+
+  it('loadConfig refuses a bad billing setting at boot', () => {
+    expect(() => loadConfig({ ...base, SEF_PROVIDER: 'efaktura' })).toThrow(/unknown provider/);
+    expect(() => loadConfig({ ...base, BILLING_LEAD_DAYS: '99' })).toThrow(/BILLING_LEAD_DAYS/);
   });
 });
 

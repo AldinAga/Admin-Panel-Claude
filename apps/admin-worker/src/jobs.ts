@@ -5,18 +5,24 @@ import { WORKER_JOBS_LOCK } from '../../admin-api/src/common/worker-locks';
 import { Db, Tx, withTransaction } from '../../admin-api/src/db/database.module';
 import { sweepCrashReportRetention } from './jobs/crash-report-retention';
 import { sweepHeartbeatRetention } from './jobs/heartbeat-retention';
+import { sweepInvoiceDelivery } from './jobs/invoice-delivery';
+import { sweepInvoiceGeneration } from './jobs/invoice-generation';
+import { sweepInvoiceReminders } from './jobs/invoice-reminders';
 import { sweepSilentInstallations } from './jobs/silent-installations';
 import { sweepSubscriptionExpiry } from './jobs/subscription-expiry';
 import { pruneNonces } from './prune-nonces';
 
 const logger = new Logger('WorkerJobs');
 
+// A job returns the number of rows it changed, or that number plus work to run after its
+// transaction has committed (claim, send, record: provider calls never run inside the lock, B17).
+export type JobOutcome = number | { changed: number; afterCommit?: (db: Db, env: NodeJS.ProcessEnv) => Promise<void> };
+
 export interface Job {
   name: string;
   // Minimum time between two runs; 0 runs on every tick.
   everyMs: number;
-  // Returns the number of rows it changed.
-  run(tx: Tx, env: NodeJS.ProcessEnv): Promise<number>;
+  run(tx: Tx, env: NodeJS.ProcessEnv): Promise<JobOutcome>;
 }
 
 export const JOBS: Job[] = [
@@ -25,6 +31,9 @@ export const JOBS: Job[] = [
   { name: 'silent-installations', everyMs: 60_000, run: sweepSilentInstallations },
   { name: 'heartbeat-retention', everyMs: 3_600_000, run: sweepHeartbeatRetention },
   { name: 'crash-report-retention', everyMs: 3_600_000, run: sweepCrashReportRetention },
+  { name: 'invoice-generation', everyMs: 3_600_000, run: sweepInvoiceGeneration },
+  { name: 'invoice-delivery', everyMs: 60_000, run: sweepInvoiceDelivery },
+  { name: 'invoice-reminders', everyMs: 86_400_000, run: sweepInvoiceReminders },
 ];
 
 // Runs every job that is due, each in its own transaction behind one advisory
@@ -51,8 +60,17 @@ export async function runDueJobs(
         return job.run(tx, env);
       });
       if (outcome === null) continue;
-      results[job.name] = outcome;
+      const changed = typeof outcome === 'number' ? outcome : outcome.changed;
+      results[job.name] = changed;
       lastRun.set(job.name, now);
+      // After commit and after the advisory lock is released; a failure here must not undo or hide the job.
+      if (typeof outcome !== 'number' && outcome.afterCommit) {
+        try {
+          await outcome.afterCommit(db, env);
+        } catch (err) {
+          logger.error(`Job ${job.name} afterCommit failed: ${safeErrorText(err)}`);
+        }
+      }
     } catch (err) {
       logger.error(`Job ${job.name} failed: ${safeErrorText(err)}`);
       lastRun.set(job.name, now);

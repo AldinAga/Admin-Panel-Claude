@@ -44,6 +44,7 @@ const ACTIONS: Action[] = [
   { label: 'Novi klijent', href: '/clients?new=1', permission: 'client.write' },
   { label: 'Nova pretplata', detail: 'izaberite klijenta', href: '/clients', permission: 'subscription.write' },
   { label: 'Nova instalacija', detail: 'izaberite klijenta i pretplatu', href: '/clients', permission: 'installation.create' },
+  { label: 'Nova uplata', href: '/payments?new=1', permission: 'invoice.write' },
 ];
 
 /** Lower-case and strip diacritics, so "kljuc" finds "Ključevi" and "dorcol" finds "Dorćol". */

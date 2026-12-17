@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatRsd, toMinor } from '@/lib/money';
+import { formatMoney, formatRsd, toMinor } from '@/lib/money';
 
 describe('toMinor', () => {
   it.each([
@@ -19,6 +19,15 @@ describe('toMinor', () => {
 
   it.each(['1,234', '1.234,567', '12.3456', '-5', '-0,50', '', '  ', 'abc', '1,2,3', '1234.', '1234,', '12.', ',5'])('rejects %j', (input) => {
     expect(() => toMinor(input)).toThrow();
+  });
+});
+
+describe('formatMoney', () => {
+  it('formats both plan currencies with Serbian grouping', () => {
+    expect(formatMoney(123456, 'RSD')).toBe('1.234,56 RSD');
+    expect(formatMoney(123456, 'EUR')).toBe('1.234,56 EUR');
+    expect(formatMoney(-5, 'RSD')).toBe('-0,05 RSD');
+    expect(formatMoney(0, 'EUR')).toBe('0,00 EUR');
   });
 });
 

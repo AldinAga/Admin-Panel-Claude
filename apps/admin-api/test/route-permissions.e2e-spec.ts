@@ -60,6 +60,12 @@ describe('every /admin/v1 route is protected (central scan of the running app)',
         'OutboxController',
         'ServiceTokensController',
         'OwnerInviteController',
+        'InvoicesController',
+        'InvoiceDeliveryController',
+        'PaymentsController',
+        'BankImportsController',
+        'BankLinePostingController',
+        'ClientBillingController',
       ]),
     );
   });
@@ -87,7 +93,7 @@ describe('every /admin/v1 route is protected (central scan of the running app)',
         if (routesWithoutGuard(ctor, OperatorAuthGuard).includes(name)) missing.push(`${id} has no OperatorAuthGuard`);
       }
     }
-    expect(routes).toBeGreaterThan(12);
+    expect(routes).toBeGreaterThan(18);
     expect(missing).toEqual([]);
   });
 });

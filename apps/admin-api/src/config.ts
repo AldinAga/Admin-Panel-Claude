@@ -65,7 +65,76 @@ export const parseThrottleMultiplier = (env: NodeJS.ProcessEnv): number => intIn
 // Read by the dashboard, the fleet filter and the worker's silent sweep, none of which go through loadConfig.
 export const parseSilentAfterMinutes = (env: NodeJS.ProcessEnv): number => intInRange(env, 'SILENT_AFTER_MINUTES', 30, 5, 10080);
 
+export interface BillingSeller {
+  name: string;
+  pib: string;
+  mb: string;
+  address: string;
+  account: string;
+}
+
+export interface BillingConfig {
+  // false until the owner switches invoicing on (B2).
+  autoInvoice: boolean;
+  // Days before current_period_end at which the worker issues the next invoice (B1).
+  leadDays: number;
+  vatRateBp: number;
+  // Legal exemption text, required when vatRateBp is 0 (B3).
+  vatNote: string | null;
+  // Null until all five BILLING_SELLER_* are set (B5).
+  seller: BillingSeller | null;
+  providers: { sef: 'noop'; pdf: 'noop'; mail: 'noop' };
+}
+
+const SELLER_VARS = ['BILLING_SELLER_NAME', 'BILLING_SELLER_PIB', 'BILLING_SELLER_MB', 'BILLING_SELLER_ADDRESS', 'BILLING_SELLER_ACCOUNT'] as const;
+
+// Only Noop exists; any other name must stop the process at deploy, not at the first invoice (B18).
+function providerName(env: NodeJS.ProcessEnv, name: string): 'noop' {
+  const raw = env[name];
+  if (raw === undefined || raw === 'noop') return 'noop';
+  throw new Error(`Environment variable ${name}: unknown provider "${raw}" (only "noop" is available)`);
+}
+
+// Read by the API, the worker and the billing services (through the BILLING_CONFIG token), and
+// validated at boot by loadConfig and the worker's main.
+export function parseBillingConfig(env: NodeJS.ProcessEnv): Readonly<BillingConfig> {
+  const rawAuto = env.BILLING_AUTO_INVOICE;
+  if (rawAuto !== undefined && rawAuto !== 'true' && rawAuto !== 'false') {
+    throw new Error(`Environment variable BILLING_AUTO_INVOICE must be "true" or "false", got "${rawAuto}"`);
+  }
+  const vatRateBp = intInRange(env, 'BILLING_VAT_RATE_BP', 2000, 0, 10000);
+  const note = env.BILLING_VAT_NOTE?.trim();
+  if (vatRateBp === 0 && !note) {
+    throw new Error('BILLING_VAT_NOTE (the legal exemption text printed on the invoice) is required when BILLING_VAT_RATE_BP is 0');
+  }
+  const set = SELLER_VARS.filter((v) => env[v] !== undefined && env[v]!.trim() !== '');
+  if (set.length !== 0 && set.length !== SELLER_VARS.length) {
+    const missing = SELLER_VARS.filter((v) => !set.includes(v));
+    throw new Error(`A half-configured seller: set all five BILLING_SELLER_* variables or none (missing ${missing.join(', ')})`);
+  }
+  const seller: BillingSeller | null =
+    set.length === 0
+      ? null
+      : {
+          name: env.BILLING_SELLER_NAME!.trim(),
+          pib: env.BILLING_SELLER_PIB!.trim(),
+          mb: env.BILLING_SELLER_MB!.trim(),
+          address: env.BILLING_SELLER_ADDRESS!.trim(),
+          account: env.BILLING_SELLER_ACCOUNT!.trim(),
+        };
+  return Object.freeze({
+    autoInvoice: rawAuto === 'true',
+    leadDays: intInRange(env, 'BILLING_LEAD_DAYS', 10, 0, 60),
+    vatRateBp,
+    vatNote: vatRateBp === 0 ? note! : note || null,
+    seller,
+    providers: { sef: providerName(env, 'SEF_PROVIDER'), pdf: providerName(env, 'INVOICE_PDF_PROVIDER'), mail: providerName(env, 'MAIL_PROVIDER') },
+  });
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
+  // Boot check only: a bad billing setting stops the process here (the value is read again where used).
+  parseBillingConfig(env);
   return {
     port: intInRange(env, 'ADMIN_API_PORT', 4100, 1, 65535),
     databaseUrl: required(env, 'DATABASE_URL'),

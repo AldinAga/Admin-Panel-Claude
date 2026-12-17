@@ -1,4 +1,8 @@
+import { Logger } from '@nestjs/common';
 import { DomainError } from '../common/errors';
+
+const logger = new Logger('UpdateWindow');
+const warnedZones = new Set<string>(); // once per zone per process: this runs on every heartbeat
 
 // Same shape as the CHECK on release_target.window_start/window_end, checked
 // here first so a bad value is a 422 and never a constraint 500.
@@ -34,6 +38,10 @@ export function inWindow(now: Date, start: string | null, end: string | null, tz
     parts = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(now);
   } catch {
     // A stored zone the runtime no longer knows: withhold the target rather than answer 500 on every beat.
+    if (!warnedZones.has(tz)) {
+      warnedZones.add(tz);
+      logger.warn(`Update window zone "${tz}" is unknown to this runtime; no target is offered for it.`);
+    }
     return false;
   }
   const part = (type: string) => Number(parts.find((p) => p.type === type)?.value);

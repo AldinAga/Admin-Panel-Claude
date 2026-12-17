@@ -57,10 +57,12 @@ export function toMinor(input: string): number {
 }
 
 /** `123456` -> `1.234,56 RSD` (Serbian grouping: dot for thousands, comma for decimals). */
-export function formatRsd(minor: number): string {
+export function formatMoney(minor: number, currency: 'RSD' | 'EUR'): string {
   const negative = minor < 0;
   const abs = Math.abs(Math.trunc(minor));
   const whole = Math.floor(abs / 100).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   const fraction = (abs % 100).toString().padStart(2, '0');
-  return `${negative ? '-' : ''}${whole},${fraction} RSD`;
+  return `${negative ? '-' : ''}${whole},${fraction} ${currency}`;
 }
+
+export const formatRsd = (minor: number): string => formatMoney(minor, 'RSD');
