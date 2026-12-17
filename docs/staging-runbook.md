@@ -47,6 +47,12 @@ Migrations run when `admin-api-claude` starts (`node dist/db/migrate-cli.js && n
 and skips files already applied, so a restart is harmless. If a migration fails the API never listens, its healthcheck stays red, the
 deploy fails at `--wait`, and the worker never starts against a half-migrated schema.
 
+That ordering lives in `depends_on: condition: service_healthy` on `admin-worker-claude`, and compose ignores it when you name
+services with `--no-deps` (`up -d --no-deps admin-api-claude admin-worker-claude`). Both containers then start together and the
+worker runs its first jobs against the old schema (`relation ... does not exist`, seen on 2026-12-17). To recreate the worker by
+hand, wait until `docker ps` shows `admin-api-claude` as `(healthy)` first, or run `compose up -d --wait` without `--no-deps`. A
+worker created without the dependency shows an empty `com.docker.compose.depends_on` label in `docker inspect`.
+
 ## Is it healthy
 
 ```

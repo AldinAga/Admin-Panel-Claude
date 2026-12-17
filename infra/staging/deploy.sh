@@ -69,7 +69,9 @@ echo "==> gradim sliku i podižem staging"
 nas "cp $ROOT/src/infra/staging/.dockerignore $ROOT/src/.dockerignore && \
   $DOCKER build -q -f $ROOT/src/infra/staging/Dockerfile -t admin-panel-claude:staging -t admin-panel-claude:$SHA $ROOT/src"
 # admin-api-claude migrates before it listens; --wait fails the deploy when its
-# healthcheck never turns green (e.g. a failed migration).
+# healthcheck never turns green (e.g. a failed migration). Do not add --no-deps or
+# recreate the worker on its own: admin-worker-claude waits for a healthy API only
+# through depends_on, and without it the worker runs against the old schema.
 nas "$COMPOSE up -d --remove-orphans --wait"
 
 # Every deploy tags a new admin-panel-claude:<sha> image (~1 GB) and nothing
