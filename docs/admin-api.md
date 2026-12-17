@@ -231,7 +231,7 @@ are described under "Operator read endpoints" and below each write.
 ### Plans (`plan.write`; reads `plan.read`)
 
 - `POST /admin/v1/products/:productId/plans`: `name` (1 to 200), `priceMinor` (integer of minor units, 0 or more, else
-  `422 invalid_price`), `currency` (`RSD` or `EUR`), `period` (`month` or `year`) required; `modules` (list of module keys,
+  `422 invalid_price`), `currency` (`RSD` only; `EUR` answers `422`, and PATCH may keep an old plan's EUR but not move a plan to it), `period` (`month` or `year`) required; `modules` (list of module keys,
   default empty), `limits` (object of key to integer 0 or more, or `null` for unlimited; `422 invalid_limit`),
   `trialDays` (0 to 365, default 0), `active` (default `true`) optional. The plan must be a valid grant on its own:
   `422` with `unknown_module`, `core_module_removed`, `module_dependency`, `invalid_limit` or `unknown_limit`.
@@ -522,7 +522,7 @@ or for a channel of a product (`channel` set, `installationId` `null`). `windowS
 Body `{ releaseId, installationId?, channel?, windowStart?, windowEnd?, windowTz? }`, exactly one of `installationId` and
 `channel` (`stable` or `beta`). The update window is local time in an IANA zone (`windowTz`, default
 `Europe/Belgrade`): both `windowStart` and `windowEnd` as `HH:MM`, start inclusive, end exclusive, not equal, wrapping over
-midnight when start is later; or neither, for any time. Response `200`:
+midnight when start is later, and at least 10 minutes wide; or neither, for any time. Response `200`:
 
 ```json
 { "target": { "id": "...", "version": "1.5.0" }, "protocolUnknown": 0 }
@@ -542,7 +542,7 @@ protocol is refused.
 | 404    | `installation_not_found` | Unknown or malformed `installationId`.                                 |
 | 409    | `protocol_incompatible` | The installation reports a protocol outside the release's `protocolMin` to `protocolMax`; for a channel: at least one active installation of the channel does (the message gives the count). Nothing is written. |
 | 422    | `product_mismatch`      | The release belongs to another product than the installation.           |
-| 422    | `window_invalid`        | Only one bound, a bound that is not `HH:MM`, equal bounds or an unknown time zone. |
+| 422    | `window_invalid`        | Only one bound, a bound that is not `HH:MM`, equal bounds, a window shorter than 10 minutes or an unknown time zone. |
 | 422    | `validation_error` / `unknown_field` | Missing `releaseId`, none or both of `installationId` and `channel`, a channel that is not `stable` or `beta`, an extra field. |
 
 ### DELETE /admin/v1/release-targets/:id
@@ -553,8 +553,12 @@ Afterwards the installations get `target: null` again.
 ### PATCH /admin/v1/installations/:id/channel
 
 `release.target`. Body `{ channel }` (`stable` or `beta`), response `{ id, releaseChannel }`. This is the only way a channel
-changes. Audited as `installation.channel`. `404 installation_not_found`, `422 validation_error`. It does not look at existing
-targets: the installation is offered the target of its new channel from its next heartbeat.
+changes. Audited as `installation.channel`. Only an active installation on its own server (`on_prem`) can change channel;
+the product row is locked first, so a switch and a channel target change cannot race into an incompatible pair.
+`404 installation_not_found`, `409 protocol_incompatible` (the installation reports a protocol outside the `protocolMin` to
+`protocolMax` of the target of its new channel; nothing is written), `422 installation_not_eligible` (hosted, pending or revoked
+installation), `422 validation_error`. A channel without a target, or an installation that has not reported a protocol, is let through:
+the installation is offered the target of its new channel from its next heartbeat.
 
 ### GET /admin/v1/crash-reports and GET /admin/v1/crash-reports/:id
 
@@ -610,7 +614,7 @@ issueDate, dueDate, currency, netMinor, vatMinor, totalMinor, paidMinor, status,
 pdfStatus, emailStatus, createdAt`. `InvoiceDetail` adds `vatRateBp, vatNote, buyer, seller, sefId, pdfError,
 emailError, voidedAt, voidReason, paidAt, lines[{ position, description, quantity, unitPriceMinor, netMinor }],
 allocations[{ paymentId, amountMinor, receivedOn, paymentStatus }], notices[{ kind, day, error, createdAt }]`.
-`paidMinor` and `overdue` are computed on every read. `reference` is the 11 digits without the model.
+`paidMinor` and `overdue` are computed on every read. `reference` is the digits without the model: 17 for new invoices (control, 6-digit client number, `YYYYNNNNN`), 11 for older ones. `seller.paymentCode` is the payment code frozen at issue time. A plan in another currency than RSD answers `422 currency_not_supported` on `POST /invoices`.
 
 `confirmDuplicateRisk`: SEF may already hold an invoice whose send ended `outcome_unknown`. A retry can then create
 a duplicate there. The operator must check SEF first and send `"confirmDuplicateRisk": true`. Without it the answer is
@@ -622,7 +626,8 @@ a duplicate there. The operator must check SEF first and send `"confirmDuplicate
 | --- | --- | --- | --- |
 | `GET /payments` | `client.read` | `clientId`, `status` (`posted`, `reversed`) | Page of payments. `400 validation_error`. |
 | `GET /payments/:id` | `client.read` | | `Payment`. `404 payment_not_found`. |
-| `POST /payments` | `invoice.write` | `{ clientId, amountMinor (1 to 10^13), currency ("RSD" or "EUR"), receivedOn, reference?, note?, allocations?: [{ invoiceId, amountMinor }], force?: boolean }` (at most 50 allocations, one per invoice) | `201 Payment` plus `periodElapsed`. `404 client_not_found`. `404 invoice_not_found`. `409 over_allocation`. `409 duplicate_payment` (an identical unallocated manual payment in the last minute; send `force: true` to record it anyway, the audit entry then carries `forced: true`). `422 invoice_not_open` (void), `client_mismatch`, `currency_mismatch`, `validation_error` (also a future `receivedOn`). |
+| `POST /payments` | `invoice.write` | `{ clientId, amountMinor (1 to 10^13) for RSD, or for cash in EUR (needs BILLING_EUR_CASH=true, else 422 eur_cash_disabled) eurMinor (euro cents) and nbsRate (string, dot, at most 4 decimals, 50 to 300) with no amountMinor; the RSD amount is derived, rounded half up, and the Payment then carries eurMinor and nbsRate; currency ("RSD" or "EUR"), receivedOn, reference?, note?, allocations?: [{ invoiceId, amountMinor }], force?: boolean }` (at most 50 allocations, one per invoice) | `201 Payment` plus `periodElapsed`. `404 client_not_found`. `404 invoice_not_found`. `409 over_allocation`. `409 duplicate_payment` (an identical unallocated manual payment in the last minute; send `force: true` to record it anyway, the audit entry then carries `forced: true`). `422 invoice_not_open` (void), `client_mismatch`, `currency_mismatch`, `validation_error` (also a future `receivedOn`). |
+| `POST /payments/:id/allocations` | `invoice.write` | `{ invoiceId, amountMinor }` | `201 Payment` (with `periodElapsed`). `404 payment_not_found`, `404 invoice_not_found`. `409 over_allocation` (more than the payment's credit or the invoice's open amount), `409 payment_reversed`. `422 client_mismatch`, `currency_mismatch`, `invoice_not_open`. Audit `payment.allocate`. |
 | `POST /payments/:id/reverse` | `invoice.write`, fresh TOTP | `{ reason }` (1 to 500 characters) | `200 Payment`. `404 payment_not_found`. `409 payment_reversed`. |
 | `GET /clients/:id/billing-summary` | `client.read` | | `{ currencies: [{ currency, openMinor, overdueMinor, creditMinor }], openInvoices, overdueInvoices, lastPaymentOn }`. `404 client_not_found`. |
 
@@ -702,20 +707,5 @@ The fields are hashed as a JSON array, so a `|` or a quote in a text field canno
 
 ## Worker (admin-worker)
 
-Besides the outbox, the worker runs eight periodic jobs. Each runs in its own transaction behind one advisory lock, so two workers
-(for example during a deploy) never run the same job twice at once. A job that fails is logged and tried again at its next turn.
-
-| Job                      | Every      | What it does                                                                 |
-| ------------------------ | ---------- | ---------------------------------------------------------------------------- |
-| `prune-nonces`           | each poll  | Deletes request nonces older than 15 minutes.                                |
-| `subscription-expiry`    | 5 minutes  | Cancels subscriptions past `cancelAt`; moves `trial` and `active` past `currentPeriodEnd` to `past_due`; moves `past_due` past `currentPeriodEnd` plus the product's `graceDays` to `suspended`. At most 100 rows per step per run, so a row moves one step per run. Each change is audited, queues a `subscription.changed` event and a change-feed row. |
-| `silent-installations`   | 1 minute   | Marks silent installations (`silentSince`, a `silent` event and audit), clears the mark when a heartbeat has arrived since (a `recovered` event), and clears the mark of installations that are no longer active without an event. |
-| `heartbeat-retention`    | 1 hour     | Summarises raw heartbeats per installation and UTC day, deletes raw rows older than 90 days only once their day is summarised, and deletes daily rows older than 730 days. |
-| `crash-report-retention` | 1 hour     | Deletes crash reports older than 90 days.                                    |
-| `invoice-generation`     | 1 hour     | Phase 4. Only when `BILLING_AUTO_INVOICE=true` and the seller is set: issues the next-period invoice for subscriptions whose period ends within `BILLING_LEAD_DAYS` (or ended less than the product's `graceDays` ago). At most 100 per run, one transaction per subscription. Audit `invoice.issue` with actor `system`. |
-| `invoice-delivery`       | 1 minute   | Phase 4. Claims up to 10 pending invoices per channel (SEF, PDF, email), calls the provider after the claim commits, records the outcome. A claim stuck in `sending` for 15 minutes becomes `failed` with `outcome_unknown`. With the Noop providers every channel ends `failed`. |
-| `invoice-reminders`      | 24 hours   | Phase 4. For overdue `issued` invoices whose client has an email: at most 3 reminders, at least 7 days apart, one `invoice_notice` row per invoice and Belgrade day. 100 invoices per run. |
-
-`SILENT_AFTER_MINUTES` (integer 5 to 10080, default 30) is read by the API and the worker. An installation is silent when it is `active`,
-of kind `on_prem`, and its last heartbeat (before the first one: its first licence, or its creation) is older than that. Hosted
-installations never heartbeat, so they are never silent. `WORKER_POLL_MS` (50 to 3600000, default 2000) sets how often the worker polls.
+The worker issues licences from the outbox and runs eight periodic jobs (nonce pruning, subscription expiry, silent installations,
+heartbeat and crash report retention, and the phase 4 invoice generation, delivery and reminders). Behaviour, intervals, `WORKER_POLL_MS` and `SILENT_AFTER_MINUTES` are in [worker.md](worker.md).

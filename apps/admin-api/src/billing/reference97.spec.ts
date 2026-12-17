@@ -1,4 +1,4 @@
-import { isValidReference97, normaliseReference, reference97 } from './reference97';
+import { clientReferenceBase, isValidReference97, normaliseReference, reference97 } from './reference97';
 
 describe('reference97 (NBS model 97)', () => {
   // Published example: NBS, "Odluka o ... platnim nalozima", Prilog 2, tacka 8
@@ -62,6 +62,42 @@ describe('reference97 (NBS model 97)', () => {
     expect(isValidReference97(String(wrong).padStart(2, '0') + ref.slice(2))).toBe(false);
     expect(isValidReference97(ref.slice(1))).toBe(false);
     expect(isValidReference97('abc')).toBe(false);
+  });
+});
+
+describe('clientReferenceBase', () => {
+  it('is the client number to 6 digits followed by the invoice number digits', () => {
+    expect(clientReferenceBase(7, '2026-00042')).toBe('000007202600042');
+    expect(clientReferenceBase(123, '2026-00042')).toBe('000123202600042');
+    expect(clientReferenceBase(999999, '2026-00001')).toBe('999999202600001');
+  });
+
+  it.each([0, -1, 1_000_000, 1.5, Number.NaN])('refuses client number %p', (n) => {
+    expect(() => clientReferenceBase(n, '2026-00042')).toThrow(/client number/);
+  });
+
+  it('refuses a malformed invoice number', () => {
+    expect(() => clientReferenceBase(7, '2026-0042')).toThrow(/invoice number/);
+    expect(() => clientReferenceBase(7, 'x')).toThrow(/invoice number/);
+  });
+
+  // Hand-computed: 000007202600042 + "00" mod 97 -> control 94 (client 7), 91 for sequence 43, 96 for client 123.
+  it('gives a 17-digit model 97 reference that ties to the client', () => {
+    expect(reference97(clientReferenceBase(7, '2026-00042'))).toBe('94000007202600042');
+    expect(reference97(clientReferenceBase(7, '2026-00043'))).toBe('91000007202600043');
+    expect(reference97(clientReferenceBase(123, '2026-00042'))).toBe('96000123202600042');
+    expect(isValidReference97('94000007202600042')).toBe(true);
+    expect(isValidReference97('95000007202600042')).toBe(false);
+    // The old 11-digit references stay valid.
+    expect(isValidReference97('32202600042')).toBe(true);
+  });
+
+  it('normaliseReference drops the model 97 in front of a 17-digit reference only', () => {
+    expect(normaliseReference('97 94-000007202600042')).toBe('94000007202600042');
+    expect(normaliseReference('9794000007202600042')).toBe('94000007202600042');
+    expect(normaliseReference('94000007202600042')).toBe('94000007202600042');
+    // 17 digits that happen to start with 97 are a reference, not model + 15 digits.
+    expect(normaliseReference('97000007202600042')).toBe('97000007202600042');
   });
 });
 

@@ -7,7 +7,6 @@ import { z } from 'zod';
 import { apiRequest, ApiError } from '@/lib/api';
 import { safeNext } from '@/lib/safe-next';
 import { FormField } from '@/components/FormField';
-import BackToTop from '@/components/BackToTop';
 import { GlassCard } from '@/components/glass/GlassCard';
 import { ThemeModeSwitch } from '@/components/ThemeModeSwitch';
 
@@ -142,7 +141,6 @@ function LoginForm() {
         </form>
         </GlassCard>
       </div>
-      <BackToTop />
     </main>
   );
 }

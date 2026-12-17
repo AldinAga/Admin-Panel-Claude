@@ -145,6 +145,19 @@ describe('PlanForm', () => {
     expect((screen.getByRole('checkbox', { name: /Kuhinjski ekran/ }) as HTMLInputElement).checked).toBe(true);
   });
 
+  it('offers only RSD for a new plan; an old EUR plan keeps showing its own currency', () => {
+    const { unmount } = render(<PlanForm catalogue={catalogue} submitLabel="Sačuvaj" onSubmit={vi.fn()} />);
+    const options = (screen.getByLabelText('Valuta') as HTMLSelectElement).options;
+    expect([...options].map((o) => o.value)).toEqual(['RSD']);
+    unmount();
+    const legacy: Plan = {
+      id: 'pl-2', createdAt: '2026-10-01T00:00:00.000Z', productId: 'p-1', name: 'Old', modules: [], limits: {},
+      priceMinor: 100, currency: 'EUR', period: 'month', trialDays: 0, active: true,
+    };
+    render(<PlanForm catalogue={catalogue} initial={legacy} submitLabel="Sačuvaj" onSubmit={vi.fn()} />);
+    expect([...(screen.getByLabelText('Valuta') as HTMLSelectElement).options].map((o) => o.value)).toEqual(['RSD', 'EUR']);
+  });
+
   it('shows invalid_price under the price field and a module error as a form alert', async () => {
     const onSubmit = vi
       .fn()

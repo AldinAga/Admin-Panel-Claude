@@ -14,7 +14,8 @@ interface PostPaymentCommon {
 
 export type PostPaymentInput = PostPaymentCommon &
   (
-    | { source: 'manual'; amountMinor: number; currency: Currency; receivedOn: string; reference: string; forced?: boolean }
+    // `eur` is set for cash paid in EUR: amountMinor is then the RSD amount derived from it (currency is RSD).
+    | { source: 'manual'; amountMinor: number; currency: Currency; receivedOn: string; reference: string; forced?: boolean; eur?: { eurMinor: number; nbsRate: string } }
     // Amount, currency, date and reference come from the bank line, never from the caller.
     | { source: 'bank_import'; bankLineId: string }
   );
@@ -53,7 +54,7 @@ type InvoiceState = {
 // locking statement could miss the allocation the lock holder just committed.
 async function readInvoiceState(tx: Tx, ids: string[]): Promise<Map<string, InvoiceState>> {
   const { rows } = await tx.execute<InvoiceState>(sql`
-    SELECT i.id, i.client_id, i.status, i.currency, i.total_minor::text AS total_minor,
+    SELECT i.id, i.client_id, i.status, i.currency, (i.total_minor - i.credited_minor)::text AS total_minor, -- payable total: credit notes already deducted (0017)
            coalesce((SELECT sum(a.amount_minor) FROM payment_allocation a JOIN payment p ON p.id = a.payment_id
                      WHERE a.invoice_id = i.id AND p.status = 'posted'), 0)::text AS paid_minor
     FROM invoice i WHERE i.id IN (${idList(ids)})`);
@@ -83,6 +84,71 @@ async function auditPeriodKept(tx: Tx, invoiceId: string, actor: Actor): Promise
     after: { invoiceId, status: rows[0].status, currentPeriodEnd: rows[0].current_period_end, invoicePeriodEnd: rows[0].invoice_period_end },
     ip: actor.ip,
   });
+}
+
+// An allocation that completes the invoice flips it to paid and extends the subscription (B10), same transaction.
+async function payIfCovered(tx: Tx, inv: InvoiceState, addedMinor: number, actor: Actor): Promise<boolean> {
+  if (safeInt(inv.paid_minor) + addedMinor < safeInt(inv.total_minor)) return false;
+  const flipped = await tx.execute(sql`UPDATE invoice SET status = 'paid', paid_at = now() WHERE id = ${inv.id} AND status = 'issued' RETURNING id`);
+  if (flipped.rows.length === 0) return false;
+  if (!(await extendForPaidInvoice(tx, inv.id, actor))) await auditPeriodKept(tx, inv.id, actor);
+  return true;
+}
+
+export interface AllocatedCredit {
+  periodElapsed: boolean;
+}
+
+// F9: an overpayment stays an unallocated credit on its payment. Only the operator moves it, one invoice at a time.
+// Lock order: the payment row first (reversePayment does the same, so the two cannot deadlock), then the invoice,
+// then its subscription, then (inside the extension) the feed lock.
+export async function allocateCredit(
+  tx: Tx,
+  paymentId: string,
+  input: { invoiceId: string; amountMinor: number },
+  actor: Actor,
+): Promise<AllocatedCredit> {
+  const invoiceId = input.invoiceId.toLowerCase();
+  const pay = await tx.execute<{ client_id: string; currency: string; amount_minor: string; status: string }>(sql`
+    SELECT client_id, currency, amount_minor::text AS amount_minor, status FROM payment WHERE id = ${paymentId}::uuid FOR UPDATE`);
+  if (pay.rows.length === 0) throw new DomainError('payment_not_found', 'Uplata nije pronađena.', 404);
+  const p = pay.rows[0];
+  if (p.status !== 'posted') throw new DomainError('payment_reversed', 'Uplata je poništena.', 409);
+
+  await lockInvoices(tx, [invoiceId]);
+  await tx.execute(sql`SELECT id FROM subscription WHERE id IN (SELECT subscription_id FROM invoice WHERE id = ${invoiceId}::uuid) ORDER BY id FOR NO KEY UPDATE`);
+  const inv = (await readInvoiceState(tx, [invoiceId])).get(invoiceId)!;
+  if (inv.status === 'void') throw new DomainError('invoice_not_open', 'Faktura je stornirana.', 422);
+  if (inv.client_id !== p.client_id) throw new DomainError('client_mismatch', 'Faktura pripada drugom klijentu.', 422);
+  if (inv.currency !== p.currency) throw new DomainError('currency_mismatch', 'Valuta uplate se ne poklapa sa valutom fakture.', 422);
+
+  const used = (await tx.execute<{ s: string }>(sql`SELECT coalesce(sum(amount_minor), 0)::text AS s FROM payment_allocation WHERE payment_id = ${paymentId}::uuid`)).rows[0].s;
+  const credit = safeInt(p.amount_minor) - safeInt(used);
+  const open = inv.status === 'paid' ? 0 : Math.max(0, safeInt(inv.total_minor) - safeInt(inv.paid_minor));
+  if (input.amountMinor > credit || input.amountMinor > open) throw overAllocation();
+
+  await tx.execute(sql`
+    INSERT INTO payment_allocation (payment_id, invoice_id, amount_minor) VALUES (${paymentId}::uuid, ${invoiceId}::uuid, ${input.amountMinor})
+    ON CONFLICT (payment_id, invoice_id) DO UPDATE SET amount_minor = payment_allocation.amount_minor + excluded.amount_minor`);
+  const paid = await payIfCovered(tx, inv, input.amountMinor, actor);
+  let periodElapsed = false;
+  if (paid) {
+    const { rows } = await tx.execute<{ elapsed: boolean }>(sql`
+      SELECT coalesce(bool_or(s.status <> 'cancelled' AND s.current_period_end <= now()), false) AS elapsed
+      FROM invoice i JOIN subscription s ON s.id = i.subscription_id WHERE i.id = ${invoiceId}::uuid`);
+    periodElapsed = rows[0].elapsed;
+  }
+  await audit.record(tx, {
+    actorType: 'operator',
+    actorId: actor.id,
+    action: 'payment.allocate',
+    entityType: 'payment',
+    entityId: paymentId,
+    before: { creditMinor: credit },
+    after: { invoiceId, amountMinor: input.amountMinor, creditMinor: credit - input.amountMinor, invoicePaid: paid },
+    ip: actor.ip,
+  });
+  return { periodElapsed };
 }
 
 export async function postPayment(tx: Tx, input: PostPaymentInput, actor: Actor): Promise<PostedPayment> {
@@ -142,9 +208,11 @@ export async function postPayment(tx: Tx, input: PostPaymentInput, actor: Actor)
     }
   }
 
+  const eur = input.source === 'manual' ? input.eur : undefined;
   const created = await tx.execute<{ id: string }>(sql`
-    INSERT INTO payment (client_id, amount_minor, currency, received_on, source, bank_line_id, reference, note, created_by)
-    VALUES (${input.clientId}, ${amountMinor}, ${currency}, ${receivedOn}::date, ${input.source}, ${bankLineId}, ${reference}, ${input.note}, ${actor.id})
+    INSERT INTO payment (client_id, amount_minor, currency, received_on, source, bank_line_id, reference, note, created_by, eur_minor, nbs_rate)
+    VALUES (${input.clientId}, ${amountMinor}, ${currency}, ${receivedOn}::date, ${input.source}, ${bankLineId}, ${reference}, ${input.note}, ${actor.id},
+            ${eur?.eurMinor ?? null}::bigint, ${eur?.nbsRate ?? null}::numeric)
     RETURNING id`);
   const paymentId = created.rows[0].id;
   for (const a of allocations) {
@@ -153,13 +221,7 @@ export async function postPayment(tx: Tx, input: PostPaymentInput, actor: Actor)
 
   const newlyPaid: string[] = [];
   for (const a of allocations) {
-    const inv = state.get(a.invoiceId)!;
-    if (safeInt(inv.paid_minor) + a.amountMinor < safeInt(inv.total_minor)) continue;
-    const flipped = await tx.execute(sql`
-      UPDATE invoice SET status = 'paid', paid_at = now() WHERE id = ${a.invoiceId} AND status = 'issued' RETURNING id`);
-    if (flipped.rows.length === 0) continue;
-    newlyPaid.push(a.invoiceId);
-    if (!(await extendForPaidInvoice(tx, a.invoiceId, actor))) await auditPeriodKept(tx, a.invoiceId, actor);
+    if (await payIfCovered(tx, state.get(a.invoiceId)!, a.amountMinor, actor)) newlyPaid.push(a.invoiceId);
   }
 
   let periodElapsed = false;
@@ -177,7 +239,7 @@ export async function postPayment(tx: Tx, input: PostPaymentInput, actor: Actor)
     entityType: 'payment',
     entityId: paymentId,
     before: null,
-    after: { clientId: input.clientId, amountMinor, currency, receivedOn, source: input.source, bankLineId, allocations, invoicesPaid: newlyPaid, ...(input.source === 'manual' && input.forced ? { forced: true } : {}) },
+    after: { clientId: input.clientId, amountMinor, currency, receivedOn, source: input.source, bankLineId, allocations, invoicesPaid: newlyPaid, ...(input.source === 'manual' && input.forced ? { forced: true } : {}), ...(eur ?? {}) },
     ip: actor.ip,
   });
   return { id: paymentId, periodElapsed };
@@ -185,9 +247,10 @@ export async function postPayment(tx: Tx, input: PostPaymentInput, actor: Actor)
 
 // B12: the subscription period is NOT rolled back; the audit entry says so.
 export async function reversePayment(tx: Tx, id: string, reason: string, actor: Actor): Promise<void> {
-  const flipped = await tx.execute<{ bank_line_id: string | null }>(sql`
+  // eur_minor and nbs_rate are not touched: the rate record outlives the reversal (it is the RSD amount that is reversed).
+  const flipped = await tx.execute<{ bank_line_id: string | null; amount_minor: string; eur_minor: string | null; nbs_rate: string | null }>(sql`
     UPDATE payment SET status = 'reversed', reversed_at = now(), reverse_reason = ${reason}
-    WHERE id = ${id} AND status = 'posted' RETURNING bank_line_id`);
+    WHERE id = ${id} AND status = 'posted' RETURNING bank_line_id, amount_minor::text AS amount_minor, eur_minor::text AS eur_minor, nbs_rate::text AS nbs_rate`);
   if (flipped.rows.length === 0) {
     const exists = await tx.execute(sql`SELECT 1 FROM payment WHERE id = ${id}`);
     if (exists.rows.length === 0) throw new DomainError('payment_not_found', 'Uplata nije pronađena.', 404);
@@ -218,7 +281,15 @@ export async function reversePayment(tx: Tx, id: string, reason: string, actor: 
     entityType: 'payment',
     entityId: id,
     before: { status: 'posted' },
-    after: { status: 'reversed', reason, invoicesReopened: reopened, bankLineId, note: 'period not rolled back' },
+    after: {
+      status: 'reversed',
+      reason,
+      invoicesReopened: reopened,
+      bankLineId,
+      note: 'period not rolled back',
+      amountMinor: safeInt(flipped.rows[0].amount_minor),
+      ...(flipped.rows[0].eur_minor !== null ? { eurMinor: safeInt(flipped.rows[0].eur_minor), nbsRate: flipped.rows[0].nbs_rate } : {}),
+    },
     ip: actor.ip,
   });
 }

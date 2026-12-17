@@ -108,11 +108,14 @@ const SELLER_ENV = {
 };
 
 describe('parseBillingConfig', () => {
-  it('has safe defaults: invoicing off, 10 days lead, 20 % VAT, no seller, Noop providers', () => {
+  it('has safe defaults: invoicing off, issue day 15, VAT payer at 20 %, SEF off, payment code 221, no seller, Noop providers', () => {
     const c = parseBillingConfig({});
     expect(c).toEqual({
       autoInvoice: false,
-      leadDays: 10,
+      issueDay: 15,
+      sellerVatStatus: 'payer',
+      sefMode: 'off',
+      paymentCode: '221',
       vatRateBp: 2000,
       vatNote: null,
       seller: null,
@@ -121,13 +124,46 @@ describe('parseBillingConfig', () => {
     expect(Object.isFrozen(c)).toBe(true);
   });
 
-  it('accepts 0 and 60 for BILLING_LEAD_DAYS', () => {
-    expect(parseBillingConfig({ BILLING_LEAD_DAYS: '0' }).leadDays).toBe(0);
-    expect(parseBillingConfig({ BILLING_LEAD_DAYS: '60' }).leadDays).toBe(60);
+  it('accepts 1 and 28 for BILLING_ISSUE_DAY', () => {
+    expect(parseBillingConfig({ BILLING_ISSUE_DAY: '1' }).issueDay).toBe(1);
+    expect(parseBillingConfig({ BILLING_ISSUE_DAY: '28' }).issueDay).toBe(28);
   });
 
-  it.each(['61', '-1', 'x', ''])('rejects BILLING_LEAD_DAYS=%p', (bad) => {
-    expect(() => parseBillingConfig({ BILLING_LEAD_DAYS: bad })).toThrow(/BILLING_LEAD_DAYS/);
+  it.each(['0', '29', '-1', 'x', ''])('rejects BILLING_ISSUE_DAY=%p', (bad) => {
+    expect(() => parseBillingConfig({ BILLING_ISSUE_DAY: bad })).toThrow(/BILLING_ISSUE_DAY/);
+  });
+
+  it('BILLING_LEAD_DAYS was replaced by BILLING_ISSUE_DAY and a leftover value stops the process', () => {
+    expect(() => parseBillingConfig({ BILLING_LEAD_DAYS: '10' })).toThrow(/BILLING_LEAD_DAYS.*BILLING_ISSUE_DAY/);
+  });
+
+  it('BILLING_SELLER_VAT_STATUS is payer or non_payer', () => {
+    expect(parseBillingConfig({ BILLING_SELLER_VAT_STATUS: 'payer' }).sellerVatStatus).toBe('payer');
+    for (const bad of ['Payer', 'yes', '']) {
+      expect(() => parseBillingConfig({ BILLING_SELLER_VAT_STATUS: bad })).toThrow(/BILLING_SELLER_VAT_STATUS/);
+    }
+  });
+
+  it('a non-payer charges no VAT and must say why', () => {
+    expect(() => parseBillingConfig({ BILLING_SELLER_VAT_STATUS: 'non_payer' })).toThrow(/BILLING_VAT_NOTE/);
+    const c = parseBillingConfig({ BILLING_SELLER_VAT_STATUS: 'non_payer', BILLING_VAT_NOTE: 'PDV nije obračunat' });
+    expect(c).toMatchObject({ sellerVatStatus: 'non_payer', vatRateBp: 0, vatNote: 'PDV nije obračunat' });
+    // An explicit rate of 0 agrees; any other rate is a contradiction and is refused, not overridden.
+    expect(parseBillingConfig({ BILLING_SELLER_VAT_STATUS: 'non_payer', BILLING_VAT_NOTE: 'n', BILLING_VAT_RATE_BP: '0' }).vatRateBp).toBe(0);
+    expect(() => parseBillingConfig({ BILLING_SELLER_VAT_STATUS: 'non_payer', BILLING_VAT_NOTE: 'n', BILLING_VAT_RATE_BP: '2000' })).toThrow(
+      /BILLING_VAT_RATE_BP.*non_payer/,
+    );
+  });
+
+  it('BILLING_SEF_MODE is off or on', () => {
+    expect(parseBillingConfig({ BILLING_SEF_MODE: 'on' }).sefMode).toBe('on');
+    expect(parseBillingConfig({ BILLING_SEF_MODE: 'off' }).sefMode).toBe('off');
+    for (const bad of ['true', 'ON', '']) expect(() => parseBillingConfig({ BILLING_SEF_MODE: bad })).toThrow(/BILLING_SEF_MODE/);
+  });
+
+  it('BILLING_PAYMENT_CODE is three digits', () => {
+    expect(parseBillingConfig({ BILLING_PAYMENT_CODE: '121' }).paymentCode).toBe('121');
+    for (const bad of ['22', '2210', 'abc', '']) expect(() => parseBillingConfig({ BILLING_PAYMENT_CODE: bad })).toThrow(/BILLING_PAYMENT_CODE/);
   });
 
   it.each(['10001', '-1', 'x'])('rejects BILLING_VAT_RATE_BP=%p', (bad) => {
@@ -170,7 +206,7 @@ describe('parseBillingConfig', () => {
 
   it('loadConfig refuses a bad billing setting at boot', () => {
     expect(() => loadConfig({ ...base, SEF_PROVIDER: 'efaktura' })).toThrow(/unknown provider/);
-    expect(() => loadConfig({ ...base, BILLING_LEAD_DAYS: '99' })).toThrow(/BILLING_LEAD_DAYS/);
+    expect(() => loadConfig({ ...base, BILLING_ISSUE_DAY: '99' })).toThrow(/BILLING_ISSUE_DAY/);
   });
 });
 

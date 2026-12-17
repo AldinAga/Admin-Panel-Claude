@@ -31,6 +31,13 @@ export class PaymentsController {
     return this.payments.create(body, actorOf(req));
   }
 
+  @Post('payments/:id/allocations')
+  @HttpCode(201)
+  @RequirePermission('invoice.write')
+  allocate(@Param('id') id: string, @Body() body: unknown, @Req() req: OperatorRequest) {
+    return this.payments.allocate(id, body, actorOf(req));
+  }
+
   @Post('payments/:id/reverse')
   @HttpCode(200)
   @RequirePermission('invoice.write')

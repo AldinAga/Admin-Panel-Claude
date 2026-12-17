@@ -7,15 +7,18 @@ import { invoicePageSchema, paymentPageSchema, paymentSchema } from '@/lib/schem
 
 export type PaymentStatusFilter = 'posted' | 'reversed' | '';
 
-export interface PaymentInput {
+interface PaymentInputBase {
   clientId: string;
-  amountMinor: number;
-  currency: 'RSD' | 'EUR';
   receivedOn: string;
   reference?: string;
   note?: string;
   allocations: { invoiceId: string; amountMinor: number }[];
 }
+
+/** RSD: the amount. EUR (cash): the EUR amount and the NBS rate; the server derives the RSD amount. */
+export type PaymentInput =
+  | (PaymentInputBase & { currency: 'RSD'; amountMinor: number })
+  | (PaymentInputBase & { currency: 'EUR'; eurMinor: number; nbsRate: string });
 
 export function usePayments(clientId: string, status: PaymentStatusFilter, cursor?: string) {
   const params = new URLSearchParams();
@@ -52,6 +55,19 @@ export function useCreatePayment() {
   return useMutation({
     mutationFn: (input: PaymentInput) => api('POST', 'payments', { body: input, schema: paymentSchema }),
     onSuccess: () => {
+      void invalidateBilling(queryClient);
+    },
+  });
+}
+
+/** F9: moves part of a payment's unallocated credit onto one open invoice of the same client. */
+export function useAllocateCredit(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { invoiceId: string; amountMinor: number }) =>
+      api('POST', `payments/${encodeURIComponent(id)}/allocations`, { body: input, schema: paymentSchema }),
+    // Also after a refusal: the credit or the invoice may have changed under the page.
+    onSettled: () => {
       void invalidateBilling(queryClient);
     },
   });
