@@ -522,7 +522,7 @@ or for a channel of a product (`channel` set, `installationId` `null`). `windowS
 Body `{ releaseId, installationId?, channel?, windowStart?, windowEnd?, windowTz? }`, exactly one of `installationId` and
 `channel` (`stable` or `beta`). The update window is local time in an IANA zone (`windowTz`, default
 `Europe/Belgrade`): both `windowStart` and `windowEnd` as `HH:MM`, start inclusive, end exclusive, not equal, wrapping over
-midnight when start is later; or neither, for any time. Response `200`:
+midnight when start is later, and at least 10 minutes wide; or neither, for any time. Response `200`:
 
 ```json
 { "target": { "id": "...", "version": "1.5.0" }, "protocolUnknown": 0 }
@@ -542,7 +542,7 @@ protocol is refused.
 | 404    | `installation_not_found` | Unknown or malformed `installationId`.                                 |
 | 409    | `protocol_incompatible` | The installation reports a protocol outside the release's `protocolMin` to `protocolMax`; for a channel: at least one active installation of the channel does (the message gives the count). Nothing is written. |
 | 422    | `product_mismatch`      | The release belongs to another product than the installation.           |
-| 422    | `window_invalid`        | Only one bound, a bound that is not `HH:MM`, equal bounds or an unknown time zone. |
+| 422    | `window_invalid`        | Only one bound, a bound that is not `HH:MM`, equal bounds, a window shorter than 10 minutes or an unknown time zone. |
 | 422    | `validation_error` / `unknown_field` | Missing `releaseId`, none or both of `installationId` and `channel`, a channel that is not `stable` or `beta`, an extra field. |
 
 ### DELETE /admin/v1/release-targets/:id
@@ -553,8 +553,12 @@ Afterwards the installations get `target: null` again.
 ### PATCH /admin/v1/installations/:id/channel
 
 `release.target`. Body `{ channel }` (`stable` or `beta`), response `{ id, releaseChannel }`. This is the only way a channel
-changes. Audited as `installation.channel`. `404 installation_not_found`, `422 validation_error`. It does not look at existing
-targets: the installation is offered the target of its new channel from its next heartbeat.
+changes. Audited as `installation.channel`. Only an active installation on its own server (`on_prem`) can change channel;
+the product row is locked first, so a switch and a channel target change cannot race into an incompatible pair.
+`404 installation_not_found`, `409 protocol_incompatible` (the installation reports a protocol outside the `protocolMin` to
+`protocolMax` of the target of its new channel; nothing is written), `422 installation_not_eligible` (hosted, pending or revoked
+installation), `422 validation_error`. A channel without a target, or an installation that has not reported a protocol, is let through:
+the installation is offered the target of its new channel from its next heartbeat.
 
 ### GET /admin/v1/crash-reports and GET /admin/v1/crash-reports/:id
 
@@ -703,20 +707,5 @@ The fields are hashed as a JSON array, so a `|` or a quote in a text field canno
 
 ## Worker (admin-worker)
 
-Besides the outbox, the worker runs eight periodic jobs. Each runs in its own transaction behind one advisory lock, so two workers
-(for example during a deploy) never run the same job twice at once. A job that fails is logged and tried again at its next turn.
-
-| Job                      | Every      | What it does                                                                 |
-| ------------------------ | ---------- | ---------------------------------------------------------------------------- |
-| `prune-nonces`           | each poll  | Deletes request nonces older than 15 minutes.                                |
-| `subscription-expiry`    | 5 minutes  | Cancels subscriptions past `cancelAt`; moves `trial` and `active` past `currentPeriodEnd` to `past_due`; moves `past_due` past `currentPeriodEnd` plus the product's `graceDays` to `suspended`. At most 100 rows per step per run, so a row moves one step per run. Each change is audited, queues a `subscription.changed` event and a change-feed row. |
-| `silent-installations`   | 1 minute   | Marks silent installations (`silentSince`, a `silent` event and audit), clears the mark when a heartbeat has arrived since (a `recovered` event), and clears the mark of installations that are no longer active without an event. |
-| `heartbeat-retention`    | 1 hour     | Summarises raw heartbeats per installation and UTC day, deletes raw rows older than 90 days only once their day is summarised, and deletes daily rows older than 730 days. |
-| `crash-report-retention` | 1 hour     | Deletes crash reports older than 90 days.                                    |
-| `invoice-generation`     | 1 hour     | Phase 4. Only when `BILLING_AUTO_INVOICE=true` and the seller is set: issues the next-period invoice for RSD subscriptions from the `BILLING_ISSUE_DAY` (15th) of the month before the period starts, Belgrade time (or whose period ended less than the product's `graceDays` ago). At most 100 per run, one transaction per subscription. Audit `invoice.issue` with actor `system`. |
-| `invoice-delivery`       | 1 minute   | Phase 4. Claims up to 10 pending invoices per channel (SEF, PDF, email), calls the provider after the claim commits, records the outcome. A claim stuck in `sending` for 15 minutes becomes `failed` with `outcome_unknown`. With the Noop providers every channel ends `failed`. |
-| `invoice-reminders`      | 24 hours   | Phase 4. For overdue `issued` invoices whose client has an email: at most 3 reminders, at least 7 days apart, one `invoice_notice` row per invoice and Belgrade day. 100 invoices per run. |
-
-`SILENT_AFTER_MINUTES` (integer 5 to 10080, default 30) is read by the API and the worker. An installation is silent when it is `active`,
-of kind `on_prem`, and its last heartbeat (before the first one: its first licence, or its creation) is older than that. Hosted
-installations never heartbeat, so they are never silent. `WORKER_POLL_MS` (50 to 3600000, default 2000) sets how often the worker polls.
+The worker issues licences from the outbox and runs eight periodic jobs (nonce pruning, subscription expiry, silent installations,
+heartbeat and crash report retention, and the phase 4 invoice generation, delivery and reminders). Behaviour, intervals, `WORKER_POLL_MS` and `SILENT_AFTER_MINUTES` are in [worker.md](worker.md).
