@@ -3,6 +3,8 @@ import { sql } from 'drizzle-orm';
 import request from 'supertest';
 import { Db } from '../src/db/database.module';
 import { createTestApp, loginToken, seedOperator, totpFor } from './app-harness';
+import { BILLING_PROVIDERS } from '../src/billing/billing-tokens';
+import type { Providers } from '../src/billing/providers/providers';
 import { Billable, seedBillable, seedIssuedInvoice } from './billing-fixtures';
 
 const DAY = 86_400_000;
@@ -47,7 +49,7 @@ describe('credit notes (e2e)', () => {
   }
   const invoice = async (id: string) => (await http().get(`/admin/v1/invoices/${id}`).set('Authorization', `Bearer ${fin.token}`).expect(200)).body;
   const status = async (id: string) => (await q<{ status: string }>(sql`SELECT status FROM invoice WHERE id = ${id}`))[0].status;
-  const seed = async (totalMinor: number, extra: { sefStatus?: 'not_applicable' | 'sent'; status?: 'void'; currency?: 'EUR' } = {}) => {
+  const seed = async (totalMinor: number, extra: { sefStatus?: 'not_applicable' | 'pending' | 'sending' | 'sent' | 'failed'; status?: 'void'; currency?: 'EUR' } = {}) => {
     const b = await seedBillable(db, { periodEnd: new Date(Date.now() + 2 * DAY) });
     const inv = await seedIssuedInvoice(db, { subscriptionId: b.subscriptionId, totalMinor, ...extra });
     return { b, inv };
@@ -245,6 +247,126 @@ describe('credit notes (e2e)', () => {
     expect([e.status, e.body.code]).toEqual([422, 'currency_unsupported']);
     expect(await rowsOf('credit_note')).toBe(0);
     expect(await counter()).toBe(0);
+  });
+
+  describe('review follow-ups', () => {
+    const vatSeed = (extra: { sefStatus?: 'sent' | 'pending' | 'failed' | 'sending' } = {}) => seedVat(1200, 200, extra);
+    async function seedVat(totalMinor: number, vatMinor: number, extra: { sefStatus?: 'sent' | 'pending' | 'failed' | 'sending' } = {}) {
+      const b = await seedBillable(db, { periodEnd: new Date(Date.now() + 2 * DAY) });
+      const inv = await seedIssuedInvoice(db, { subscriptionId: b.subscriptionId, totalMinor, vatMinor, vatRateBp: vatMinor > 0 ? 2000 : 0, ...extra });
+      return { b, inv };
+    }
+    const stubSef = () => {
+      const sent: Array<Record<string, unknown>> = [];
+      const sef = app.get<Providers>(BILLING_PROVIDERS).sef;
+      sef.sendCreditNote = async (note) => {
+        sent.push({ ...note });
+        return { sefId: `sef-${sent.length}` };
+      };
+      return sent;
+    };
+
+    it('H1: a VAT payer credit note stores base, VAT and rate in proportion to the invoice, and SEF receives them', async () => {
+      const sent = stubSef();
+      const { inv } = await vatSeed({ sefStatus: 'sent' });
+      const first = await credit(fin, inv.invoiceId, { amountMinor: 600, reason: 'Pola iznosa' });
+      expect(first.status).toBe(201);
+      expect(first.body).toMatchObject({ amountMinor: 600, netMinor: 500, vatMinor: 100, vatRateBp: 2000, sefStatus: 'sent' });
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toMatchObject({ number: first.body.number, amountMinor: 600, netMinor: 500, vatMinor: 100, vatRateBp: 2000, invoiceNumber: inv.number });
+      const [row] = await q<{ net: string; vat: string; bp: number }>(sql`SELECT net_minor::text AS net, vat_minor::text AS vat, vat_rate_bp AS bp FROM credit_note WHERE id = ${first.body.id}`);
+      expect(row).toEqual({ net: '500', vat: '100', bp: 2000 });
+      // The credit that closes the invoice takes the VAT that is left, so the notes add up to the invoice.
+      const second = await credit(fin, inv.invoiceId, { amountMinor: 600, reason: 'Ostatak' });
+      expect(second.body).toMatchObject({ netMinor: 500, vatMinor: 100 });
+      expect(await n(sql`SELECT sum(vat_minor) AS n FROM credit_note WHERE invoice_id = ${inv.invoiceId}`)).toBe(200);
+      expect(await n(sql`SELECT sum(net_minor) AS n FROM credit_note WHERE invoice_id = ${inv.invoiceId}`)).toBe(1000);
+    });
+
+    it('H1: many small credits never carry more VAT than the invoice', async () => {
+      const { inv } = await vatSeed();
+      for (let i = 0; i < 12; i++) expect((await credit(fin, inv.invoiceId, { amountMinor: 100, reason: 'mali' })).status).toBe(201);
+      expect(await n(sql`SELECT sum(vat_minor) AS n FROM credit_note WHERE invoice_id = ${inv.invoiceId}`)).toBe(200);
+      expect(await status(inv.invoiceId)).toBe('credited');
+    });
+
+    it('H1: a non-payer invoice gives a credit note with VAT 0 and rate 0', async () => {
+      const { inv } = await seed(1000);
+      const res = await credit(fin, inv.invoiceId, { amountMinor: 400, reason: 'a' });
+      expect(res.body).toMatchObject({ amountMinor: 400, netMinor: 400, vatMinor: 0, vatRateBp: 0 });
+    });
+
+    it('M1: a credit note cannot be deleted or renumbered or changed; only the SEF columns move', async () => {
+      const { inv } = await seed(1000);
+      const res = await credit(fin, inv.invoiceId, { amountMinor: 400, reason: 'a' });
+      const id = res.body.id as string;
+      await expect(db.execute(sql`DELETE FROM credit_note WHERE id = ${id}`)).rejects.toThrow();
+      await expect(db.execute(sql`UPDATE credit_note SET number = '2099-K00001' WHERE id = ${id}`)).rejects.toThrow();
+      await expect(db.execute(sql`UPDATE credit_note SET amount_minor = 1, net_minor = 1 WHERE id = ${id}`)).rejects.toThrow();
+      await expect(db.execute(sql`UPDATE credit_note SET reason = 'x' WHERE id = ${id}`)).rejects.toThrow();
+      await db.execute(sql`UPDATE credit_note SET sef_error = 'x' WHERE id = ${id}`);
+      expect(await rowsOf('credit_note')).toBe(1);
+      expect((await q<{ number: string }>(sql`SELECT number FROM credit_note WHERE id = ${id}`))[0].number).toBe(res.body.number);
+    });
+
+    it.each(['pending', 'sending', 'failed'] as const)('M5: an invoice whose SEF status is %s gets a not_applicable credit note and nothing is sent', async (sefStatus) => {
+      const sent = stubSef();
+      const { inv } = await seed(1000, { sefStatus });
+      const res = await credit(fin, inv.invoiceId, { amountMinor: 400, reason: 'a' });
+      expect(res.status).toBe(201);
+      expect(res.body).toMatchObject({ sefStatus: 'not_applicable', sefError: null });
+      expect(sent).toHaveLength(0);
+      const [a] = await q<{ after: Record<string, unknown> }>(sql`SELECT after FROM audit_event WHERE action = 'credit_note.issue'`);
+      expect(a.after.sefSkipped).toBe(`invoice sef_status ${sefStatus}`);
+    });
+
+    it('T6: a credit that spans two payments releases the newest first, reduces the older one, and the invoice stays paid', async () => {
+      const { b, inv } = await seed(1000);
+      const older = await pay(b, 600, inv.invoiceId);
+      const newer = await pay(b, 400, inv.invoiceId);
+      expect([older.status, newer.status]).toEqual([201, 201]);
+      expect(await status(inv.invoiceId)).toBe('paid');
+      expect((await credit(fin, inv.invoiceId, { amountMinor: 700, reason: 'Delimicno' })).status).toBe(201);
+      expect(await paymentCredit(newer.body.id)).toBe(400);
+      expect(await paymentCredit(older.body.id)).toBe(300);
+      expect(await invoice(inv.invoiceId)).toMatchObject({ status: 'paid', paidMinor: 300, creditedMinor: 700 });
+      expect(await n(sql`SELECT count(*) AS n FROM payment_allocation`)).toBe(1);
+    });
+
+    it('T6: credit, then reversal of the remaining payment reopens the invoice at the reduced amount', async () => {
+      const { b, inv } = await seed(1000);
+      const paid = await pay(b, 1000, inv.invoiceId);
+      expect((await credit(fin, inv.invoiceId, { amountMinor: 300, reason: 'a' })).status).toBe(201);
+      const rev = await http().post(`/admin/v1/payments/${paid.body.id}/reverse`).set('Authorization', `Bearer ${fin.token}`).set('X-TOTP', await totpFor(fin.op.totpSecret)).send({ reason: 'x' });
+      expect(rev.status).toBe(200);
+      expect(await invoice(inv.invoiceId)).toMatchObject({ status: 'issued', paidMinor: 0, creditedMinor: 300 });
+    });
+
+    it('L5: a credit note that completes a payment on a cancelled subscription writes subscription.extend_skipped', async () => {
+      const b = await seedBillable(db, { status: 'cancelled', periodEnd: new Date(Date.now() + 2 * DAY) });
+      const inv = await seedIssuedInvoice(db, { subscriptionId: b.subscriptionId, totalMinor: 1000 });
+      expect((await pay(b, 600, inv.invoiceId)).status).toBe(201);
+      expect((await credit(fin, inv.invoiceId, { amountMinor: 400, reason: 'a' })).status).toBe(201);
+      expect(await status(inv.invoiceId)).toBe('paid');
+      expect(await n(sql`SELECT count(*) AS n FROM audit_event WHERE action = 'subscription.extend_skipped'`)).toBe(1);
+    });
+
+    it('L5: fully crediting a paid invoice says in the audit that the period was not rolled back', async () => {
+      const { b, inv } = await seed(1000);
+      await pay(b, 1000, inv.invoiceId);
+      await credit(fin, inv.invoiceId, { amountMinor: 1000, reason: 'a' });
+      const [a] = await q<{ after: Record<string, unknown> }>(sql`SELECT after FROM audit_event WHERE action = 'credit_note.issue'`);
+      expect(a.after.note).toBe('period not rolled back');
+    });
+
+    it('L1: an upper-case client id on a payment with allocations is not a client_mismatch', async () => {
+      const { b, inv } = await seed(1000);
+      const res = await http()
+        .post('/admin/v1/payments')
+        .set('Authorization', `Bearer ${fin.token}`)
+        .send({ clientId: b.clientId.toUpperCase(), amountMinor: 1000, currency: 'RSD', receivedOn: await today(), allocations: [{ invoiceId: inv.invoiceId, amountMinor: 1000 }] });
+      expect(res.status).toBe(201);
+    });
   });
 
   it('lists and reads credit notes (client.read), filtered by invoice', async () => {

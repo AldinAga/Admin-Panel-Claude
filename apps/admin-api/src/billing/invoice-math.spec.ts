@@ -1,4 +1,29 @@
-import { vatOf } from './invoice-math';
+import { creditVatOf, vatOf } from './invoice-math';
+
+describe('creditVatOf (credit note VAT share)', () => {
+  const inv = { total: 1200, vat: 200 };
+  it('is proportional to the invoice, half up', () => {
+    expect(creditVatOf(600, inv, { amount: 0, vat: 0 })).toBe(100);
+    expect(creditVatOf(100, inv, { amount: 0, vat: 0 })).toBe(17); // 16.67
+    expect(creditVatOf(1, inv, { amount: 0, vat: 0 })).toBe(0);
+  });
+  it('is zero for a non-payer invoice', () => {
+    expect(creditVatOf(600, { total: 1000, vat: 0 }, { amount: 0, vat: 0 })).toBe(0);
+  });
+  it('twelve credits of 100 add up to exactly the invoice VAT (the last one takes the remainder)', () => {
+    let amount = 0;
+    let vat = 0;
+    for (let i = 0; i < 12; i++) {
+      vat += creditVatOf(100, inv, { amount, vat });
+      amount += 100;
+    }
+    expect(vat).toBe(200);
+  });
+  it('never takes more VAT than the invoice has left', () => {
+    expect(creditVatOf(600, inv, { amount: 600, vat: 195 })).toBe(5);
+    expect(creditVatOf(100, inv, { amount: 900, vat: 200 })).toBe(0);
+  });
+});
 
 describe('vatOf (integer, half up)', () => {
   it.each([

@@ -9,6 +9,8 @@ import type { Actor } from '../operators/operators.service';
 import { ProviderError, type Page, type SefStatus } from './billing-state';
 import { BILLING_PROVIDERS } from './billing-tokens';
 import { nextCreditNoteNumber } from './credit-note-number';
+import { creditVatOf } from './invoice-math';
+import { auditPeriodKept } from './payment-posting';
 import { PROVIDER_TIMEOUT_MS, type Providers, withProviderTimeout } from './providers/providers';
 import { extendForPaidInvoice } from './subscription-extension';
 
@@ -22,6 +24,10 @@ export interface CreditNoteView {
   invoiceNumber: string;
   clientId: string;
   amountMinor: number;
+  // The gross amount split into tax base and VAT, as SEF needs it (proportional to the invoice).
+  netMinor: number;
+  vatMinor: number;
+  vatRateBp: number;
   currency: 'RSD';
   reason: string;
   sefStatus: SefStatus;
@@ -38,6 +44,9 @@ type Row = {
   invoice_number: string;
   client_id: string;
   amount_minor: string;
+  net_minor: string;
+  vat_minor: string;
+  vat_rate_bp: number;
   currency: 'RSD';
   reason: string;
   sef_status: SefStatus;
@@ -49,7 +58,7 @@ type Row = {
 };
 
 const SELECT: SQL = sql`
-  SELECT n.id, n.number, n.invoice_id, i.number AS invoice_number, n.client_id, n.amount_minor::text AS amount_minor, n.currency, n.reason,
+  SELECT n.id, n.number, n.invoice_id, i.number AS invoice_number, n.client_id, n.amount_minor::text AS amount_minor, n.net_minor::text AS net_minor, n.vat_minor::text AS vat_minor, n.vat_rate_bp, n.currency, n.reason,
          n.sef_status, n.sef_id, n.sef_error, n.created_by,
          to_char(n.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at, n.created_at::text AS ts
   FROM credit_note n JOIN invoice i ON i.id = n.invoice_id`;
@@ -61,6 +70,9 @@ const viewOf = (r: Row): CreditNoteView => ({
   invoiceNumber: r.invoice_number,
   clientId: r.client_id,
   amountMinor: safe(r.amount_minor),
+  netMinor: safe(r.net_minor),
+  vatMinor: safe(r.vat_minor),
+  vatRateBp: r.vat_rate_bp,
   currency: r.currency,
   reason: r.reason,
   sefStatus: r.sef_status,
@@ -136,8 +148,8 @@ export class CreditNotesService {
   // F9 and a reversal lock payment -> invoice, so taking a payment lock here would invert that order. Allocation
   // rows of an invoice are only written under its invoice lock, which is what protects the release below.
   private async issue(tx: Tx, invoiceId: string, amount: number, reason: string, actor: Actor): Promise<{ id: string; sefStatus: SefStatus }> {
-    const locked = await tx.execute<{ status: string; currency: string; client_id: string; subscription_id: string; sef_status: SefStatus; number: string }>(sql`
-      SELECT status, currency, client_id, subscription_id, sef_status, number FROM invoice WHERE id = ${invoiceId}::uuid FOR UPDATE`);
+    const locked = await tx.execute<{ status: string; currency: string; client_id: string; subscription_id: string; sef_status: SefStatus; number: string; vat_rate_bp: number }>(sql`
+      SELECT status, currency, client_id, subscription_id, sef_status, number, vat_rate_bp FROM invoice WHERE id = ${invoiceId}::uuid FOR UPDATE`);
     const inv = locked.rows[0];
     if (!inv) throw invoiceMissing();
     if (inv.status === 'void') throw new DomainError('invoice_void', 'Faktura je stornirana; knjižno odobrenje se ne izdaje.', 409);
@@ -145,8 +157,9 @@ export class CreditNotesService {
     await tx.execute(sql`SELECT id FROM subscription WHERE id = ${inv.subscription_id}::uuid FOR NO KEY UPDATE`);
 
     // A separate statement: it sees a credit or payment that committed while we waited for the lock.
-    const { rows } = await tx.execute<{ total: string; credited: string; paid: string }>(sql`
-      SELECT i.total_minor::text AS total, i.credited_minor::text AS credited,
+    const { rows } = await tx.execute<{ total: string; credited: string; paid: string; vat: string; vat_credited: string }>(sql`
+      SELECT i.total_minor::text AS total, i.credited_minor::text AS credited, i.vat_minor::text AS vat,
+             coalesce((SELECT sum(c.vat_minor) FROM credit_note c WHERE c.invoice_id = i.id), 0)::text AS vat_credited,
              coalesce((SELECT sum(a.amount_minor) FROM payment_allocation a JOIN payment p ON p.id = a.payment_id
                        WHERE a.invoice_id = i.id AND p.status = 'posted'), 0)::text AS paid
       FROM invoice i WHERE i.id = ${invoiceId}::uuid`);
@@ -157,11 +170,17 @@ export class CreditNotesService {
       throw new DomainError('over_credit', `Iznos prelazi preostali iznos za odobrenje (${total - credited} para).`, 409);
     }
 
+    const vat = creditVatOf(amount, { total, vat: safe(rows[0].vat) }, { amount: credited, vat: safe(rows[0].vat_credited) });
+    const net = amount - vat;
+
     const { number } = await nextCreditNoteNumber(tx);
-    const sefStatus: SefStatus = inv.sef_status === 'not_applicable' ? 'not_applicable' : 'pending';
+    // SEF holds a credit document only for an invoice it holds. An invoice that is still pending, sending or failed
+    // there (or never goes there) gets no SEF credit note; the audit entry records why.
+    // shortcut: such a note is not sent later if the invoice reaches SEF afterwards; upgrade with the real adapter.
+    const sefStatus: SefStatus = inv.sef_status === 'sent' ? 'pending' : 'not_applicable';
     const ins = await tx.execute<{ id: string }>(sql`
-      INSERT INTO credit_note (number, invoice_id, client_id, reason, amount_minor, currency, sef_status, created_by)
-      VALUES (${number}::text, ${invoiceId}::uuid, ${inv.client_id}::uuid, ${reason}::text, ${amount}::bigint, 'RSD', ${sefStatus}::text, ${actor.id}::uuid)
+      INSERT INTO credit_note (number, invoice_id, client_id, reason, amount_minor, net_minor, vat_minor, vat_rate_bp, currency, sef_status, created_by)
+      VALUES (${number}::text, ${invoiceId}::uuid, ${inv.client_id}::uuid, ${reason}::text, ${amount}::bigint, ${net}::bigint, ${vat}::bigint, ${inv.vat_rate_bp}::integer, 'RSD', ${sefStatus}::text, ${actor.id}::uuid)
       RETURNING id`);
     const noteId = ins.rows[0].id;
 
@@ -196,7 +215,7 @@ export class CreditNotesService {
       // What the client already paid now covers the reduced invoice: it is paid, and the period follows (B10).
       statusAfter = 'paid';
       await tx.execute(sql`UPDATE invoice SET status = 'paid', paid_at = now() WHERE id = ${invoiceId}::uuid AND status = 'issued'`);
-      await extendForPaidInvoice(tx, invoiceId, actor);
+      if (!(await extendForPaidInvoice(tx, invoiceId, actor))) await auditPeriodKept(tx, invoiceId, actor);
     }
 
     await audit.record(tx, {
@@ -206,21 +225,24 @@ export class CreditNotesService {
       entityType: 'credit_note',
       entityId: noteId,
       before: { invoiceStatus: inv.status, creditedMinor: credited, paidMinor: paid },
-      after: { number, invoiceId, invoiceNumber: inv.number, amountMinor: amount, reason, invoiceStatus: statusAfter, creditedMinor: creditedAfter, paidMinor: paidAfter, releasedToClientCreditMinor: released },
+      after: { number, invoiceId, invoiceNumber: inv.number, amountMinor: amount, netMinor: net, vatMinor: vat, vatRateBp: inv.vat_rate_bp, reason, invoiceStatus: statusAfter, creditedMinor: creditedAfter, paidMinor: paidAfter, releasedToClientCreditMinor: released, ...(sefStatus === 'not_applicable' && inv.sef_status !== 'not_applicable' ? { sefSkipped: `invoice sef_status ${inv.sef_status}` } : {}), ...(inv.status === 'paid' && statusAfter === 'credited' ? { note: 'period not rolled back' } : {}) },
       ip: actor.ip,
     });
     return { id: noteId, sefStatus };
   }
 
-  // shortcut: one attempt right after the commit; no retry endpoint, no worker, no sweep of rows stuck in
-  // `sending`. Upgrade when a real SEF adapter exists (then it needs the same retry and outcome_unknown rules as invoices).
+  // shortcut: one attempt right after the commit; no retry endpoint, no worker, no sweep of rows stuck in `pending`
+  // (crash before the claim) or `sending` (crash after it), and a `failed` note is not retried. The invoice is already
+  // `credited` and any money already released, so for a real SEF this is a hole. Must be closed before BILLING_SEF_MODE
+  // `on` runs against a real adapter: reuse failStaleSending / claimDeliveries from ./delivery and treat a stale
+  // `sending` as outcome_unknown, exactly like invoices. Harmless with the Noop adapter (it always fails closed).
   private async sendToSef(noteId: string): Promise<void> {
     try {
-      const claim = await this.db.execute<{ number: string; amount: string; reason: string; invoice_number: string; stamp: string }>(sql`
+      const claim = await this.db.execute<{ number: string; amount: string; net: string; vat: string; vat_rate_bp: number; reason: string; invoice_number: string; stamp: string }>(sql`
         UPDATE credit_note n SET sef_status = 'sending', sef_claimed_at = clock_timestamp()
         FROM invoice i
         WHERE n.id = ${noteId}::uuid AND n.sef_status = 'pending' AND i.id = n.invoice_id
-        RETURNING n.number, n.amount_minor::text AS amount, n.reason, i.number AS invoice_number, n.sef_claimed_at::text AS stamp`);
+        RETURNING n.number, n.amount_minor::text AS amount, n.net_minor::text AS net, n.vat_minor::text AS vat, n.vat_rate_bp, n.reason, i.number AS invoice_number, n.sef_claimed_at::text AS stamp`);
       const c = claim.rows[0];
       if (!c) return;
       let sefId: string | null = null;
@@ -228,7 +250,7 @@ export class CreditNotesService {
       try {
         const send = this.providers.sef.sendCreditNote?.bind(this.providers.sef);
         if (!send) throw new ProviderError('sef_not_configured');
-        sefId = (await withProviderTimeout(send({ id: noteId, number: c.number, amountMinor: safe(c.amount), currency: 'RSD', reason: c.reason, invoiceNumber: c.invoice_number }), PROVIDER_TIMEOUT_MS)).sefId;
+        sefId = (await withProviderTimeout(send({ id: noteId, number: c.number, amountMinor: safe(c.amount), netMinor: safe(c.net), vatMinor: safe(c.vat), vatRateBp: c.vat_rate_bp, currency: 'RSD', reason: c.reason, invoiceNumber: c.invoice_number }), PROVIDER_TIMEOUT_MS)).sefId;
       } catch (err) {
         // A plain error (socket reset, parse failure) may come after SEF took the request.
         error = err instanceof ProviderError ? err.code : 'outcome_unknown';

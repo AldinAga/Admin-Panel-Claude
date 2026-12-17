@@ -81,6 +81,9 @@ export async function seedIssuedInvoice(
     // YYYY-MM-DD; default is the Belgrade date of the period start.
     dueDate?: string;
     status?: 'issued' | 'paid' | 'void';
+    // Part of totalMinor that is VAT at vatRateBp (a VAT payer's invoice); default is a non-payer: no VAT.
+    vatMinor?: number;
+    vatRateBp?: number;
   },
 ): Promise<{ invoiceId: string; number: string; reference: string }> {
   const seq = await nextFixtureSeq(db);
@@ -95,7 +98,7 @@ export async function seedIssuedInvoice(
         SELECT ${number}::text, ${reference}::text, s.client_id, s.id, s.current_period_end, s.current_period_end + interval '1 month',
                (now() AT TIME ZONE 'Europe/Belgrade')::date,
                coalesce(${opts.dueDate ?? null}::date, (s.current_period_end AT TIME ZONE 'Europe/Belgrade')::date),
-               ${opts.currency ?? 'RSD'}::text, 0, 'fixture', ${opts.totalMinor}::bigint, 0, ${opts.totalMinor}::bigint, ${status}::text,
+               ${opts.currency ?? 'RSD'}::text, ${opts.vatRateBp ?? 0}::integer, 'fixture', ${opts.totalMinor - (opts.vatMinor ?? 0)}::bigint, ${opts.vatMinor ?? 0}::bigint, ${opts.totalMinor}::bigint, ${status}::text,
                CASE WHEN ${status}::text = 'paid' THEN now() END, CASE WHEN ${status}::text = 'void' THEN now() END,
                CASE WHEN ${status}::text = 'void' THEN 'fixture' END,
                '{"name":"Kupac"}'::jsonb, '{"name":"Prodavac"}'::jsonb, ${sef}::text, 'not_applicable'

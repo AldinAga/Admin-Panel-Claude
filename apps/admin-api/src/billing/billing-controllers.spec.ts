@@ -4,11 +4,12 @@ import { routesMissingPermission, routesWithoutGuard } from '../operators/permis
 import { BankImportsController } from './bank-imports.controller';
 import { BankLinePostingController } from './bank-line-posting.controller';
 import { ClientBillingController } from './client-billing.controller';
+import { CreditNotesController } from './credit-notes.controller';
 import { InvoiceDeliveryController } from './invoice-delivery.controller';
 import { InvoicesController } from './invoices.controller';
 import { PaymentsController } from './payments.controller';
 
-const CONTROLLERS = [BankImportsController, BankLinePostingController, ClientBillingController, InvoiceDeliveryController, InvoicesController, PaymentsController];
+const CONTROLLERS = [BankImportsController, BankLinePostingController, ClientBillingController, CreditNotesController, InvoiceDeliveryController, InvoicesController, PaymentsController];
 
 describe('billing controllers metadata', () => {
   it.each(CONTROLLERS.map((c) => [c.name, c] as const))('%s has the operator guard and a permission on every route', (_name, controller) => {

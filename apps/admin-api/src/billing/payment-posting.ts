@@ -69,7 +69,7 @@ async function lockInvoices(tx: Tx, ids: string[]): Promise<void> {
 
 // F7: a paid invoice that leaves the subscription period alone (cancelled subscription, or the period already
 // reaches the invoice's end) is written down, so "paid but nothing extended" can be explained afterwards.
-async function auditPeriodKept(tx: Tx, invoiceId: string, actor: Actor): Promise<void> {
+export async function auditPeriodKept(tx: Tx, invoiceId: string, actor: Actor): Promise<void> {
   const { rows } = await tx.execute<{ id: string; status: string; current_period_end: Date; invoice_period_end: Date }>(sql`
     SELECT s.id, s.status, s.current_period_end, i.period_end AS invoice_period_end
     FROM invoice i JOIN subscription s ON s.id = i.subscription_id WHERE i.id = ${invoiceId}::uuid`);
@@ -200,7 +200,7 @@ export async function postPayment(tx: Tx, input: PostPaymentInput, actor: Actor)
     for (const a of allocations) {
       const inv = state.get(a.invoiceId)!;
       if (inv.status === 'void') throw new DomainError('invoice_not_open', 'Faktura je stornirana.', 422);
-      if (inv.client_id !== input.clientId) throw new DomainError('client_mismatch', 'Faktura pripada drugom klijentu.', 422);
+      if (inv.client_id !== input.clientId.toLowerCase()) throw new DomainError('client_mismatch', 'Faktura pripada drugom klijentu.', 422);
       if (inv.currency !== currency) throw new DomainError('currency_mismatch', 'Valuta uplate se ne poklapa sa valutom fakture.', 422);
       // A paid invoice has open amount 0 whatever its allocations add up to (a reversal reopens it explicitly).
       const open = inv.status === 'paid' ? 0 : Math.max(0, safeInt(inv.total_minor) - safeInt(inv.paid_minor));
