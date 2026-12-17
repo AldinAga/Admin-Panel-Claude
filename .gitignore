@@ -7,3 +7,6 @@ coverage/
 !.env.test.example
 .keys*/
 .superpowers/
+
+playwright-report/
+test-results/

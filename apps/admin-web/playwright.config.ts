@@ -17,7 +17,8 @@ export default defineConfig({
   // The flow waits for fresh TOTP steps (up to ~30 s) and for the outbox worker; the default 30 s is too tight.
   timeout: 240_000,
   expect: { timeout: 15_000 },
-  reporter: [['list']],
+  // CI also writes the HTML report that the e2e job uploads when the suite fails.
+  reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : [['list']],
   use: {
     baseURL: `http://localhost:${E2E_PORTS.web}`,
     trace: 'retain-on-failure',
