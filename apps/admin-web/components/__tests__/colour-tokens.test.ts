@@ -36,7 +36,7 @@ describe('stylesheet accessibility rules', () => {
   });
 
   it('forced-colors gives nav links and dock actions a visible border', () => {
-    const forced = css.slice(css.indexOf('@media (forced-colors: active) {\n  .modal-backdrop'));
+    const forced = css.slice(css.indexOf('@media (forced-colors: active) {'));
     expect(forced).toMatch(/\.nav-link,\s*\.dock-action \{\s*border: 1px solid ButtonText;/);
   });
 });

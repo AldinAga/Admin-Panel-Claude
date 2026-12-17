@@ -57,8 +57,29 @@ describe('theme mode', () => {
     root().removeAttribute('data-theme');
   });
 
-  it('defaults to system: no data-theme, class follows the OS', () => {
+  it('defaults to light even when the OS prefers dark', () => {
     stubSystemTheme(true);
+    render(
+      <ThemeProvider>
+        <Probe />
+      </ThemeProvider>
+    );
+    expect(screen.getByTestId('state')).toHaveTextContent('light/light');
+    expect(root()).not.toHaveClass('dark');
+    expect(root()).toHaveAttribute('data-theme', 'light');
+  });
+
+  it('follows the OS only after system is chosen, and remembers that across a reload', async () => {
+    stubSystemTheme(true);
+    const first = render(
+      <ThemeProvider>
+        <Probe />
+      </ThemeProvider>
+    );
+    await userEvent.click(screen.getByText('sys'));
+    expect(screen.getByTestId('state')).toHaveTextContent('system/dark');
+    first.unmount();
+    root().className = '';
     render(
       <ThemeProvider>
         <Probe />
@@ -66,7 +87,6 @@ describe('theme mode', () => {
     );
     expect(screen.getByTestId('state')).toHaveTextContent('system/dark');
     expect(root()).toHaveClass('dark');
-    expect(root()).not.toHaveAttribute('data-theme');
   });
 
   it('light and dark set data-theme and are remembered under lg-theme; system clears it', async () => {
@@ -106,6 +126,7 @@ describe('theme mode', () => {
 
   it('applies an OS theme change live while the mode is system', () => {
     const os = stubSystemTheme(false);
+    window.localStorage.setItem('lg-theme', 'system');
     render(
       <ThemeProvider>
         <Probe />
@@ -165,13 +186,13 @@ describe('header theme switch', () => {
     expect(window.localStorage.getItem('lg-theme')).toBe('light');
   });
 
-  it('starts dark when the OS prefers dark and nothing is stored', () => {
+  it('starts light when the OS prefers dark and nothing is stored', () => {
     stubSystemTheme(true);
     render(
       <ThemeProvider>
         <DashboardHeader />
       </ThemeProvider>
     );
-    expect(root()).toHaveClass('dark');
+    expect(root()).not.toHaveClass('dark');
   });
 });

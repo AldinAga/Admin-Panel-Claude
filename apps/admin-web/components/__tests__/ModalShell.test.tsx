@@ -115,6 +115,8 @@ describe('theme change while a TOTP dialog is open', () => {
   it('survives the operating system flipping its colour scheme in Sistem mode', async () => {
     const user = userEvent.setup();
     const onCancel = setup();
+    // Light is the default; the OS is only followed once Sistem is chosen.
+    await user.click(screen.getByRole('radio', { name: 'Prati sistem' }));
     await user.type(screen.getByLabelText(/kod iz aplikacije/i), '4567');
     act(() => {
       osDark = true;

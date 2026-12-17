@@ -43,7 +43,7 @@ function PaymentBody({ payment }: { payment: Payment }) {
 
   return (
     <div className="space-y-4">
-      <div className="toolbar">
+      <div className="toolbar toolbar-start">
         <StatusBadge status={payment.status} />
         {payment.source === 'bank_import' && payment.bankLineId && <span className="text-sm text-soft">Proknjiženo iz bankovnog izvoda.</span>}
         {can(me, 'invoice.write') && payment.status === 'posted' && payment.amountMinor > payment.allocatedMinor && (
@@ -52,7 +52,7 @@ function PaymentBody({ payment }: { payment: Payment }) {
           </button>
         )}
         {can(me, 'invoice.write') && payment.status === 'posted' && (
-          <button type="button" onClick={() => setReversing(true)} className="btn-glass-danger">
+          <button type="button" onClick={() => setReversing(true)} className="btn-glass-danger toolbar-push">
             Poništi uplatu
           </button>
         )}
@@ -74,7 +74,7 @@ function PaymentBody({ payment }: { payment: Payment }) {
               <thead>
                 <tr>
                   <th scope="col">Faktura</th>
-                  <th scope="col" className="text-right">Iznos</th>
+                  <th scope="col" className="num">Iznos</th>
                 </tr>
               </thead>
               <tbody>
@@ -85,7 +85,7 @@ function PaymentBody({ payment }: { payment: Payment }) {
                         {a.invoiceNumber}
                       </Link>
                     </td>
-                    <td className="text-right tabular-nums">{money(a.amountMinor)}</td>
+                    <td className="num tabular">{money(a.amountMinor)}</td>
                   </tr>
                 ))}
               </tbody>

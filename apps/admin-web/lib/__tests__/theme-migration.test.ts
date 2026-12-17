@@ -30,7 +30,7 @@ describe('getStoredMode: the old `theme` key', () => {
 
   it('ignores (and removes) an old value that is not a theme mode', () => {
     window.localStorage.setItem(OLD_KEY, 'purple');
-    expect(getStoredMode()).toBe('system');
+    expect(getStoredMode()).toBe('light');
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBeNull();
     expect(window.localStorage.getItem(OLD_KEY)).toBeNull();
   });
@@ -43,14 +43,14 @@ describe('getStoredMode: the old `theme` key', () => {
     expect(getStoredMode()).toBe('light');
   });
 
-  it('follows the OS instead of throwing when storage is blocked', () => {
+  it('stays light instead of throwing when storage is blocked', () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('blocked');
     });
-    expect(getStoredMode()).toBe('system');
+    expect(getStoredMode()).toBe('light');
   });
 
-  it('follows the OS instead of throwing when only the migration write fails', () => {
+  it('does not throw when only the migration write fails', () => {
     window.localStorage.setItem(OLD_KEY, 'dark');
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('quota');

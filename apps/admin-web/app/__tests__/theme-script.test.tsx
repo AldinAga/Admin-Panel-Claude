@@ -28,15 +28,24 @@ describe('theme-script (pre-hydration)', () => {
     root().style.colorScheme = '';
   });
 
-  it('with nothing stored follows the OS and leaves data-theme absent', () => {
+  it('with nothing stored is light even when the OS prefers dark', () => {
     stubSystem(true);
+    runScript();
+    expect(root()).not.toHaveClass('dark');
+    expect(root()).toHaveAttribute('data-theme', 'light');
+    expect(root().style.colorScheme).toBe('light');
+  });
+
+  it('stored "system" follows the OS and leaves data-theme absent', () => {
+    stubSystem(true);
+    window.localStorage.setItem('lg-theme', 'system');
     runScript();
     expect(root()).toHaveClass('dark');
     expect(root()).not.toHaveAttribute('data-theme');
     expect(root().style.colorScheme).toBe('dark');
   });
 
-  it('treats stored "system" like nothing stored', () => {
+  it('stored "system" on a light OS stays light', () => {
     stubSystem(false);
     window.localStorage.setItem('lg-theme', 'system');
     runScript();
@@ -57,7 +66,8 @@ describe('theme-script (pre-hydration)', () => {
     stubSystem(false);
     window.localStorage.setItem('lg-theme', 'purple');
     runScript();
-    expect(root()).not.toHaveAttribute('data-theme');
+    expect(root()).not.toHaveClass('dark');
+    expect(root()).toHaveAttribute('data-theme', 'light');
   });
 });
 
@@ -78,6 +88,13 @@ describe('theme-script: the pre-redesign `theme` key', () => {
   });
 
   it('never overrides lg-theme, including an explicit system choice', () => {
+    stubSystem(true);
+    window.localStorage.setItem('lg-theme', 'system');
+    window.localStorage.setItem('theme', 'light');
+    runScript();
+    expect(root()).toHaveClass('dark');
+    expect(root()).not.toHaveAttribute('data-theme');
+    root().className = '';
     stubSystem(false);
     window.localStorage.setItem('lg-theme', 'system');
     window.localStorage.setItem('theme', 'dark');
@@ -90,6 +107,6 @@ describe('theme-script: the pre-redesign `theme` key', () => {
     stubSystem(false);
     window.localStorage.setItem('theme', 'purple');
     runScript();
-    expect(root()).not.toHaveAttribute('data-theme');
+    expect(root()).toHaveAttribute('data-theme', 'light');
   });
 });

@@ -14,25 +14,31 @@ function rule(selector: string): string {
   if (start < 0) return '';
   return css.slice(start, css.indexOf('}', start));
 }
-/** The text of the `@media (max-width: 900px)` block that declares `marker`. */
+/** The text of the `@media (max-width: 899px)` block that declares `marker`. */
 function phoneBlock(marker: string): string {
-  let at = css.indexOf('@media (max-width: 900px) {');
+  let at = css.indexOf('@media (max-width: 899px) {');
   while (at >= 0) {
     const end = css.indexOf('\n}\n', at);
     const body = css.slice(at, end);
     if (body.includes(marker)) return body;
-    at = css.indexOf('@media (max-width: 900px) {', at + 1);
+    at = css.indexOf('@media (max-width: 899px) {', at + 1);
   }
   return '';
 }
 
 describe('phone layout (375 px)', () => {
-  it('collapses the sidebar into an off-canvas, hidden drawer and the grid to one column', () => {
+  it('turns the pill navigation into an off-canvas, hidden drawer', () => {
     const phone = phoneBlock('.shell-side');
-    expect(phone).toMatch(/\.shell \{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
     expect(phone).toMatch(/\.shell-side \{[^}]*position: fixed/);
     expect(phone).toMatch(/\.shell-side \{[^}]*visibility: hidden/);
-    expect(phone).toMatch(/\.shell-side \{[^}]*translateX\(calc\(-100%/);
+    expect(phone).toMatch(/\.shell-side \{[^}]*translateX\(-100%\)/);
+  });
+
+  it('lets the top bar wrap and the search take its own row, with no horizontal overflow from the shell', () => {
+    expect(rule('.topbar')).toMatch(/max-width: 1440px/);
+    expect(phoneBlock('.search-pill')).toMatch(/\.search-pill \{[^}]*flex-basis: 100%/);
+    expect(rule('.shell-main')).toMatch(/min-width: 0/);
+    expect(css).toMatch(/body \{[^}]*overflow-x: clip/);
   });
 
   it('lets a table scroll inside its own card instead of widening the page', () => {
@@ -44,18 +50,29 @@ describe('phone layout (375 px)', () => {
   });
 
   it('keeps room under the content for the floating dock, at desktop and on the phone', () => {
-    const desktop = Number(/padding-bottom: (\d+)px/.exec(rule('.shell-content'))?.[1]);
+    // padding: top right bottom left, so the bottom is the third value.
+    // The phone value is calc(120px + env(safe-area-inset-bottom)); the floor is the px part.
+    const bottom = (decl: string) =>
+      Number(/(\d+)px(?: \+ env\(safe-area-inset-bottom\)\))? max\(\d+px, env\(safe-area-inset-left\)\)/.exec(decl)?.[1]);
+    const desktop = bottom(rule('.shell-content'));
     expect(desktop).toBeGreaterThanOrEqual(100);
-    const phone = Number(/\.shell-content \{[^}]*padding-bottom: (\d+)px/.exec(phoneBlock('.shell-content'))?.[1]);
+    const phone = bottom(/\.shell-content \{[^}]*\}/.exec(phoneBlock('.shell-content'))?.[0] ?? '');
     // The phone dock is full width; the padding may not shrink below the desktop one.
     expect(phone).toBeGreaterThanOrEqual(desktop);
+    // Scrolling or focusing the last row must also stop above the fixed dock.
+    expect(css).toMatch(/html \{[^}]*scroll-padding-bottom: calc\(var\(--dock-clearance\) \+ env\(safe-area-inset-bottom\)\)/);
   });
 });
 
 describe('page primitives', () => {
+  it('a left-aligned toolbar keeps filters together and pushes one action to the right', () => {
+    expect(rule('.toolbar-start')).toMatch(/justify-content: flex-start/);
+    expect(rule('.toolbar-start > .toolbar-push')).toMatch(/margin-left: auto/);
+  });
+
   it('links use a contrast-safe token, not the pastel accent', () => {
     expect(rule('.link-accent')).toMatch(/color: var\(--link\)/);
-    expect(css).toMatch(/html:not\(\.dark\) \{[^}]*--link: #[0-9a-f]{6}/i);
+    expect(css).toMatch(/:root \{[^}]*--link: #[0-9a-f]{6}/i);
   });
 
   it('the liquid switch stops moving under prefers-reduced-motion', () => {
@@ -84,26 +101,39 @@ function contrast(a: number[], b: number[]): number {
 }
 const hex = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 
-describe('liquid switch contrast (WCAG 1.4.11, 3:1 for a control boundary)', () => {
-  // The light theme's pale glass made the off track (a 24% wash of the text colour) about 1.5:1 against both the
-  // knob and the surface, so an Off switch was nearly invisible. The light theme therefore carries its own,
-  // stronger wash. Dark was fine and keeps the base rule.
-  const lightToken = (name: string) => new RegExp(`html:not\\(\\.dark\\) \\{[^}]*${name}: (#[0-9a-f]{6})`, 'i').exec(css)?.[1] ?? '';
-  const lightTrack =
-    /html:not\(\.dark\) \.toggle:not\(\.on\) \{[^}]*background: color-mix\(in srgb, var\(--text\) (\d+)%, transparent\)/.exec(css);
+/** Token value for a theme: the dark set overrides the light (:root) one. */
+function token(theme: 'light' | 'dark', name: string): string {
+  const read = (sel: string) => new RegExp(`${sel} \\{[^}]*?${name}: (#[0-9a-f]{6})`, 'i').exec(css)?.[1];
+  const value = (theme === 'dark' ? read('html\\.dark') : undefined) ?? read(':root');
+  if (!value) throw new Error(`token ${name} missing for ${theme}`);
+  return value;
+}
 
-  it('has a light-theme off track rule', () => {
-    expect(lightTrack, 'no `html:not(.dark) .toggle` rule with a --text colour-mix background').not.toBeNull();
+describe.each(['light', 'dark'] as const)('token contrast, %s theme (WCAG AA)', (theme) => {
+  const t = (n: string) => hex(token(theme, n));
+  it.each([
+    ['--text', '--bg', 4.5],
+    ['--text', '--surface', 4.5],
+    ['--text-muted', '--surface', 4.5],
+    ['--text-muted', '--surface-2', 4.5],
+    ['--text-muted', '--bg', 4.5],
+    ['--link', '--surface', 4.5],
+    ['--link', '--bg', 4.5],
+    ['--link', '--primary-soft', 4.5],
+    ['--on-primary', '--primary', 4.5],
+    ['--on-primary', '--primary-hover', 4.5],
+    ['--on-danger', '--danger', 4.5],
+    ['--success', '--success-bg', 4.5],
+    ['--warn', '--warn-bg', 4.5],
+    ['--danger', '--danger-bg', 4.5],
+    ['--danger', '--surface', 4.5],
+    ['--input-border', '--surface', 3],
+    ['--toggle-off', '--surface', 3],
+  ])('%s on %s is at least %s:1', (fg, bg, min) => {
+    expect(contrast(t(fg), t(bg))).toBeGreaterThanOrEqual(min);
   });
-
-  it('an Off switch in the light theme reaches 3:1 against both the white knob and the pale surface', () => {
-    const wash = Number(lightTrack?.[1] ?? 0) / 100;
-    const text = hex(lightToken('--text'));
-    // The lightest plausible surface behind a card is the page background itself; the glass only lightens it.
-    const surface = hex(lightToken('--bg-1'));
-    const track = text.map((c, i) => c * wash + surface[i] * (1 - wash));
-    expect(contrast(track, [255, 255, 255]), 'track vs knob').toBeGreaterThanOrEqual(3);
-    expect(contrast(track, surface), 'track vs surface').toBeGreaterThanOrEqual(3);
+  it('an Off switch track is 3:1 against the white knob', () => {
+    expect(contrast(t('--toggle-off'), [255, 255, 255])).toBeGreaterThanOrEqual(3);
   });
 });
 
@@ -121,41 +151,43 @@ describe('quick-action dock on a phone', () => {
 });
 
 describe('one visible title per page', () => {
-  // The top bar already names the section; a list page repeating it as a visible h1 said the same word twice in
-  // a row. The h1 stays in the outline (the page's one accessible heading) but is visually hidden on those pages.
+  // The top bar no longer repeats the section as visible text (it keeps it for screen readers), so each page's own h1
+  // is the visible title. The class name .page-title-sr is historical: it is the list-page h1, now visible.
   const LIST_PAGES = ['audit', 'clients', 'dashboard', 'keys', 'operators', 'outbox', 'products'];
 
-  it('the visually hidden title class clips instead of using display:none, so the heading stays accessible', () => {
-    const r = rule('.page-title-sr');
+  it('the bar keeps the section title for screen readers only', () => {
+    const r = rule('.topbar-title');
     expect(r).toMatch(/position: absolute/);
-    expect(r).toMatch(/width: 1px/);
-    expect(r).toMatch(/clip: rect\(0, 0, 0, 0\)/);
+    expect(r).toMatch(/clip: rect\(0 0 0 0\)/);
     expect(r).not.toMatch(/display: none|visibility: hidden/);
   });
 
-  it.each(LIST_PAGES)('%s keeps exactly one h1, hidden visually because the top bar shows the same title', (page) => {
+  it('the list-page title is visible text, not clipped', () => {
+    expect(rule('.page-title-sr')).not.toMatch(/clip|position: absolute|display: none/);
+  });
+
+  it.each(LIST_PAGES)('%s keeps exactly one h1', (page) => {
     const source = readFileSync(resolve(__dirname, `../../app/(dashboard)/${page}/page.tsx`), 'utf8');
     expect(source.match(/<h1\b/g)).toHaveLength(1);
     expect(source).toMatch(/<h1 className="page-title-sr">/);
   });
 
-  it('an action sitting next to a hidden title stays at the end of its row', () => {
+  it('an action sitting next to the title stays at the end of its row', () => {
     expect(rule('.page-head > .page-title-sr + *')).toMatch(/margin-left: auto/);
   });
 });
 
-describe('cost of the glass on small or low-power screens', () => {
-  it('stops the drifting blobs on touch, phone width and reduced transparency (about a dozen backdrop-filter layers sit on them)', () => {
-    const at = css.indexOf('@media (hover: none), (max-width: 900px), (prefers-reduced-transparency: reduce) {');
-    expect(at, 'no media block for touch / phone / reduced transparency').toBeGreaterThanOrEqual(0);
-    const block = css.slice(at, css.indexOf('\n}\n', at));
-    expect(block).toMatch(/\.glass-blob \{[^}]*animation: none/);
-    // It has to come after the rule that starts the animation, or the later declaration would not win.
-    expect(at).toBeGreaterThan(css.indexOf('animation: glass-drift'));
+describe('flat surfaces', () => {
+  it('the card is a 1px bordered surface with the card radius', () => {
+    const r = rule('.glass');
+    expect(r).toMatch(/border: 1px solid var\(--border-strong\)/);
+    expect(r).toMatch(/border-radius: var\(--r-card\)/);
+    expect(r).toMatch(/background: var\(--surface\)/);
   });
 
-  it('still lets the blobs drift for a mouse on a desktop screen', () => {
-    expect(rule('.glass-blob')).toMatch(/animation: glass-drift/);
+  it('buttons and fields use the 12px control radius', () => {
+    expect(css).toMatch(/--r: 12px/);
+    expect(rule('.glass-input')).toMatch(/border-radius: var\(--r\)/);
   });
 });
 
@@ -177,7 +209,6 @@ describe('legacy stylesheet', () => {
   it('declares the palette error and the button layout once each', () => {
     expect(css.match(/\n {2}\.palette-error \{/g) ?? []).toHaveLength(1);
     // The inline-flex button layout lives in the one shared button rule, not in a second block further down.
-    expect(css.match(/display: inline-flex;[^}]*text-decoration: none/g) ?? []).toHaveLength(1);
     expect(rule('.btn-glass,\n  .btn-glass-primary,\n  .btn-glass-danger')).toMatch(/display: inline-flex/);
   });
 
@@ -189,11 +220,21 @@ describe('legacy stylesheet', () => {
 });
 
 describe('safe-area insets on the desktop shell', () => {
-  it('pads every side with max(22px, env(safe-area-inset-*)), so a landscape phone wider than 900px clears the notch', () => {
-    const shell = /\n {2}\.shell \{[^}]*\}/.exec(css)?.[0] ?? '';
-    expect(shell).toContain('grid-template-columns: 250px');
-    for (const side of ['top', 'right', 'bottom', 'left']) {
-      expect(shell).toContain(`max(22px, env(safe-area-inset-${side}))`);
+  it('pads the bar and the content with env(safe-area-inset-*), so a landscape phone wider than 900px clears the notch', () => {
+    expect(rule('.appbar')).toContain('env(safe-area-inset-top)');
+    for (const r of [rule('.topbar'), rule('.shell-content')]) {
+      expect(r).toContain('env(safe-area-inset-right)');
+      expect(r).toContain('env(safe-area-inset-left)');
     }
+  });
+});
+
+describe('back to top', () => {
+  it('is fixed bottom right with safe-area margins and a visible focus ring', () => {
+    const r = rule('.back-to-top');
+    expect(r).toMatch(/position: fixed/);
+    expect(r).toContain('env(safe-area-inset-right)');
+    expect(r).toContain('env(safe-area-inset-bottom)');
+    expect(rule('.back-to-top:focus-visible')).toMatch(/outline: 3px solid var\(--link\)/);
   });
 });

@@ -26,6 +26,9 @@ Paket `@platform/licensing` je u repou kao tarball (`vendor/platform/`), bez pri
 - API za instalacije i hostovane servise (`/v1`): [docs/installation-api.md](docs/installation-api.md)
 - Naplata (fakture, poziv na broj, izvodi, isporuka, prelazak na pravi SEF; prvo pokretanje
   `BILLING_AUTO_INVOICE` na stagingu): [docs/billing.md](docs/billing.md)
+- OpenAPI ugovor za `/v1` API instalacija: [docs/openapi/v1.json](docs/openapi/v1.json); drži ga test `apps/admin-api/test/openapi-contract.e2e-spec.ts`
+- Worker (outbox i periodični poslovi): [docs/worker.md](docs/worker.md)
+- Staging na NAS-u, deploy, rollback, backup i restore: [docs/staging-runbook.md](docs/staging-runbook.md)
 
 ## Pokretanje
 

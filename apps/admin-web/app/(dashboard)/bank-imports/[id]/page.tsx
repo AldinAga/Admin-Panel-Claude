@@ -162,7 +162,7 @@ function LineList({ importId, status }: { importId: string; status: BankLineStat
                 <tr>
                   <th scope="col">Red</th>
                   <th scope="col">Datum</th>
-                  <th scope="col" className="text-right">Iznos</th>
+                  <th scope="col" className="num">Iznos</th>
                   <th scope="col">Uplatilac</th>
                   <th scope="col">Poziv na broj</th>
                   <th scope="col">Svrha</th>
@@ -176,7 +176,7 @@ function LineList({ importId, status }: { importId: string; status: BankLineStat
                   <tr key={l.id}>
                     <td>{l.lineNo}</td>
                     <td>{formatDate(l.bookedOn)}</td>
-                    <td className="text-right tabular-nums">{formatMoney(l.amountMinor, l.currency)}</td>
+                    <td className="num tabular">{formatMoney(l.amountMinor, l.currency)}</td>
                     <td>
                       <div>{l.payerName || '—'}</div>
                       <div className="text-xs text-soft">{l.payerAccount}</div>

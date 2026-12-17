@@ -86,7 +86,11 @@ export default function OperatorsPage() {
                           </span>
                         ))}
                       </td>
-                      <td>{STATUS_LABEL[o.status] ?? o.status}</td>
+                      <td>
+                        <span className="status-badge" data-tone={o.status === 'active' ? 'good' : 'neutral'}>
+                          {STATUS_LABEL[o.status] ?? o.status}
+                        </span>
+                      </td>
                       <td>{formatDateTime(o.lastLoginAt)}</td>
                       <td className="text-right">
                         {canManage && (

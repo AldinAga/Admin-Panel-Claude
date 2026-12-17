@@ -3,7 +3,6 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Activity, Bug, FileUp, KeyRound, LayoutDashboard, Package, Receipt, Rocket, ScrollText, Send, ShieldCheck, Users, Wallet, type LucideIcon } from 'lucide-react';
-import { GlassCard } from '@/components/glass/GlassCard';
 import { useNavDrawer } from '@/components/NavDrawerContext';
 import { cn } from '@/lib/utils';
 
@@ -39,13 +38,8 @@ export default function DashboardSidebar({ items = navigationItems }: { items?: 
   const drawer = useNavDrawer();
 
   return (
-    // A glass card; above 900 px it is the static left column, below it the drawer (see .shell-side in globals.css).
-    <GlassCard as="aside" id="app-sidebar" className="shell-side" aria-label="Bočni meni">
-      <Link href="/dashboard" className="brand" aria-label="Centralni admin">
-        <span className="brand-logo" aria-hidden="true" />
-        <span>Centralni admin</span>
-      </Link>
-
+    // From 900 px up it is the pill row under the top bar, below that the drawer (see .shell-side in globals.css).
+    <aside id="app-sidebar" className="shell-side" aria-label="Bočni meni">
       <nav aria-label="Glavna navigacija">
         <ul className="space-y-1">
           {items.map((item) => {
@@ -67,6 +61,6 @@ export default function DashboardSidebar({ items = navigationItems }: { items?: 
           })}
         </ul>
       </nav>
-    </GlassCard>
+    </aside>
   );
 }
