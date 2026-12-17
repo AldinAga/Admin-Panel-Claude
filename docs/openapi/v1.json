@@ -1,0 +1,347 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Centralni admin: installation API (/v1)",
+    "version": "1.0.0",
+    "description": "The endpoints a running installation calls: public key sets, activation, and the signed requests (licence, heartbeat, release target, crash reports). The prose contract, including the canonical request string, is docs/installation-api.md. The service-token routes under /v1/products and /v1/licenses (manifests, releases, hosted children) are described in docs/admin-api.md and are not part of this document; test/openapi-contract.e2e-spec.ts lists them explicitly so a new /v1 route cannot appear without a decision."
+  },
+  "servers": [{ "url": "/" }],
+  "paths": {
+    "/v1/keys": {
+      "get": {
+        "operationId": "getKeySets",
+        "summary": "Latest signed key set, or every set issued after `since`",
+        "security": [],
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "description": "ISO 8601 UTC timestamp ending in Z. Returns up to 50 sets issued later, oldest first.",
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A key set envelope, or `{ keySets }` when `since` is given. Cache-Control: public, max-age=300.",
+            "content": {
+              "application/json": {
+                "schema": { "oneOf": [{ "$ref": "#/components/schemas/Envelope" }, { "$ref": "#/components/schemas/KeySetPage" }] }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/installations/activate": {
+      "post": {
+        "operationId": "activateInstallation",
+        "summary": "First call of a new installation; the one-time code is the credential",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ActivateRequest" },
+              "example": { "code": "ABCDE23456", "publicKey": "<canonical base64url of 32 bytes>" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The installation id, its first licence and the latest key set.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ActivateResponse" } } }
+          },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" },
+          "429": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/license": {
+      "get": {
+        "operationId": "getLicense",
+        "summary": "The installation's latest licence envelope, renewed on demand when the lease runs low",
+        "security": [{ "signedRequest": [] }],
+        "parameters": [
+          { "name": "If-None-Match", "in": "header", "required": false, "schema": { "type": "string" }, "description": "The ETag (the revision in quotes) of the licence the client holds." }
+        ],
+        "responses": {
+          "200": {
+            "description": "The licence. ETag is the revision; X-License-Refresh-Error is set when a due renewal failed.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Envelope" } } }
+          },
+          "304": { "description": "The client already holds the current revision. No body." },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "429": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/heartbeat": {
+      "post": {
+        "operationId": "postHeartbeat",
+        "summary": "Liveness and telemetry; the answer carries the licence revision and the release target",
+        "security": [{ "signedRequest": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/HeartbeatRequest" },
+              "example": {
+                "version": "1.4.2",
+                "protocolVersion": 3,
+                "uptimeSec": 86400,
+                "services": { "api": "ok", "printer": "degraded" },
+                "lastBackupAt": "2026-12-01T01:00:00Z",
+                "errorCount": 2,
+                "seq": 118,
+                "updateResult": { "status": "failed", "at": "2026-12-01T02:10:00Z", "version": "1.5.0", "reason": "health check timeout" },
+                "metrics": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Accepted.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/HeartbeatResponse" } } }
+          },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/HeartbeatInvalid" },
+          "429": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/releases/target": {
+      "get": {
+        "operationId": "getReleaseTarget",
+        "summary": "Which release this installation should move to, if any",
+        "security": [{ "signedRequest": [] }],
+        "responses": {
+          "200": {
+            "description": "`target` is null when there is nothing to do.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TargetResponse" } } }
+          },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "429": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/crash-reports": {
+      "post": {
+        "operationId": "postCrashReport",
+        "summary": "Report a crash; a repeated reportId is answered with the same id and stores nothing",
+        "security": [{ "signedRequest": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CrashReportRequest" },
+              "example": {
+                "product": "pos",
+                "version": "1.4.2",
+                "occurredAt": "2026-12-01T02:10:00Z",
+                "message": "Unhandled rejection in print queue",
+                "stack": "Error: ...",
+                "context": { "module": "printer" },
+                "reportId": "5f0c7f0e-3b1c-4c8e-9d58-6f1d2a7b9c11"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Stored.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CrashReportResponse" } } }
+          },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/CrashReportInvalid" },
+          "429": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "signedRequest": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Signature",
+        "description": "Ed25519 signature over the canonical request string, sent with X-Installation-Id, X-Timestamp and X-Nonce. See docs/installation-api.md."
+      }
+    },
+    "responses": {
+      "HeartbeatInvalid": {
+        "description": "Invalid body. `seq_out_of_range`: `seq` is more than 1000000 above the highest accepted value (or above 1000000 on the first counted beat).",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/HeartbeatError" } } }
+      },
+      "CrashReportInvalid": {
+        "description": "Invalid body: a missing or over-long field, a `context` that is not an object or is nested deeper than 64 levels, a `reportId` that is not a UUID, a NUL character, or a field not listed.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CrashReportError" } } }
+      },
+      "Error": {
+        "description": "Every error is `{ code, message }`.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": ["code", "message"],
+        "properties": { "code": { "type": "string" }, "message": { "type": "string" } }
+      },
+      "HeartbeatError": {
+        "type": "object",
+        "required": ["code", "message"],
+        "properties": {
+          "code": { "type": "string", "enum": ["validation_error", "unknown_field", "invalid_timestamp", "seq_out_of_range"] },
+          "message": { "type": "string" }
+        }
+      },
+      "CrashReportError": {
+        "type": "object",
+        "required": ["code", "message"],
+        "properties": {
+          "code": { "type": "string", "enum": ["validation_error", "unknown_field", "invalid_timestamp", "product_mismatch"] },
+          "message": { "type": "string" }
+        }
+      },
+      "Envelope": {
+        "type": "object",
+        "required": ["format", "key_id", "payload", "signature"],
+        "properties": {
+          "format": { "type": "integer" },
+          "key_id": { "type": "string" },
+          "payload": { "type": "object" },
+          "signature": { "type": "string" }
+        }
+      },
+      "KeySetPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["keySets"],
+        "properties": { "keySets": { "type": "array", "items": { "$ref": "#/components/schemas/Envelope" } } }
+      },
+      "ActivateRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "publicKey"],
+        "properties": { "code": { "type": "string" }, "publicKey": { "type": "string" } }
+      },
+      "ActivateResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["installationId", "license", "keySet"],
+        "properties": {
+          "installationId": { "type": "string", "format": "uuid" },
+          "license": { "$ref": "#/components/schemas/Envelope" },
+          "keySet": { "$ref": "#/components/schemas/Envelope" }
+        }
+      },
+      "HeartbeatRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["version"],
+        "properties": {
+          "version": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "protocolVersion": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+          "uptimeSec": { "type": "integer", "minimum": 0, "maximum": 315360000 },
+          "services": {
+            "type": "object",
+            "maxProperties": 20,
+            "additionalProperties": { "type": "string", "enum": ["ok", "degraded", "down"] }
+          },
+          "lastBackupAt": { "type": "string", "format": "date-time" },
+          "errorCount": { "type": "integer", "minimum": 0 },
+          "seq": { "type": "integer", "minimum": 0, "description": "Client heartbeat counter. At or below the highest accepted value is a repeat: 200 without applying counters. Reset by activation. More than 1000000 above the stored value is 422 seq_out_of_range." },
+          "updateResult": { "$ref": "#/components/schemas/UpdateResult" },
+          "metrics": { "type": "object" }
+        }
+      },
+      "UpdateResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["status", "at"],
+        "properties": {
+          "status": { "type": "string", "enum": ["succeeded", "failed", "rolled_back", "skipped"] },
+          "at": { "type": "string", "format": "date-time" },
+          "version": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "reason": { "type": "string", "minLength": 1, "maxLength": 500 }
+        }
+      },
+      "HeartbeatResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["serverTime", "latestRevision", "releaseChannel", "target", "metricsDropped"],
+        "properties": {
+          "serverTime": { "type": "string", "format": "date-time" },
+          "latestRevision": { "type": ["integer", "null"] },
+          "releaseChannel": { "type": "string", "enum": ["stable", "beta"] },
+          "target": { "oneOf": [{ "type": "null" }, { "$ref": "#/components/schemas/Target" }] },
+          "metricsDropped": { "type": "integer", "minimum": 0 }
+        }
+      },
+      "Artifact": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "ref", "digest"],
+        "properties": {
+          "name": { "type": "string" },
+          "ref": { "type": "string" },
+          "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+        }
+      },
+      "Target": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["version", "channel", "artifacts", "protocolMin", "protocolMax", "notes"],
+        "properties": {
+          "version": { "type": "string" },
+          "channel": { "type": "string", "enum": ["stable", "beta"] },
+          "artifacts": { "type": "array", "items": { "$ref": "#/components/schemas/Artifact" } },
+          "protocolMin": { "type": "integer", "minimum": 1 },
+          "protocolMax": { "type": "integer", "minimum": 1 },
+          "notes": { "type": "string" }
+        }
+      },
+      "TargetResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["releaseChannel", "target"],
+        "properties": {
+          "releaseChannel": { "type": "string", "enum": ["stable", "beta"] },
+          "target": { "oneOf": [{ "type": "null" }, { "$ref": "#/components/schemas/Target" }] }
+        }
+      },
+      "CrashReportRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["product", "version", "occurredAt", "message"],
+        "properties": {
+          "product": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "version": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "occurredAt": { "type": "string", "format": "date-time" },
+          "message": { "type": "string", "minLength": 1, "maxLength": 2000 },
+          "stack": { "type": "string", "maxLength": 32000 },
+          "context": { "type": "object", "description": "At most 64 levels deep. Values of keys named like token, secret, password, authorization, api_key, cookie, session or private_key are stored as [redacted]." },
+          "reportId": { "type": "string", "format": "uuid" }
+        }
+      },
+      "CrashReportResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "properties": { "id": { "type": "string", "format": "uuid" } }
+      }
+    }
+  }
+}

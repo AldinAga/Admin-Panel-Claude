@@ -24,6 +24,9 @@ Paket `@platform/licensing` je u repou kao tarball (`vendor/platform/`), bez pri
   (faze u §15; faza 0 je završena u Platform Kit-u, sledeća je faza 1 — jezgro Centralnog admina).
 - Operaterski API (`/admin/v1`): [docs/admin-api.md](docs/admin-api.md)
 - API za instalacije i hostovane servise (`/v1`): [docs/installation-api.md](docs/installation-api.md)
+- OpenAPI ugovor za `/v1` API instalacija: [docs/openapi/v1.json](docs/openapi/v1.json); drži ga test `apps/admin-api/test/openapi-contract.e2e-spec.ts`
+- Worker (outbox i periodični poslovi): [docs/worker.md](docs/worker.md)
+- Staging na NAS-u, deploy, rollback, backup i restore: [docs/staging-runbook.md](docs/staging-runbook.md)
 
 ## Pokretanje
 
