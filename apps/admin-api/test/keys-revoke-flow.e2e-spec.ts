@@ -32,6 +32,10 @@ const { processOutboxBatch } = require(join(__dirname, '..', '..', 'admin-worker
 // Whole key-compromise flow with the vendored client playing the gateway: bootstrap, rotation,
 // revocation of the old key, the worker's re-issue, and the negative controls. The steps share
 // state on purpose (they are one story), so they run in order.
+// Pin cases (2b, 3b) show what a NEW gateway can safely pin: the published signed envelope fails
+// the self-check right after a rotation (its signer is listed as retiring), the bare
+// { issued_at, keys } form is accepted as root, walks ?since to the current set and validates B,
+// and a bare pin taken after the revoke rejects licences signed by A with unknown_key.
 describe('key rotation and revocation, seen by a gateway (e2e)', () => {
   let app: INestApplication;
   let db: Db;
@@ -46,6 +50,7 @@ describe('key rotation and revocation, seen by a gateway (e2e)', () => {
   let instA: ActivatedInstallation; // activated while A was current
   let instB: ActivatedInstallation; // activated after the rotation, so signed by B
   const sets: SignedKeySet[] = [];
+  let pinAfterRotation: KeySet;
 
   // The gateway: a trusted key set and per-installation verifier memory, nothing else.
   let trusted: KeySet;
@@ -132,6 +137,24 @@ describe('key rotation and revocation, seen by a gateway (e2e)', () => {
     expect(await pull()).toEqual([]);
   });
 
+  it('2b. pin after rotation: the signed envelope is not a usable pin (documented defect); the bare form is', async () => {
+    const env = (await http().get('/v1/keys').expect(200)).body as SignedKeySet;
+    expect(env.key_id).toBe(keyA);
+    expect(env.payload.keys.find((k) => k.key_id === keyA)!.active_until).not.toBeNull();
+
+    // DOCUMENTED DEFECT, passes today by asserting the failure: after a rotation the latest set is
+    // signed by the previous key A, which that same set lists as retiring, so a gateway that
+    // self-checks a pasted envelope (acceptKeySet against its own keys) gets unknown_key. The
+    // gateways (POS licence-manager.ts parseRootKeySet, hotel licensing.config.ts) must accept the
+    // bare { issued_at, keys } form instead. This flips loudly when the SDK or the gateways change.
+    expect(acceptKeySet(env, { issued_at: '2000-01-01T00:00:00.000Z', keys: env.payload.keys })).toEqual({ ok: false, reason: 'unknown_key' });
+
+    pinAfterRotation = rootOf(env);
+    const pinned = (e: unknown, i: string) => evaluateLicense({ envelope: e, installationId: i, keySet: pinAfterRotation, memory: EMPTY_MEMORY, now: new Date() }).state;
+    expect(pinned(await fetchLicense(instB), instB.installationId)).toBe('VALID');
+    expect(pinned(await fetchLicense(instA), instA.installationId)).toBe('VALID');
+  });
+
   it('3. revocation: A leaves the set; the gateway refuses the licence A signed (unknown_key) and still accepts B', async () => {
     const licA = await fetchLicense(instA);
     expect(verify(licA, instA.installationId).state).toBe('VALID'); // before the pull
@@ -152,6 +175,28 @@ describe('key rotation and revocation, seen by a gateway (e2e)', () => {
       reason: 'unknown_key',
     });
     expect(verify(await fetchLicense(instB), instB.installationId).state).toBe('VALID');
+  });
+
+  it('3b. a gateway pinned (bare) after the rotation walks ?since to the current set; a bare pin after the revoke works too', async () => {
+    const walked = await http().get('/v1/keys').query({ since: pinAfterRotation.issued_at }).expect(200);
+    let t = pinAfterRotation;
+    for (const s of walked.body.keySets as SignedKeySet[]) {
+      const a = acceptKeySet(s, t);
+      if (!a.ok) throw new Error(`walk refused: ${a.reason}`);
+      t = a.keySet;
+    }
+    expect(t).toEqual(trusted);
+    const licB = await fetchLicense(instB);
+    const licA = await fetchLicense(instA);
+    const state = (k: KeySet, e: LicenseEnvelope, i: string) => evaluateLicense({ envelope: e, installationId: i, keySet: k, memory: EMPTY_MEMORY, now: new Date() });
+    expect(state(t, licB, instB.installationId).state).toBe('VALID');
+
+    // (c) a bare pin taken from the latest set after A was revoked.
+    const latest = (await http().get('/v1/keys').expect(200)).body as SignedKeySet;
+    expect(latest.payload.keys.map((k) => k.key_id)).toEqual([keyB]);
+    const pinAfterRevoke = rootOf(latest);
+    expect(state(pinAfterRevoke, licB, instB.installationId).state).toBe('VALID');
+    expect(state(pinAfterRevoke, licA, instA.installationId)).toEqual({ state: 'INVALID', reason: 'unknown_key' });
   });
 
   it('4. re-issue: the worker drains the outbox, the installation gets revision 2 under B and the gateway accepts it', async () => {
