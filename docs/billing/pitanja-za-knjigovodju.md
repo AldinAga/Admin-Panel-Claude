@@ -1,6 +1,6 @@
 # Pitanja za knjigovođu: fakturisanje pretplate
 
-Pripremamo izdavanje faktura za pretplatu na naš softver. Pre nego što uključimo slanje faktura državnom sistemu i prijem gotovine u evrima, treba nam vaš odgovor na pet pitanja. Odgovore upišite ispod svakog pitanja ili nam ih pošaljite mejlom.
+Pripremamo izdavanje faktura za pretplatu na naš softver. Pre nego što uključimo slanje faktura državnom sistemu i prijem gotovine u evrima, treba nam vaš odgovor na šest pitanja. Odgovore upišite ispod svakog pitanja ili nam ih pošaljite mejlom.
 
 Šta već znamo. Pretplate i fakture izdajemo samo u dinarima. Klijent plaća uplatom na račun ili gotovinom. Brojevi faktura idu redom u obliku 2026-00001.
 
@@ -69,6 +69,20 @@ Da li brojevi faktura smeju da imaju rupe? Mi koristimo oblik 2026-00001, svake 
 Zašto pitamo: program izdaje fakture unapred i unosi rok u pravila, pa nam treba tačan rok i potvrda da je naše brojanje u redu.
 
 Naš predlog: brojevi bez rupa. Fakturu za period koji počinje prvog u narednom mesecu izdajemo 15. u tekućem mesecu.
+
+Odgovor:
+
+&nbsp;
+
+&nbsp;
+
+## 6. Podela računa po stavkama u ugostiteljskoj kasi
+
+Kada gosti za istim stolom dele račun, da li za sto izdajemo JEDAN fiskalni račun sa više načina plaćanja (na primer gotovina i kartica), ili poseban fiskalni račun za svakog gosta? Šta radimo kada gost plaća samo deo jedne stavke (na primer trećinu jedne pice)? Kako fiskalizujemo bakšiš?
+
+Zašto pitamo: ovo se tiče naše ugostiteljske kase, ne fakturisanja pretplate. Danas kasa izdaje jedan fiskalni račun za ceo sto, sa svim načinima plaćanja na njemu. Deo računa gost plaća iznosom, a ne po stavkama. Poseban račun za svakog gosta menja numeraciju računa, PDV po stavci, pozive fiskalnom uređaju i postupak refundacije.
+
+Naš predlog (predlog, ne pravno tumačenje): zadržavamo jedan fiskalni račun po stolu sa više načina plaćanja, osim ako kažete da je poseban račun za svakog gosta obavezan. Delimično plaćanje stavke dozvoljavamo kao razlomak te stavke samo ako je to dozvoljeno. Bakšiš vodimo van fiskalnog računa, kao posebnu nefiskalnu stavku, samo ako potvrdite da on nije promet.
 
 Odgovor:
 
