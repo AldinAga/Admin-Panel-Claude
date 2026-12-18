@@ -62,6 +62,7 @@ Kopirajte `.env.example` u `.env` (fajl je u `.gitignore`) i popunite:
 | `SIGNING_KEYS_DIR` | da | — | **Apsolutna** putanja (npr. `D:/admin-panel/keys` ili `/var/lib/admin-panel/keys`) do direktorijuma sa privatnim ključevima za potpisivanje licenci i skupova ključeva. Relativna putanja se odbija pri pokretanju: API i worker se pokreću iz različitih direktorijuma i videli bi dva različita foldera. Pravi se sam sa pravima `0700` (fajlovi `0600`). |
 | `ADMIN_API_PORT` | ne | `4100` | Port `admin-api` servisa (1–65535). |
 | `WORKER_POLL_MS` | ne | `2000` | Na koliko milisekundi `admin-worker` proverava red za izdavanje licenci (50–3600000). |
+| `LOG_LEVEL` | ne | `info` | Nivo logova API-ja i workera: `debug`, `info`, `warn` ili `error`. |
 
 Aplikacija ne učitava `.env` sama, promenljive moraju biti u okruženju procesa. Najlakše je
 da ih izvezete u terminalu pre svake komande ispod:

@@ -20,6 +20,8 @@ logged and the next turn retries. `SIGTERM` and `SIGINT` finish the current turn
 `WORKER_POLL_MS`: integer from 50 to 3600000, default 2000. A set but empty or non-numeric value stops the start with a
 clear message. A longer interval delays licence issuing after a rights change by that much, and delays every job below.
 
+`LOG_LEVEL` (`debug`, `info`, `warn`, `error`; default `info`, same for the API) decides what is logged: debug lines, such as the "ok in N ms" line of jobs that run more often than hourly, appear only with `debug`. Any other value stops the start.
+
 ## Outbox: licences are issued here
 
 An API change that alters rights (a subscription or plan edit, a module switch, a lease change) writes an
@@ -89,5 +91,6 @@ question A7). A notifier that throws is recorded in `silent_event.notify_error` 
 | `Outbox event <id> (<kind>) failed, attempt N: <message>`   | An event failed; the message is also in `outbox_event.last_error`. |
 | `N outbox event(s) have failed 10 or more times ...`        | Stuck events; act as above.                                        |
 | `Job <name> failed: ...`                                    | A side job threw; it retries at its next turn.                     |
+| `Job <name> ok in N ms`                                     | A side job ran. Info for jobs due every hour or less often, debug for the per-minute ones (`invoice-delivery`, `silent-installations`, `credit-note-delivery`) and for `prune-nonces` and `subscription-expiry`. No `ok` line from an hourly or daily job for longer than its interval, and no `failed` line either, means the worker is down or another worker holds the lock. |
 
 Errors are logged through `safeErrorText`: no statement parameters, no key material.

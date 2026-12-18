@@ -55,6 +55,7 @@ export async function runDueJobs(
   for (const job of jobs) {
     const last = lastRun.get(job.name);
     if (last !== undefined && now - last < job.everyMs) continue;
+    const startedAt = Date.now(); // wall clock for the duration; `now` is the scheduling clock and may be injected
     try {
       const outcome = await withTransaction(db, async (tx) => {
         const { rows } = await tx.execute<{ locked: boolean }>(sql`SELECT pg_try_advisory_xact_lock(${WORKER_JOBS_LOCK}) AS locked`);
@@ -71,8 +72,13 @@ export async function runDueJobs(
           await outcome.afterCommit(db, env);
         } catch (err) {
           logger.error(`Job ${job.name} afterCommit failed: ${safeErrorText(err)}`);
+          continue;
         }
       }
+      // Name and duration only, never row contents. Jobs due every minute log at debug so they do not flood the log.
+      const done = `Job ${job.name} ok in ${Date.now() - startedAt} ms`;
+      if (job.everyMs >= 3_600_000) logger.log(done);
+      else logger.debug(done);
     } catch (err) {
       logger.error(`Job ${job.name} failed: ${safeErrorText(err)}`);
       lastRun.set(job.name, now);

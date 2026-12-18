@@ -13,6 +13,8 @@ x-app: &app
     DATABASE_URL: postgres://admin_panel:${POSTGRES_PASSWORD:?set in staging.env}@postgres-claude:5432/admin_panel
     # API and worker must see the same absolute key directory (Ruling R15).
     SIGNING_KEYS_DIR: /var/lib/admin-panel/keys
+    # info (default) hides debug lines; use debug to see every successful job run.
+    LOG_LEVEL: info
   volumes:
     - keys:/var/lib/admin-panel/keys
 
