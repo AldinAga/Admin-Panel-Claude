@@ -32,6 +32,9 @@ const PARTY_LABELS: Record<string, string> = {
 // The server refuses a void in the same cases (B11); hiding the button only saves the operator a round trip.
 const VOIDABLE_SEF = ['not_applicable', 'pending', 'failed'];
 
+/** Basis points as a Serbian percentage: 2000 -> `20 %`, 1050 -> `10,5 %`. */
+const percent = (bp: number) => `${String(bp / 100).replace('.', ',')} %`;
+
 function Party({ title, data }: { title: string; data: Record<string, unknown> }) {
   // Only keys with a label are shown; an unknown key would print its raw name.
   const entries = Object.entries(data).filter(([k, v]) => k in PARTY_LABELS && (typeof v === 'string' || typeof v === 'number'));
@@ -163,7 +166,7 @@ function InvoiceBody({ invoice }: { invoice: InvoiceDetail }) {
   const mayCredit = canWrite && creditable > 0;
   const money = (m: number) => formatMoney(m, invoice.currency);
   const reference = formatReference(invoice.reference);
-  const ratePercent = String(invoice.vatRateBp / 100).replace('.', ',');
+  const ratePercent = percent(invoice.vatRateBp).replace(' %', '');
   const open = invoice.status === 'credited' ? 0 : Math.max(invoice.totalMinor - invoice.creditedMinor - invoice.paidMinor, 0);
 
   async function copy(which: 'model' | 'reference', text: string) {
@@ -414,7 +417,16 @@ function InvoiceBody({ invoice }: { invoice: InvoiceDetail }) {
                   <th scope="col">Broj</th>
                   <th scope="col">Datum</th>
                   <th scope="col" className="num">
-                    Iznos
+                    Osnovica
+                  </th>
+                  <th scope="col" className="num">
+                    PDV
+                  </th>
+                  <th scope="col" className="num">
+                    Stopa
+                  </th>
+                  <th scope="col" className="num">
+                    Ukupno
                   </th>
                   <th scope="col">Razlog</th>
                   <th scope="col">SEF</th>
@@ -426,7 +438,18 @@ function InvoiceBody({ invoice }: { invoice: InvoiceDetail }) {
                   <tr key={n.id}>
                     <td className="tabular">{n.number}</td>
                     <td>{formatDate(n.createdAt)}</td>
-                    <td className="num tabular">{money(n.amountMinor)}</td>
+                    <td className="num tabular" data-field="osnovica">
+                      {money(n.netMinor)}
+                    </td>
+                    <td className="num tabular" data-field="pdv">
+                      {money(n.vatMinor)}
+                    </td>
+                    <td className="num tabular" data-field="stopa">
+                      {percent(n.vatRateBp)}
+                    </td>
+                    <td className="num tabular font-medium" data-field="ukupno">
+                      {money(n.amountMinor)}
+                    </td>
                     <td>{n.reason}</td>
                     <td>
                       <StatusBadge status={n.sefStatus} />
@@ -438,6 +461,7 @@ function InvoiceBody({ invoice }: { invoice: InvoiceDetail }) {
             </table>
           </div>
         )}
+        {invoice.creditNotes.length > 0 && <p className="table-note">PDV na odobrenju je srazmeran PDV-u fakture. Iznosi su u dinarima.</p>}
       </GlassCard>
 
       <GlassCard as="section" className="card-pad" aria-label="Podsetnici">

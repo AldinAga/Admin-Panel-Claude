@@ -25,6 +25,9 @@ const note = (over: Record<string, unknown> = {}) => ({
   invoiceNumber: '2026-00042',
   clientId: 'c-1',
   amountMinor: 20000,
+  netMinor: 16667,
+  vatMinor: 3333,
+  vatRateBp: 2000,
   currency: 'RSD',
   reason: 'Popust po reklamaciji',
   sefStatus: 'failed',
@@ -204,6 +207,32 @@ describe('credit note on the invoice page', () => {
     expect(within(section).getByText('Neuspelo')).toBeTruthy();
     expect(within(section).getByText('SEF nije konfigurisan')).toBeTruthy();
     expect(within(section).queryByText('Poslata')).toBeNull();
+  });
+
+  it('shows the VAT split of each note: base, VAT, rate and gross', async () => {
+    current = detail({
+      creditedMinor: 30000,
+      creditNotes: [note(), note({ id: 'cn-2', number: '2026-K00002', amountMinor: 10000, netMinor: 10000, vatMinor: 0, vatRateBp: 0, reason: 'Bez PDV-a' })],
+    });
+    renderPage();
+    const section = await screen.findByRole('region', { name: 'Knjižna odobrenja' });
+    const [first, second] = within(section).getAllByRole('row').slice(1);
+    const cell = (row: HTMLElement, field: string) => row.querySelector(`[data-field="${field}"]`)?.textContent;
+    expect([cell(first, 'osnovica'), cell(first, 'pdv'), cell(first, 'stopa'), cell(first, 'ukupno')]).toEqual([
+      '166,67 RSD',
+      '33,33 RSD',
+      '20 %',
+      '200,00 RSD',
+    ]);
+    expect([cell(second, 'osnovica'), cell(second, 'pdv'), cell(second, 'stopa'), cell(second, 'ukupno')]).toEqual([
+      '100,00 RSD',
+      '0,00 RSD',
+      '0 %',
+      '100,00 RSD',
+    ]);
+    for (const name of ['Osnovica', 'PDV', 'Stopa', 'Ukupno']) {
+      expect(within(section).getByRole('columnheader', { name })).toBeTruthy();
+    }
   });
 
   it('says so when there are none', async () => {
