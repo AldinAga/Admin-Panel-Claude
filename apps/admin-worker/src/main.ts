@@ -8,6 +8,7 @@ import { Logger } from '@nestjs/common';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { AuditService } from '../../admin-api/src/audit/audit.service';
 import { safeErrorText } from '../../admin-api/src/common/errors';
+import { logLevels } from '../../admin-api/src/common/log-levels';
 import { loadConfig } from '../../admin-api/src/config';
 import { createPool } from '../../admin-api/src/db/pool';
 import * as schema from '../../admin-api/src/db/schema';
@@ -31,6 +32,7 @@ export function pollMs(env: NodeJS.ProcessEnv): number {
 }
 
 async function main(): Promise<void> {
+  Logger.overrideLogger(logLevels(process.env));
   const config = loadConfig(process.env);
   const interval = pollMs(process.env);
   const pool = createPool(config.databaseUrl);

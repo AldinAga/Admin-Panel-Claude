@@ -20,6 +20,8 @@ logged and the next turn retries. `SIGTERM` and `SIGINT` finish the current turn
 `WORKER_POLL_MS`: integer from 50 to 3600000, default 2000. A set but empty or non-numeric value stops the start with a
 clear message. A longer interval delays licence issuing after a rights change by that much, and delays every job below.
 
+`LOG_LEVEL` (`debug`, `info`, `warn`, `error`; default `info`, same for the API) decides what is logged: debug lines, such as the "ok in N ms" line of jobs that run more often than hourly, appear only with `debug`. Any other value stops the start.
+
 ## Outbox: licences are issued here
 
 An API change that alters rights (a subscription or plan edit, a module switch, a lease change) writes an
