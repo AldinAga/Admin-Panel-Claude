@@ -37,6 +37,18 @@ Clients therefore:
 Do not skip ahead to the latest set: it is signed by a key the client may not yet
 trust. A key missing from an accepted set is revoked.
 
+### Pinning the root set
+
+> **After the first rotation or revoke, do NOT copy the signed envelope from `GET /v1/keys`
+> into a new gateway pin** (`CENTRAL_ADMIN_ROOT_KEYSET`, `HOTEL_ROOT_KEYSET`). The gateways
+> verify a pasted envelope against its own keys, but the latest set is signed by the previous
+> key, which the same set lists with a non-null `active_until`, so they answer `unknown_key`
+> (POS gateway: `no_trusted_keys`; hotel API: does not start). Pin the bare form
+> `{ "issued_at": <payload.issued_at>, "keys": <payload.keys> }` taken from the current set.
+> Steps and commands: [production-deploy-plan.md](production-deploy-plan.md), section 8,
+> "Pinning a gateway after a rotation". Ends when the gateway fix is installed
+> (FIXED IN: version TBD).
+
 ## Signed requests
 
 After activation (`POST /v1/installations/activate`, which binds the installation's

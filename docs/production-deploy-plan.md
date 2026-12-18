@@ -546,7 +546,9 @@ First production key (go-live, checklist item 7):
    in the README, "Prva rotacija ključa"). Use a fresh TOTP code for the rotation, not the one from the login.
 2. CLAUDE: `curl -s https://admin.ald1n.com/v1/keys | jq .` must show 200 and one key set with one key, `active_until: null`.
 3. CLAUDE: run the backup script by hand (the keys archive now exists) and put the output of step 2 into the release notes
-   of the POS and hotel builds as their root. Production builds are made **after** this step.
+   of the POS and hotel builds as their root. Production builds are made **after** this step. Write the **bare form**
+   (`issued_at` and `keys`), not the envelope, see "Pinning a gateway after a rotation" below; the first set self-verifies,
+   but a pin taken after any later rotation or revoke would not.
 
 Planned rotation (**open decision 7**: cadence; yearly plus on suspicion is the proposal):
 
@@ -568,7 +570,64 @@ Rollback: a rotation cannot be undone through the API. What can go wrong and wha
 - Restoring the pre-rotation database dump rolls the rotation back, but licences signed with the new key in the meantime stop
   verifying. Only with the OWNER's decision.
 
+### Pinning a gateway after a rotation (bare key set)
+
+> **WARNING: after the first rotation or revoke, do NOT copy the signed envelope from `GET /v1/keys` into a new gateway pin.**
+> The POS gateway (`parseRootKeySet`, `CENTRAL_ADMIN_ROOT_KEYSET`) and the hotel API (`parseRootKeySet`, `HOTEL_ROOT_KEYSET`)
+> check a pasted envelope against the keys it lists. After a rotation the latest set is signed by the **previous** key, and
+> that same set lists the previous key with a non-null `active_until`, so the check ends in `unknown_key`. The POS gateway
+> then reports `no_trusted_keys` until it is restarted with a valid pin; the hotel API does not start. Only the very first
+> set self-verifies, because it is signed by a key it lists as open-ended.
+>
+> FIXED IN: <version TBD> (POS chat 3 and hotel chat 1 are fixing it, 19.12.). Until a gateway build with the fix is
+> installed, pin the **bare form** below. Once that build is installed the envelope works again, but the bare form stays valid.
+
+The bare form is the payload of the envelope without the signature wrapper. The code accepts it when it has a string
+`issued_at` and a non-empty `keys` array, and it skips the self-check.
+
+What `GET /v1/keys` returns (no `since`): one envelope with `format`, `key_id`, `payload`, `signature`.
+`payload` is `{ type: "keyset", issued_at, keys }`, and each entry of `keys` is `{ key_id, public_key, active_from, active_until }`.
+
+Take: `payload.issued_at` and `payload.keys`, with every key entry unchanged. Drop: `format`, `key_id`, `signature`,
+`payload.type`. Do not edit, sort or filter the keys, and do not pick a single key out of the list.
+
+1. Read the **current** set at install time, not an old copy from release notes. It must be the newest one, because the
+   gateway learns every later set by walking `GET /v1/keys?since=<its issued_at>`, and that walk only starts from a set
+   it already trusts.
+2. Produce the bare form. Any shell with Node 18 or newer (PowerShell and sh alike):
+   ```
+   node -e "fetch(process.argv[1]).then(r=>r.json()).then(e=>console.log(JSON.stringify({issued_at:e.payload.issued_at,keys:e.payload.keys})))" https://admin.ald1n.com/v1/keys
+   ```
+   With curl and jq (sh):
+   ```
+   curl -s https://admin.ald1n.com/v1/keys | jq -c '{issued_at: .payload.issued_at, keys: .payload.keys}'
+   ```
+   Check by eye that `issued_at` is the one `GET /admin/v1/keys` (operator token) returns as `latestKeySetIssuedAt`.
+3. Env files and shells mangle JSON quotes, so prefer base64 (both parsers accept it). Same Node call, base64 output:
+   ```
+   node -e "fetch(process.argv[1]).then(r=>r.json()).then(e=>console.log(Buffer.from(JSON.stringify({issued_at:e.payload.issued_at,keys:e.payload.keys})).toString('base64')))" https://admin.ald1n.com/v1/keys
+   ```
+   From the JSON in sh: `... | jq -c '{issued_at: .payload.issued_at, keys: .payload.keys}' | base64 -w0`. From the JSON in PowerShell:
+   `[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json))`.
+4. Set the value as one line, no surrounding spaces or line breaks:
+   - POS gateway: `CENTRAL_ADMIN_ROOT_KEYSET=<bare JSON or base64>`
+   - Hotel API: `HOTEL_ROOT_KEYSET=<bare JSON or base64>`
+5. Restart the gateway and check:
+   - POS gateway: it starts without `CENTRAL_ADMIN_ROOT_KEYSET nije ispravan skup ključeva` in its log, and its licence status
+     no longer says `no_trusted_keys` (after the first `GET /v1/license` it shows the licence as valid).
+   - Hotel API: it starts. A bad pin throws `HOTEL_ROOT_KEYSET is not a valid key set (...)` and the process exits.
+6. After the next rotation nothing has to be re-pinned: the gateway walks the chain from the pinned set. Re-pin only on a
+   fresh install, and then repeat steps 1 to 5 with the then-current set.
+
+The pin holds public keys only, so it is not a secret. Never paste a private key or a `.pem` from the `keys` volume here.
+
 ### Compromised key
+
+> **WARNING: after the first rotation or revoke, do NOT copy the signed envelope from `GET /v1/keys` into a new gateway pin.**
+> Which set is the latest, and whether the current key signed it, depends on what was published last (step 1 may or may not
+> have just rotated), and the gateways' self-check refuses a set signed by a key it lists with an `active_until`. Do not
+> rely on it: pin the bare form from "Pinning a gateway after a rotation" above, from the set that exists after the revoke
+> (until the gateway fix, `FIXED IN: <version TBD>`).
 
 A plain rotation leaves the old key `retiring` and trusted until `retire_after`, so a leaked key keeps validating licences
 (and backdated ones, SPEC 5). To drop it at once:
@@ -707,6 +766,9 @@ Order matters. Tick each with the date and who did it.
    A real mail provider is new work (**open decision 8**).
 9. CLAUDE: check in the POS and hotel repos that production builds take the production URL and root key set, that they
    walk the key chain, and that the staging URL cannot be reached from a production build (section 3).
+   **Warning: after the first rotation or revoke, do NOT copy the signed envelope from `GET /v1/keys` into a new gateway
+   pin.** Pin the bare `{ issued_at, keys }` as in section 8, "Pinning a gateway after a rotation", until the gateway
+   fix is installed (`FIXED IN: <version TBD>`).
 10. OWNER: operator bootstrap, in a terminal on the VPS (the command needs a TTY for the password prompt; the password
     needs 12 characters or more and never goes on a command line):
     ```
@@ -722,7 +784,7 @@ Order matters. Tick each with the date and who did it.
     Send two wrong passwords from another address and confirm a different login bucket.
 13. OWNER: first product (`pos`, and the hotel product later) and its service tokens, from the README section "Staging na NAS-u:
     povezivanje POS-a kao deteta", with production values; tokens are shown once and go to the POS production environment,
-    never into git or chat.
+    never into git or chat. When a gateway is pinned for this product, use the bare key set (section 8), not the envelope.
 14. First invite: the first customer, a plan, a subscription, then **Pozivnica za vlasnika** on the subscription page; the
     code is valid for 72 hours and is handed over by the OWNER in person or by phone.
 15. CLAUDE: `BILLING_AUTO_INVOICE` stays `false`. It is turned on only after the OWNER approves in writing and the
