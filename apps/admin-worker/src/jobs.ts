@@ -11,6 +11,7 @@ import { sweepInvoiceGeneration } from './jobs/invoice-generation';
 import { sweepInvoiceReminders } from './jobs/invoice-reminders';
 import { sweepSilentInstallations } from './jobs/silent-installations';
 import { sweepSubscriptionExpiry } from './jobs/subscription-expiry';
+import { beatWorkerHeartbeat, WORKER_HEARTBEAT_EVERY_MS } from './jobs/worker-heartbeat';
 import { pruneNonces } from './prune-nonces';
 
 const logger = new Logger('WorkerJobs');
@@ -27,6 +28,7 @@ export interface Job {
 }
 
 export const JOBS: Job[] = [
+  { name: 'worker-heartbeat', everyMs: WORKER_HEARTBEAT_EVERY_MS, run: (tx) => beatWorkerHeartbeat(tx) },
   { name: 'prune-nonces', everyMs: 0, run: (tx) => pruneNonces(tx) },
   { name: 'subscription-expiry', everyMs: 300_000, run: sweepSubscriptionExpiry },
   { name: 'silent-installations', everyMs: 60_000, run: sweepSilentInstallations },

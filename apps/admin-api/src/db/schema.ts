@@ -577,3 +577,9 @@ export const invoiceNotice = pgTable('invoice_notice', {
   day: date('day', { mode: 'string' }).notNull(),
   error: text('error'),
 });
+
+// One row per worker (id 'worker'), touched by the worker's own heartbeat job; read by GET /health/worker.
+export const workerHeartbeat = pgTable('worker_heartbeat', {
+  id: text('id').primaryKey(),
+  beatAt: ts('beat_at').notNull(),
+});

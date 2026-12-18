@@ -1,6 +1,8 @@
 import { Controller, Module, Get, INestApplication, InternalServerErrorException, ServiceUnavailableException } from '@nestjs/common';
 import request from 'supertest';
 import { DomainError } from '../src/common/errors';
+import { sql } from 'drizzle-orm';
+import type { Db } from '../src/db/database.module';
 import { createTestApp } from './app-harness';
 
 @Controller()
@@ -31,10 +33,11 @@ class BoomModule {}
 
 describe('health and error mapping (e2e)', () => {
   let app: INestApplication;
+  let db: Db;
 
   beforeAll(async () => {
     // AppModule now includes the database, so build it against the test DB.
-    ({ app } = await createTestApp([BoomModule]));
+    ({ app, db } = await createTestApp([BoomModule]));
   });
 
   afterAll(async () => {
@@ -44,6 +47,23 @@ describe('health and error mapping (e2e)', () => {
   it('GET /health returns 200 { status: ok }', async () => {
     const res = await request(app.getHttpServer()).get('/health').expect(200);
     expect(res.body).toEqual({ status: 'ok' });
+  });
+
+  it('GET /health/worker is 503 { stale, ageSeconds: null } before the worker ever beat', async () => {
+    const res = await request(app.getHttpServer()).get('/health/worker').expect(503);
+    expect(res.body).toEqual({ status: 'stale', ageSeconds: null });
+  });
+
+  it('GET /health/worker is 200 for a fresh beat and 503 with the age once it is older than three intervals', async () => {
+    await db.execute(sql`INSERT INTO worker_heartbeat (id, beat_at) VALUES ('worker', now() - interval '170 seconds')`);
+    const fresh = await request(app.getHttpServer()).get('/health/worker').expect(200);
+    expect(fresh.body.status).toBe('ok');
+    expect(fresh.body.ageSeconds).toBeGreaterThanOrEqual(170);
+    await db.execute(sql`UPDATE worker_heartbeat SET beat_at = now() - interval '200 seconds'`);
+    const stale = await request(app.getHttpServer()).get('/health/worker').expect(503);
+    expect(stale.body.status).toBe('stale');
+    expect(stale.body.ageSeconds).toBeGreaterThanOrEqual(200);
+    expect(Object.keys(stale.body).sort()).toEqual(['ageSeconds', 'status']);
   });
 
   it('maps a DomainError to its status with { code, message }', async () => {

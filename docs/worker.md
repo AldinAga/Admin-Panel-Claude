@@ -3,8 +3,8 @@
 One Node process, `apps/admin-worker`, started with `pnpm --filter admin-worker start` (staging:
 `node dist/admin-worker/src/main.js` in `admin-worker-claude`). It reads the same environment as the API
 (`DATABASE_URL`, `SIGNING_KEYS_DIR`, `SILENT_AFTER_MINUTES`) and imports the API's issuing, signing and database code by
-relative path, so there is one source for both. It exposes no port and no health route; its liveness is its log and the
-fact that the outbox drains.
+relative path, so there is one source for both. It exposes no port. Its liveness is the `worker-heartbeat` job below, which
+the API reports at `GET /health/worker` (see "Is the worker alive?").
 
 ## The loop
 
@@ -59,6 +59,7 @@ tried again at its next turn and never in a hot loop. A failing job never stops 
 
 | Job                      | Every      | What it does                                                                                          |
 | ------------------------ | ---------- | ----------------------------------------------------------------------------------------------------- |
+| `worker-heartbeat`       | 1 minute   | Upserts the single row `worker_heartbeat` (`id = 'worker'`) with the database time. It runs inside the same lock as the other jobs, so a second worker that loses the lock does not beat. |
 | `prune-nonces`           | each turn  | Deletes request nonces older than 15 minutes (`NONCE_RETENTION_MS`). The API accepts a request only within 5 minutes of its clock, so a captured request is replayable for 10 minutes at most; without this the `request_nonce` table grows with every signed request. |
 | `subscription-expiry`    | 5 minutes  | The expiry sweep. Cancels subscriptions whose `cancelAt` has passed. Moves `trial` and `active` past `currentPeriodEnd` to `past_due`, and `past_due` past `currentPeriodEnd` plus the product's `graceDays` to `suspended`. At most 100 rows per step per run, so a row moves one step per run. Each change is audited (`subscription.expire` or `subscription.cancel`, actor system), queues a `subscription.changed` event and writes a change-feed row. |
 | `silent-installations`   | 1 minute   | Marks an installation silent (sets `silentSince`, writes a `silent` event and an audit row), clears the mark when a heartbeat has arrived since (a `recovered` event), and clears the mark of installations that are no longer active without an event. Each transition is a conditional update, so two sweeps cannot both emit it. |
@@ -81,6 +82,20 @@ silent. A heartbeat does not clear the mark itself; the worker does within a min
 The alert for a transition goes through a notifier. Today only `NoopAlertNotifier` exists: the `silent` and `recovered` events
 are stored and audited, and nobody is e-mailed or messaged. The alert channel is an open owner decision (audit item 1,
 question A7). A notifier that throws is recorded in `silent_event.notify_error` and does not stop the sweep.
+
+## Is the worker alive?
+
+`GET /health/worker` on the API (no login, same port as `/health`, internal only) compares the last beat with the database
+clock:
+
+- `200 {"status":"ok","ageSeconds":12}` while the last beat is at most 180 seconds old (three intervals).
+- `503 {"status":"stale","ageSeconds":412}` when it is older, and `503 {"status":"stale","ageSeconds":null}` when the worker
+  never beat.
+- `503 {"status":"unavailable"}` when the database does not answer within 2 seconds.
+
+It never makes `/health` fail: the API stays healthy while the worker is down, so the container healthcheck does not restart
+the API for a worker fault. The beat is written only when turns keep coming, so a `WORKER_POLL_MS` above 60000 makes the
+worker look stale; keep it below that. One very long turn (a big outbox batch plus slow jobs) can also delay the beat.
 
 ## Logs to look for
 
