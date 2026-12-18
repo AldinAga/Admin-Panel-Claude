@@ -160,6 +160,41 @@ describe('hosted-service API (e2e)', () => {
       expect(res2.body.modules).toEqual(['other.core', 'other.extra']);
     });
 
+    it('a limit the plan does not carry is absent from the answer, never null, 0 or a default', async () => {
+      // The hotel hub treats a limit the licence does not carry as a ban, so a
+      // filled-in 0/null would switch a feature off (or, for null, on) by accident.
+      const [client] = await db.insert(schema.client).values({ name: 'Hotel' }).returning();
+      const [product] = await db.insert(schema.product).values({ key: `hotel_${Math.random().toString(36).slice(2, 8)}`, name: 'Hotel' }).returning();
+      await db.insert(schema.productModule).values([
+        { productId: product.id, key: 'hotel.core', name: 'Core', core: true },
+        { productId: product.id, key: 'hotel.spa', name: 'Spa' },
+        { productId: product.id, key: 'hotel.reports', name: 'Reports' },
+      ]);
+      await db.insert(schema.productLimitType).values([
+        { productId: product.id, key: 'rooms', name: 'Rooms', unit: 'count' },
+        { productId: product.id, key: 'website_languages', name: 'Website languages', unit: 'count' },
+      ]);
+      const [plan] = await db
+        .insert(schema.plan)
+        .values({ productId: product.id, name: 'Small', modules: ['hotel.spa'], limits: { rooms: 40 }, priceMinor: 1, currency: 'RSD', period: 'month' })
+        .returning();
+      await db.insert(schema.subscription).values({
+        clientId: client.id,
+        productId: product.id,
+        planId: plan.id,
+        status: 'active',
+        currentPeriodStart: new Date(Date.now() - 86_400_000),
+        currentPeriodEnd: new Date(Date.now() + 86_400_000 * 30),
+      });
+
+      const res = await check(await tokenFor(product.id), { clientId: client.id }).expect(200);
+      expect(res.body.status).toBe('active');
+      expect(res.body.modules).toEqual(['hotel.core', 'hotel.spa']);
+      // installations is the built-in default; rooms is the plan's; website_languages is not carried.
+      expect(res.body.limits).toEqual({ installations: 1, rooms: 40 });
+      expect(Object.keys(res.body.limits)).not.toContain('website_languages');
+    });
+
     it('a client with only another product\'s subscription -> none, never that product\'s data', async () => {
       const hotelOnly = await seedSubscription(db, { now: new Date() });
       const pos = await seedSubscription(db, { now: new Date() });
