@@ -1,7 +1,7 @@
 # CI
 
 CI runs on GitHub-hosted runners (`ubuntu-latest`) with a `postgres:16` service container. The workflow is
-`.github/workflows/ci.yml`, one job named "Typecheck and tests". It needs no secrets and no private registry.
+`.github/workflows/ci.yml`, two jobs, "Typecheck and tests" and "Playwright e2e". It needs no secrets and no private registry.
 
 The staging deploy is separate. `infra/staging/deploy.sh` still builds and tests on the NAS through `ci-runner-claude`
 (`docker exec`); see [staging-runbook.md](staging-runbook.md). The CI workflow never calls it.
@@ -26,7 +26,10 @@ A new run on the same ref cancels the one still running (`concurrency`).
    share the database `admin_ci_test` (`DATABASE_URL` is set in the job). The test harness refuses any database name that
    does not end in `_test`.
 
-The Playwright suite (`pnpm test:e2e`) is not part of this job.
+The Playwright suite (`pnpm test:e2e`) is not part of this job. It runs as the separate `e2e` job ("Playwright e2e"):
+its own install, its own `postgres:16` service and its own database (`admin_panel_e2e_test`, created by `e2e/setup.ts`),
+Chromium from `playwright install --with-deps chromium`, billing on Noop providers. On failure it uploads the Playwright
+report and the server logs as the `playwright-report` artifact (7 days).
 
 ## `@platform/licensing`
 

@@ -137,19 +137,34 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     const shared = { DATABASE_URL: E2E_DATABASE_URL, SIGNING_KEYS_DIR: keysDir };
     process.env.E2E_OWNER_TOTP_SECRET = await bootstrapOwner(shared);
 
+    // Billing: Noop providers (nothing leaves the machine) and an obviously fake seller, so manual
+    // invoicing works. Set here, for the e2e processes only. Auto-invoicing stays off.
+    const billing = {
+      BILLING_AUTO_INVOICE: 'false',
+      BILLING_SEF_MODE: 'off',
+      SEF_PROVIDER: 'noop',
+      INVOICE_PDF_PROVIDER: 'noop',
+      MAIL_PROVIDER: 'noop',
+      BILLING_SELLER_NAME: 'E2E Test Seller (not real)',
+      BILLING_SELLER_PIB: '000000000',
+      BILLING_SELLER_MB: '00000000',
+      BILLING_SELLER_ADDRESS: 'Test Street 0, Nowhere',
+      BILLING_SELLER_ACCOUNT: '000-0000000000000-00',
+    };
+
     const api = start(
       'admin-api',
       join('dist', 'main.js'),
       API_DIR,
       // The whole flow comes from one address (the BFF), so the per-address throttles are widened.
-      { ...shared, ADMIN_API_PORT: String(E2E_PORTS.api), THROTTLE_MULTIPLIER: '50' },
+      { ...shared, ...billing, ADMIN_API_PORT: String(E2E_PORTS.api), THROTTLE_MULTIPLIER: '50' },
       logDir,
     );
     started.push(api);
     await waitFor(api, `http://127.0.0.1:${E2E_PORTS.api}/health`, 60_000);
 
     // The real worker process, polling fast so the re-issued licence shows up within seconds.
-    const worker = start('admin-worker', join('dist', 'admin-worker', 'src', 'main.js'), WORKER_DIR, { ...shared, WORKER_POLL_MS: '200' }, logDir);
+    const worker = start('admin-worker', join('dist', 'admin-worker', 'src', 'main.js'), WORKER_DIR, { ...shared, ...billing, WORKER_POLL_MS: '200' }, logDir);
     started.push(worker);
     await waitForLog(worker, /Outbox worker started/, 30_000);
 

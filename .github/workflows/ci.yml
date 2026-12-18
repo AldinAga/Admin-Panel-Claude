@@ -68,7 +68,57 @@ jobs:
       - name: Test
         run: pnpm test
 
-  # The Playwright suite (`pnpm test:e2e`) is intentionally not wired up yet: it
-  # builds admin-api, admin-worker and admin-web and starts servers on fixed ports.
-  # On a hosted runner the ports are free, so it can become its own job (needs
-  # `playwright install --with-deps chromium` and the same postgres service).
+  # The Playwright suite (`pnpm test:e2e`): builds admin-api, admin-worker and admin-web,
+  # starts them on fixed ports (free on a hosted runner) against its own database
+  # (admin_panel_e2e_test, created by e2e/setup.ts) and drives the real UI. Independent of
+  # the `test` job: its own install, its own postgres service. Billing runs on Noop
+  # providers with a fake seller set in e2e/setup.ts, nothing else.
+  e2e:
+    name: Playwright e2e
+    # Pinned: Playwright 1.55 cannot install Chromium deps on ubuntu-latest (26.04).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Chromium
+        run: pnpm --filter admin-web exec playwright install --with-deps chromium
+
+      - name: E2E
+        run: pnpm test:e2e
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            apps/admin-web/playwright-report
+            apps/admin-web/test-results
+            /tmp/admin-panel-e2e-logs-*
+          retention-days: 7
