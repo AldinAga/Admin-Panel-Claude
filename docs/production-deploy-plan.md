@@ -529,8 +529,8 @@ How the code behaves:
 - The first rotation on an empty database has no predecessor: the new key signs its own set. That set is the **root** a product pins.
 - `GET /v1/keys` is public, `Cache-Control: public, max-age=300`, 60 a minute per address. `?since=<iso>` returns up to 50
   sets, oldest first, for clients that missed rotations.
-- A key leaves the published set only at the **next** rotation after its `retire_after` has passed. There is no separate
-  "retire" action and no scheduled retirement.
+- A key leaves the published set at the **next** rotation after its `retire_after` has passed (no scheduled retirement), or
+  at once through `POST /admin/v1/keys/:keyId/revoke` (see "Compromised key" below).
 - There is no "publish now, activate later". The new key becomes the signer the moment the transaction commits, and the new
   set is published in the same commit, so no licence is ever signed with a key that is not in a published set. Old licences
   keep verifying because the old key stays in the set until `retire_after`.
@@ -568,11 +568,25 @@ Rollback: a rotation cannot be undone through the API. What can go wrong and wha
 - Restoring the pre-rotation database dump rolls the rotation back, but licences signed with the new key in the meantime stop
   verifying. Only with the OWNER's decision.
 
-Compromise of a private key (the emergency): **the code has no immediate revoke.** A rotation moves the compromised key to
-`retiring` and it stays trusted up to `retire_after`. From the code, an immediate drop is possible by setting
-`retire_after` to now on that row and rotating again (`UPDATE signing_key SET retire_after = now() WHERE key_id = '<id>'`
-followed by a second rotation). **Unverified: never run on production before a rehearsal on staging**, and every
-installation then needs a new licence signed by the new key. Proposal R5 is an audited endpoint for this.
+### Compromised key
+
+A plain rotation leaves the old key `retiring` and trusted until `retire_after`, so a leaked key keeps validating licences
+(and backdated ones, SPEC 5). To drop it at once:
+
+1. OWNER: rotate (fresh TOTP) if the compromised key is the **current** one. Revoke refuses the current key (`409 key_is_current`).
+2. OWNER: `POST /admin/v1/keys/<keyId>/revoke` (permission `key.rotate`, fresh TOTP, a code not used for the rotation). The key
+   becomes `retired` with `retire_after` = now, and a new key set without it is published, signed by the current key with
+   `issued_at` after the previous set. Audit event `keys.revoke`. Unknown id: `404 key_not_found`. Repeating the call on a
+   retired key is a `200` with `alreadyRetired: true` and publishes nothing.
+3. CLAUDE: `GET /v1/keys` must list only the surviving keys. Delete the revoked key's `.pem` from the `keys` volume only after
+   the incident is closed (the file is kept on purpose; it signs nothing any more).
+
+Consequences: gateways drop the key when they next fetch `/v1/keys` (cache up to 5 minutes), and every licence it signed then
+fails with `unknown_key`. The revoke queues one `subscription.changed` outbox event per subscription with an active installation
+holding such a licence, so `admin-worker` re-issues each installation's licence under the current key; check that the outbox
+drains (no stuck events) and that installations fetch the new revision. Until a gateway fetches the new licence it is
+unlicensed. Installations that missed the rotation in step 1 and still trust the leaked key as current can be handed a forged
+set until they walk the chain; the revoke does not help them.
 
 ## 9. Monitoring and alerts
 
@@ -662,7 +676,7 @@ Each one is a separate small PR to `master` with tests where code changes. None 
 | R2 | `infra/production/`: multi-stage `Dockerfile` (non-root), `docker-compose.yml`, `Dockerfile.caddy` (pinned Caddy, the DNS module, `caddy-ratelimit`), `Caddyfile`, `app.env.example`, `prod.env.example`, `backup.sh`, `monitor.sh`, `release.sh`; a CI step that builds the image | Staging's image cannot be reused (section 5); all scripts must be reviewed in git, not typed on the server | **Yes** |
 | R3 | A web healthcheck in compose (`fetch` of `/` on 3100), a `.dockerignore` check that `.env*` and `.keys*` never enter the image context | Staging has no web healthcheck | No |
 | R4 | A worker heartbeat (a row updated each tick, or a touched file) and a check for it in `monitor.sh` | A dead or hung worker is invisible today (section 9) | No, but recommended |
-| R5 | An audited owner endpoint to drop a compromised key at once (fresh TOTP), with a spec | Section 8: no immediate revoke today | No, but recommended |
+| R5 | An audited owner endpoint to drop a compromised key at once (fresh TOTP), with a spec | Section 8: done, `POST /admin/v1/keys/:keyId/revoke` | Done |
 | R6 | A readiness route that runs `select 1`, used by the uptime check instead of `/v1/keys` | `/health` does not touch the database | No |
 | R7 | After a real deploy, turn this plan into `docs/production-runbook.md` with what was actually rehearsed | A plan is not a runbook | After go-live |
 
@@ -749,5 +763,5 @@ Order matters. Tick each with the date and who did it.
 - Docker's userland proxy keeps the real client address on IPv4 for published ports 80 and 443.
 - The POS and hotel gateways embed the root key set, walk the key chain with `?since=` and trust Let's Encrypt; not checked in their repos.
 - Serbian accounting retention (10 years) and the legal wording of the VAT note are the accountant's to confirm.
-- The immediate key drop through `retire_after` is read from `keys.service.ts` and was not run.
+- The immediate key drop (`POST /admin/v1/keys/:keyId/revoke`) is covered by e2e specs; rehearse it on staging before production.
 - Nothing in this document was executed; no server, DNS record, NAS container or GitHub setting was changed.

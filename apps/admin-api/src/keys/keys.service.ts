@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { asc, desc, eq, gt, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, sql } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
 import {
   derivePublicKey,
@@ -12,6 +12,7 @@ import { AuditService } from '../audit/audit.service';
 import { DomainError } from '../common/errors';
 import { DB, Db, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
+import { enqueueOutbox } from '../licenses/outbox';
 import { Actor } from '../operators/operators.service';
 import { KeyStore } from './key-store';
 
@@ -285,5 +286,77 @@ export class KeysService {
       if (writtenKeyId && (await this.certainlyNotCommitted(writtenKeyId))) await this.store.discard(writtenKeyId);
       throw err;
     }
+  }
+
+  // Emergency drop of a compromised, already-rotated-out key: it leaves the
+  // published set now instead of at the next rotation after retire_after. The
+  // new set is signed by the current key (the only open-ended entry verifiers
+  // trust, SPEC 5.1 rule 4) and published exactly like a rotation's. The
+  // private PEM stays on disk as evidence; the operator removes it by hand.
+  async revoke(actor: Actor, keyId: string): Promise<{ keyId: string; status: 'retired'; alreadyRetired: boolean }> {
+    return withTransaction(this.db, async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(${KEY_ROTATION_LOCK})`);
+
+      const [target] = await tx.select().from(schema.signingKey).where(eq(schema.signingKey.keyId, keyId));
+      if (!target) throw new DomainError('key_not_found', 'Ključ nije pronađen.', 404);
+      if (target.status === 'active') {
+        throw new DomainError('key_is_current', 'Ovo je trenutni ključ za potpisivanje. Prvo rotirajte ključeve, pa opozovite stari.', 409);
+      }
+      if (target.status === 'retired') return { keyId, status: 'retired' as const, alreadyRetired: true };
+
+      const [last] = await tx
+        .select({ issuedAt: schema.keySet.issuedAt })
+        .from(schema.keySet)
+        .orderBy(desc(schema.keySet.issuedAt))
+        .limit(1);
+      const wall = this.clock();
+      const issuedAt = last && last.issuedAt.getTime() + 1 > wall.getTime() ? new Date(last.issuedAt.getTime() + 1) : wall;
+
+      const live = await tx
+        .select()
+        .from(schema.signingKey)
+        .where(inArray(schema.signingKey.status, ['active', 'retiring']));
+      const actives = live.filter((k) => k.status === 'active');
+      if (actives.length !== 1) throw new Error('Integrity error: expected exactly one active signing key');
+      const current = actives[0];
+
+      await tx.update(schema.signingKey).set({ status: 'retired', retireAfter: issuedAt }).where(eq(schema.signingKey.id, target.id));
+
+      const entry = (k: typeof current, until: Date | null): PublicKeyEntry => ({
+        key_id: k.keyId,
+        public_key: k.publicKey,
+        active_from: k.activeFrom.toISOString(),
+        active_until: until ? until.toISOString() : null,
+      });
+      const keys = [
+        ...live.filter((k) => k.status === 'retiring' && k.id !== target.id).map((k) => entry(k, k.activeUntil)),
+        entry(current, null),
+      ].sort((a, b) => a.active_from.localeCompare(b.active_from));
+      const privateKeyPem = await this.loadPem(current.keyId, current.publicKey);
+      const envelope = signKeySet({ type: 'keyset', issued_at: issuedAt.toISOString(), keys }, { keyId: current.keyId, privateKeyPem });
+      await tx.insert(schema.keySet).values({ issuedAt, envelope });
+
+      // Licences signed by the dropped key stop verifying once gateways fetch the
+      // set: re-issue for every active installation holding one, through the
+      // outbox the worker already drains (one new revision per installation).
+      const affected = await tx
+        .selectDistinct({ subscriptionId: schema.installation.subscriptionId })
+        .from(schema.license)
+        .innerJoin(schema.installation, eq(schema.license.installationId, schema.installation.id))
+        .where(and(eq(schema.license.keyId, keyId), eq(schema.installation.status, 'active')));
+      for (const { subscriptionId } of affected) await enqueueOutbox(tx, 'subscription.changed', { subscriptionId });
+
+      await this.audit.record(tx, {
+        actorType: 'operator',
+        actorId: actor.id,
+        action: 'keys.revoke',
+        entityType: 'signing_key',
+        entityId: keyId,
+        before: { keyId, status: target.status, retireAfter: target.retireAfter ? target.retireAfter.toISOString() : null },
+        after: { keyId, status: 'retired', retireAfter: issuedAt.toISOString(), reissuedSubscriptions: affected.length },
+        ip: actor.ip,
+      });
+      return { keyId, status: 'retired' as const, alreadyRetired: false };
+    });
   }
 }
