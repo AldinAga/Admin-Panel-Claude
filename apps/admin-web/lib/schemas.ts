@@ -536,6 +536,10 @@ export const creditNoteSchema = z.object({
   invoiceNumber: z.string(),
   clientId: z.string(),
   amountMinor: z.number(),
+  // The gross amount split into tax base and VAT at the invoice's rate (migration 0018).
+  netMinor: z.number(),
+  vatMinor: z.number(),
+  vatRateBp: z.number(),
   currency: z.literal('RSD'),
   reason: z.string(),
   sefStatus: deliveryStatusSchema,

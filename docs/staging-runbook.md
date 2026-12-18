@@ -40,8 +40,8 @@ infra/staging/deploy.sh --test-only      # install, build and run the suite on t
 What it does, in order: copies a `git archive` of the ref to the NAS, starts the CI helpers if they are down, installs and builds
 the three apps in `ci-runner-claude`, runs `pnpm test && pnpm typecheck` there against `admin_panel_test` on `postgres-test-claude`
 (never against the staging database), and only when that is green builds the image `admin-panel-claude:staging` and `:<sha>`, runs
-`compose up -d --remove-orphans --wait`, and removes all but the three newest `admin-panel-claude:<sha>` tags. The CI workflow does not
-call it. Do not run it from an automated session.
+`compose up -d --remove-orphans --wait`, and removes all but the three newest `admin-panel-claude:<sha>` tags. The GitHub CI workflow
+(hosted runners, see [ci.md](ci.md)) does not call it. Do not run it from an automated session.
 
 Migrations run when `admin-api-claude` starts (`node dist/db/migrate-cli.js && node dist/main.js`). The runner takes an advisory lock
 and skips files already applied, so a restart is harmless. If a migration fails the API never listens, its healthcheck stays red, the

@@ -1,4 +1,5 @@
-# Long-running CI helpers on the NAS, shared by every repo deployed there.
+# Long-running build and test helpers on the NAS, shared by every repo deployed there.
+# Used by infra/staging/deploy.sh only; GitHub CI runs on hosted runners (docs/ci.md).
 #
 # Synology's Container Manager mails "stopped unexpectedly" for EVERY container
 # that exits — exit 0 and `docker run --rm` included — so builds and test runs

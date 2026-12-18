@@ -10,7 +10,7 @@ module.exports = {
   // each other's rows.
   maxWorkers: 1,
   // Also the hook timeout. createTestApp() in beforeAll migrates, boots the
-  // whole AppModule and truncates every table; on the NAS runner under load
+  // whole AppModule and truncates every table; on a slow runner under load
   // that passed Jest's 5 s default and failed all 13 tests of a suite that
   // passes in 8.7 s on its own.
   testTimeout: 30_000,
