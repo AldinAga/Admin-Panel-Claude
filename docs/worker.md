@@ -89,5 +89,6 @@ question A7). A notifier that throws is recorded in `silent_event.notify_error` 
 | `Outbox event <id> (<kind>) failed, attempt N: <message>`   | An event failed; the message is also in `outbox_event.last_error`. |
 | `N outbox event(s) have failed 10 or more times ...`        | Stuck events; act as above.                                        |
 | `Job <name> failed: ...`                                    | A side job threw; it retries at its next turn.                     |
+| `Job <name> ok in N ms`                                     | A side job ran. Info for jobs due every hour or less often, debug for the per-minute ones (`invoice-delivery`, `silent-installations`, `credit-note-delivery`) and for `prune-nonces` and `subscription-expiry`. No `ok` line from an hourly or daily job for longer than its interval, and no `failed` line either, means the worker is down or another worker holds the lock. |
 
 Errors are logged through `safeErrorText`: no statement parameters, no key material.

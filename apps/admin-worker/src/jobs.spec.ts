@@ -70,6 +70,47 @@ describe('runDueJobs (real Postgres)', () => {
     expect(lastRun.has('bad')).toBe(true);
   });
 
+  describe('job health logging', () => {
+    let info: jest.SpyInstance;
+    let debug: jest.SpyInstance;
+    let error: jest.SpyInstance;
+    let clock = 0;
+    beforeEach(() => {
+      info = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+      debug = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
+      error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      clock = 1_000;
+      jest.spyOn(Date, 'now').mockImplementation(() => clock);
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    // The job moves the fake clock, so the logged duration is exact.
+    const taking = (name: string, everyMs: number, ms: number, fail = false): Job => ({
+      name,
+      everyMs,
+      run: async () => {
+        clock += ms;
+        if (fail) throw new Error('boom');
+        return 5;
+      },
+    });
+
+    it('logs name and duration at info for an hourly job and at debug for a per-minute job', async () => {
+      await runDueJobs(db, [taking('hourly', 3_600_000, 250), taking('minutely', 60_000, 40)], new Map(), {}, 10);
+      expect(info).toHaveBeenCalledTimes(1);
+      expect(info).toHaveBeenCalledWith('Job hourly ok in 250 ms');
+      expect(debug).toHaveBeenCalledTimes(1);
+      expect(debug).toHaveBeenCalledWith('Job minutely ok in 40 ms');
+    });
+
+    it('a failing job logs the failure and no success line', async () => {
+      await runDueJobs(db, [taking('bad', 3_600_000, 10, true)], new Map(), {}, 10);
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('Job bad failed'));
+      expect(info).not.toHaveBeenCalled();
+      expect(debug).not.toHaveBeenCalled();
+    });
+  });
+
   it("rolls back a throwing job's writes", async () => {
     const seed = await seedSubscription(db, { now: new Date() });
     const inst = await seedInstallation(db, seed.subscriptionId);
