@@ -41,7 +41,7 @@ describe('worker heartbeat job', () => {
   });
 
   it('is written by a tick', async () => {
-    await tick(db, async () => undefined, 50, new Map(), {}, jobs);
+    await tick(db, () => Promise.reject(new Error('no outbox events here')), 50, new Map(), {}, jobs);
     expect(await age()).toBeLessThan(5);
   });
 });
