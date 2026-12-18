@@ -75,6 +75,9 @@ services:
       PORT: '3100'
       ADMIN_API_URL: http://admin-api-claude:4100
       ADMIN_WEB_INSECURE_COOKIES: '1'
+      # No proxy in front of admin-web here, so TRUSTED_PROXY_ADDRESSES stays unset
+      # (the browser's address is the socket). Behind Caddy, set it to Caddy's address
+      # and add admin-web to the API's TRUST_PROXY (docs/production-deploy-plan.md).
     ports:
       - '3100:3100'
     depends_on:

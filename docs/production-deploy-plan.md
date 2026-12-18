@@ -225,10 +225,12 @@ Two hops matter, and the first one needs a repo change.
 2. `apps/admin-web/server.js` deletes the browser's `X-Forwarded-For` and `X-Real-IP` and uses the socket address
    (`stripClientAddressHeaders`; `bff.ts` `clientAddress`). Behind Caddy that socket address is Caddy's, so every operator
    would share one login throttle bucket and every audit row would carry Caddy's address (billing.md calls this out as
-   mandatory in production). The file says trusting a proxy "has to be explicit configuration" and is not implemented.
-   **This is blocker R1 in section 11.** The change: `server.js` reads `TRUSTED_PROXY_ADDRESSES`; when the socket address
-   is in that list, it keeps the last `X-Forwarded-For` value as the client address, otherwise it behaves as today. It needs
-   a spec like the existing one for `stripClientAddressHeaders`.
+   mandatory in production). **Done (blocker R1, section 11).** `server.js` now reads `TRUSTED_PROXY_ADDRESSES` (same shapes
+   as `TRUST_PROXY`: empty/`off`, a hop count 1 to 10, or a comma list of addresses/CIDRs; a bad value stops start-up). Only
+   when the socket peer is trusted does it use `X-Forwarded-For`, and then the rightmost entry that is not itself a trusted
+   proxy (the same walk as the API); otherwise it behaves as before. `server.js` then sends that single address to the API
+   in `X-Forwarded-For`, and the API picks it up because `TRUST_PROXY` trusts `admin-web` (step 1). Both settings are needed:
+   `TRUSTED_PROXY_ADDRESSES=<Caddy>` on `admin-web` and `TRUST_PROXY=<Caddy>,<admin-web>` on `admin-api`.
 
 Check after go-live (checklist item 12): log in, then read the audit entry for `operator.login`; its `ip` must be the
 OWNER's public address, not `172.30.98.x`.
@@ -297,7 +299,7 @@ services:
     environment:
       PORT: '3100'
       ADMIN_API_URL: http://admin-api:4100
-      TRUSTED_PROXY_ADDRESSES: 172.30.98.10    # needs R1; ADMIN_WEB_INSECURE_COOKIES is deliberately absent
+      TRUSTED_PROXY_ADDRESSES: 172.30.98.10    # R1; ADMIN_WEB_INSECURE_COOKIES is deliberately absent
     depends_on: [admin-api]
     networks: { default: { ipv4_address: 172.30.98.11 } }
 
@@ -376,7 +378,7 @@ Variables, from `config.ts`, `app.setup.ts`, `worker/src/main.ts`, `bff.ts`, `se
 | `ADMIN_WEB_INSECURE_COOKIES` | **never set** | web | staging only; without `Secure` the session cookie travels in clear |
 | `ADMIN_API_URL` | `http://admin-api:4100` | web | |
 | `PORT` | `3100` | web | |
-| `TRUSTED_PROXY_ADDRESSES` | `172.30.98.10` | web | does not exist yet (R1) |
+| `TRUSTED_PROXY_ADDRESSES` | `172.30.98.10` | web | added by R1 (same shapes as `TRUST_PROXY`) |
 | `BILLING_SELLER_NAME`, `_PIB`, `_MB`, `_ADDRESS`, `_ACCOUNT` | real values from the OWNER | API, worker | all five or none; a partial set stops both |
 | `BILLING_SELLER_VAT_STATUS` | `payer` or `non_payer`, from the OWNER | API, worker | `non_payer` needs `BILLING_VAT_NOTE` and no `BILLING_VAT_RATE_BP` |
 | `BILLING_VAT_RATE_BP`, `BILLING_VAT_NOTE` | default 2000 / OWNER's legal text | API, worker | note required at rate 0 |
@@ -656,7 +658,7 @@ Each one is a separate small PR to `master` with tests where code changes. None 
 
 | # | Change | Why | Blocks go-live |
 | --- | --- | --- | --- |
-| R1 | `apps/admin-web/server.js` trusts a configured proxy (`TRUSTED_PROXY_ADDRESSES`) and keeps its `X-Forwarded-For`, with a spec | Without it every operator shares one login throttle bucket and the audit shows the proxy's address | **Yes** |
+| R1 | `apps/admin-web/server.js` trusts a configured proxy (`TRUSTED_PROXY_ADDRESSES`) and keeps its `X-Forwarded-For`, with a spec | Without it every operator shares one login throttle bucket and the audit shows the proxy's address | **Yes**. Done in PR `web-trust-proxy` |
 | R2 | `infra/production/`: multi-stage `Dockerfile` (non-root), `docker-compose.yml`, `Dockerfile.caddy` (pinned Caddy, the DNS module, `caddy-ratelimit`), `Caddyfile`, `app.env.example`, `prod.env.example`, `backup.sh`, `monitor.sh`, `release.sh`; a CI step that builds the image | Staging's image cannot be reused (section 5); all scripts must be reviewed in git, not typed on the server | **Yes** |
 | R3 | A web healthcheck in compose (`fetch` of `/` on 3100), a `.dockerignore` check that `.env*` and `.keys*` never enter the image context | Staging has no web healthcheck | No |
 | R4 | A worker heartbeat (a row updated each tick, or a touched file) and a check for it in `monitor.sh` | A dead or hung worker is invisible today (section 9) | No, but recommended |
