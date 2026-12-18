@@ -125,6 +125,16 @@ curl -s -X POST http://localhost:4100/admin/v1/keys/rotate \
 TOTP kod je jednokratan: za rotaciju sačekajte sledeći kod (30 s) umesto da ponovite onaj
 iz prijave. Rotacija zahteva dozvolu `key.rotate` (uloga `owner`).
 
+> **Upozorenje: posle prve rotacije ili opoziva ključa NE kopirajte potpisanu omotnicu iz
+> `GET /v1/keys` u pin novog gateway-a** (`CENTRAL_ADMIN_ROOT_KEYSET` u POS-u,
+> `HOTEL_ROOT_KEYSET` u hotelu). Njihova provera omotnice tada odbija skup (`unknown_key`): POS
+> gateway javlja `no_trusted_keys`, a hotelski API se ne pokreće. Upišite goli oblik
+> `{ "issued_at": ..., "keys": [...] }` (`payload.issued_at` i `payload.keys` iz odgovora, bez
+> `format`, `key_id`, `signature`) i to iz **trenutnog** skupa. Tačni koraci su u
+> [docs/production-deploy-plan.md](docs/production-deploy-plan.md), odeljak 8, „Pinning a gateway
+> after a rotation“. Zaobilazni korak važi dok se ne instalira verzija gateway-a sa ispravkom
+> (FIXED IN: verzija se još određuje).
+
 ### Staging na NAS-u: povezivanje POS-a kao deteta (jednom, ručno)
 
 Staging (`http://192.168.1.199:3100`, API `:4100`) i POS staging (projekat `claude-pos`) su dva
