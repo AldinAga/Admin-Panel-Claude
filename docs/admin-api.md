@@ -281,6 +281,13 @@ Errors: `404 subscription_not_found`, `409 subscription_not_live` (only trial an
 `POST /admin/v1/keys/rotate` (TOTP): creates a new signing key, retires the active one after every licence it signed has
 run out, and publishes a new signed key set. Response `201 { newKeyId }`. Only key ids are audited, never key material.
 
+`POST /admin/v1/keys/:keyId/revoke` (TOTP, same permission): drops a retiring key from the published set now. The key becomes
+`retired`, `retire_after` = now, and a new set without it is published (signed by the current key, `issued_at` strictly
+after the previous set; same advisory lock as rotation). Response `200 { keyId, status: "retired", alreadyRetired }`; a repeat
+is `200` with `alreadyRetired: true` and writes nothing. Errors: `404 key_not_found`, `409 key_is_current` (rotate first).
+Audit `keys.revoke`. Licences signed by the key stop verifying once gateways fetch the set; a `subscription.changed` outbox
+event is queued for each subscription with an active installation holding one, so the worker re-issues them.
+
 ### Service tokens (`service_token.manage`)
 
 - `POST /admin/v1/products/:productId/service-tokens { role, name }` (TOTP): `role` is `product_publisher` or `hosted_service`,

@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, HttpCode, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { DomainError } from '../common/errors';
 import { KeysThrottlerGuard } from '../common/rate-limit';
@@ -22,6 +22,14 @@ export class KeysAdminController {
   @RequireFreshTotp()
   rotate(@Req() req: OperatorRequest) {
     return this.keys.rotate({ id: req.operator!.id, ip: req.ip });
+  }
+
+  @Post(':keyId/revoke')
+  @HttpCode(200)
+  @RequirePermission('key.rotate')
+  @RequireFreshTotp()
+  revoke(@Req() req: OperatorRequest, @Param('keyId') keyId: string) {
+    return this.keys.revoke({ id: req.operator!.id, ip: req.ip }, keyId);
   }
 }
 
