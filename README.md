@@ -28,6 +28,7 @@ Paket `@platform/licensing` je u repou kao tarball (`vendor/platform/`), bez pri
   `BILLING_AUTO_INVOICE` na stagingu): [docs/billing.md](docs/billing.md)
 - OpenAPI ugovor za `/v1` API instalacija: [docs/openapi/v1.json](docs/openapi/v1.json); drži ga test `apps/admin-api/test/openapi-contract.e2e-spec.ts`
 - Worker (outbox i periodični poslovi): [docs/worker.md](docs/worker.md)
+- CI (GitHub-hosted runneri, vendorovani `@platform/licensing`, kako čitati grešku): [docs/ci.md](docs/ci.md)
 - Staging na NAS-u, deploy, rollback, backup i restore: [docs/staging-runbook.md](docs/staging-runbook.md)
 
 ## Pokretanje
