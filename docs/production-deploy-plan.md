@@ -590,8 +590,11 @@ set until they walk the chain; the revoke does not help them.
 
 ## 9. Monitoring and alerts
 
-What exists: `GET /health` answers `{"status":"ok"}` and does **not** touch the database. The worker has no port, no health
-route and no heartbeat; it logs only when something happens (worker.md). There is no metrics endpoint. The silent-installation
+What exists: `GET /health` runs `SELECT 1` with a 2 second limit and answers `200 {"status":"ok"}`, or
+`503 {"status":"unavailable"}` (no error text) when the database is down or slow. `GET /health/worker` answers
+`200 {"status":"ok","ageSeconds":n}` while the worker's last beat (written once a minute) is at most 180 seconds old, and
+`503 {"status":"stale","ageSeconds":n}` after that (`null` if it never beat). Both are internal like the rest of `/health`.
+The worker has no port; it logs only when something happens (worker.md). There is no metrics endpoint. The silent-installation
 notifier is `NoopAlertNotifier`: nobody is told when an installation goes silent (worker.md; **open decision 8**, alert channel).
 
 External checks, from outside the VPS (OWNER creates the accounts; **Assumption:** a free monitoring service such as
@@ -622,9 +625,12 @@ with the failing line otherwise:
 4. The newest file in `/var/backups/admin-panel` is under 26 hours old.
 5. `chronyc tracking` shows a system time offset under 1 second.
 
-Honest gap: with an empty outbox a dead worker looks healthy to item 3, and the `invoice-*` and expiry jobs are not checked
-at all. Item 1 (container running, restart policy `unless-stopped`) covers a crash; proposal R4 (a worker heartbeat row or
-file) covers a hang.
+6. `curl -fsS http://127.0.0.1:4199/health` (database reachable; this is also the uptime check, instead of `/v1/keys`) and
+   `curl -fsS http://127.0.0.1:4199/health/worker` (worker beating). Alert on a non-200 from the second: it catches a hung or
+   dead worker even with an empty outbox, which item 3 cannot see. The container healthcheck keeps using `/health` only.
+
+One gap remains: a job that fails on every run (`Job <name> failed` in the log) leaves the beat fresh, so the log alert
+below stays necessary.
 
 Logs: `docker logs admin-worker` lines to alert on or grep daily: `Job <name> failed`, `Outbox event ... failed, attempt`,
 `N outbox event(s) have failed 10 or more times` (worker.md, "Logs to look for"). Rotation is set in step 3 of section 1.
@@ -675,9 +681,9 @@ Each one is a separate small PR to `master` with tests where code changes. None 
 | R1 | `apps/admin-web/server.js` trusts a configured proxy (`TRUSTED_PROXY_ADDRESSES`) and keeps its `X-Forwarded-For`, with a spec | Without it every operator shares one login throttle bucket and the audit shows the proxy's address | **Yes**. Done in PR `web-trust-proxy` |
 | R2 | `infra/production/`: multi-stage `Dockerfile` (non-root), `docker-compose.yml`, `Dockerfile.caddy` (pinned Caddy, the DNS module, `caddy-ratelimit`), `Caddyfile`, `app.env.example`, `prod.env.example`, `backup.sh`, `monitor.sh`, `release.sh`; a CI step that builds the image | Staging's image cannot be reused (section 5); all scripts must be reviewed in git, not typed on the server | **Yes** |
 | R3 | A web healthcheck in compose (`fetch` of `/` on 3100), a `.dockerignore` check that `.env*` and `.keys*` never enter the image context | Staging has no web healthcheck | No |
-| R4 | A worker heartbeat (a row updated each tick, or a touched file) and a check for it in `monitor.sh` | A dead or hung worker is invisible today (section 9) | No, but recommended |
+| R4 | A worker heartbeat (`worker_heartbeat` row, `GET /health/worker`) and a check for it in `monitor.sh` | Code done; the `monitor.sh` check is item 6 of section 9 | Done in code |
 | R5 | An audited owner endpoint to drop a compromised key at once (fresh TOTP), with a spec | Section 8: done, `POST /admin/v1/keys/:keyId/revoke` | Done |
-| R6 | A readiness route that runs `select 1`, used by the uptime check instead of `/v1/keys` | `/health` does not touch the database | No |
+| R6 | A readiness route that runs `select 1`, used by the uptime check instead of `/v1/keys` | Done: `/health` runs `SELECT 1` and answers 503 when it fails | Done |
 | R7 | After a real deploy, turn this plan into `docs/production-runbook.md` with what was actually rehearsed | A plan is not a runbook | After go-live |
 
 The rehearsal (step R2 above) means: build the images and run the whole stack on a throwaway VPS or a laptop with a test
