@@ -75,7 +75,8 @@ jobs:
   # providers with a fake seller set in e2e/setup.ts, nothing else.
   e2e:
     name: Playwright e2e
-    runs-on: ubuntu-latest
+    # Pinned: Playwright 1.55 cannot install Chromium deps on ubuntu-latest (26.04).
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     services:
       postgres:
