@@ -492,6 +492,8 @@ export const creditNote = pgTable('credit_note', {
   sefId: text('sef_id'),
   sefError: text('sef_error'),
   sefClaimedAt: ts('sef_claimed_at'),
+  // 0019: how many SEF delivery attempts the worker has made.
+  sefAttempts: integer('sef_attempts').notNull().default(0),
   createdBy: uuid('created_by').notNull().references(() => operator.id),
 });
 

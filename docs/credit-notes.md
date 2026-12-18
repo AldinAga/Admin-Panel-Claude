@@ -42,11 +42,24 @@ Invoice list and detail carry `creditedMinor`; the detail carries `creditNotes`.
 
 `sef_status` is `pending` only when the invoice itself reached SEF (`sef_status = sent`). For any other invoice
 (`not_applicable`, `pending`, `sending`, `failed`) the note is `not_applicable` and the `credit_note.issue` audit entry
-carries `sefSkipped`; a note is not sent later if the invoice reaches SEF afterwards. One attempt is made right after
-the commit through `SefProvider.sendCreditNote`, with gross, net, VAT and rate. The Noop provider throws
-`sef_not_configured`, so the note is stored as `failed` with that code; it is never shown as sent. There is no retry
-endpoint, worker or sweep of rows left in `pending` or `sending` yet. That must be closed (reuse the invoice delivery
-claim and `outcome_unknown` rules) before a real SEF adapter is switched on.
+carries `sefSkipped`; a note is not sent later if the invoice reaches SEF afterwards. The first attempt is made right
+after the commit through `SefProvider.sendCreditNote`, with gross, net, VAT and rate. The Noop provider throws
+`sef_not_configured`, so the note is stored as `failed` with that code; it is never shown as sent.
+
+The worker job `credit-note-delivery` (every minute, 10 notes per run) takes over from there, with the same
+claim, send, record steps as invoice delivery (`apps/admin-api/src/billing/credit-note-delivery.ts`). Each claim sets
+`sending`, stamps `sef_claimed_at` and adds 1 to `sef_attempts` (migration `0019_credit_note_sef_retry.sql`).
+- A `pending` note (the API died before the claim) is claimed at once.
+- A `failed` note is claimed again when it has fewer than 5 attempts and the backoff since its last claim has passed:
+  60 s after the first attempt, then doubling, at most 1 hour. After the fifth attempt it stays `failed` for an
+  operator to look at.
+- A note in `sending` for more than 15 minutes becomes `failed` with `outcome_unknown` and is retried the same way.
+  SEF may already hold it, so the adapter must treat `note.id` as the idempotency key and answer a repeat with the
+  existing document. The Noop adapter has no such document; the real one must be checked for this before it is switched on.
+- While `BILLING_SEF_MODE` is `off`, or the SEF adapter is Noop, the job claims and sends nothing (it still ends a
+  stale `sending`); attempts are not used up.
+
+Each outcome is audited as `credit_note.sef` with the attempt number.
 
 ## VAT split and protection (migration `0018_credit_note_vat.sql`)
 

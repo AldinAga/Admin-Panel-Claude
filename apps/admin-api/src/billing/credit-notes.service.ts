@@ -6,12 +6,13 @@ import { parseCursor, parseLimit, single, toPage } from '../common/pagination';
 import { asRecord, rejectUnknownFields, requiredText, unprocessable, UUID } from '../common/validation';
 import { DB, Db, Tx, withTransaction } from '../db/database.module';
 import type { Actor } from '../operators/operators.service';
-import { ProviderError, type Page, type SefStatus } from './billing-state';
+import type { Page, SefStatus } from './billing-state';
 import { BILLING_PROVIDERS } from './billing-tokens';
+import { claimCreditNotes, deliverCreditNotes } from './credit-note-delivery';
 import { nextCreditNoteNumber } from './credit-note-number';
 import { creditVatOf } from './invoice-math';
 import { auditPeriodKept } from './payment-posting';
-import { PROVIDER_TIMEOUT_MS, type Providers, withProviderTimeout } from './providers/providers';
+import type { Providers } from './providers/providers';
 import { extendForPaidInvoice } from './subscription-extension';
 
 const logger = new Logger('CreditNotes');
@@ -176,7 +177,8 @@ export class CreditNotesService {
     const { number } = await nextCreditNoteNumber(tx);
     // SEF holds a credit document only for an invoice it holds. An invoice that is still pending, sending or failed
     // there (or never goes there) gets no SEF credit note; the audit entry records why.
-    // shortcut: such a note is not sent later if the invoice reaches SEF afterwards; upgrade with the real adapter.
+    // A note skipped here is not sent later if the invoice reaches SEF afterwards (the worker only retries notes
+    // that were `pending`, `sending` or `failed`).
     const sefStatus: SefStatus = inv.sef_status === 'sent' ? 'pending' : 'not_applicable';
     const ins = await tx.execute<{ id: string }>(sql`
       INSERT INTO credit_note (number, invoice_id, client_id, reason, amount_minor, net_minor, vat_minor, vat_rate_bp, currency, sef_status, created_by)
@@ -231,48 +233,14 @@ export class CreditNotesService {
     return { id: noteId, sefStatus };
   }
 
-  // shortcut: one attempt right after the commit; no retry endpoint, no worker, no sweep of rows stuck in `pending`
-  // (crash before the claim) or `sending` (crash after it), and a `failed` note is not retried. The invoice is already
-  // `credited` and any money already released, so for a real SEF this is a hole. Must be closed before BILLING_SEF_MODE
-  // `on` runs against a real adapter: reuse failStaleSending / claimDeliveries from ./delivery and treat a stale
-  // `sending` as outcome_unknown, exactly like invoices. Harmless with the Noop adapter (it always fails closed).
+  // The first attempt right after the commit. Anything it leaves behind (a crash, a `failed` outcome, a stuck `sending`)
+  // is picked up by the worker's credit-note-delivery job, which retries with backoff and a bounded number of attempts.
   private async sendToSef(noteId: string): Promise<void> {
     try {
-      const claim = await this.db.execute<{ number: string; amount: string; net: string; vat: string; vat_rate_bp: number; reason: string; invoice_number: string; stamp: string }>(sql`
-        UPDATE credit_note n SET sef_status = 'sending', sef_claimed_at = clock_timestamp()
-        FROM invoice i
-        WHERE n.id = ${noteId}::uuid AND n.sef_status = 'pending' AND i.id = n.invoice_id
-        RETURNING n.number, n.amount_minor::text AS amount, n.net_minor::text AS net, n.vat_minor::text AS vat, n.vat_rate_bp, n.reason, i.number AS invoice_number, n.sef_claimed_at::text AS stamp`);
-      const c = claim.rows[0];
-      if (!c) return;
-      let sefId: string | null = null;
-      let error: string | null = null;
-      try {
-        const send = this.providers.sef.sendCreditNote?.bind(this.providers.sef);
-        if (!send) throw new ProviderError('sef_not_configured');
-        sefId = (await withProviderTimeout(send({ id: noteId, number: c.number, amountMinor: safe(c.amount), netMinor: safe(c.net), vatMinor: safe(c.vat), vatRateBp: c.vat_rate_bp, currency: 'RSD', reason: c.reason, invoiceNumber: c.invoice_number }), PROVIDER_TIMEOUT_MS)).sefId;
-      } catch (err) {
-        // A plain error (socket reset, parse failure) may come after SEF took the request.
-        error = err instanceof ProviderError ? err.code : 'outcome_unknown';
-        if (!(err instanceof ProviderError)) logger.error(`SEF failed for credit note ${noteId}: ${safeErrorText(err)}`);
-      }
-      await withTransaction(this.db, async (tx) => {
-        const done = await tx.execute<{ id: string }>(sql`
-          UPDATE credit_note SET sef_status = ${error === null ? 'sent' : 'failed'}, sef_error = ${error}, sef_id = ${error === null ? sefId : null}
-          WHERE id = ${noteId}::uuid AND sef_status = 'sending' AND sef_claimed_at = ${c.stamp}::timestamptz RETURNING id`);
-        if (done.rows.length === 0) return;
-        await audit.record(tx, {
-          actorType: 'system',
-          actorId: null,
-          action: 'credit_note.sef',
-          entityType: 'credit_note',
-          entityId: noteId,
-          before: { status: 'sending' },
-          after: error === null ? { status: 'sent' } : { status: 'failed', error },
-        });
-      });
+      const claims = await withTransaction(this.db, (tx) => claimCreditNotes(tx, 1, noteId));
+      await deliverCreditNotes(this.db, claims, this.providers);
     } catch (err) {
-      // The note exists and stays pending/sending; the operator sees that status. Never fail the request over it.
+      // The note exists and stays pending/sending; the worker retries it. Never fail the request over it.
       logger.error(`SEF step of credit note ${noteId} could not be recorded: ${safeErrorText(err)}`);
     }
   }
