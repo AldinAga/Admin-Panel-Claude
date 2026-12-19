@@ -803,6 +803,8 @@ Order matters. Tick each with the date and who did it.
 
 ## 13. Open decisions for the OWNER
 
+Illustrated version for the OWNER, with options, recommendations and a copy-out button: [production-decisions.html](production-decisions.html).
+
 1. Hosting: a small EU VPS (recommended) or the NAS; provider and region; who pays; who may SSH in.
 2. Where is the `ald1n.com` DNS zone hosted? Who creates the ACME token (Cloudflare is only an assumption)?
 3. Delegate `_acme-challenge` to a separate zone so the token cannot edit the main zone, or accept a zone-wide token?

@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="sr-Latn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="author" content="Ald1n (https://ald1n.com)">
+<meta name="description" content="Trinaest odluka vlasnika pre puštanja Central Admin-a u produkciju, sa preporukama.">
+<link rel="icon" href="data:,">
+<title>Central Admin u produkciji: 13 odluka za vlasnika</title>
+<style>
+:root {
+  --bg: #f4f6f9; --card: #ffffff; --card-2: #f0f3f8; --text: #172033; --muted: #50607a;
+  --line: #d6dde8; --accent: #1d4fd8; --accent-ink: #ffffff; --accent-soft: #e6edff;
+  --rec: #0b6b4d; --rec-soft: #e3f5ec; --warn: #8a5300; --warn-soft: #fff1d6;
+  --ok: #0b6b4d; --ill: #2c3e63; --shadow: 0 1px 2px rgba(20,32,60,.06), 0 6px 20px rgba(20,32,60,.06);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e131b; --card: #161d28; --card-2: #1c2431; --text: #e8edf5; --muted: #a3b0c5;
+    --line: #2b3648; --accent: #8db1ff; --accent-ink: #0b1220; --accent-soft: #1d2a4a;
+    --rec: #62d9ab; --rec-soft: #12302a; --warn: #f2c26b; --warn-soft: #3a2d12;
+    --ok: #62d9ab; --ill: #b4c4e3; --shadow: 0 1px 2px rgba(0,0,0,.4), 0 6px 20px rgba(0,0,0,.3);
+  }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; animation: none !important; } }
+body {
+  margin: 0; background: var(--bg); color: var(--text); line-height: 1.55;
+  font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.wrap { max-width: 960px; margin: 0 auto; padding: 0 20px 64px; }
+a { color: var(--accent); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+header.hero { padding: 48px 0 24px; }
+.eyebrow { font-size: .8rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; }
+h1 { font-size: clamp(1.7rem, 4.5vw, 2.5rem); line-height: 1.15; margin: 0 0 12px; letter-spacing: -.01em; }
+.lead { font-size: 1.08rem; color: var(--muted); max-width: 62ch; margin: 0; }
+
+.summary {
+  background: var(--card); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow);
+  padding: 22px; margin: 8px 0 32px;
+}
+.sum-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.sum-top strong { font-size: 1.15rem; }
+.bar { height: 10px; background: var(--card-2); border-radius: 99px; overflow: hidden; margin: 10px 0 14px; border: 1px solid var(--line); }
+.bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .35s ease; }
+.change { margin: 0 0 14px; color: var(--muted); font-size: .95rem; }
+.legend { display: flex; gap: 8px 16px; flex-wrap: wrap; font-size: .85rem; color: var(--muted); margin: 0 0 16px; padding: 0; list-style: none; }
+.legend li { display: flex; align-items: center; gap: 6px; }
+.actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.btn {
+  font: inherit; font-weight: 600; cursor: pointer; border-radius: 10px; padding: 10px 16px; min-height: 44px;
+  border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink);
+}
+.btn.ghost { background: transparent; color: var(--accent); }
+.btn:hover { filter: brightness(1.06); }
+#copyMsg { font-size: .9rem; color: var(--ok); }
+#fallbackBox { display: none; width: 100%; margin-top: 12px; }
+#fallbackBox.show { display: block; }
+#fallbackBox textarea {
+  width: 100%; min-height: 180px; font: .85rem/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+  background: var(--card-2); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px;
+}
+
+.chip { display: inline-flex; align-items: center; gap: 6px; font-size: .78rem; font-weight: 600; padding: 3px 10px; border-radius: 99px; border: 1px solid var(--line); background: var(--card-2); color: var(--muted); white-space: nowrap; }
+.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
+.dot.wait { background: var(--warn); } .dot.done { background: var(--ok); } .dot.rec { background: var(--rec); outline: 2px solid var(--rec-soft); }
+
+section.area { margin: 0 0 40px; }
+.area-head { display: grid; grid-template-columns: 280px 1fr; gap: 20px; align-items: center; margin-bottom: 16px; }
+.area-head svg { width: 100%; height: auto; color: var(--ill); background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 8px; }
+.area-head h2 { margin: 0 0 4px; font-size: 1.4rem; }
+.area-head p { margin: 0; color: var(--muted); font-size: .95rem; }
+svg .a { stroke: var(--accent); } svg .af { fill: var(--accent); stroke: none; } svg .ft { fill: currentColor; stroke: none; }
+svg text { fill: currentColor; stroke: none; font: 11px system-ui, sans-serif; }
+svg { stroke: currentColor; stroke-width: 1.6; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+
+article.card {
+  background: var(--card); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow);
+  padding: 22px; margin: 0 0 18px; transition: border-color .2s;
+}
+article.card.decided { border-color: var(--ok); }
+.card-head { display: flex; gap: 14px; align-items: flex-start; }
+.num { flex: none; width: 40px; height: 40px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; font-weight: 700; font-size: 1.1rem; }
+.card-head h3 { margin: 0; font-size: 1.1rem; line-height: 1.3; flex: 1; }
+.status { font: inherit; cursor: pointer; min-height: 36px; }
+.status[aria-pressed="true"] { background: var(--rec-soft); color: var(--rec); border-color: var(--rec); }
+.status[aria-pressed="false"] { background: var(--warn-soft); color: var(--warn); border-color: var(--warn); }
+.mean { margin: 14px 0 6px; }
+.mean b, .who b, .label { font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 700; }
+.mean p { margin: 2px 0 0; }
+.assume { display: inline-flex; gap: 8px; align-items: flex-start; background: var(--warn-soft); color: var(--warn); border-radius: 8px; padding: 6px 10px; font-size: .88rem; margin: 8px 0 0; }
+fieldset { border: 0; margin: 16px 0 0; padding: 0; min-width: 0; }
+legend { padding: 0; margin-bottom: 8px; }
+.opts { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.opt { position: relative; }
+.opt input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.opt label {
+  display: block; height: 100%; border: 1.5px solid var(--line); border-radius: 12px; padding: 12px 14px 12px 40px;
+  background: var(--card-2); position: relative; cursor: pointer;
+}
+.opt label::before { content: ""; position: absolute; left: 12px; top: 14px; width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--muted); background: var(--card); }
+.opt input:checked + label { border-color: var(--accent); background: var(--accent-soft); }
+.opt input:checked + label::before { border-color: var(--accent); background: radial-gradient(var(--accent) 0 40%, var(--card) 45%); }
+.opt input:focus-visible + label { outline: 3px solid var(--accent); outline-offset: 2px; }
+.opt.rec label { border-color: var(--rec); }
+.opt .t { font-weight: 650; display: block; margin-bottom: 4px; }
+.opt .pc { display: block; font-size: .9rem; color: var(--muted); }
+.opt .pc em { font-style: normal; font-weight: 700; color: var(--text); }
+.badge { display: inline-block; background: var(--rec-soft); color: var(--rec); border: 1px solid var(--rec); font-size: .72rem; font-weight: 700; padding: 1px 8px; border-radius: 99px; margin-bottom: 6px; }
+.recbox { margin: 14px 0 0; padding: 12px 14px; border-left: 4px solid var(--rec); background: var(--rec-soft); border-radius: 0 10px 10px 0; color: var(--text); }
+.recbox .label { color: var(--rec); display: block; }
+.who { margin: 14px 0 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.who > div { background: var(--card-2); border-radius: 10px; padding: 10px 12px; font-size: .92rem; }
+.who b { display: block; margin-bottom: 2px; }
+
+footer { border-top: 1px solid var(--line); padding-top: 20px; color: var(--muted); font-size: .9rem; }
+
+#toTop {
+  position: fixed; right: max(16px, calc(env(safe-area-inset-right) + 16px)); bottom: max(16px, calc(env(safe-area-inset-bottom) + 16px));
+  width: 48px; height: 48px; border-radius: 50%; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink);
+  cursor: pointer; display: grid; place-items: center; box-shadow: var(--shadow); z-index: 20;
+  opacity: 0; visibility: hidden; transform: translateY(8px); transition: opacity .25s, transform .25s, visibility .25s;
+}
+#toTop.show { opacity: 1; visibility: visible; transform: none; }
+#toTop svg { width: 22px; height: 22px; stroke: currentColor; stroke-width: 2.4; fill: none; }
+
+@media (max-width: 640px) {
+  .wrap { padding: 0 14px 64px; }
+  .area-head { grid-template-columns: 1fr; }
+  .who { grid-template-columns: 1fr; }
+  .summary { padding: 16px; }
+  article.card { padding: 16px; }
+  .card-head { flex-wrap: wrap; }
+  .status { margin-left: 54px; }
+  .opts { grid-template-columns: 1fr; }
+}
+@media print {
+  :root { --bg: #fff; --card: #fff; --card-2: #fff; --text: #000; --muted: #333; --line: #999; --accent: #000; --accent-soft: #fff; --rec: #000; --rec-soft: #eee; --warn: #000; --warn-soft: #fff; --ok: #000; --ill: #000; --shadow: none; }
+  body { font-size: 11pt; }
+  .summary { position: static; box-shadow: none; }
+  .actions, #toTop, #fallbackBox { display: none !important; }
+  article.card { break-inside: avoid; box-shadow: none; }
+  .area-head { break-after: avoid; }
+  .opt input:checked + label { border: 3px double #000; }
+  .opt input:checked + label::before { background: #000; }
+  .opts { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="hero">
+    <p class="eyebrow">Central Admin / produkcija</p>
+    <h1>Trinaest odluka pre puštanja u rad</h1>
+    <p class="lead">Za svaku odluku vidiš šta znači, koje opcije imaš i šta mi preporučujemo. Izaberi opciju, označi odluku kao donetu, pa na kraju pritisni „Kopiraj odluke“ i nalepi tekst u razgovor sa nama. Ništa ne ide na internet; izbori ostaju samo u ovom pregledaču.</p>
+  </header>
+
+  <section class="summary" aria-label="Pregled napretka">
+    <div class="sum-top"><strong id="sumText">Odlučeno 0 od 13</strong><span class="chip" id="sumChip">Čeka odluku</span></div>
+    <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="13" aria-valuenow="0" aria-label="Odlučeno od 13"><i id="barFill"></i></div>
+    <p class="change"><b>Šta se menja kad odlučiš:</b> svaka doneta odluka otključava jedan korak iz plana (server, domen, ključevi, bekapi, nadzor, fakturisanje). Kad je svih 13 gotovo, pravimo probno okruženje i pokrećemo kontrolnu listu za puštanje u rad.</p>
+    <ul class="legend" aria-label="Legenda">
+      <li><span class="dot wait"></span>Čeka odluku</li>
+      <li><span class="dot done"></span>Odlučeno</li>
+      <li><span class="dot rec"></span>Naša preporuka</li>
+      <li><span class="chip" style="padding:1px 8px">pretpostavka</span> nije provereno, mora se potvrditi</li>
+    </ul>
+    <div class="actions">
+      <button class="btn" id="copyBtn" type="button">Kopiraj odluke</button>
+      <button class="btn ghost" id="resetBtn" type="button">Poništi sve izbore</button>
+      <span id="copyMsg" role="status" aria-live="polite"></span>
+    </div>
+    <div id="fallbackBox"><label for="fbText" class="label">Kopiranje nije dozvoljeno u ovom pregledaču. Označi tekst (Ctrl+A), kopiraj ga (Ctrl+C) i nalepi u razgovor.</label><textarea id="fbText" readonly></textarea></div>
+  </section>
+
+  <main id="areas"><noscript><p>Za izbor i kopiranje odluka treba uključiti JavaScript.</p></noscript></main>
+
+  <footer>
+    <p>Izvor: <a href="production-deploy-plan.md">production-deploy-plan.md</a> (odeljci 13 i 14) i <a href="billing/pitanja-za-knjigovodju.md">pitanja za knjigovođu</a>. Plan nije izvršen: nijedan server, DNS zapis ni nalog nije dirnut. Cene nisu proverene i zato ih ovde nema.</p>
+    <p>Izradio <a href="https://ald1n.com" rel="noopener">Ald1n</a>. Stranica ne šalje nikakve zahteve na mrežu.</p>
+  </footer>
+</div>
+
+<button id="toTop" type="button" aria-label="Nazad na vrh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+
+<script>
+(function () {
+  var SVG = {
+    hosting: '<svg viewBox="0 0 260 110" role="img" aria-label="VPS naspram NAS uređaja"><rect x="22" y="18" width="78" height="56" rx="6"/><path d="M22 38h78M22 56h78"/><circle class="af" cx="34" cy="28" r="2.5"/><circle class="af" cx="34" cy="47" r="2.5"/><circle class="af" cx="34" cy="65" r="2.5"/><text class="ft" x="61" y="92" text-anchor="middle">VPS</text><text class="ft" x="130" y="50" text-anchor="middle">ili</text><rect class="a" x="160" y="26" width="78" height="46" rx="6"/><path d="M178 34v30M194 34v30M210 34v30M226 34v30"/><path d="M168 72v8h62v-8"/><text class="ft" x="199" y="92" text-anchor="middle">NAS</text></svg>',
+    dns: '<svg viewBox="0 0 260 110" role="img" aria-label="ACME DNS-01: Caddy, Let\'s Encrypt i DNS zona"><defs><marker id="ah" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" class="af"/></marker></defs><rect x="14" y="62" width="64" height="30" rx="6"/><text class="ft" x="46" y="81" text-anchor="middle">Caddy</text><rect x="14" y="10" width="64" height="30" rx="6"/><text class="ft" x="46" y="29" text-anchor="middle">DNS zona</text><rect x="168" y="36" width="78" height="30" rx="6"/><text class="ft" x="207" y="55" text-anchor="middle">Let\'s Encrypt</text><path class="a" d="M78 72L166 58" marker-end="url(#ah)"/><path class="a" d="M46 62V42" marker-end="url(#ah)"/><path class="a" d="M168 46L80 26" marker-end="url(#ah)"/><circle class="af" cx="118" cy="62" r="8"/><text x="118" y="65" text-anchor="middle" style="fill:var(--accent-ink)">1</text><circle class="af" cx="30" cy="52" r="8"/><text x="30" y="55" text-anchor="middle" style="fill:var(--accent-ink)">2</text><circle class="af" cx="124" cy="36" r="8"/><text x="124" y="39" text-anchor="middle" style="fill:var(--accent-ink)">3</text><text class="ft" x="130" y="104" text-anchor="middle">1 traži, 2 upiše TXT, 3 proveri</text></svg>',
+    keys: '<svg viewBox="0 0 260 110" role="img" aria-label="Vremenska linija rotacije ključa sa preklapanjem"><rect x="130" y="20" width="36" height="52" rx="4" style="fill:var(--accent-soft);stroke:none"/><path d="M16 94h232"/><path class="a" d="M130 14v74" stroke-dasharray="3 4"/><rect x="16" y="24" width="150" height="16" rx="8"/><text class="ft" x="24" y="36">stari ključ</text><rect class="a" x="130" y="52" width="118" height="16" rx="8"/><text class="ft" x="138" y="64">novi ključ</text><text class="ft" x="148" y="84" text-anchor="middle">preklapanje</text><text class="ft" x="130" y="10" text-anchor="middle">rotacija</text></svg>',
+    backup: '<svg viewBox="0 0 260 110" role="img" aria-label="Tri mesta za podatke i probni povratak"><defs><marker id="ah2" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" class="af"/></marker></defs><rect x="8" y="26" width="64" height="38" rx="6"/><text class="ft" x="40" y="43" text-anchor="middle">živi</text><text class="ft" x="40" y="55" text-anchor="middle">podaci</text><rect x="98" y="26" width="64" height="38" rx="6"/><text class="ft" x="130" y="43" text-anchor="middle">lokalna</text><text class="ft" x="130" y="55" text-anchor="middle">kopija</text><rect class="a" x="188" y="26" width="64" height="38" rx="6"/><text class="ft" x="220" y="43" text-anchor="middle">van servera</text><text class="ft" x="220" y="55" text-anchor="middle">šifrovano</text><path class="a" d="M72 45h24M162 45h24" marker-end="url(#ah2)"/><path class="a" d="M220 66v14H40V68" marker-end="url(#ah2)"/><text class="ft" x="130" y="98" text-anchor="middle">probni povratak</text></svg>',
+    monitor: '<svg viewBox="0 0 260 110" role="img" aria-label="Nadzor: otkucaji i lista provera"><rect x="14" y="12" width="150" height="86" rx="8"/><path class="a" d="M24 34h26l8-14 12 28 10-20 8 6h42"/><path d="M24 62h8M24 74h8M24 86h8"/><path d="M40 62h110M40 74h96M40 86h104" opacity=".5"/><path d="M200 78c0-10 4-18 4-28a14 14 0 0 1 28 0c0 10 4 18 4 28z"/><path d="M210 86a8 8 0 0 0 16 0"/><path class="a" d="M244 38l8-6M244 50h10"/></svg>',
+    billing: '<svg viewBox="0 0 260 110" role="img" aria-label="Faktura i pitanja za knjigovođu"><path d="M30 10h74l18 18v70H30z"/><path d="M104 10v18h18"/><path d="M42 44h56M42 58h56M42 72h34"/><path class="a" d="M42 86h24"/><circle cx="196" cy="38" r="14"/><path d="M168 92c0-16 12-24 28-24s28 8 28 24"/><path class="a" d="M132 56h24" stroke-dasharray="3 4"/><circle class="af" cx="226" cy="26" r="10"/><text x="226" y="30" text-anchor="middle" style="fill:var(--accent-ink);font-weight:700">?</text></svg>',
+    retention: '<svg viewBox="0 0 260 110" role="img" aria-label="Predloženo čuvanje bekapa: 14 dnevnih, 8 nedeljnih, 12 mesečnih"><text class="ft" x="8" y="20">14 dnevnih</text><path d="M8 26h8M20 26h8M32 26h8M44 26h8M56 26h8M68 26h8M80 26h8M92 26h8M104 26h8M116 26h8M128 26h8M140 26h8M152 26h8M164 26h8" stroke-width="5" stroke-linecap="butt"/><text class="ft" x="8" y="52">8 nedeljnih</text><path class="a" d="M8 58h16M32 58h16M56 58h16M80 58h16M104 58h16M128 58h16M152 58h16M176 58h16" stroke-width="5" stroke-linecap="butt"/><text class="ft" x="8" y="84">12 mesečnih, rok po knjigovođi</text><path d="M8 90h14M28 90h14M48 90h14M68 90h14M88 90h14M108 90h14M128 90h14M148 90h14M168 90h14M188 90h14M208 90h14M228 90h14" stroke-width="5" stroke-linecap="butt" opacity=".75"/></svg>'
+  };
+
+  var AREAS = [
+    { id: 'hosting', title: 'Hosting', text: 'Gde će Central Admin da radi i ko sme da uđe na server.', ids: [1, 12, 13] },
+    { id: 'dns', title: 'Domen i sertifikat (ACME DNS-01)', text: 'Caddy sam dobija i obnavlja sertifikat tako što upiše privremeni TXT zapis u DNS zonu. Za to treba token.', ids: [2, 3] },
+    { id: 'keys', title: 'Ključevi za potpis licenci', text: 'Rotacija pravi novi ključ, a stari ostaje važeći u periodu preklapanja da postojeće licence ne stanu.', ids: [4, 7, 9] },
+    { id: 'backup', title: 'Bekapi i probni povratak', text: 'Baza i ključevi se čuvaju zajedno, šifrovani, sa jednom kopijom van servera. Povratak se proba pre puštanja u rad.', ids: [6] },
+    { id: 'monitor', title: 'Nadzor i obaveštenja', text: 'Spoljne provere javljaju kad API, sertifikat, bekap ili server zakažu.', ids: [8] },
+    { id: 'billing', title: 'Podaci za fakturisanje i knjigovođa', text: 'Podaci firme i šest pitanja za knjigovođu. Dok odgovori ne stignu, fakture se ne izdaju same.', ids: [10, 11] },
+    { id: 'retention', title: 'Čuvanje faktura', text: 'Koliko dugo se čuvaju fakture, uplate i bankovni izvodi, pa tako i mesečni bekapi.', ids: [5] }
+  ];
+
+  var D = {
+    1: { area: 'hosting', title: 'Gde hostujemo: mali VPS ili NAS?',
+      mean: 'Central Admin radi u četiri kontejnera na jednom računaru. Biraš da li je to iznajmljen server u EU ili NAS iz kancelarije. Provajder, region i ko plaća su tvoji.',
+      assume: 'pretpostavka: 2 vCPU, 4 GB RAM i 40 GB SSD su dovoljni, opterećenje nije mereno. Cene i provajderi nisu proveravani.',
+      opts: [
+        ['Mali VPS u EU', 'Stalna javna adresa, bez izmena na ruteru, bekapi odmah van kutije. Radi i kad kancelarijska linija padne.', 'Mesečni trošak i još jedan nalog za čuvanje.'],
+        ['NAS (drugi compose projekat)', 'Nema zakupa servera.', 'Jedno napajanje i jedan disk, isti Docker kao staging, ruter mora da propušta port 443 (pretpostavka da provajder dozvoljava), obaveštenja o „zaustavljenom“ kontejneru pri svakom izdanju.']
+      ], rec: 0, why: 'Restorani i hoteli zovu centar iz svojih mreža, a NAS je staging mesto na kome smemo da pravimo greške.',
+      owner: 'Otvara VPS, dodaje SSH ključ, šalje nam IPv4 adresu i verziju sistema (nikad lozinku ni ključ).', us: 'Pripremamo server, Docker i zaštitni zid.' },
+    2: { area: 'dns', title: 'Gde je DNS zona za ald1n.com i ko pravi token?',
+      mean: 'Za sertifikat Caddy mora da upiše TXT zapis u zonu. Zato treba znati gde je zona i ko napravi token sa pravom izmene DNS-a.',
+      assume: 'pretpostavka: zona je na Cloudflare-u. Repo to ne potvrđuje.',
+      opts: [
+        ['Zona je na Cloudflare-u', 'Koraci iz plana važe baš tako.', 'Token može da menja sve zapise u zoni, pa se čuva kao lozinka.'],
+        ['Zona je kod drugog provajdera', 'Koraci su isti, uz njegov Caddy modul.', 'Treba proveriti da modul postoji i koja vrsta tokena mu treba.'],
+        ['Ne znam, proveravam kod registrara', 'Ništa se ne pokreće pogrešno.', 'Odluke 3 i 1 čekaju odgovor.']
+      ], rec: 0, why: 'Plan je razrađen za Cloudflare, ali prvo potvrdi gde je zona zaista.',
+      owner: 'Proverava gde je zona, pravi token, čuva ga u menadžeru lozinki i upisuje ga samo na server.', us: 'Biramo odgovarajući Caddy modul i proveravamo da je sertifikat izdat.' },
+    3: { area: 'dns', title: 'Token za celu zonu ili izdvojena zona za izazov?',
+      mean: 'Cloudflare ne može da ograniči token na jedan zapis. Možeš da prepustiš samo ime _acme-challenge posebnoj zoni, pa token ne dira glavnu.',
+      opts: [
+        ['Token za celu zonu', 'Najmanje posla.', 'Ko dođe do tokena može da menja sve zapise, uključujući druge sajtove na ald1n.com.'],
+        ['Delegiran _acme-challenge u posebnu zonu', 'Token dira samo tu zonu, rizik nestaje.', 'Jedan CNAME zapis i jedna dodatna zona više.']
+      ], rec: 1, why: 'Plan to vodi kao dodatno učvršćivanje koje uklanja rizik, a ne košta ništa osim jednog zapisa.',
+      owner: 'Dodaje CNAME i pravi token za izdvojenu zonu.', us: 'Podešavamo Caddy da koristi tu zonu i proveravamo obnovu.' },
+    4: { area: 'keys', title: 'Dovoljno je razdvajanje ključeva ili treba „issuer“ u licenci?',
+      mean: 'Staging i produkcija imaju svoje parove ključeva, pa staging licenca ne prolazi u produkciji. Literalno polje „issuer“ u licenci bi bila izmena u Platform-Kit repou.',
+      opts: [
+        ['Razdvojeni ključevi bez „issuer“', 'Radi odmah, nema izmene koda.', 'Razdvajanje zavisi od toga da produkcijski build ugradi produkcijske ključeve.'],
+        ['Dodati polje „issuer“', 'Dodatna provera na samoj licenci.', 'Izmena u drugom repou (Platform-Kit) i novi build svih proizvoda.']
+      ], rec: 0, why: 'Plan kaže da je razdvajanje ključeva dovoljno samo po sebi.',
+      owner: 'Odobrava izbor.', us: 'Proveravamo POS i hotelski repo pre puštanja u rad (pretpostavka da proizvodi pravilno ugrađuju ključeve nije proverena).' },
+    5: { area: 'retention', title: 'Koliko dugo čuvamo fakture, uplate i bankovne izvode?',
+      mean: 'Od toga zavisi koliko dugo čuvamo mesečne bekape. Plan predlaže 14 dnevnih, 8 nedeljnih i 12 mesečnih kopija, a rok iz računovodstva može biti duži.',
+      assume: 'pretpostavka: često se navodi 10 godina, ali to nije provereno. Proveriti sa knjigovođom.',
+      opts: [
+        ['Predlog iz plana: 12 mesečnih', 'Najmanje prostora.', 'Možda je kraće od zakonskog roka.'],
+        ['10 godina (proveriti sa knjigovođom)', 'Pokriva rok koji se najčešće pominje.', 'Više prostora i troška za bucket, i broj nije potvrđen.'],
+        ['Rok koji knjigovođa potvrdi', 'Tačan rok, bez nagađanja.', 'Treba sačekati odgovor.']
+      ], rec: 2, why: 'Ne smemo sami da tvrdimo rok. Do odgovora važi 12 mesečnih iz plana.',
+      owner: 'Pita knjigovođu i javlja nam rok.', us: 'Podešavamo čuvanje mesečnih kopija na taj rok.' },
+    6: { area: 'backup', title: 'Gde držimo bekap van servera i koje servise za nadzor koristimo?',
+      mean: 'Kopija mora da bude van servera i van naloga provajdera, šifrovana ključem koji drži samo vlasnik. Isto biraš koje spoljne servise za proveru dostupnosti koristimo.',
+      assume: 'pretpostavka: besplatan servis kao UptimeRobot ili Better Stack za HTTP provere i healthchecks.io za javljanje da je bekap prošao. Izbor je tvoj.',
+      opts: [
+        ['S3-kompatibilan bucket', 'Verzije ili zaključavanje objekata štite od slučajnog brisanja.', 'Poseban nalog i podešavanje pravila čuvanja.'],
+        ['SFTP prostor za skladištenje', 'Jednostavno, jedan nalog.', 'Bez verzija, pa slučajno brisanje je teže da se povrati.']
+      ], rec: 0, why: 'Verzije ili zaključavanje objekata štite i od naše greške, a bucket mora biti u drugom nalogu nego VPS.',
+      owner: 'Pravi nalog, podešava rclone na serveru i pravi age ključ na svom računaru (čuva ga u menadžeru lozinki i štampano).', us: 'Pišemo backup.sh i proveravamo probni povratak.' },
+    7: { area: 'keys', title: 'Koliko često rotiramo ključ i ko sme da rotira?',
+      mean: 'Rotacija pravi novi ključ za potpis licenci. Sme samo uloga vlasnika uz svež TOTP kod, a stari ključ ostaje važeći u periodu preklapanja.',
+      opts: [
+        ['Jednom godišnje i na sumnju', 'Redovna, a retka, pa je malo posla.', 'Ako ključ procuri između dve rotacije, čeka se ručni opoziv.'],
+        ['Svakih šest meseci i na sumnju', 'Kraći period izloženosti.', 'Više posla i više rizika da se zaboravi bekap posle rotacije.'],
+        ['Samo na sumnju', 'Najmanje posla.', 'Ključ stari bez ikakvog roka.']
+      ], rec: 0, why: 'To je predlog iz plana. Posle svake rotacije odmah radimo bekap, jer novi ključ do tada postoji samo na serveru.',
+      owner: 'Rotira (svež TOTP) u mirnom satu.', us: 'Proveravamo bekap pre, radimo bekap odmah posle i pratimo dnevnik radnika.' },
+    8: { area: 'monitor', title: 'Gde šaljemo obaveštenja i da li gradimo pravi mejl servis pre puštanja?',
+      mean: 'Danas nema pravog mejl servisa u kodu, pa mejlovi o fakturama i upozorenja o „ućutalim“ instalacijama nikome ne stižu. Obaveštenja o proverama servera stižu preko spoljnih servisa.',
+      opts: [
+        ['E-mail', 'Svi već imaju.', 'Lako se previdi u gomili pošte.'],
+        ['Telegram', 'Brza poruka na telefon.', 'Treba napraviti bota i čuvati njegov token.'],
+        ['Drugi kanal', 'Kako ti odgovara.', 'Plan ne opisuje taj put.']
+      ], rec: 0, why: 'E-mail traži najmanje podešavanja. Pravi mejl servis predlažemo posle puštanja u rad; do tada fakture se ručno predaju.',
+      owner: 'Bira kanal i otvara naloge za proveru.', us: 'Podešavamo provere i javljanje (monitor.sh), a pravi mejl servis je novi posao.' },
+    9: { area: 'keys', title: 'Šta ako izgubiš TOTP uređaj?',
+      mean: 'Prijava traži TOTP kod iz aplikacije. U dokumentaciji ne postoji postupak oporavka, pa bez drugog uređaja ili drugog operatera nalog može da ostane zaključan.',
+      opts: [
+        ['Drugi uređaj sa autentifikatorom', 'Odmah, bez druge osobe.', 'Oba uređaja mogu da se izgube zajedno.'],
+        ['Drugi operater (zamenik)', 'Zamenik može da pomogne i kad vlasnik izgubi uređaj.', 'Neko drugi dobija pristup.'],
+        ['Oba', 'Najmanji rizik.', 'Malo više podešavanja.']
+      ], rec: 2, why: 'Oporavka nema, a oba koraka se rade jednom pri pokretanju.',
+      owner: 'Skenira QR kod na dva uređaja i po želji otvara zamenika.', us: 'Pokazujemo kako se dodaje operater.' },
+    10: { area: 'billing', title: 'Podaci firme za fakture i odgovori knjigovođe: kada?',
+      mean: 'Za fakture treba naziv firme, PIB, matični broj, adresa, račun, PDV status i tekst o oslobađanju. Šifra plaćanja i gotovina u evrima čekaju knjigovođu. SEF ostaje isključen.',
+      assume: 'pretpostavka: šifra plaćanja 221 je naš predlog i nije potvrđena. Zakonski tekst za PDV daje knjigovođa.',
+      opts: [
+        ['Pre puštanja u rad', 'Fakturisanje radi od prvog dana.', 'Puštanje čeka knjigovođu (šest pitanja).'],
+        ['Pokrećemo bez fakturisanja', 'Ne čekamo knjigovođu, bezbedno stanje.', 'Ručno izdavanje vraća grešku seller_not_configured dok se podaci ne upišu.']
+      ], rec: 1, why: 'Dok knjigovođa ne odgovori, bezbedno stanje je bez fakturisanja. Podaci moraju da budu pravi, ne probni.',
+      owner: 'Šalje podatke firme i prosleđuje šest pitanja knjigovođi.', us: 'Upisujemo vrednosti tek kad su konačne i držimo EUR gotovinu i SEF isključene.' },
+    11: { area: 'billing', title: 'Kada se uključuje automatsko izdavanje faktura?',
+      mean: 'Prvi obračun izda fakturu za svaku pretplatu koja ispunjava uslov, svu odjednom. Brojevi faktura se ne vraćaju.',
+      opts: [
+        ['Ostaje isključeno do tvog pismenog odobrenja', 'Nijedna faktura ne izlazi neočekivano.', 'Fakture se izdaju ručno dok se ne uključi.'],
+        ['Uključiti posle pregleda prve serije', 'Vidiš šta bi izašlo pre nego što izađe.', 'Traži vreme za pregled.'],
+        ['Uključiti odmah i pustiti prvu seriju bez nadzora', 'Najmanje ručnog rada.', 'Greška u podacima izlazi u svim fakturama odjednom.']
+      ], rec: 0, why: 'Broj fakture se ne može vratiti, pa prvo proveravamo prave pretplate.',
+      owner: 'Odobrava uključivanje pismeno.', us: 'Držimo isključeno i čitamo listu pre prvog pokretanja.' },
+    12: { area: 'hosting', title: 'Gde radi produkcijski POS cloud-api?',
+      mean: 'Od toga zavisi odakle se koriste tokeni za hostovane servise i da li ograničenja na /v1/* odgovaraju. Svi pozivi sa jedne adrese dele isto ograničenje.',
+      opts: [
+        ['Na istom serveru kao Central Admin', 'Sve na jednom mestu.', 'Deli resurse sa centrom.'],
+        ['Na drugom serveru', 'Razdvojeni otkazi.', 'Poseban server i troškovi.'],
+        ['U lokalnoj mreži', 'Bez dodatnog servera.', 'Dostupnost zavisi od lokalne mreže.']
+      ], rec: null, why: 'Nemamo podatak gde POS cloud-api radi, pa preporuke nema dok ne kažeš.',
+      owner: 'Kaže gde radi POS cloud-api.', us: 'Proveravamo ograničenja pozivâ prema tom mestu.' },
+    13: { area: 'hosting', title: 'Kada izdajemo nove verzije i koliki prekid je prihvatljiv?',
+      mean: 'Izdanje traje nekoliko sekundi greške 502 dok se API migrira i ponovo pokreće. Instalacije prežive kratak prekid na zakupu licence (podrazumevano 30 + 7 dana), pa prekid od sat vremena ne zaustavlja restoran.',
+      opts: [
+        ['Fiksan miran sat, uz tvoje odobrenje', 'Predvidivo, prekid pogađa najmanje ljudi.', 'Hitne ispravke čekaju termin.'],
+        ['Po potrebi, uz najavu', 'Brže ispravke.', 'Nema stalnog termina.'],
+        ['Bilo kad, bez najave', 'Najbrže.', 'Prekid može da pogodi radnu smenu.']
+      ], rec: 0, why: 'Plan traži miran sat i tvoj pristanak pre svakog izdanja.',
+      owner: 'Bira termin i odobrava izdanje.', us: 'Pripremamo i izvodimo izdanje, proveravamo i vraćamo na staru verziju po potrebi.' }
+  };
+
+  var KEY = 'central-admin-prod-decisions-v1';
+  var state = { c: {}, s: {} };
+  try { var raw = localStorage.getItem(KEY); if (raw) state = JSON.parse(raw) || state; } catch (e) {}
+  state.c = state.c || {}; state.s = state.s || {};
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
+
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+  function cardHtml(n) {
+    var d = D[n], h = '';
+    h += '<article class="card" id="d' + n + '" data-n="' + n + '"><div class="card-head"><div class="num" aria-hidden="true">' + n + '</div><h3>' + esc(d.title) + '</h3>';
+    h += '<button type="button" class="chip status" data-status="' + n + '" aria-pressed="false"></button></div>';
+    h += '<div class="mean"><b>Šta to znači</b><p>' + esc(d.mean) + '</p>';
+    if (d.assume) h += '<div class="assume"><span class="chip" style="background:transparent;color:inherit;border-color:currentColor">pretpostavka</span><span>' + esc(d.assume.replace(/^pretpostavka: /, '')) + '</span></div>';
+    h += '</div><fieldset><legend class="label">Izbor</legend><div class="opts">';
+    d.opts.forEach(function (o, i) {
+      var id = 'o' + n + '_' + i, isRec = d.rec === i;
+      h += '<div class="opt' + (isRec ? ' rec' : '') + '"><input type="radio" name="q' + n + '" id="' + id + '" value="' + i + '"><label for="' + id + '">';
+      if (isRec) h += '<span class="badge">Naša preporuka</span>';
+      h += '<span class="t">' + esc(o[0]) + '</span><span class="pc"><em>Plus:</em> ' + esc(o[1]) + '</span><span class="pc"><em>Minus:</em> ' + esc(o[2]) + '</span></label></div>';
+    });
+    h += '</div></fieldset><p class="recbox"><span class="label">Naša preporuka' + (d.rec === null ? ': nema' : '') + '</span>' + esc(d.why) + '</p>';
+    h += '<div class="who"><div><b>Ko radi šta: vlasnik</b>' + esc(d.owner) + '</div><div><b>Ko radi šta: mi</b>' + esc(d.us) + '</div></div></article>';
+    return h;
+  }
+
+  var root = document.getElementById('areas'), html = '';
+  AREAS.forEach(function (a) {
+    html += '<section class="area" aria-labelledby="h-' + a.id + '"><div class="area-head">' + SVG[a.id] + '<div><h2 id="h-' + a.id + '">' + esc(a.title) + '</h2><p>' + esc(a.text) + '</p></div></div>';
+    a.ids.forEach(function (n) { html += cardHtml(n); });
+    html += '</section>';
+  });
+  root.innerHTML = html;
+
+  function render() {
+    var done = 0;
+    for (var n = 1; n <= 13; n++) {
+      var card = document.getElementById('d' + n), on = !!state.s[n];
+      if (on) done++;
+      card.classList.toggle('decided', on);
+      var b = card.querySelector('.status');
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      b.innerHTML = '<span class="dot ' + (on ? 'done' : 'wait') + '"></span>' + (on ? 'Odlučeno' : 'Čeka odluku');
+      var sel = state.c[n];
+      card.querySelectorAll('input[type=radio]').forEach(function (r) { r.checked = String(r.value) === String(sel); });
+    }
+    document.getElementById('sumText').textContent = 'Odlučeno ' + done + ' od 13';
+    document.getElementById('barFill').style.width = (done / 13 * 100) + '%';
+    var bar = document.querySelector('.bar'); bar.setAttribute('aria-valuenow', done);
+    document.getElementById('sumChip').textContent = done === 13 ? 'Sve odlučeno' : 'Čeka odluku: ' + (13 - done);
+  }
+
+  root.addEventListener('change', function (e) {
+    var t = e.target; if (t.type !== 'radio') return;
+    var n = +t.name.slice(1);
+    state.c[n] = +t.value; state.s[n] = true; save(); render();
+  });
+  root.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-status]'); if (!b) return;
+    var n = +b.getAttribute('data-status'); state.s[n] = !state.s[n]; save(); render();
+  });
+  document.getElementById('resetBtn').addEventListener('click', function () {
+    if (!window.confirm('Poništiti sve izbore u ovom pregledaču?')) return;
+    state = { c: {}, s: {} }; save(); render(); document.getElementById('copyMsg').textContent = '';
+    document.getElementById('fallbackBox').classList.remove('show');
+  });
+
+  function summary() {
+    var done = 0, lines = [];
+    for (var n = 1; n <= 13; n++) {
+      var d = D[n], c = state.c[n], on = !!state.s[n]; if (on) done++;
+      lines.push(n + '. ' + d.title + '\n   Izbor: ' + (c === undefined ? 'nije izabrano' : d.opts[c][0]) + (c !== undefined && d.rec === c ? ' (naša preporuka)' : '') + '\n   Status: ' + (on ? 'Odlučeno' : 'Čeka odluku'));
+    }
+    return 'Odluke za Central Admin u produkciji\nOdlučeno ' + done + ' od 13\n\n' + lines.join('\n');
+  }
+  function fallback(text) {
+    var box = document.getElementById('fallbackBox'), ta = document.getElementById('fbText');
+    ta.value = text; box.classList.add('show'); ta.focus(); ta.select();
+  }
+  document.getElementById('copyBtn').addEventListener('click', function () {
+    var text = summary(), msg = document.getElementById('copyMsg');
+    function ok() { msg.textContent = 'Kopirano. Nalepi tekst u razgovor.'; document.getElementById('fallbackBox').classList.remove('show'); }
+    function legacy() {
+      var ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;left:-9999px';
+      document.body.appendChild(ta); ta.select(); var good = false;
+      try { good = document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta);
+      if (good) ok(); else { msg.textContent = ''; fallback(text); }
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, legacy); else legacy();
+  });
+
+  var top = document.getElementById('toTop');
+  function onScroll() { top.classList.toggle('show', window.scrollY > window.innerHeight * 0.9); }
+  window.addEventListener('scroll', onScroll, { passive: true }); onScroll();
+  top.addEventListener('click', function () {
+    var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' });
+    var h = document.querySelector('h1'); h.setAttribute('tabindex', '-1'); h.focus({ preventScroll: true });
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
