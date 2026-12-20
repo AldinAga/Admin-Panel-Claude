@@ -112,10 +112,14 @@ Koraci za VLASNIKA u Cloudflare nalogu:
 5. SSL/TLS: režim Full ili Strict nije bitan za tunel (veza do NAS-a je već šifrovana tunelom). Uključi Always Use HTTPS.
 6. HSTS (SSL/TLS, Edge Certificates): počni sa `max-age` 3600, posle nedelju dana bez problema podigni na 31536000.
    Bez `includeSubDomains` i bez `preload`: pod `ald1n.com` žive drugi sajtovi.
-7. Opciono: pravilo za ograničenje brzine (Security, WAF) za `/api/auth/login`, 20 u minuti po adresi. Aplikacija ima
+7. Preporučeno: pravilo za ograničenje brzine (Security, WAF) za `/api/auth/login`, 20 u minuti po adresi. Aplikacija ima
    svoje ograničenje; ovo je gruba grana ispred. Ograničenja besplatnog plana nisu proverena.
-8. Opciono, **otvorena odluka**: Cloudflare Access ispred operaterskog weba. `/v1/*` mora ostati javno, pa se Access
-   pravi samo za ostale putanje.
+8. **OBAVEZNO pre prvog operatera (stavka 10, sekcija 12):** Cloudflare Access ispred operaterskog weba. Ovaj sistem potpisuje
+   licence, pa prijava operatera ne sme da bude izložena celom internetu samo iza lozinke i TOTP-a. Aplikacija (Self-hosted
+   application) na `admin.ald1n.com` sa pravilom Allow samo za mejlove vlasnika (i zamenika), za sve putanje **osim**
+   `/v1/*` (taj deo mora ostati javan, njega zovu instalacije). Pošto Access pravila idu po putanji, napravi dve aplikacije ili
+   jednu sa izuzetkom Bypass za `^/v1/`; tačan oblik nije proveren, proveri u probi: `curl -si https://admin.ald1n.com/`
+   bez prijave vraća preusmerenje na prijavu Cloudflare Access, a `curl -s https://admin.ald1n.com/v1/keys` i dalje API.
 
 Zaštita koju je Caddy davao, a sada je drugde: zaglavlja bezbednosti dolaze iz `apps/admin-web/next.config.js`; HSTS iz
 Cloudflare-a; limit tela od 2 MiB radi sam API (`JSON_BODY_LIMIT`, 413 na prekoračenje); ograničenja brzine rade u aplikaciji.
@@ -154,9 +158,12 @@ Dva skoka, oba su podešena u `infra/production/docker-compose.yml`.
 - Zaglavlju se veruje samo kad je direktni sagovornik (socket) pouzdan prema `TRUST_PROXY`. Svako drugi može da pošalje
   `CF-Connecting-IP`, pa se od njega ignoriše. Ispravna adresa se upisuje u `X-Forwarded-For`, a `req.ip` (ograničenja
   brzine, audit `ip`) ostaje jedini izvor.
-- `TRUST_PROXY=172.30.98.10,172.30.98.11` (cloudflared, pa `admin-web`). `TRUST_CF_CONNECTING_IP=true` bez `TRUST_PROXY`
-  zaustavlja pokretanje.
-- Test: `apps/admin-api/src/common/client-ip.spec.ts`. Sadrži negativnu kontrolu: `CF-Connecting-IP` i `X-Forwarded-For`
+- `TRUST_PROXY=172.30.98.10,172.30.98.11` (cloudflared, pa `admin-web`). Sa `TRUST_CF_CONNECTING_IP=true` `TRUST_PROXY` mora biti
+  lista **tačnih adresa**: broj skokova (`1`) ili mreža šira od `/32` (`10.0.0.0/8`) zaustavlja pokretanje, jer bi svaki kontejner
+  na toj mreži mogao da pošalje `CF-Connecting-IP` i izabere sebi adresu (zaobiđe ograničenje i zaključavanje prijave).
+- Ograničenja po adresi broje IPv6 po mreži `/64`, ne po punoj adresi (`ipBucket`), jer jedan korisnik drži celu `/64` i
+  inače bi mogao da menja adresu bez ograničenja. Audit čuva punu adresu.
+- Testovi: `apps/admin-api/src/common/client-ip.spec.ts` i `apps/admin-api/test/client-address.e2e-spec.ts` (ograničenje prijave i `GET /v1/keys` po adresi iz zaglavlja, `/64`, audit `ip`; padaju ako neko zameni `req.ip` adresom socket-a). Sadrži negativnu kontrolu: `CF-Connecting-IP` i `X-Forwarded-For`
   poslati pravo na API sa nepouzdane adrese se ignorišu, a ista zaglavlja od pouzdanog sagovornika važe.
 
 **admin-web** (operaterski put: pregledač, Cloudflare, cloudflared, `admin-web`, pa `admin-api`):
@@ -181,11 +188,13 @@ rezerva, prijava operatera po adresi i po mejlu. Brojači su u memoriji i nestaj
 Primer: [infra/production/docker-compose.yml](../infra/production/docker-compose.yml), uz
 [prod.env.example](../infra/production/prod.env.example) i [app.env.example](../infra/production/app.env.example).
 Razlike u odnosu na staging, namerno: nema objavljenih portova; cloudflared umesto proksija; nije root; `NODE_ENV` postavljen;
-fiksne adrese za cloudflared, `admin-web` i `admin-api`; bez `ADMIN_WEB_INSECURE_COOKIES`.
+fiksne adrese za cloudflared, `admin-web` i `admin-api`; bez `ADMIN_WEB_INSECURE_COOKIES`; dve mreže (`edge` i `data` sa `internal: true`, pa
+cloudflared ne može do `postgres:5432`); `cap_drop: [ALL]` i `no-new-privileges` (osim `cap_drop` na Postgresu); healthcheck za `admin-web`;
+ograničenje logova (10 MB, 5 fajlova). `POSTGRES_PASSWORD` mora biti hex, jer znakovi `@ / :` kvare `DATABASE_URL`.
 
 - `admin-api` je jedini koji migrira (pri startu, pod advisory lock-om).
 - `admin-worker` čeka zdrav API; nikad ga ne pravi ponovo sa `--no-deps` (staging-runbook, 2026-12-17).
-- Verzija `cloudflared` slike u primeru je pretpostavka; pre probe stavi tačnu, trenutnu verziju i proveri healthcheck.
+- Slika `cloudflared` je pinovana na verziju i digest pročitane 2026-12-20 (`2026.12.2`). **Proveriti pri deployu** da su aktuelni i da healthcheck radi.
 
 Slika: stagingov `Dockerfile` kopira stablo koje je napravio CI runner na NAS-u, pa se ne može preuzeti. Treba višestepeni
 `Dockerfile` (R2): `node:20-bookworm-slim`, `corepack prepare pnpm@9.6.0`, `pnpm install --frozen-lockfile`, build tri
@@ -214,7 +223,7 @@ komentari. Token tunela postavlja VLASNIK na serveru u `prod.env`, nikad u repo.
 | Promenljiva | Vrednost u produkciji | Čita | Napomena |
 | --- | --- | --- | --- |
 | `DATABASE_URL`, `SIGNING_KEYS_DIR` | iz compose-a | API, worker | obavezne; putanja apsolutna i ista u oba |
-| `TRUST_PROXY` | `172.30.98.10,172.30.98.11` | API | obavezno; pogrešna vrednost spaja sve klijente u jednu korpu |
+| `TRUST_PROXY` | `172.30.98.10,172.30.98.11` | API | obavezno; tačne adrese (sa `TRUST_CF_CONNECTING_IP` bez broja skokova i mreža); pogrešna vrednost spaja sve klijente u jednu korpu |
 | `TRUST_CF_CONNECTING_IP` | `true` | API | novo; traži `TRUST_PROXY` |
 | `TRUSTED_PROXY_ADDRESSES` | `172.30.98.10` | web | adresa cloudflared-a |
 | `ADMIN_API_URL`, `PORT` | `http://admin-api:4100`, `3100` | web | |
@@ -241,7 +250,7 @@ jedna kopija na Google Drive-u.
 
 Zadržavanje: 14 dnevnih, 8 nedeljnih (nedelja), 12 mesečnih (prvi u mesecu). **Pretpostavka:** za fakture i uplate
 računovodstveni propisi mogu tražiti duže (10 godina se često navodi, nije proveravano). Mesečne kopije dobijaju taj rok
-(**otvorena odluka 4**). Retencija na Drive-u ide skriptom (`rclone delete --min-age`), jer Drive nema pravilo životnog veka.
+(**otvorena odluka 3**). Retencija na Drive-u ide skriptom (`rclone delete --min-age`), jer Drive nema pravilo životnog veka.
 
 Koraci:
 
@@ -414,7 +423,7 @@ tekst kroz `--data-urlencode`).
 
 Spoljna provera je jedina koja javi i kad je ceo NAS ili kućna linija pala (tada `monitor.sh` ne radi). Treba servis van
 kuće (npr. UptimeRobot ili healthchecks.io, oba imaju Telegram integraciju; **Pretpostavka:** besplatni plan je dovoljan,
-nije proveravano). Izbor servisa je **otvorena odluka 5**.
+nije proveravano). Izbor servisa je **otvorena odluka 4**.
 
 `monitor.sh` (CLAUDE piše, DSM Task Scheduler na 5 minuta) šalje poruku samo kad nešto ne prolazi:
 
@@ -503,13 +512,13 @@ Redosled je važan. Upiši datum i ko je uradio.
 9. CLAUDE: u repoima POS-a i hotela proveri da produkcijski buildovi uzimaju produkcijsku adresu i koren skupa, šetaju
    lanac ključeva i ne mogu da dosegnu staging adresu. **Upozorenje:** posle prve rotacije ili opoziva ne kopiraj omotnicu u pin,
    već goli `{ issued_at, keys }` iz sekcije 8.
-10. VLASNIK: prvi operater, u terminalu na NAS-u (komanda traži TTY za lozinku; lozinka ima 12+ znakova i nikad u komandnoj liniji):
+10. VLASNIK: Cloudflare Access ispred operaterskog weba je podešen i proveren (sekcija 2, korak 8). Tek onda prvi operater, u terminalu na NAS-u (komanda traži TTY za lozinku; lozinka ima 12+ znakova i nikad u komandnoj liniji):
     ```
     docker compose --env-file /volume1/docker/admin-prod/prod.env -f <putanja do repoa>/infra/production/docker-compose.yml \
       exec -w /app/apps/admin-api admin-api node dist/operators/bootstrap-owner.js --email <mejl vlasnika> --name "<ime>"
     ```
     Odštampani `otpauth://` URI odmah u aplikaciju za autentifikaciju (prikazuje se jednom). Komanda se ne pokreće ako
-    operater već postoji. Dodaj drugi uređaj ili plan oporavka pre odlaska sa stranice (**otvorena odluka 6**).
+    operater već postoji. Dodaj drugi uređaj ili plan oporavka pre odlaska sa stranice (**otvorena odluka 5**).
 11. VLASNIK: prijava na `https://admin.ald1n.com`; po želji drugi operater (zamenik), `operator.manage`, TOTP na oba upisa.
 12. CLAUDE: provera adrese klijenta. Pročitaj audit `operator.login`: `ip` je javna adresa VLASNIKA, ne `172.30.98.x`.
     Pošalji dve pogrešne lozinke sa druge adrese i potvrdi drugu korpu. Spolja pošalji `curl` sa lažnim
@@ -535,23 +544,22 @@ pristup (tunel), kanal upozorenja (Telegram), backup (Drive), rotacija (godišnj
 
 1. Da li je razdvajanje ključeva dovoljno ili licenca traži doslovni `issuer` (izmena u Platform-Kit-u).
 2. Gde se gradi slika (računar pa `docker save | ssh`, ili `docker build` na NAS-u) i ko sme da pokrene izdanje.
-3. Cloudflare Access ispred operaterskog weba (sekcija 2, korak 8), da ili ne.
-4. Koliko dugo se čuvaju fakture, uplate i bankovni uvozi (računovođa), pa koliko mesečni backupi na Drive-u.
-5. Spoljna provera dostupnosti koja javlja i kad NAS padne (UptimeRobot, healthchecks.io ili drugo) i ko je plaća.
-6. Oporavak TOTP-a: drugi uređaj za autentifikaciju ili drugi vlasnik-operater, jer put oporavka ne postoji u dokumentima.
-7. Podaci za fakturisanje: naziv, PIB, MB, adresa, račun, PDV status, tekst oslobođenja, šifra plaćanja i odgovori računovođe o
+3. Koliko dugo se čuvaju fakture, uplate i bankovni uvozi (računovođa), pa koliko mesečni backupi na Drive-u.
+4. Spoljna provera dostupnosti koja javlja i kad NAS padne (UptimeRobot, healthchecks.io ili drugo) i ko je plaća.
+5. Oporavak TOTP-a: drugi uređaj za autentifikaciju ili drugi vlasnik-operater, jer put oporavka ne postoji u dokumentima.
+6. Podaci za fakturisanje: naziv, PIB, MB, adresa, račun, PDV status, tekst oslobođenja, šifra plaćanja i odgovori računovođe o
    gotovini u EUR. SEF ostaje isključen dok ne postoje API ključ, adapter i testovi na demo okruženju (billing.md).
-8. Kad se uključuje `BILLING_AUTO_INVOICE` i sme li prvi krug da se izda bez nadzora.
-9. Da li je produkcijski POS cloud-api na ovom NAS-u, drugde ili na LAN-u, jer od toga zavisi odakle se koriste servisni
+7. Kad se uključuje `BILLING_AUTO_INVOICE` i sme li prvi krug da se izda bez nadzora.
+8. Da li je produkcijski POS cloud-api na ovom NAS-u, drugde ili na LAN-u, jer od toga zavisi odakle se koriste servisni
    tokeni i da li ograničenja na `/v1/*` odgovaraju.
-10. Da li se pravi pravi mailer (pošta faktura i opomena) pre ili posle puštanja.
+9. Da li se pravi pravi mailer (pošta faktura i opomena) pre ili posle puštanja.
 
 ## 14. Pretpostavke u ovom planu
 
 - Zona `ald1n.com` je u Cloudflare nalogu vlasnika i Cloudflare može da napravi CNAME `admin` ka tunelu.
 - Polje za putanju u pravilima tunela prima izraz `^/v1/`; nazivi menija Zero Trust-a su kakvi su opisani.
 - Cloudflare dopisuje adresu posetioca u `X-Forwarded-For` i šalje `CF-Connecting-IP`; cloudflared ih prosleđuje neizmenjene.
-- Verzija slike `cloudflared` i njen healthcheck (`cloudflared tunnel ready`) u primeru nisu proveravani.
+- Digest slike `cloudflared` je pročitan sa Docker Hub-a 2026-12-20 i mora se ponovo proveriti pri deployu; njen healthcheck (`cloudflared tunnel ready`) nije proveravan.
 - NAS može da drži produkciju pored stagingа (resursi, podmreža `172.30.98.0/24` slobodna) i dopušta izlaz na Cloudflare i Telegram.
 - `user: 1000:1000` može da piše u `keys` volume, a Next.js radi kao ne-root bez upisa u `.next`; proveriti u probi.
 - Višestepena slika može da se napravi iz javnog repoa bez prijave u registar.

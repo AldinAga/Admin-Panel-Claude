@@ -31,7 +31,7 @@ export interface TestApp {
 // the real guard with these limits against a fresh in-memory counter.
 export async function createTestApp(
   extra: ModuleMetadata['imports'] = [],
-  opts: { throttle?: ThrottleLimits; trustProxy?: number; billing?: Partial<BillingConfig> } = {},
+  opts: { throttle?: ThrottleLimits; trustProxy?: number | string[]; trustCf?: boolean; billing?: Partial<BillingConfig> } = {},
 ): Promise<TestApp> {
   const { pool, db } = await setupTestDb();
   let builder = Test.createTestingModule({ imports: [AppModule, ...(extra ?? [])] })
@@ -61,7 +61,7 @@ export async function createTestApp(
         .useValue({ canActivate: () => true });
   const mod = await builder.compile();
   const app = mod.createNestApplication<NestExpressApplication>({ rawBody: true });
-  configureApp(app, opts.trustProxy ?? false);
+  configureApp(app, opts.trustProxy ?? false, opts.trustCf ?? false);
   await app.init();
   await resetDb(db);
   harnessDb = db;

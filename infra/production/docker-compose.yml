@@ -7,15 +7,29 @@
 #
 # Putanje /volume1/docker/admin-prod su pretpostavka za Synology; prilagodi pre prve probe.
 # Podmreza 172.30.98.0/24 mora biti slobodna na NAS-u (proveri: docker network ls, pa inspect).
+#
+# Dve mreze: "edge" (cloudflared, admin-web, admin-api) i "data" (internal: true, bez izlaza napolje;
+# samo postgres, admin-api i admin-worker). cloudflared ne moze da dosegne postgres:5432.
 name: admin-prod
 
+x-hardening: &hardening
+  security_opt: ['no-new-privileges:true']
+  cap_drop: [ALL]
+
+x-logging: &logging
+  logging:
+    driver: json-file
+    options: { max-size: '10m', max-file: '5' }
+
 x-app: &app
+  <<: [*hardening, *logging]
   image: admin-panel:${IMAGE_TAG:?postavi u prod.env}
   restart: unless-stopped
   user: '1000:1000' # pretpostavka: ovaj korisnik moze da pise u keys volume; proveri u probi
   env_file: /volume1/docker/admin-prod/app.env
   environment: &app-env
     NODE_ENV: production
+    # POSTGRES_PASSWORD generisi kao hex (head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'): znakovi @ / : kvare URL.
     DATABASE_URL: postgres://admin_panel:${POSTGRES_PASSWORD:?}@postgres:5432/admin_panel
     SIGNING_KEYS_DIR: /var/lib/admin-panel/keys # apsolutna putanja, ista u API-ju i workeru
   volumes:
@@ -23,8 +37,10 @@ x-app: &app
 
 services:
   postgres:
+    <<: *logging
     image: postgres:16-alpine
     restart: unless-stopped
+    security_opt: ['no-new-privileges:true'] # cap_drop ALL se ne primenjuje: entrypoint slike postgres menja vlasnika podataka
     environment:
       POSTGRES_USER: admin_panel
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
@@ -35,6 +51,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+    networks: [data]
 
   admin-api:
     <<: *app
@@ -44,6 +61,7 @@ services:
       <<: *app-env
       ADMIN_API_PORT: '4100'
       # Samo cloudflared (zahtevi na /v1) i admin-web (operaterski put) smeju da biraju adresu klijenta.
+      # Tacne adrese: sa TRUST_CF_CONNECTING_IP=true broj skokova ili mreza (CIDR sire od /32) zaustavlja pokretanje.
       TRUST_PROXY: '172.30.98.10,172.30.98.11'
       # Prava adresa dolazi u CF-Connecting-IP, ali se zaglavlju veruje samo od kontejnera iz TRUST_PROXY.
       TRUST_CF_CONNECTING_IP: 'true'
@@ -53,9 +71,12 @@ services:
       timeout: 3s
       retries: 30
     depends_on: { postgres: { condition: service_healthy } }
-    networks: { default: { ipv4_address: 172.30.98.12 } }
+    networks:
+      edge: { ipv4_address: 172.30.98.12 }
+      data: {}
 
   admin-web:
+    <<: [*hardening, *logging]
     image: admin-panel:${IMAGE_TAG:?}
     restart: unless-stopped
     user: '1000:1000'
@@ -69,20 +90,29 @@ services:
       # ADMIN_WEB_INSECURE_COOKIES se namerno ne postavlja: kolacic ostaje Secure.
       DEMO_API_URL: ${DEMO_API_URL:-}
       DEMO_ADMIN_TOKEN: ${DEMO_ADMIN_TOKEN:-}
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3100/').then(r=>process.exit(r.status<500?0:1),()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
     depends_on: [admin-api]
-    networks: { default: { ipv4_address: 172.30.98.11 } }
+    networks:
+      edge: { ipv4_address: 172.30.98.11 }
 
   admin-worker:
     <<: *app
     working_dir: /app/apps/admin-worker
     command: ['node', 'dist/admin-worker/src/main.js']
     depends_on: { admin-api: { condition: service_healthy } }
+    networks: [data]
 
   # Tunel. Pravila (public hostname) se podesavaju u Cloudflare nalogu, ne ovde:
   #   ^/v1/  ->  http://admin-api:4100
   #   ostalo ->  http://admin-web:3100
   cloudflared:
-    image: cloudflare/cloudflared:2025.11.1 # primer; prikaci tacnu, trenutnu verziju u probi
+    <<: [*hardening, *logging]
+    # Verzija i digest procitani 2026-12-20 (GitHub releases i Docker Hub). PROVERITI PRI DEPLOYU da su i dalje aktuelni.
+    image: cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
     restart: unless-stopped
     command: ['tunnel', '--no-autoupdate', '--metrics', '127.0.0.1:2000', 'run']
     environment:
@@ -93,13 +123,16 @@ services:
       timeout: 5s
       retries: 4
     depends_on: [admin-api, admin-web]
-    networks: { default: { ipv4_address: 172.30.98.10 } }
+    networks:
+      edge: { ipv4_address: 172.30.98.10 }
 
 networks:
-  default:
+  edge:
     ipam:
       config:
         - subnet: 172.30.98.0/24
           ip_range: 172.30.98.128/25
+  data:
+    internal: true
 
 volumes: { pgdata: {}, keys: {} }

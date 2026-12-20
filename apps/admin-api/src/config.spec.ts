@@ -24,9 +24,17 @@ describe('loadConfig', () => {
   });
 
   it('reads TRUST_CF_CONNECTING_IP, only with TRUST_PROXY, and only true or false', () => {
-    expect(loadConfig({ ...base, TRUST_PROXY: '10.0.0.0/8', TRUST_CF_CONNECTING_IP: 'true' }).trustCfConnectingIp).toBe(true);
+    expect(loadConfig({ ...base, TRUST_PROXY: '10.0.0.5', TRUST_CF_CONNECTING_IP: 'true' }).trustCfConnectingIp).toBe(true);
     expect(loadConfig({ ...base, TRUST_CF_CONNECTING_IP: 'false' }).trustCfConnectingIp).toBe(false);
     expect(() => loadConfig({ ...base, TRUST_CF_CONNECTING_IP: 'true' })).toThrow(/TRUST_PROXY/);
+    expect(loadConfig({ ...base, TRUST_PROXY: '172.30.98.10,172.30.98.11/32', TRUST_CF_CONNECTING_IP: 'true' }).trustProxy).toEqual([
+      '172.30.98.10',
+      '172.30.98.11/32',
+    ]);
+    // A hop count or a network lets any container on it send the header, so they are refused.
+    for (const wide of ['1', '10.0.0.0/8', '172.30.98.0/24', '172.30.98.10,fd00::/8', '::/0']) {
+      expect(() => loadConfig({ ...base, TRUST_PROXY: wide, TRUST_CF_CONNECTING_IP: 'true' })).toThrow(/exact addresses/);
+    }
     expect(() => loadConfig({ ...base, TRUST_PROXY: '1', TRUST_CF_CONNECTING_IP: 'yes' })).toThrow(/TRUST_CF_CONNECTING_IP/);
   });
 

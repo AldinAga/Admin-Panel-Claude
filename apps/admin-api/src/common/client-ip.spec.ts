@@ -4,6 +4,7 @@ import { Test } from '@nestjs/testing';
 import type { Request } from 'express';
 import request from 'supertest';
 import { configureApp } from '../app.setup';
+import { cfConnectingIp, ipBucket } from './client-ip';
 
 @Controller()
 class WhoAmI {
@@ -53,5 +54,53 @@ describe('CF-Connecting-IP', () => {
 
   it('falls back to the socket address when the header is not an address', async () => {
     expect(await ipSeen({ trust: TUNNEL, cf: true }, { 'CF-Connecting-IP': 'not-an-ip' })).toMatch(LOOPBACK);
+  });
+
+  it('accepts an IPv6 address and an IPv4-mapped one as they are written', async () => {
+    expect(await ipSeen({ trust: TUNNEL, cf: true }, { 'CF-Connecting-IP': '2001:db8::5' })).toBe('2001:db8::5');
+    expect(await ipSeen({ trust: TUNNEL, cf: true }, { 'CF-Connecting-IP': '::ffff:198.51.100.7' })).toMatch(/198\.51\.100\.7$/);
+  });
+
+  it('ignores a repeated header and an address with a port', async () => {
+    expect(await ipSeen({ trust: TUNNEL, cf: true }, { 'CF-Connecting-IP': '198.51.100.7, 6.6.6.6' })).toMatch(LOOPBACK);
+    expect(await ipSeen({ trust: TUNNEL, cf: true }, { 'CF-Connecting-IP': '198.51.100.7:443' })).toMatch(LOOPBACK);
+    expect(await ipSeen({ trust: TUNNEL, cf: true }, { 'CF-Connecting-IP': '[2001:db8::5]:443' })).toMatch(LOOPBACK);
+  });
+});
+
+describe('cfConnectingIp middleware', () => {
+  const run = (peer: string, headers: Record<string, string | string[]>, trusted: string[]) => {
+    const req = { app: { get: () => (a: string) => trusted.includes(a) }, socket: { remoteAddress: peer }, headers: { ...headers } };
+    cfConnectingIp(req as never, {} as never, () => undefined);
+    return req.headers['x-forwarded-for'];
+  };
+
+  it('appends after the existing X-Forwarded-For instead of replacing it', () => {
+    expect(run('172.30.98.10', { 'cf-connecting-ip': '198.51.100.7', 'x-forwarded-for': '6.6.6.6' }, ['172.30.98.10'])).toBe('6.6.6.6, 198.51.100.7');
+    expect(run('172.30.98.10', { 'cf-connecting-ip': '198.51.100.7' }, ['172.30.98.10'])).toBe('198.51.100.7');
+  });
+
+  it('leaves the headers alone for an untrusted peer', () => {
+    expect(run('203.0.113.1', { 'cf-connecting-ip': '198.51.100.7', 'x-forwarded-for': '6.6.6.6' }, ['172.30.98.10'])).toBe('6.6.6.6');
+    expect(run('203.0.113.1', { 'cf-connecting-ip': '198.51.100.7' }, ['172.30.98.10'])).toBeUndefined();
+  });
+});
+
+describe('ipBucket', () => {
+  it('keeps IPv4 and unmaps IPv4-mapped IPv6', () => {
+    expect(ipBucket('198.51.100.7')).toBe('198.51.100.7');
+    expect(ipBucket('::ffff:198.51.100.7')).toBe('198.51.100.7');
+    expect(ipBucket(undefined)).toBe('unknown');
+  });
+
+  it('collapses IPv6 to its /64, however the address is written', () => {
+    const net = '2001:db8:1:2::/64';
+    expect(ipBucket('2001:db8:1:2::1')).toBe(net);
+    expect(ipBucket('2001:0db8:0001:0002:ffff:ffff:ffff:ffff')).toBe(net);
+    expect(ipBucket('2001:DB8:1:2:abcd::9')).toBe(net);
+    expect(ipBucket('2001:db8:1:3::1')).not.toBe(net);
+    expect(ipBucket('2001:db8::1')).toBe('2001:db8:0:0::/64');
+    expect(ipBucket('::1')).toBe('0:0:0:0::/64');
+    expect(ipBucket('fe80::1%eth0')).toBe('fe80:0:0:0::/64');
   });
 });

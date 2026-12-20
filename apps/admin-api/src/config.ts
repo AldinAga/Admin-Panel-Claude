@@ -173,8 +173,14 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     throw new Error(`Environment variable TRUST_CF_CONNECTING_IP must be "true" or "false", got "${rawCf}"`);
   }
   const trustCfConnectingIp = rawCf === 'true';
-  if (trustCfConnectingIp && trustProxy === false) {
-    throw new Error('TRUST_CF_CONNECTING_IP=true needs TRUST_PROXY (the address of cloudflared); the header is believed only from a trusted peer');
+  if (trustCfConnectingIp) {
+    // Any peer in TRUST_PROXY may set the header, so it must list exact container addresses: no hop count, no network.
+    const exact = (e: string) => !e.includes('/') || e.endsWith('/32') || e.endsWith('/128');
+    if (!Array.isArray(trustProxy) || !trustProxy.every(exact)) {
+      throw new Error(
+        'TRUST_CF_CONNECTING_IP=true needs TRUST_PROXY to be a list of exact addresses (cloudflared, admin-web); a hop count or a network (CIDR wider than /32) would let any container on it choose the client address',
+      );
+    }
   }
   return {
     port: intInRange(env, 'ADMIN_API_PORT', 4100, 1, 65535),
