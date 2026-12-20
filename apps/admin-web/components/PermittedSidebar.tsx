@@ -2,7 +2,7 @@
 
 import DashboardSidebar, { navigationItems } from '@/components/DashboardSidebar';
 import { useMe } from '@/hooks/useMe';
-import { can } from '@/lib/permissions';
+import { navVisible } from '@/lib/permissions';
 
 /**
  * The sidebar filtered by what the signed-in operator may open. Gated items stay hidden until `me` is known,
@@ -11,5 +11,5 @@ import { can } from '@/lib/permissions';
  */
 export default function PermittedSidebar() {
   const { data: me } = useMe();
-  return <DashboardSidebar items={navigationItems.filter((item) => !item.permission || can(me, item.permission))} />;
+  return <DashboardSidebar items={navigationItems.filter((item) => navVisible(me, item))} />;
 }

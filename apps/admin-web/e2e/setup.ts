@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 // The admin-api test harness owns "which database may be wiped": it refuses any
 // database whose name (as the server reports it) does not end in _test.
 import { resetDb, setupTestDb } from '../../admin-api/test/db-harness';
+import { DEMO_TOKEN, startDemoCloudApi } from './fixtures/demo-cloud-api';
 import { E2E_DATABASE_URL, E2E_OWNER, E2E_PORTS } from './ports';
 
 const APPS = resolve(__dirname, '..', '..');
@@ -105,8 +106,10 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   const started: Started[] = [];
   const keysDir = await mkdtemp(join(tmpdir(), 'admin-panel-e2e-keys-'));
   const logDir = await mkdtemp(join(tmpdir(), 'admin-panel-e2e-logs-'));
+  let demoApi: Awaited<ReturnType<typeof startDemoCloudApi>> | undefined;
 
   const teardown = async () => {
+    demoApi?.close();
     for (const s of started.reverse()) {
       if (s.child.exitCode === null) {
         const exited = new Promise((done) => s.child.once('exit', done));
@@ -168,11 +171,19 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     started.push(worker);
     await waitForLog(worker, /Outbox worker started/, 30_000);
 
+    // The POS cloud-api demo routes, as a stateful mock with a fake token (e2e/fixtures/demo-cloud-api.ts).
+    demoApi = await startDemoCloudApi(E2E_PORTS.demo);
+
     const web = start(
       'admin-web',
       'server.js',
       WEB_DIR,
-      { ADMIN_API_URL: `http://127.0.0.1:${E2E_PORTS.api}`, PORT: String(E2E_PORTS.web) },
+      {
+        ADMIN_API_URL: `http://127.0.0.1:${E2E_PORTS.api}`,
+        PORT: String(E2E_PORTS.web),
+        DEMO_API_URL: `http://127.0.0.1:${E2E_PORTS.demo}/api/v1`,
+        DEMO_ADMIN_TOKEN: DEMO_TOKEN,
+      },
       logDir,
     );
     started.push(web);

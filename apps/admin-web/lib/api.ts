@@ -17,6 +17,8 @@ export interface ApiOptions<S extends z.ZodTypeAny> {
   body?: unknown;
   /** Fresh TOTP code for actions the API protects with re-confirmation. */
   totp?: string;
+  /** Extra request headers (e.g. an Idempotency-Key); a retry after `session_superseded` sends the same ones. */
+  headers?: Record<string, string>;
   schema: S;
 }
 
@@ -42,9 +44,9 @@ export function api<S extends z.ZodTypeAny>(method: Method, path: string, option
 export async function apiRequest<S extends z.ZodTypeAny>(
   method: Method,
   url: string,
-  { body, totp, schema }: ApiOptions<S>
+  { body, totp, headers: extra, schema }: ApiOptions<S>
 ): Promise<z.infer<S>> {
-  const headers: Record<string, string> = { 'X-Admin-Web': '1' };
+  const headers: Record<string, string> = { ...extra, 'X-Admin-Web': '1' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (totp) headers['X-TOTP'] = totp;
   const init: RequestInit = {

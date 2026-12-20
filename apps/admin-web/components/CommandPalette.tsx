@@ -8,7 +8,7 @@ import { HardDrive, Plus, Search, Users, X, type LucideIcon } from 'lucide-react
 import { navigationItems } from '@/components/DashboardSidebar';
 import { useMe } from '@/hooks/useMe';
 import { api } from '@/lib/api';
-import { can } from '@/lib/permissions';
+import { can, navVisible } from '@/lib/permissions';
 import { clientPageSchema, installationPageSchema, type Client, type InstallationListItem } from '@/lib/schemas';
 
 /** How long the operator must stop typing before a request goes out. */
@@ -183,7 +183,7 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
         }
       }
       for (const item of navigationItems) {
-        if ((!item.permission || can(me, item.permission)) && matches(item.label)) {
+        if (navVisible(me, item) && matches(item.label)) {
           list.push({ id: `page-${item.href}`, group: 'Stranice', label: item.label, href: item.href, icon: item.icon });
         }
       }
