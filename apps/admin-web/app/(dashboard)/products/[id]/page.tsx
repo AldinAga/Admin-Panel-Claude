@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useParams } from 'next/navigation';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import DataState from '@/components/DataState';
@@ -26,6 +26,7 @@ import { useMe } from '@/hooks/useMe';
 import { formatDate, formatDateTime } from '@/lib/format';
 import { formatRsd } from '@/lib/money';
 import { can } from '@/lib/permissions';
+import { EXPIRY_HELP } from '@/lib/status-labels';
 import type { Catalogue, CreatedServiceToken, Plan, Product, ServiceToken } from '@/lib/schemas';
 import { inputClass } from '@/components/ModalShell';
 import { GlassCard } from '@/components/glass/GlassCard';
@@ -42,9 +43,15 @@ const ROLE_LABEL: Record<ServiceTokenRole, string> = {
 const formatPrice = (minor: number, currency: string) => formatRsd(minor).replace(/ RSD$/, ` ${currency}`);
 
 function Details({ product }: { product: Product }) {
-  const rows: [string, string][] = [
+  const rows: [string, ReactNode][] = [
     ['Ključ', product.key],
-    ['Režim isteka', EXPIRY_LABEL[product.defaultExpiryMode] ?? product.defaultExpiryMode],
+    [
+      'Režim isteka',
+      <>
+        {EXPIRY_LABEL[product.defaultExpiryMode] ?? product.defaultExpiryMode}
+        {EXPIRY_HELP[product.defaultExpiryMode] && <span className="mt-1 block text-xs font-normal text-soft">{EXPIRY_HELP[product.defaultExpiryMode]}</span>}
+      </>,
+    ],
     ['Isporuka', product.deliveryKinds.map((k) => KIND_LABEL[k] ?? k).join(', ')],
     ['Zakup', `${product.leaseDays} dana`],
     ['Odlaganje', `${product.graceDays} dana`],
@@ -70,7 +77,10 @@ function CatalogueCard({ catalogue }: { catalogue: Catalogue }) {
         <div>
           <h3 className="mb-1 font-medium">Moduli</h3>
           {catalogue.modules.length === 0 ? (
-            <p className="text-soft">Manifest još nije objavljen.</p>
+            <p className="text-soft">
+              Manifest još nije objavljen. Njega objavljuje proizvod (CI) servisnim tokenom uloge „Izdavač proizvoda“; napravite token
+              niže na ovoj stranici. Dok manifesta nema, ne mogu se praviti planovi sa modulima.
+            </p>
           ) : (
             <ul className="space-y-1">
               {catalogue.modules.map((m) => (
@@ -167,7 +177,11 @@ function Plans({
         isLoading={isLoading}
         error={error}
         isEmpty={!data || data.items.length === 0}
-        emptyMessage="Proizvod nema planova."
+        emptyMessage={
+          canCreate
+            ? 'Proizvod nema planova. Napravite prvi dugmetom Novi plan; bez plana klijent ne može dobiti pretplatu.'
+            : 'Proizvod nema planova. Plan pravi operator sa pravom za planove, a bez njega klijent ne može dobiti pretplatu.'
+        }
         onRetry={() => void refetch()}
       >
         {data && (

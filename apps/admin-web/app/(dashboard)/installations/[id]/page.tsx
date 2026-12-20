@@ -10,6 +10,8 @@ import { RevokeDialog } from '@/components/RevokeDialog';
 import StatusBadge from '@/components/StatusBadge';
 import { useInstallation, useInstallationActions } from '@/hooks/useInstallations';
 import { useMe } from '@/hooks/useMe';
+import { useSubscription } from '@/hooks/useSubscriptions';
+import { lapsedBecause } from '@/components/SubscriptionForm';
 import { ApiError } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 import { can } from '@/lib/permissions';
@@ -34,6 +36,9 @@ function InstallationBody({ detail }: { detail: InstallationDetail }) {
   const licenses = [...detail.licenses].sort((a, b) => b.revision - a.revision);
   const canChannel = can(me, 'release.target') && detail.kind === 'on_prem' && detail.status !== 'revoked';
   const canRevoke = can(me, 'installation.revoke') && detail.status !== 'revoked';
+  // The subscription decides whether "Produži" is the way out; without the right to read it (403) the notice is simply absent.
+  const subscription = useSubscription(detail.subscriptionId);
+  const lapsed = subscription.data && detail.status !== 'revoked' ? lapsedBecause(subscription.data) : null;
 
   async function revoke(reason: string, totp: string) {
     try {
@@ -91,6 +96,24 @@ function InstallationBody({ detail }: { detail: InstallationDetail }) {
         <p role="status" className="notice notice-warn">
           {notice}
         </p>
+      )}
+      {lapsed && (
+        <div role="note" aria-label="Licenca ne važi" className="notice notice-warn space-y-1">
+          <p className="notice-title">{lapsed}</p>
+          <p>
+            Dok se pretplata ne produži, program radi prema režimu isteka proizvoda: zaključavanje odbija poslovne akcije, a siguran
+            režim dozvoljava samo bezbedne radnje.
+          </p>
+          {subscription.data?.status === 'cancelled' ? (
+            <Link href={`/clients/${detail.clientId}`} className="link-accent">
+              Pretplata je otkazana: napravite novu na stranici klijenta
+            </Link>
+          ) : (
+            <Link href={`/subscriptions/${detail.subscriptionId}`} className="btn-glass-primary btn-sm">
+              Produži pretplatu
+            </Link>
+          )}
+        </div>
       )}
       {detail.activationCodeActive && (
         <p role="note" className="notice notice-info">

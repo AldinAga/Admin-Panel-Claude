@@ -66,6 +66,17 @@ const STATUSES: Record<string, StatusInfo> = {
   sent_after_void: { label: 'Poslato nakon storniranja', tone: 'warn' },
 };
 
+/**
+ * What the product's expiry mode does once a licence has run out, and how it is lifted. Shown beside the mode
+ * on the product so "Zaključavanje" is never a bare word.
+ */
+export const EXPIRY_HELP: Record<string, string> = {
+  hard_lock:
+    'Zaključavanje: kad licenca istekne i prođe odlaganje, program odbija poslovne akcije. Skida se produžavanjem pretplate (dugme Produži na stranici pretplate); nova licenca otključava program pri sledećem osvežavanju.',
+  safe_mode:
+    'Siguran režim: posle isteka program dozvoljava samo radnje koje proizvod izričito označi kao bezbedne (na primer pregled i izvoz), ostalo je zaključano. Skida se produžavanjem pretplate.',
+};
+
 export function statusLabel(status: string | null | undefined): string {
   if (!status) return '—';
   return STATUSES[status]?.label ?? status;

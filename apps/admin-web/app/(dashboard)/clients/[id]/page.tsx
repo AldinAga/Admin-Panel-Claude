@@ -48,7 +48,7 @@ function Subscriptions({ clientId, canWrite, canInvoice }: { clientId: string; c
         isLoading={isLoading}
         error={error}
         isEmpty={!data || data.items.length === 0}
-        emptyMessage="Klijent nema pretplata."
+        emptyMessage={canWrite ? 'Klijent nema pretplata. Napravite prvu dugmetom Nova pretplata.' : 'Klijent nema pretplata.'}
         onRetry={() => void refetch()}
       >
         {data && (

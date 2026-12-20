@@ -35,7 +35,16 @@ function NewForProduct({ clientId, productId }: { clientId: string; productId: s
         void plans.refetch();
       }}
     >
-      {catalogue.data && plans.data && (
+      {catalogue.data && plans.data && !plans.data.items.some((p) => p.active) && (
+        <p role="note" className="notice notice-warn">
+          Proizvod nema aktivnih planova, pa se pretplata ne može napraviti.{' '}
+          <Link href={`/products/${productId}`} className="link-accent">
+            Napravite plan na stranici proizvoda
+          </Link>
+          .
+        </p>
+      )}
+      {catalogue.data && plans.data && plans.data.items.some((p) => p.active) && (
         <GlassCard className="card-pad">
           <SubscriptionForm
             catalogue={catalogue.data}

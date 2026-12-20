@@ -3,6 +3,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { FormField } from '@/components/FormField';
 import { ApiError } from '@/lib/api';
+import { EXPIRY_HELP } from '@/lib/status-labels';
 import type { ProductInput } from '@/hooks/useProducts';
 import type { Product } from '@/lib/schemas';
 import { inputClass } from '@/components/ModalShell';
@@ -134,7 +135,7 @@ export function ProductForm({
             />
           )}
         </FormField>
-        <FormField label="Režim isteka">
+        <FormField label="Režim isteka" hint={EXPIRY_HELP[expiryMode]}>
           {(p) => (
             <select {...p} value={expiryMode} onChange={(e) => setExpiryMode(e.target.value)} className={inputClass}>
               <option value="hard_lock">Zaključavanje</option>
