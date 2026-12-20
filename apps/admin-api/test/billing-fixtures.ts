@@ -63,7 +63,8 @@ export async function seedBillable(
 }
 
 // Numbers come from the fixture range 9999-NNNNN so they never collide with the real counter.
-async function nextFixtureSeq(db: Db): Promise<number> {
+// The caller holds a transaction advisory lock (seedIssuedInvoice): max()+1 alone handed two concurrent seeds the same number.
+async function nextFixtureSeq(db: Pick<Db, 'execute'>): Promise<number> {
   const { rows } = await db.execute<{ n: number }>(
     sql`SELECT coalesce(max(substr(number, 6)::int), 0) + 1 AS n FROM invoice WHERE number LIKE '9999-%'`,
   );
@@ -86,12 +87,15 @@ export async function seedIssuedInvoice(
     vatRateBp?: number;
   },
 ): Promise<{ invoiceId: string; number: string; reference: string }> {
-  const seq = await nextFixtureSeq(db);
-  const number = `9999-${String(seq).padStart(5, '0')}`;
-  const reference = opts.reference ?? String(99_000_000_000 + seq);
   const status = opts.status ?? 'issued';
   const sef = opts.sefStatus ?? 'not_applicable';
-  const { rows } = await db.execute<{ id: string }>(
+  // Number pick and insert in one transaction under an advisory lock, so concurrent seeds are serialised.
+  return db.transaction(async (tx) => {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('fixture-invoice-seq'))`);
+  const seq = await nextFixtureSeq(tx);
+  const number = `9999-${String(seq).padStart(5, '0')}`;
+  const reference = opts.reference ?? String(99_000_000_000 + seq);
+  const { rows } = await tx.execute<{ id: string }>(
     sql`INSERT INTO invoice (number, reference, client_id, subscription_id, period_start, period_end, issue_date, due_date,
                              currency, vat_rate_bp, vat_note, net_minor, vat_minor, total_minor, status, paid_at, voided_at, void_reason,
                              buyer, seller, sef_status, email_status)
@@ -107,6 +111,7 @@ export async function seedIssuedInvoice(
   );
   if (rows.length === 0) throw new Error(`seedIssuedInvoice: no subscription ${opts.subscriptionId}`);
   return { invoiceId: rows[0].id, number, reference };
+  });
 }
 
 export async function seedBankImportLine(
