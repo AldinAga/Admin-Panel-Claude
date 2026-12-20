@@ -48,8 +48,8 @@ export function useDemoActions() {
       void refresh();
       return out;
     },
-    async remove(id: string): Promise<void> {
-      await apiRequest('DELETE', `/api/demo/tenants/${encodeURIComponent(id)}`, { schema: z.unknown() });
+    async remove(id: string, typedName: string): Promise<void> {
+      await apiRequest('DELETE', `/api/demo/tenants/${encodeURIComponent(id)}`, { body: { name: typedName }, schema: z.unknown() });
       void refresh();
     },
   };

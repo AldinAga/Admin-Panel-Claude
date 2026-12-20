@@ -59,14 +59,14 @@ describe('classifyDemoError', () => {
   it('404 says the demo is gone and refreshes the list', () => {
     expect(classifyDemoError(api(404, 'demo_not_found', 'Restoran nije pronađen.'))).toMatchObject({
       kind: 'gone',
-      message: 'Demo restoran više ne postoji',
+      message: 'Demo restoran više ne postoji.',
       refresh: true,
     });
   });
-  it('409 shows the server message as is and refreshes', () => {
+  it('409 shows a fixed message, never the server text, and refreshes', () => {
     expect(classifyDemoError(api(409, 'demo_conflict', 'Samo demo restoran može da se obriše.'))).toMatchObject({
       kind: 'conflict',
-      message: 'Samo demo restoran može da se obriše.',
+      message: 'Radnja nije dozvoljena za ovaj restoran.',
       refresh: true,
     });
   });

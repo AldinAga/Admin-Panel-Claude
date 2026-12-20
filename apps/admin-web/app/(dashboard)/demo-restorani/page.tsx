@@ -91,7 +91,7 @@ export default function DemoRestoraniPage() {
     else setNotice({ tone: 'status', text: 'Demo restoran je već napravljen u ranijem pokušaju. Podaci za prijavu se ne prikazuju ponovo. Resetujte ga da dobijete nove.' });
   }
 
-  async function confirm() {
+  async function confirm(typed: string) {
     if (!dialog) return;
     const { kind, tenant } = dialog;
     if (kind === 'reset') {
@@ -100,7 +100,7 @@ export default function DemoRestoraniPage() {
       setDialog(null);
       setCredentials({ title: `Novi podaci za prijavu: ${tenant.name}`, data: out.value });
     } else {
-      const out = await run({ kind, id: tenant.id }, () => actions.remove(tenant.id));
+      const out = await run({ kind, id: tenant.id }, () => actions.remove(tenant.id, typed));
       if (!out.ok) return;
       setDialog(null);
       setNotice({ tone: 'status', text: 'Demo restoran je obrisan.' });
@@ -232,7 +232,7 @@ export default function DemoRestoraniPage() {
           kind={dialog.kind}
           tenant={dialog.tenant}
           busy={busy?.id === dialog.tenant.id}
-          onConfirm={() => void confirm()}
+          onConfirm={(typed) => void confirm(typed)}
           onCancel={() => setDialog(null)}
         />
       )}

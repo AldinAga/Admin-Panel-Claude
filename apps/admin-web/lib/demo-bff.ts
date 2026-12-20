@@ -1,3 +1,5 @@
+import 'server-only';
+import { z } from 'zod';
 import { apiHeaders, callApi, jsonResponse, readSessionToken, rejectCsrf, relayError, unauthorizedResponse } from '@/lib/bff';
 
 /**
@@ -8,7 +10,11 @@ import { apiHeaders, callApi, jsonResponse, readSessionToken, rejectCsrf, relayE
  * - the token and the upstream URL never appear in a response body, a header or a log line (there is no console
  *   call in this file on purpose);
  * - only an operator holding the `owner` role gets through, judged by admin-api's own `auth/me`;
- * - `x-operator` is derived here from that session, never from the browser request.
+ * - `x-operator` is derived here from that session, never from the browser request;
+ * - a successful upstream answer is rebuilt from an allow-list of fields (the schemas below), and an upstream 404/409
+ *   text is never relayed: the browser gets one fixed Serbian message per status;
+ * - reset sends no Idempotency-Key: cloud-api's reset() reads none and has no replay (only create does), so the UI
+ *   protects it with the disabled button and the in-flight guard in the page.
  */
 
 export const OWNER_ROLE = 'owner';
@@ -23,10 +29,38 @@ const msg = {
   notConfigured: 'Demo administracija nije podešena',
   unavailable: 'Demo administracija nije dostupna',
   retry: 'Nije uspelo, probajte ponovo',
-  notFound: 'Restoran nije pronađen.',
+  notFound: 'Demo restoran više ne postoji.',
+  conflict: 'Radnja nije dozvoljena za ovaj restoran.',
   badRequest: 'Zahtev nije ispravan.',
   keyRequired: 'Nedostaje ključ zahteva.',
 } as const;
+
+// Allow-lists: zod objects drop every key that is not named, so an extra upstream field never reaches the browser.
+const tenantOut = z.object({
+  id: z.string(),
+  name: z.string(),
+  slug: z.string(),
+  locationId: z.string().optional(),
+  demoSeededAt: z.string().nullable(),
+  demoSeedVersion: z.number().optional(),
+  createdAt: z.string(),
+});
+const credentialsOut = z.object({
+  tenantId: z.string(),
+  name: z.string(),
+  locationId: z.string().optional(),
+  ownerEmail: z.string(),
+  password: z.string(),
+  demoSeededAt: z.string().nullable().optional(),
+  employees: z.array(z.object({ code: z.string(), name: z.string(), role: z.string(), pin: z.string() })),
+});
+const replayOut = z.object({ replayed: z.literal(true), tenant: tenantOut });
+const configOut = z.object({
+  mail: z.object({ allowed: z.boolean(), misconfigured: z.boolean() }),
+  fiscal: z.object({ blocked: z.boolean(), reason: z.string() }),
+  limit: z.object({ max: z.number().nullable() }),
+});
+const listedForDelete = z.array(z.object({ id: z.string(), name: z.string() }));
 
 export function demoEnv(): { base: string; token: string } | null {
   const base = (process.env.DEMO_API_URL ?? '').trim().replace(/\/+$/, '');
@@ -42,21 +76,13 @@ export function operatorLabel(me: { id?: unknown; email?: unknown }): string {
 }
 
 /** Maps a cloud-api failure to what the browser may learn. 401/403/503 stay generic: they would leak configuration detail. */
-export async function mapUpstreamError(res: Response): Promise<Response> {
+export function mapUpstreamError(res: Response): Response {
   const { status } = res;
   if (status === 401 || status === 403 || status === 503) {
     return jsonResponse(503, { code: 'demo_unavailable', message: msg.unavailable });
   }
-  if (status === 404 || status === 409) {
-    let message: string = status === 404 ? msg.notFound : 'Radnja nije moguća za ovaj demo restoran.';
-    try {
-      const body = (await res.json()) as { message?: unknown };
-      if (typeof body.message === 'string' && body.message.trim()) message = body.message.slice(0, 300);
-    } catch {
-      /* keep the fallback */
-    }
-    return jsonResponse(status, { code: status === 404 ? 'demo_not_found' : 'demo_conflict', message });
-  }
+  if (status === 404) return jsonResponse(404, { code: 'demo_not_found', message: msg.notFound });
+  if (status === 409) return jsonResponse(409, { code: 'demo_conflict', message: msg.conflict });
   if (status === 400) return jsonResponse(400, { code: 'demo_bad_request', message: msg.badRequest });
   return jsonResponse(502, { code: 'demo_upstream_error', message: msg.retry });
 }
@@ -154,18 +180,47 @@ export async function handleDemo(request: Request, route: DemoRoute): Promise<Re
     body = trimmed ? { name: trimmed } : {};
   }
 
-  const path = route.tail ? `internal/demo-tenants/${route.tail}` : 'internal/demo-tenants';
+  const base = 'internal/demo-tenants';
+
+  if (route.method === 'DELETE') {
+    // The browser's typed name is checked here against the upstream list, so the confirmation does not live only in the UI.
+    let typed: unknown;
+    try {
+      typed = (JSON.parse(await request.text()) as { name?: unknown }).name;
+    } catch {
+      return jsonResponse(400, { code: 'demo_bad_request', message: msg.badRequest });
+    }
+    if (typeof typed !== 'string' || !typed.trim() || typed.length > 120) {
+      return jsonResponse(400, { code: 'demo_bad_request', message: msg.badRequest });
+    }
+    const listRes = await callDemo(env, who.operator, { method: 'GET', path: base });
+    if (listRes.status === 599) return jsonResponse(502, { code: 'demo_unreachable', message: msg.retry });
+    if (!listRes.ok) return mapUpstreamError(listRes);
+    const listed = listedForDelete.safeParse(await listRes.json().catch(() => null));
+    if (!listed.success) return jsonResponse(502, { code: 'demo_upstream_error', message: msg.retry });
+    const target = listed.data.find((t) => t.id.toLowerCase() === idPart.toLowerCase());
+    if (!target) return jsonResponse(404, { code: 'demo_not_found', message: msg.notFound });
+    if (target.name.trim() !== typed.trim()) return jsonResponse(409, { code: 'demo_conflict', message: msg.conflict });
+  }
+
+  const path = route.tail ? `${base}/${route.tail}` : base;
   const res = await callDemo(env, who.operator, { method: route.method, path, body, idempotencyKey });
   if (res.status === 599) return jsonResponse(502, { code: 'demo_unreachable', message: msg.retry });
   if (!res.ok) return mapUpstreamError(res);
 
-  let text: string;
-  try {
-    text = await res.text();
-    JSON.parse(text);
-  } catch {
-    return jsonResponse(502, { code: 'demo_upstream_error', message: msg.retry });
+  // Delete answers 204, an empty 200 or {deleted:true}: the body does not matter, the status is the answer.
+  if (route.method === 'DELETE') {
+    await res.text().catch(() => '');
+    return jsonResponse(200, { deleted: true });
   }
-  // The body may carry a one-time password and PINs: relayed as is, never cached, never logged.
-  return new Response(text, { status: res.status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+
+  const raw: unknown = await res.json().catch(() => null);
+  let out: { success: true; data: unknown } | { success: false };
+  if (isConfig) out = configOut.safeParse(raw);
+  else if (route.method === 'GET') out = z.array(tenantOut).safeParse(raw);
+  else if ((raw as { replayed?: unknown } | null)?.replayed === true) out = replayOut.safeParse(raw);
+  else out = credentialsOut.safeParse(raw);
+  if (!out.success) return jsonResponse(502, { code: 'demo_upstream_error', message: msg.retry });
+  // May carry a one-time password and PINs: jsonResponse sends it no-store, and it is never logged.
+  return jsonResponse(res.status, out.data);
 }

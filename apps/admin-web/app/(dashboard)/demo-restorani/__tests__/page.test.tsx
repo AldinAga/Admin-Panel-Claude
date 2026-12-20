@@ -140,6 +140,8 @@ describe('create and the one-time credentials panel', () => {
 
     await user.click(within(dialog).getByRole('button', { name: 'Zatvori' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    // The password sits in an input value, which textContent never shows: look at the values too.
+    expect([...document.querySelectorAll('input')].map((i) => i.value)).not.toContain(PASSWORD);
     expect(document.body.textContent).not.toContain(PASSWORD);
     expect(document.body.textContent).not.toContain(PIN);
   });
@@ -216,14 +218,14 @@ describe('reset', () => {
     expect(posts()[0]!.url).toBe(`/api/demo/tenants/${ID}/reset`);
   });
 
-  it('shows the server message in an alert on a 409 and re-reads the list', async () => {
+  it('shows the fixed conflict message in an alert on a 409 and re-reads the list', async () => {
     const user = userEvent.setup();
-    onPost = () => json(409, { code: 'demo_conflict', message: 'Samo demo restoran može da se resetuje.' });
+    onPost = () => json(409, { code: 'demo_conflict', message: 'Radnja nije dozvoljena za ovaj restoran.' });
     renderPage();
     await user.click(await screen.findByRole('button', { name: /^Resetuj/ }));
     const before = listReads();
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Resetuj' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Samo demo restoran može da se resetuje.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Radnja nije dozvoljena za ovaj restoran.');
     await waitFor(() => expect(listReads()).toBeGreaterThan(before));
   });
 
@@ -234,7 +236,7 @@ describe('reset', () => {
     await user.click(await screen.findByRole('button', { name: /^Resetuj/ }));
     const before = listReads();
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Resetuj' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Demo restoran više ne postoji');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Demo restoran više ne postoji.');
     await waitFor(() => expect(listReads()).toBeGreaterThan(before));
   });
 });
@@ -260,6 +262,7 @@ describe('delete', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(posts()).toHaveLength(1);
     expect(posts()[0]).toMatchObject({ method: 'DELETE', url: `/api/demo/tenants/${ID}` });
+    expect(JSON.parse(posts()[0]!.body!)).toEqual({ name: 'Demo Konoba' });
     expect(await screen.findByText('Nema demo restorana')).toBeInTheDocument();
   });
 });

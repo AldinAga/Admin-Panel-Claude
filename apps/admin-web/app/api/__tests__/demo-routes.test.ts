@@ -21,9 +21,23 @@ const post = (path: string, body: unknown, headers: Record<string, string> = {})
     headers: { cookie: 'ap_session=S', 'x-admin-web': '1', origin: ORIGIN, 'content-type': 'application/json', ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-const del = (path: string) =>
-  new Request(`${ORIGIN}${path}`, { method: 'DELETE', headers: { cookie: 'ap_session=S', 'x-admin-web': '1', origin: ORIGIN } });
+const del = (path: string, body: unknown = { name: 'Demo' }, headers: Record<string, string> = {}) =>
+  new Request(`${ORIGIN}${path}`, {
+    method: 'DELETE',
+    headers: { cookie: 'ap_session=S', 'x-admin-web': '1', origin: ORIGIN, 'content-type': 'application/json', ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
 const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
+const listed = (over: Record<string, unknown> = {}) => ({
+  id: ID,
+  name: 'Demo',
+  slug: 'demo',
+  locationId: 'loc',
+  demoSeededAt: null,
+  demoSeedVersion: 1,
+  createdAt: '2026-12-19T08:00:00.000Z',
+  ...over,
+});
 
 const credentials = {
   replayed: false,
@@ -81,18 +95,55 @@ describe('access: owner role only', () => {
     expect(demoCalls()).toHaveLength(0);
   });
 
-  it('answers 401 for a request with no cookie at all, before any upstream call', async () => {
-    const res = await listGet(get('/api/demo/tenants', {}));
+  // No ap_session cookie at all; the mutating ones carry valid CSRF headers, so the 401 comes from the missing session.
+  const noCookie: Array<[string, () => Promise<Response>]> = [
+    ['config', () => configGet(get('/api/demo/config', {}))],
+    ['list', () => listGet(get('/api/demo/tenants', {}))],
+    ['create', () => createPost(post('/api/demo/tenants', {}, { cookie: '', 'idempotency-key': 'k-1' }))],
+    ['reset', () => resetTenant(post(`/api/demo/tenants/${ID}/reset`, undefined, { cookie: '' }), ctx(ID))],
+    ['delete', () => deleteTenant(del(`/api/demo/tenants/${ID}`, { name: 'Demo' }, { cookie: '' }), ctx(ID))],
+  ];
+  it.each(noCookie)('%s answers 401 for a request with no cookie at all, before any upstream call', async (_n, call) => {
+    const res = await call();
     expect(res.status).toBe(401);
     expect(fetchMock).not.toHaveBeenCalled();
   });
+});
 
-  it('refuses a mutating call without the CSRF header, before any upstream call', async () => {
-    const res = await createPost(post('/api/demo/tenants', {}, { 'x-admin-web': '0', 'idempotency-key': 'k' }));
+describe('CSRF on every mutating demo route', () => {
+  const noOrigin = (extra: Record<string, string> = {}) => ({ cookie: 'ap_session=S', 'x-admin-web': '1', 'content-type': 'application/json', ...extra });
+  const mutating: Array<[string, (h: Record<string, string>) => Promise<Response>]> = [
+    ['create', (h) => createPost(post('/api/demo/tenants', {}, { 'idempotency-key': 'k', ...h }))],
+    ['reset', (h) => resetTenant(post(`/api/demo/tenants/${ID}/reset`, undefined, h), ctx(ID))],
+    ['delete', (h) => deleteTenant(del(`/api/demo/tenants/${ID}`, { name: 'Demo' }, h), ctx(ID))],
+  ];
+  const bad: Array<[string, Record<string, string>]> = [
+    ['without the custom header', { 'x-admin-web': '0' }],
+    ['from a foreign Origin', { origin: 'https://evil.example' }],
+    ['from an opaque null Origin', { origin: 'null' }],
+    ['from the same host on another port', { origin: 'http://localhost:3101' }],
+  ];
+  for (const [route, call] of mutating) {
+    it.each(bad)(`${route} is refused %s, before any upstream call`, async (_n, headers) => {
+      const res = await call(headers);
+      expect(res.status).toBe(403);
+      expect((await res.json()).code).toBe('csrf_rejected');
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  }
+
+  it.each([
+    ['create', () => createPost(new Request(`${ORIGIN}/api/demo/tenants`, { method: 'POST', headers: noOrigin({ 'idempotency-key': 'k' }), body: '{}' }))],
+    ['reset', () => resetTenant(new Request(`${ORIGIN}/api/demo/tenants/${ID}/reset`, { method: 'POST', headers: noOrigin() }), ctx(ID))],
+    ['delete', () => deleteTenant(new Request(`${ORIGIN}/api/demo/tenants/${ID}`, { method: 'DELETE', headers: noOrigin(), body: '{"name":"Demo"}' }), ctx(ID))],
+  ])('%s is refused without any Origin header', async (_n, call) => {
+    const res = await (call as () => Promise<Response>)();
     expect(res.status).toBe(403);
-    expect((await res.json()).code).toBe('csrf_rejected');
     expect(fetchMock).not.toHaveBeenCalled();
   });
+});
+
+describe('access: owner role only (continued)', () => {
 
   it('lets the owner through to a configured cloud-api', async () => {
     expect((await listGet(get('/api/demo/tenants'))).status).toBe(200);
@@ -139,11 +190,18 @@ describe('forwarding', () => {
   it('sends reset and delete to the tenant path and nothing else', async () => {
     demo = () => json(200, credentials);
     await resetTenant(post(`/api/demo/tenants/${ID}/reset`, undefined), ctx(ID));
-    demo = () => json(200, { deleted: true });
+    demo = (_u, init) => (init.method === 'GET' ? json(200, [listed()]) : json(200, { deleted: true }));
     await deleteTenant(del(`/api/demo/tenants/${ID}`), ctx(ID));
-    const [reset, remove] = demoCalls();
+    const [reset, lookup, remove] = demoCalls();
     expect([reset![0], (reset![1] as RequestInit).method]).toEqual([`${BASE}/internal/demo-tenants/${ID}/reset`, 'POST']);
+    expect([lookup![0], (lookup![1] as RequestInit).method]).toEqual([`${BASE}/internal/demo-tenants`, 'GET']);
     expect([remove![0], (remove![1] as RequestInit).method]).toEqual([`${BASE}/internal/demo-tenants/${ID}`, 'DELETE']);
+  });
+
+  it('sends no Idempotency-Key on reset: cloud-api reads none and has no replay for it', async () => {
+    demo = () => json(200, credentials);
+    await resetTenant(post(`/api/demo/tenants/${ID}/reset`, undefined, { 'idempotency-key': 'browser-key' }), ctx(ID));
+    expect(headersOf(demoCalls()[0]!)['Idempotency-Key']).toBeUndefined();
   });
 
   it('turns a path that is not a UUID into a 404 without calling cloud-api (no path injection, config cannot be deleted)', async () => {
@@ -156,18 +214,19 @@ describe('forwarding', () => {
 });
 
 describe('credentials stay out of caches', () => {
-  it('marks create, replay, reset and list answers no-store and relays the body untouched', async () => {
+  it('marks create, replay, reset and list answers no-store and relays the allow-listed body', async () => {
     demo = () => json(201, credentials, { 'Cache-Control': 'max-age=999' });
     const created = await createPost(post('/api/demo/tenants', {}, { 'idempotency-key': 'k' }));
     expect(created.status).toBe(201);
     expect(created.headers.get('cache-control')).toBe('no-store');
-    expect(await created.json()).toEqual(credentials);
+    const { replayed: _dropped, ...allowed } = credentials;
+    expect(await created.json()).toEqual(allowed);
 
-    demo = () => json(200, { replayed: true, tenant: { id: ID } });
+    demo = () => json(200, { replayed: true, tenant: listed() });
     const replay = await createPost(post('/api/demo/tenants', {}, { 'idempotency-key': 'k' }));
     expect(replay.status).toBe(200);
     expect(replay.headers.get('cache-control')).toBe('no-store');
-    expect(await replay.json()).toEqual({ replayed: true, tenant: { id: ID } });
+    expect(await replay.json()).toEqual({ replayed: true, tenant: listed() });
 
     demo = () => json(200, { ...credentials, password: 'second-password' });
     const reset = await resetTenant(post(`/api/demo/tenants/${ID}/reset`, undefined), ctx(ID));
@@ -189,16 +248,16 @@ describe('error mapping', () => {
     expect(text).not.toMatch(/internal detail|cloud-api|DEMO_ADMIN_TOKEN/);
   });
 
-  it('passes the Serbian message of a 404 and of a 409 through', async () => {
-    demo = () => json(404, { message: 'Restoran nije pronađen.' });
+  it('answers a 404 and a 409 with a fixed message and never relays the upstream text', async () => {
+    demo = () => json(404, { message: `upstream 404 text ${BASE} tenant secret-slug` });
     const gone = await resetTenant(post(`/api/demo/tenants/${ID}/reset`, undefined), ctx(ID));
     expect(gone.status).toBe(404);
-    expect((await gone.json()).message).toBe('Restoran nije pronađen.');
+    expect(await gone.json()).toEqual({ code: 'demo_not_found', message: 'Demo restoran više ne postoji.' });
 
-    demo = () => json(409, { message: 'Samo demo restoran može da se resetuje.' });
+    demo = () => json(409, { message: 'Samo demo restoran može da se resetuje. upstream 409 text' });
     const conflict = await resetTenant(post(`/api/demo/tenants/${ID}/reset`, undefined), ctx(ID));
     expect(conflict.status).toBe(409);
-    expect((await conflict.json()).message).toBe('Samo demo restoran može da se resetuje.');
+    expect(await conflict.json()).toEqual({ code: 'demo_conflict', message: 'Radnja nije dozvoljena za ovaj restoran.' });
   });
 
   it('maps a 5xx to a retryable 502 without the upstream body', async () => {
@@ -233,6 +292,105 @@ describe('error mapping', () => {
     const printed = JSON.stringify(spies.flatMap((s) => s.mock.calls));
     expect(printed).not.toContain(TOKEN);
     expect(printed).not.toContain('one-time-password');
+  });
+});
+
+describe('delete', () => {
+  const upstream = (tenants: unknown[], onDelete: () => Response) => {
+    demo = (_u, init) => (init.method === 'GET' ? json(200, tenants) : onDelete());
+  };
+  const deletes = () => demoCalls().filter((c) => (c[1] as RequestInit).method === 'DELETE');
+
+  const answers: Array<[string, () => Response]> = [
+    ['204', () => new Response(null, { status: 204 })],
+    ['200 with an empty body', () => new Response('', { status: 200 })],
+    ['200 {deleted:true}', () => json(200, { deleted: true })],
+  ];
+  it.each(answers)('treats an upstream %s as success', async (_n, answer) => {
+    upstream([listed()], answer);
+    const res = await deleteTenant(del(`/api/demo/tenants/${ID}`), ctx(ID));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ deleted: true });
+    expect(deletes()).toHaveLength(1);
+  });
+
+  it('deletes when the typed name matches the upstream name, trimmed', async () => {
+    upstream([listed({ name: 'Demo Konoba' })], () => json(200, { deleted: true }));
+    const res = await deleteTenant(del(`/api/demo/tenants/${ID}`, { name: '  Demo Konoba ' }), ctx(ID));
+    expect(res.status).toBe(200);
+    expect(deletes()).toHaveLength(1);
+  });
+
+  it.each(['demo konoba', 'Demo', 'Demo Konoba 2'])('answers 409 for the typed name "%s" and never calls DELETE', async (typed) => {
+    upstream([listed({ name: 'Demo Konoba' })], () => json(200, { deleted: true }));
+    const res = await deleteTenant(del(`/api/demo/tenants/${ID}`, { name: typed }), ctx(ID));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ code: 'demo_conflict', message: 'Radnja nije dozvoljena za ovaj restoran.' });
+    expect(deletes()).toHaveLength(0);
+  });
+
+  it('answers 404 for an id that is not in the upstream list and never calls DELETE', async () => {
+    upstream([listed({ id: '11111111-1111-4111-8111-111111111111' })], () => json(200, { deleted: true }));
+    const res = await deleteTenant(del(`/api/demo/tenants/${ID}`), ctx(ID));
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ code: 'demo_not_found', message: 'Demo restoran više ne postoji.' });
+    expect(deletes()).toHaveLength(0);
+  });
+
+  it.each([null, {}, { name: '' }, { name: '   ' }, { name: 5 }, { name: 'n'.repeat(121) }])(
+    'answers 400 for the body %j and calls nothing upstream',
+    async (body) => {
+      const res = await deleteTenant(del(`/api/demo/tenants/${ID}`, body), ctx(ID));
+      expect(res.status).toBe(400);
+      expect(demoCalls()).toHaveLength(0);
+    },
+  );
+
+  it('maps a failing upstream list to the generic answers and never calls DELETE', async () => {
+    demo = () => json(500, { message: 'stack trace' });
+    expect((await deleteTenant(del(`/api/demo/tenants/${ID}`), ctx(ID))).status).toBe(502);
+    expect(deletes()).toHaveLength(0);
+  });
+});
+
+describe('only allow-listed upstream fields reach the browser', () => {
+  const junk = { internalNote: 'do not leak', dbPassword: 'x', nested: { secret: 1 } };
+  const text = async (res: Response) => JSON.stringify(await res.json());
+
+  it('list items', async () => {
+    demo = () => json(200, [{ ...listed(), ...junk, billingAccountId: 'acct-9' }]);
+    const body = await (await listGet(get('/api/demo/tenants'))).json();
+    expect(body).toEqual([listed()]);
+  });
+
+  it('create, replayed create (also inside tenant), reset and employees', async () => {
+    const withJunk = { ...credentials, ...junk, employees: [{ ...credentials.employees[0], passwordHash: 'h' }] };
+    demo = () => json(201, withJunk);
+    const created = await text(await createPost(post('/api/demo/tenants', {}, { 'idempotency-key': 'k' })));
+    expect(created).not.toMatch(/internalNote|dbPassword|nested|passwordHash/);
+    expect(created).toContain('one-time-password');
+
+    demo = () => json(200, { replayed: true, tenant: { ...listed(), ...junk }, ...junk });
+    const replay = await text(await createPost(post('/api/demo/tenants', {}, { 'idempotency-key': 'k' })));
+    expect(replay).not.toMatch(/internalNote|dbPassword|nested/);
+
+    demo = () => json(200, withJunk);
+    const reset = await text(await resetTenant(post(`/api/demo/tenants/${ID}/reset`, undefined), ctx(ID)));
+    expect(reset).not.toMatch(/internalNote|dbPassword|nested|passwordHash/);
+  });
+
+  it('config', async () => {
+    const config = { mail: { allowed: true, misconfigured: false, smtpHost: 'mail.internal' }, fiscal: { blocked: false, reason: 'not_implemented' }, limit: { max: null }, ...junk };
+    demo = () => json(200, config);
+    const body = await (await configGet(get('/api/demo/config'))).json();
+    expect(body).toEqual({ mail: { allowed: true, misconfigured: false }, fiscal: { blocked: false, reason: 'not_implemented' }, limit: { max: null } });
+  });
+
+  it('answers 502, not a pass-through, when a success body has the wrong shape', async () => {
+    demo = () => json(200, { unexpected: 'shape', secret: 'x' });
+    const res = await listGet(get('/api/demo/tenants'));
+    expect(res.status).toBe(502);
+    expect(await text(res)).not.toContain('secret');
   });
 });
 

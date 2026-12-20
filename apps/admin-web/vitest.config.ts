@@ -12,7 +12,7 @@ process.env.TZ = 'Europe/Belgrade';
 export default defineConfig({
   plugins: [react()],
   resolve: {
-    alias: { '@': resolve(__dirname, './') },
+    alias: { '@': resolve(__dirname, './'), 'server-only': resolve(__dirname, './test/server-only.ts') },
   },
   test: {
     environment: 'jsdom',

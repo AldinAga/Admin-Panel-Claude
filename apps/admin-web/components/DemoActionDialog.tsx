@@ -21,7 +21,8 @@ export function DemoActionDialog({
   kind: 'reset' | 'delete';
   tenant: DemoTenant;
   busy: boolean;
-  onConfirm: () => void;
+  /** The typed name is handed over (delete only): the BFF checks it again against cloud-api's list. */
+  onConfirm: (typed: string) => void;
   onCancel: () => void;
 }) {
   const [typed, setTyped] = useState('');
@@ -73,7 +74,7 @@ export function DemoActionDialog({
         <button type="button" ref={cancelRef} onClick={onCancel} disabled={busy} className={`${secondaryButtonClass} ${btn}`}>
           Odustani
         </button>
-        <button type="button" onClick={onConfirm} disabled={!canConfirm} aria-busy={busy} className={`${dangerButtonClass} ${btn}`}>
+        <button type="button" onClick={() => onConfirm(typed)} disabled={!canConfirm} aria-busy={busy} className={`${dangerButtonClass} ${btn}`}>
           {isDelete ? 'Obriši' : 'Resetuj'}
         </button>
       </div>
