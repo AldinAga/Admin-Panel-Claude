@@ -7,6 +7,8 @@ export interface AppConfig {
   signingKeysDir: string;
   // false (default) | hop count | trusted addresses; see parseTrustProxy.
   trustProxy: false | number | string[];
+  // Cloudflare Tunnel: take the client address from CF-Connecting-IP, but only from a trusted peer. Needs TRUST_PROXY.
+  trustCfConnectingIp: boolean;
   // Multiplies every throttler limit. For E2E suites that hammer one address;
   // 1 (the default) is the only production value.
   throttleMultiplier: number;
@@ -165,11 +167,27 @@ export function parseBillingConfig(env: NodeJS.ProcessEnv): Readonly<BillingConf
 export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
   // Boot check only: a bad billing setting stops the process here (the value is read again where used).
   parseBillingConfig(env);
+  const trustProxy = parseTrustProxy(env.TRUST_PROXY);
+  const rawCf = env.TRUST_CF_CONNECTING_IP;
+  if (rawCf !== undefined && rawCf !== 'true' && rawCf !== 'false') {
+    throw new Error(`Environment variable TRUST_CF_CONNECTING_IP must be "true" or "false", got "${rawCf}"`);
+  }
+  const trustCfConnectingIp = rawCf === 'true';
+  if (trustCfConnectingIp) {
+    // Any peer in TRUST_PROXY may set the header, so it must list exact container addresses: no hop count, no network.
+    const exact = (e: string) => !e.includes('/') || e.endsWith('/32') || e.endsWith('/128');
+    if (!Array.isArray(trustProxy) || !trustProxy.every(exact)) {
+      throw new Error(
+        'TRUST_CF_CONNECTING_IP=true needs TRUST_PROXY to be a list of exact addresses (cloudflared, admin-web); a hop count or a network (CIDR wider than /32) would let any container on it choose the client address',
+      );
+    }
+  }
   return {
     port: intInRange(env, 'ADMIN_API_PORT', 4100, 1, 65535),
     databaseUrl: required(env, 'DATABASE_URL'),
     signingKeysDir: absolutePath(env, 'SIGNING_KEYS_DIR'),
-    trustProxy: parseTrustProxy(env.TRUST_PROXY),
+    trustProxy,
+    trustCfConnectingIp,
     throttleMultiplier: parseThrottleMultiplier(env),
     silentAfterMinutes: parseSilentAfterMinutes(env),
   };

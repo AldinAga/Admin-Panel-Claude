@@ -1,5 +1,6 @@
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { NextFunction, Request, Response } from 'express';
+import { cfConnectingIp } from './common/client-ip';
 
 // 2 MB, stated explicitly rather than inherited from body-parser's 100 kB
 // default: a manifest of 500 modules and 200 limit types is well over 100 kB
@@ -35,8 +36,13 @@ export function bodyParserErrorHandler(err: unknown, _req: Request, res: Respons
 // Shared by main.ts and the e2e harness so the two cannot drift apart.
 // trust proxy is only touched when asked for: Express's default (off) is the
 // safe one, and enabling it lets the proxy's X-Forwarded-For choose req.ip.
-export function configureApp(app: NestExpressApplication, trustProxy: false | number | string[] = false): void {
+export function configureApp(
+  app: NestExpressApplication,
+  trustProxy: false | number | string[] = false,
+  trustCfConnectingIp = false,
+): void {
   if (trustProxy !== false) app.set('trust proxy', trustProxy);
+  if (trustCfConnectingIp) app.use(cfConnectingIp);
   app.useBodyParser('json', { limit: JSON_BODY_LIMIT });
   app.use(bodyParserErrorHandler);
 }
