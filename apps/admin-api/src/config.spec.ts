@@ -13,6 +13,7 @@ describe('loadConfig', () => {
       databaseUrl: 'postgres://x',
       signingKeysDir: KEYS,
       trustProxy: false,
+      trustCfConnectingIp: false,
       throttleMultiplier: 1,
       silentAfterMinutes: 30,
     });
@@ -20,6 +21,13 @@ describe('loadConfig', () => {
 
   it('reads overrides from the environment', () => {
     expect(loadConfig({ ...base, ADMIN_API_PORT: '5000' }).port).toBe(5000);
+  });
+
+  it('reads TRUST_CF_CONNECTING_IP, only with TRUST_PROXY, and only true or false', () => {
+    expect(loadConfig({ ...base, TRUST_PROXY: '10.0.0.0/8', TRUST_CF_CONNECTING_IP: 'true' }).trustCfConnectingIp).toBe(true);
+    expect(loadConfig({ ...base, TRUST_CF_CONNECTING_IP: 'false' }).trustCfConnectingIp).toBe(false);
+    expect(() => loadConfig({ ...base, TRUST_CF_CONNECTING_IP: 'true' })).toThrow(/TRUST_PROXY/);
+    expect(() => loadConfig({ ...base, TRUST_PROXY: '1', TRUST_CF_CONNECTING_IP: 'yes' })).toThrow(/TRUST_CF_CONNECTING_IP/);
   });
 
   it('no longer reads lease or grace from the environment (they are per product)', () => {
