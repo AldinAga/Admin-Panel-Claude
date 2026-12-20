@@ -204,4 +204,10 @@ test('operator flow: login to a re-issued licence without the removed module', a
       await expect(newest).not.toContainText('hotel.website', { timeout: 1000 });
     }).toPass({ timeout: 60_000, intervals: [500, 1000, 2000] });
   });
+
+  // The next spec (owner-daily-flow) logs in with a fresh code too: leave the step this one used behind us.
+  await test.step('let the TOTP step pass', async () => {
+    const wait = (lastStep + 1) * STEP_MS + 500 - Date.now();
+    if (wait > 0) await page.waitForTimeout(wait);
+  });
 });

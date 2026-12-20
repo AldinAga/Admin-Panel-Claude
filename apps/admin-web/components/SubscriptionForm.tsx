@@ -6,6 +6,7 @@ import { FormField } from '@/components/FormField';
 import { ModuleSwitches } from '@/components/ModuleSwitches';
 import { RightsPreview, formatLimit, type PreviewRequest, type PreviewState } from '@/components/RightsPreview';
 import { ApiError } from '@/lib/api';
+import { formatDate } from '@/lib/format';
 import { statusLabel } from '@/lib/status-labels';
 import type { SubscriptionInput } from '@/hooks/useSubscriptions';
 import type { Catalogue, LimitValue, Plan, SubscriptionDetail } from '@/lib/schemas';
@@ -49,6 +50,15 @@ function addPeriod(date: string, period: string): string {
   const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
   target.setUTCDate(Math.min(d, lastDay));
   return target.toISOString().slice(0, 10);
+}
+
+/** Why a saved subscription needs extending, or null when it does not. */
+export function lapsedBecause(s: Pick<SubscriptionDetail, 'status' | 'currentPeriodEnd'>, now: Date = new Date()): string | null {
+  if (s.status === 'cancelled') return null;
+  if (s.status === 'suspended') return 'Pretplata je suspendovana.';
+  if (s.status === 'past_due') return 'Pretplata kasni sa plaćanjem.';
+  if (Date.parse(s.currentPeriodEnd) <= now.getTime()) return `Period pretplate je istekao ${formatDate(s.currentPeriodEnd)}.`;
+  return null;
 }
 
 interface LimitDraft {
@@ -241,9 +251,35 @@ export function SubscriptionForm({
   const statusOptions = STATUSES.filter((s) => s !== 'cancelled' || subscription);
   const canSave = !locked && !pending && preview.kind === 'ok';
 
+  // A saved subscription that has run out (period over, or the sweep / an operator moved it to past_due or
+  // suspended) must say so and offer the way back: "Produži" fills the form, Sačuvaj makes it real.
+  const lapsedReason = !subscription || locked ? null : lapsedBecause(subscription);
+  function extend() {
+    const period = planById.get(planId)?.period ?? 'month';
+    // From today, or from the end date in the form when that is still ahead (an early extension).
+    const from = validDate(end) && end > today ? end : today;
+    if (status === 'past_due' || status === 'suspended') setStatus('active');
+    endTouched.current = true;
+    setEnd(addPeriod(from, period));
+    clear('end');
+  }
+
   return (
     <form onSubmit={submit} noValidate className="space-y-4">
       {cancelled && <p className="notice">Otkazana pretplata je samo za čitanje.</p>}
+      {lapsedReason && (
+        <div role="note" aria-label="Pretplata je istekla" className="notice notice-warn space-y-2">
+          <p className="notice-title">{lapsedReason}</p>
+          <p>
+            Kad licenca instalacije istekne i prođe odlaganje, program radi prema režimu isteka proizvoda (zaključavanje ili
+            siguran režim). Kliknite Produži, proverite pregled prava i sačuvajte; nova licenca se izdaje ubrzo posle čuvanja i
+            stiže na instalaciju pri sledećem osvežavanju.
+          </p>
+          <button type="button" onClick={extend} className="btn-glass-primary btn-sm">
+            Produži
+          </button>
+        </div>
+      )}
       {formError && (
         <p role="alert" className="notice notice-danger">
           {formError}
