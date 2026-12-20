@@ -583,3 +583,13 @@ export const workerHeartbeat = pgTable('worker_heartbeat', {
   id: text('id').primaryKey(),
   beatAt: ts('beat_at').notNull(),
 });
+
+// What the alert channel already told the owner (migration 0021). Read and written with raw SQL by alerts/alert-store.ts.
+export const alertState = pgTable('alert_state', {
+  key: text('key').primaryKey(),
+  sentAtMs: bigint('sent_at_ms', { mode: 'number' }),
+  attempts: integer('attempts').notNull().default(0),
+  nextTryAtMs: bigint('next_try_at_ms', { mode: 'number' }),
+  gaveUp: boolean('gave_up').notNull().default(false),
+  claimedUntilMs: bigint('claimed_until_ms', { mode: 'number' }),
+});
