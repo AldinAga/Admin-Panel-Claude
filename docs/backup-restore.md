@@ -1,8 +1,9 @@
 # Šifrovana rezervna kopija i vežba oporavka
 
-Noću se u 02:30 prave dva šifrovana fajla i šalju na Google Drive: baza `admin_panel` (`pg_dump -Fc`) i folder sa privatnim
-potpisnim ključevima (`/var/lib/admin-panel/keys`, fajlovi `<key_id>.pem`). Uvek idu u paru, jer baza bez ključeva ne
-može da izdaje licence (vidi `docs/staging-runbook.md`, "Backup and restore"). Skripte su u `infra/backup/`.
+Noću se u 02:30 prave tri šifrovana fajla i šalju na Google Drive: baza `admin_panel` (`pg_dump -Fc`), folder sa privatnim
+potpisnim ključevima (`/var/lib/admin-panel/keys`, fajlovi `<key_id>.pem`) i manifest sa brojem redova svake ključne tabele,
+izbrojanim iz samog dump-a. Uvek idu zajedno, jer baza bez ključeva ne može da izdaje licence (vidi `docs/staging-runbook.md`,
+"Backup and restore"). Skripte su u `infra/backup/`.
 
 CA kao poseban servis ne postoji. Njeno stanje su signing ključevi u `keys` volumenu i redovi `signing_key` i `key_set` u bazi,
 pa je ovo sve što treba čuvati.
@@ -58,7 +59,13 @@ cp infra/backup/backup.env.example /volume1/ci/admin-panel/backup.env && chmod 6
 BACKUP_ENV=/volume1/ci/admin-panel/backup.env infra/backup/backup.sh; echo "izlaz: $?"
 ```
 
-Mora da piše `BACKUP OK`, izlaz `0`, a u Drive-u folderi `daily/` (a nedeljom i `weekly/`) sa dva `.age` fajla.
+Mora da piše `BACKUP OK`, izlaz `0`, a u Drive-u folderi `daily/` (a nedeljom i `weekly/`) sa tri `.age` fajla.
+
+**Alarmi (obavezno).** `PING_URL` u `backup.env` je obavezan; bez njega skript ne kreće. Napravite proveru na servisu u stilu
+healthchecks.io: period 1 dan, grace 3 sata, pa njen ping-URL upišite kao `PING_URL`. Skript ga zove samo posle potpuno
+proverenog backupa, pa noć bez poziva (skript nije ni krenuo, NAS je ugašen, cron ne radi) podiže alarm sama. Za brzo javljanje
+neuspeha upišite `FAIL_URL` (servis `/fail` adresa) ili `FAIL_CMD` (skript kome se kao argument daje izlazni kod; ovde ide
+kasniji Telegram). Oba se zovu pri svakom izlazu različitom od `0`, i pri Ctrl-C ili prekidu procesa.
 
 **4. Raspored.** Jedna od tri varijante, sve zovu isti skript:
 
@@ -72,44 +79,61 @@ Skript koristi `docker exec` i `docker cp` na već pokrenutim kontejnerima, pa n
 
 ## Kako skript radi i šta znači izlazni kod
 
-Izlaz `0` znači: dump je bar `MIN_DB_BYTES` velik i `pg_restore -l` u njemu vidi podatke tabela; folder sa ključevima ima toliko `.pem`
-fajlova koliko `signing_key` ima redova; oba fajla su šifrovana, otpremljena i `rclone check` potvrđuje da se kopija na Drive-u
-poklapa. Bilo šta drugo je izlaz različit od `0` i poruka `BACKUP FAILED` u logu. Taj izlazni kod je ono što će kasnije Telegram alarm hvatati.
+Izlaz `0` znači: dump je bar `MIN_DB_BYTES` velik, `pg_restore -l` u njemu vidi podatke svake ključne tabele (`operator`, `client`,
+`license`, `signing_key`, `key_set`, `invoice`, `outbox_event`, `schema_migrations`); za svaki `key_id` iz tabele `signing_key`
+arhiva ključeva ima svoj `<key_id>.pem` (poređenje po imenu, ne po broju); sva tri fajla su šifrovana, otpremljena i `rclone check`
+potvrđuje da se kopija na Drive-u poklapa. Bilo šta drugo je izlaz različit od `0` i poruka `BACKUP FAILED` u logu.
 
-Čuva se 14 dnevnih i 8 nedeljnih parova (nedelja ide u oba skupa), plus 3 poslednja na NAS-u. Brisanje ide po broju, ne po starosti, i
-tek posle uspešnog otpremanja, pa dugi prekid ne briše poslednje dobre kopije. Nešifrovan dump i tar postoje samo u privremenom
-folderu tokom rada skripta, na istom NAS-u koji i inače drži te podatke.
+Čuva se 14 dnevnih i 8 nedeljnih kompleta (komplet su sva tri fajla istog vremena; nedelja ide u oba skupa), plus 3 poslednja na NAS-u.
+Brisanje ide po broju kompleta, ne po starosti, i tek posle uspešnog otpremanja, pa dugi prekid ne briše poslednje dobre kopije i
+komplet nikad ne ostane napola obrisan. Fajlovi bez vremenske oznake u imenu se ne diraju. Nešifrovan dump i tar postoje samo u
+privremenom folderu tokom rada skripta (na kraju se prepišu i obrišu `shred`-om, ako ga NAS ima), na istom NAS-u koji i inače drži te podatke.
 
 ## Vežba oporavka
 
 Prvi put odmah posle prvog uspešnog backupa, zatim jednom u kvartalu i posle svake izmene backupa. Kopija koju niko nije vratio je nagađanje.
 
-1. Uzmite papir i prekucajte tajni red u privremeni fajl na serveru: `umask 077; read -r k; echo "$k" > /tmp/id.txt`
+Privatni ključ na server dolazi samo na vreme vežbe: kuca se sa papira u privremeni fajl i briše odmah posle.
+
+1. Uzmite papir i prekucajte tajni red bez ispisa na ekranu: `umask 077; read -rs k; printf '%s\n' "$k" > /tmp/id.txt; unset k`
    (nalepite red, Enter). Prekucavanje je i provera da je papir čitljiv.
-2. Pokrenite:
+2. Pokrenite, a fajl obrišite bez obzira na ishod:
 
 ```
 AGE_IDENTITY=/tmp/id.txt BACKUP_ENV=/volume1/ci/admin-panel/backup.env infra/backup/restore-drill.sh; echo "izlaz: $?"
-rm -f /tmp/id.txt
+shred -u /tmp/id.txt 2>/dev/null || rm -f /tmp/id.txt
 ```
 
-Skripta skida najnoviji par sa Drive-a (ne lokalni, da se proveri i kopija), dešifruje, puni praznu probnu bazu
-`admin_panel_restorecheck`, pa proverava: `schema_migrations` nije prazna i njen najnoviji fajl postoji u repou; broj redova u
-`operator`, `client`, `license`, `signing_key`, `key_set`, `invoice`, `outbox_event` uz poređenje sa živom bazom (prazna tabela u
-kopiji, a puna uživo, je greška); za svaki aktivan ili povlačeći ključ postoji `<key_id>.pem`. Na kraju briše probnu bazu i
-privremene fajlove. Kraj je `DRILL OK` i izlaz `0`, ili `DRILL FAILED` sa spiskom svega što nije prošlo i izlaz `1`.
-Ispisano vreme trajanja zapišite: to je stvarno vreme oporavka.
+Skripta skida najnoviji komplet sa Drive-a (ne lokalni, da se proveri i kopija), dešifruje, puni praznu probnu bazu
+`admin_panel_restorecheck` i ne čita živu bazu. Proverava:
+
+- `schema_migrations` ima redove i njen najnoviji fajl postoji u repou;
+- broj redova svake tabele iz manifesta je jednak onome što je restorovano (kopija sa 1 od 10.000 licenci pada), a `operator`,
+  `license`, `signing_key` i `key_set` ne smeju biti prazne (lista se menja sa `REQUIRE_NONEMPTY`; na svežem stagingu bez licenci
+  vežba će namerno pasti dok se lista ne skrati);
+- postoji bar jedan aktivan potpisni ključ, a za svaki aktivan i povlačeći ključ `<key_id>.pem` postoji, njegov javni ključ
+  izveden `openssl`-om (Ed25519, 32 bajta, base64url) jednak je `signing_key.public_key` i zapisu istog `key_id` u najnovijem
+  `key_set`-u.
+
+Na kraju se probna baza i svi dešifrovani fajlovi brišu (i pri Ctrl-C ili prekidu). Kraj je `DRILL OK` i izlaz `0`, ili
+`DRILL FAILED` sa spiskom svega što nije prošlo i izlaz `1`. Ispisano vreme trajanja zapišite: to je stvarno vreme oporavka.
+Pretpostavka koja nije proverena: da je `public_key` u bazi baš base64url od 32 sirova bajta (izvor funkcije `derivePublicKey` nije
+u ovom repou). Ako nije, vežba pada na prvoj proveri i to se vidi odmah, a ne prolazi lažno.
 
 Drill ne dokazuje da API sa vraćenim podacima izdaje licence. Taj korak (probni API na vraćenoj bazi i poređenje `/v1/keys`) je u
 `docs/production-deploy-plan.md`, odeljak 7, "Restore drill", koraci 5 i 6; radi se barem jednom pre produkcije.
 
-Stvaran oporavak preko žive baze nije automatizovan. `infra/backup/restore.sh WORKDIR --db IME` skida i dešifruje par i puni novu bazu
-(živu `admin_panel` odbija); redosled gašenja i vraćanja servisa je u `docs/production-deploy-plan.md`, odeljak 7, poslednji pasus.
+Stvaran oporavak preko žive baze nije automatizovan. `infra/backup/restore.sh WORKDIR --db IME_restorecheck` skida i dešifruje komplet i puni novu bazu;
+prihvata samo imena koja se završavaju sa `_restorecheck`, sve ostalo (živa baza, `postgres`, tuđe baze) odbija pre ikakvog brisanja.
+Dešifrovane fajlove u `WORKDIR` obrišite sami (`shred -u`); redosled gašenja i vraćanja servisa je u `docs/production-deploy-plan.md`, odeljak 7, poslednji pasus.
 
 ## Provera samih skripti
 
-`bash infra/backup/selftest.sh` pokreće sve tri skripte sa lažnim `docker`, `age` i `rclone` (izlazni kodovi, odbijanje praznog dump-a,
-retencija, provera ključeva, presude vežbe). To ne zamenjuje pravu vežbu sa pravim `age` i Drive-om.
+`bash infra/backup/selftest.sh` pokreće sve tri skripte sa lažnim `docker`, `age`, `rclone` i `curl` (izlazni kodovi, alarmi pri neuspehu,
+pad otpremanja i neslaganje `rclone check`, odbijanje praznog dump-a, retencija po kompletima, provera ključeva, presude vežbe,
+čišćenje) i tri mutaciona testa: kad se u kopiji skripte ukloni zaštita, odgovarajući scenario mora da prođe, što dokazuje da
+test radi. Skripte su pisane bez `find -printf` i GNU-only opcija, ali rad na Synology DSM busybox-u nije proveren. To ne zamenjuje
+pravu vežbu sa pravim `age` i Drive-om.
 
 ## Posle rotacije potpisnog ključa
 
