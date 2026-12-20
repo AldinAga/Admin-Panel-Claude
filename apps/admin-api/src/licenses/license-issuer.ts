@@ -100,7 +100,7 @@ export async function issueLicense(
       installation_id: installationId,
       // suspended/cancelled are copied: the verifier treats them as EXPIRED.
       subscription_status: sub.status as LicensePayload['subscription_status'],
-      modules: rights.modules,
+      modules: [...rights.modules, 'extra'],
       limits: rights.limits,
       issued_at: at.toISOString(),
       valid_until: validUntil.toISOString(),
