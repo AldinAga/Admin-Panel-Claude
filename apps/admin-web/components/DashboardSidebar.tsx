@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Activity, Bug, FileUp, KeyRound, LayoutDashboard, Package, Receipt, Rocket, ScrollText, Send, ShieldCheck, Users, Wallet, type LucideIcon } from 'lucide-react';
+import { Activity, Bug, FileUp, FlaskConical, KeyRound, LayoutDashboard, Package, Receipt, Rocket, ScrollText, Send, ShieldCheck, Users, Wallet, type LucideIcon } from 'lucide-react';
 import { useNavDrawer } from '@/components/NavDrawerContext';
 import { cn } from '@/lib/utils';
 
@@ -12,6 +12,8 @@ export interface NavItem {
   icon: LucideIcon;
   /** Permission the operator needs to see this item; absent means every signed-in operator. */
   permission?: string;
+  /** Role key the operator must hold (a feature only the owner role may use); checked by `navVisible`. */
+  role?: string;
 }
 
 // Exported as plain data: PermittedSidebar filters it by the operator's
@@ -30,6 +32,7 @@ export const navigationItems: NavItem[] = [
   { label: 'Ključevi', href: '/keys', icon: KeyRound, permission: 'key.rotate' },
   { label: 'Operateri', href: '/operators', icon: ShieldCheck, permission: 'operator.manage' },
   { label: 'Red događaja', href: '/outbox', icon: Send, permission: 'outbox.manage' },
+  { label: 'Demo restorani', href: '/demo-restorani', icon: FlaskConical, role: 'owner' },
   { label: 'Audit', href: '/audit', icon: ScrollText },
 ];
 

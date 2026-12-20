@@ -77,6 +77,10 @@ services:
       PORT: '3100'
       ADMIN_API_URL: http://admin-api-claude:4100
       ADMIN_WEB_INSECURE_COOKIES: '1'
+      # Demo restorani (server only, never NEXT_PUBLIC). Empty = the page says "Demo administracija nije podešena".
+      # The token is set by the owner via gen-secrets in staging.env on the NAS, never committed.
+      DEMO_API_URL: ${DEMO_API_URL:-}
+      DEMO_ADMIN_TOKEN: ${DEMO_ADMIN_TOKEN:-}
       # No proxy in front of admin-web here, so TRUSTED_PROXY_ADDRESSES stays unset
       # (the browser's address is the socket). Behind Caddy, set it to Caddy's address
       # and add admin-web to the API's TRUST_PROXY (docs/production-deploy-plan.md).

@@ -300,6 +300,8 @@ services:
       PORT: '3100'
       ADMIN_API_URL: http://admin-api:4100
       TRUSTED_PROXY_ADDRESSES: 172.30.98.10    # R1; ADMIN_WEB_INSECURE_COOKIES is deliberately absent
+      DEMO_API_URL: ${DEMO_API_URL:-}          # internal cloud-api address; empty = demo page says "not configured"
+      DEMO_ADMIN_TOKEN: ${DEMO_ADMIN_TOKEN:-}  # set by the owner via gen-secrets, never committed
     depends_on: [admin-api]
     networks: { default: { ipv4_address: 172.30.98.11 } }
 
@@ -379,6 +381,8 @@ Variables, from `config.ts`, `app.setup.ts`, `worker/src/main.ts`, `bff.ts`, `se
 | `ADMIN_API_URL` | `http://admin-api:4100` | web | |
 | `PORT` | `3100` | web | |
 | `TRUSTED_PROXY_ADDRESSES` | `172.30.98.10` | web | added by R1 (same shapes as `TRUST_PROXY`) |
+| `DEMO_API_URL` | internal POS cloud-api address, e.g. `http://cloud-api:PORT/api/v1` | web | server only, never `NEXT_PUBLIC`; empty or unset = the "Demo restorani" page shows "Demo administracija nije podešena". Never the public URL: Caddy blocks `/api/v1/internal` from outside |
+| `DEMO_ADMIN_TOKEN` | **owner sets it via gen-secrets**, at least 32 characters, same value as in cloud-api | web | server only; sent as `x-internal-job-token`; never committed, never logged, never in a response |
 | `BILLING_SELLER_NAME`, `_PIB`, `_MB`, `_ADDRESS`, `_ACCOUNT` | real values from the OWNER | API, worker | all five or none; a partial set stops both |
 | `BILLING_SELLER_VAT_STATUS` | `payer` or `non_payer`, from the OWNER | API, worker | `non_payer` needs `BILLING_VAT_NOTE` and no `BILLING_VAT_RATE_BP` |
 | `BILLING_VAT_RATE_BP`, `BILLING_VAT_NOTE` | default 2000 / OWNER's legal text | API, worker | note required at rate 0 |

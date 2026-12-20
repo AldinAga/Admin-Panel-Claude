@@ -7,13 +7,15 @@ import PermittedSidebar from '@/components/PermittedSidebar';
 vi.mock('next/navigation', () => ({ usePathname: () => '/dashboard' }));
 
 let permissions: string[];
+let roles: string[] = [];
 beforeEach(() => {
+  roles = [];
   vi.stubGlobal(
     'fetch',
     vi.fn().mockImplementation(
       async () =>
         new Response(
-          JSON.stringify({ id: 'o', email: 'o@x', name: 'O', roles: [], permissions, expiresAt: new Date(Date.now() + 3_600_000).toISOString() }),
+          JSON.stringify({ id: 'o', email: 'o@x', name: 'O', roles, permissions, expiresAt: new Date(Date.now() + 3_600_000).toISOString() }),
           { status: 200 }
         )
     )
@@ -43,6 +45,19 @@ describe('PermittedSidebar', () => {
     renderSidebar();
     await waitFor(() => expect(labels()).toContain('Operateri'));
     expect(labels()).toEqual(['Kontrolna tabla', 'Klijenti', 'Proizvodi', 'Ključevi', 'Operateri', 'Red događaja', 'Audit']);
+  });
+
+  it('shows Demo restorani to the owner role only, whatever permissions another role holds', async () => {
+    permissions = ['key.rotate', 'operator.manage', 'outbox.manage', 'client.read'];
+    roles = ['finance'];
+    const { unmount } = renderSidebar();
+    await waitFor(() => expect(labels()).toContain('Operateri'));
+    expect(labels()).not.toContain('Demo restorani');
+    unmount();
+
+    roles = ['owner'];
+    renderSidebar();
+    await waitFor(() => expect(labels()).toContain('Demo restorani'));
   });
 
   it('shows only the ungated sections until the operator is known', () => {

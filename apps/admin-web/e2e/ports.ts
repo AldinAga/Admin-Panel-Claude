@@ -16,6 +16,8 @@ function port(name: string, fallback: number): number {
 export const E2E_PORTS = {
   web: port('E2E_WEB_PORT', 3199),
   api: port('E2E_API_PORT', 4199),
+  // The stand-in for the POS cloud-api demo routes (e2e/fixtures/demo-cloud-api.ts).
+  demo: port('E2E_DEMO_API_PORT', 4198),
 };
 
 export const E2E_DATABASE_URL =

@@ -66,6 +66,18 @@ docker logs --tail 100 admin-worker-claude     # look for the lines listed in do
 The NAS Docker path is `/usr/local/bin/docker` and it needs the SSH key above. After a fresh database the first operator and the first
 key rotation are manual: see README, "Prvi vlasnik" and "Prva rotacija ključa".
 
+## Demo restorani (admin-web)
+
+The "Demo restorani" page (`/demo-restorani`, owner role only) drives the POS cloud-api over its internal URL. admin-web reads two
+server-side variables, both empty by default (then the page says "Demo administracija nije podešena"):
+
+- `DEMO_API_URL`: the internal cloud-api address, for example `http://cloud-api:PORT/api/v1`. Never the public URL.
+- `DEMO_ADMIN_TOKEN`: at least 32 characters, the same value as in cloud-api. The owner sets it via gen-secrets in `staging.env` on the NAS;
+  it is never committed, never `NEXT_PUBLIC`, and the BFF never logs it or returns it.
+
+After setting them, recreate `admin-web-claude` only. Until the owner sets the token, the contract with cloud-api is covered by tests
+against a mock, not by a real call.
+
 ## Roll back
 
 `:staging` points at the last deployed image and the two commit tags before it are kept. To go back, retag and recreate:
