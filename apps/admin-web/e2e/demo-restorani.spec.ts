@@ -180,7 +180,7 @@ test('reset and delete of a row that stopped being a demo show the server messag
 
   await row.getByRole('button', { name: /^Resetuj/ }).click();
   await page.getByRole('dialog', { name: 'Resetovati demo restoran?' }).getByRole('button', { name: 'Resetuj', exact: true }).click();
-  await expect(page.getByRole('alert')).toHaveText('Samo demo restoran može da se resetuje.');
+  await expect(page.locator('main').getByRole('alert')).toHaveText('Samo demo restoran može da se resetuje.');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect.poll(async () => (await state()).listReads).toBeGreaterThan(reads);
 
@@ -188,7 +188,7 @@ test('reset and delete of a row that stopped being a demo show the server messag
   const dialog = page.getByRole('dialog', { name: 'Obrisati demo restoran?' });
   await dialog.getByLabel(/Upišite naziv/).fill('Ghost Bistro');
   await dialog.getByRole('button', { name: 'Obriši', exact: true }).click();
-  await expect(page.getByRole('alert')).toHaveText('Samo demo restoran može da se obriše.');
+  await expect(page.locator('main').getByRole('alert')).toHaveText('Samo demo restoran može da se obriše.');
 });
 
 test('a demo another operator already deleted answers "više ne postoji" and leaves the list', async () => {
@@ -200,7 +200,7 @@ test('a demo another operator already deleted answers "više ne postoji" and lea
 
   await row.getByRole('button', { name: /^Resetuj/ }).click();
   await page.getByRole('dialog', { name: 'Resetovati demo restoran?' }).getByRole('button', { name: 'Resetuj', exact: true }).click();
-  await expect(page.getByRole('alert')).toHaveText('Demo restoran više ne postoji');
+  await expect(page.locator('main').getByRole('alert')).toHaveText('Demo restoran više ne postoji');
   await expect(row).toHaveCount(0);
 });
 
