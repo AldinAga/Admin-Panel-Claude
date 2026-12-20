@@ -11,7 +11,7 @@ import { E2E_OWNER, E2E_PORTS } from './ports';
  * (suspended subscription), owner invite, expired licence. At every step the test also checks the
  * Serbian message an operator reads (success, error, empty state) and that a "next action" is on screen.
  *
- * Screenshots (1280 px, light and dark) go to E2E_SHOTS when set, else to the test output folder.
+ * Screenshots (1280 px wide, light and dark) go to E2E_SHOTS when set, else to the test output folder.
  * Codes, tokens and password fields are painted over (see `shoot`); only fake seed data is on screen.
  * docs/owner-daily-flow.md describes the flow for the owner.
  */
@@ -45,9 +45,16 @@ async function confirmWithTotp(page: Page, title: string): Promise<void> {
 
 let outDir = '';
 /** One screenshot per theme of the current screen; secrets (codes, passwords, TOTP fields) are masked. */
-async function shoot(page: Page, name: string, fullPage = true): Promise<void> {
+async function shoot(page: Page, name: string, fullPage = false): Promise<void> {
   for (const scheme of ['light', 'dark'] as const) {
+    // The panel defaults to light whatever the OS says, so the theme is applied the way ThemeProvider does (class + data-theme).
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+    await page.evaluate((s) => {
+      const root = document.documentElement;
+      root.classList.toggle('dark', s === 'dark');
+      root.setAttribute('data-theme', s);
+      root.style.colorScheme = s;
+    }, scheme);
     await page.waitForTimeout(600);
     const mask: Locator[] = [
       page.locator('code, input[type="password"], input[autocomplete="one-time-code"]'),
@@ -75,7 +82,7 @@ test('owner daily flow: new client to expired licence and back', async ({ page, 
   test.setTimeout(480_000);
   outDir = process.env.E2E_SHOTS ? resolve(process.env.E2E_SHOTS) : testInfo.outputPath('uputstvo-licence');
   mkdirSync(outDir, { recursive: true });
-  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.setViewportSize({ width: 1280, height: 1100 });
 
   let productUrl = '';
   let clientUrl = '';
