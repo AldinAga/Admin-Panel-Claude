@@ -60,12 +60,12 @@ async function deliver(channel: AlertChannel, state: AlertState, key: string, te
   }
 }
 
-interface StaleRow {
+type StaleRow = {
   id: string;
   name: string;
   client_name: string;
   stale_hours: number;
-}
+};
 
 // The same "no signal" definition as the fleet's silent mark (fleet/silent.ts) with a longer limit:
 // last heartbeat, else first licence, else creation.
