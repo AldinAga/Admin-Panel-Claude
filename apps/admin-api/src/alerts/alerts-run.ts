@@ -1,0 +1,63 @@
+import { Inject, Injectable, Logger, Module, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { safeErrorText } from '../common/errors';
+import { DB, Db, DatabaseModule } from '../db/database.module';
+import { createAlertChannel, parseAlertConfig } from './alert-config';
+import { PgAlertStore } from './alert-store';
+import { findStaleInstallations, readWorkerAge, sweepStaleLicenseAlerts, sweepWorkerHeartbeatAlert, warnIfDisabled } from './alerts';
+
+const logger = new Logger('Alerts');
+
+// Worker side: called by the worker's job table after the job transaction has committed (no lock, no open
+// transaction while Telegram is called). Reads once, then sends; state lives in alert_state.
+export async function runStaleLicenseAlerts(db: Db, env: NodeJS.ProcessEnv): Promise<void> {
+  const cfg = parseAlertConfig(env);
+  const channel = createAlertChannel(cfg);
+  warnIfDisabled(channel);
+  if (!channel.enabled) return;
+  const rows = await findStaleInstallations(db, cfg.staleLicenseHours);
+  const r = await sweepStaleLicenseAlerts(rows, channel, new PgAlertStore(db), cfg);
+  if (r.sent + r.failed > 0) logger.log(`Stale licence alerts: ${r.sent} sent, ${r.failed} failed, ${r.gaveUp} given up`);
+}
+
+export async function runWorkerHeartbeatAlert(db: Db, env: NodeJS.ProcessEnv): Promise<void> {
+  const cfg = parseAlertConfig(env);
+  const channel = createAlertChannel(cfg);
+  if (!channel.enabled) return;
+  const r = await sweepWorkerHeartbeatAlert(await readWorkerAge(db), channel, new PgAlertStore(db), cfg);
+  if (r.sent + r.failed > 0) logger.log(`Worker heartbeat alert: ${r.sent} sent, ${r.failed} failed, ${r.gaveUp} given up`);
+}
+
+export const WORKER_ALERT_EVERY_MS = 60_000;
+
+// API side: the process that outlives a dead worker. Does nothing (one log line) when the provider is noop.
+@Injectable()
+export class WorkerAlertRunner implements OnModuleInit, OnModuleDestroy {
+  private timer: NodeJS.Timeout | undefined;
+  private running = false;
+  constructor(@Inject(DB) private readonly db: Db) {}
+
+  onModuleInit(): void {
+    const channel = createAlertChannel(parseAlertConfig(process.env));
+    warnIfDisabled(channel);
+    if (!channel.enabled) return;
+    this.timer = setInterval(() => void this.tick(), WORKER_ALERT_EVERY_MS);
+    this.timer.unref();
+  }
+  onModuleDestroy(): void {
+    clearInterval(this.timer);
+  }
+  async tick(): Promise<void> {
+    if (this.running) return;
+    this.running = true;
+    try {
+      await runWorkerHeartbeatAlert(this.db, process.env);
+    } catch (err) {
+      logger.error(safeErrorText(err));
+    } finally {
+      this.running = false;
+    }
+  }
+}
+
+@Module({ imports: [DatabaseModule], providers: [WorkerAlertRunner] })
+export class AlertsModule {}

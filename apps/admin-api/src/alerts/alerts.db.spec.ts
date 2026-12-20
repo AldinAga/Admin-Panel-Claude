@@ -1,13 +1,15 @@
 import { Logger } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { Pool } from 'pg';
-import { withTransaction, type Db } from '../db/database.module';
+import type { Db } from '../db/database.module';
 import { resetDb, setupTestDb } from '../../test/db-harness';
 import { seedInstallation, seedSubscription } from '../../test/license-fixtures';
-import { findStaleInstallations, sweepWorkerHeartbeatAlert, AlertState } from './alerts';
+import { PgAlertStore } from './alert-store';
+import { findStaleInstallations, readWorkerAge, sweepStaleLicenseAlerts, sweepWorkerHeartbeatAlert } from './alerts';
+import { runStaleLicenseAlerts } from './alerts-run';
 import { AlertChannel } from './telegram';
 
-describe('alert queries (real Postgres)', () => {
+describe('alerts (real Postgres)', () => {
   let pool: Pool;
   let db: Db;
   let subscriptionId: string;
@@ -24,34 +26,78 @@ describe('alert queries (real Postgres)', () => {
     ({ subscriptionId } = await seedSubscription(db, { now: new Date() }));
   });
 
-  async function installation(hoursAgo: number, opts: { status?: string; kind?: string } = {}) {
+  // heartbeat: minutes ago, or null for "never"; created: minutes ago.
+  async function installation(opts: { beatMinutesAgo: number | null; createdMinutesAgo?: number; status?: string; kind?: string }) {
     const id = await seedInstallation(db, subscriptionId, opts.status ?? 'active');
-    await db.execute(sql`UPDATE installation SET created_at = now() - interval '400 hours',
-      last_heartbeat_at = now() - ${hoursAgo} * interval '1 hour', kind = ${opts.kind ?? 'on_prem'} WHERE id = ${id}`);
+    await db.execute(sql`UPDATE installation SET created_at = now() - ${opts.createdMinutesAgo ?? 400 * 60} * interval '1 minute',
+      last_heartbeat_at = ${opts.beatMinutesAgo === null ? null : sql`now() - ${opts.beatMinutesAgo} * interval '1 minute'`},
+      kind = ${opts.kind ?? 'on_prem'} WHERE id = ${id}`);
     return id;
   }
+  const ids = async (hours = 48) => (await findStaleInstallations(db, hours)).map((r) => r.id);
 
-  it('finds only active on-prem installations past the limit, with the client name', async () => {
-    const old = await installation(50);
-    await installation(47);
-    await installation(100, { status: 'revoked' });
-    await installation(100, { kind: 'hosted' });
-    const rows = await withTransaction(db, (tx) => findStaleInstallations(tx, 48));
-    expect(rows.map((r) => r.id)).toEqual([old]);
-    expect(rows[0]).toMatchObject({ client_name: 'Klijent', stale_hours: 50 });
+  it('the 48 h limit: 47 h 59 min is fine, 48 h 1 min is stale', async () => {
+    const fine = await installation({ beatMinutesAgo: 48 * 60 - 1 });
+    const old = await installation({ beatMinutesAgo: 48 * 60 + 1 });
+    expect(await ids()).toEqual([old]);
+    expect(await ids()).not.toContain(fine);
+    expect(await ids(47)).toEqual(expect.arrayContaining([fine, old]));
   });
 
-  it('the worker heartbeat alert reads the real table: never beaten and old beat alert, fresh beat does not', async () => {
+  it('without a heartbeat the reference is creation: 50 h old is stale, 47 h old is not', async () => {
+    const old = await installation({ beatMinutesAgo: null, createdMinutesAgo: 50 * 60 });
+    await installation({ beatMinutesAgo: null, createdMinutesAgo: 47 * 60 });
+    const rows = await findStaleInstallations(db, 48);
+    expect(rows.map((r) => r.id)).toEqual([old]);
+    expect(rows[0].stale_hours).toBe(50);
+  });
+
+  it('ignores revoked and hosted installations', async () => {
+    await installation({ beatMinutesAgo: 100 * 60, status: 'revoked' });
+    await installation({ beatMinutesAgo: 100 * 60, kind: 'hosted' });
+    expect(await ids()).toEqual([]);
+  });
+
+  it('state survives a restart: a new store over the same table does not repeat the alert, then reports recovery', async () => {
+    const id = await installation({ beatMinutesAgo: 60 * 60 });
     const sent: string[] = [];
     const ch: AlertChannel = { enabled: true, send: async (t) => void sent.push(t) };
-    const run = () => withTransaction(db, (tx) => sweepWorkerHeartbeatAlert(tx, ch, new AlertState(), { repeatHours: 24 }));
+    const opts = { sleep: async () => undefined };
+    const live = await findStaleInstallations(db, 48);
+    await sweepStaleLicenseAlerts(live, ch, new PgAlertStore(db), { repeatHours: 24 }, 1_000, opts);
+    await sweepStaleLicenseAlerts(live, ch, new PgAlertStore(db), { repeatHours: 24 }, 2_000, opts);
+    expect(sent).toEqual([`Upozorenje: instalacija ${id} nije javila licencu 60 h.`]);
+    expect((await pool.query(`select key, sent_at_ms::text as s from alert_state`)).rows).toEqual([{ key: `stale:${id}`, s: '1000' }]);
+    await sweepStaleLicenseAlerts([], ch, new PgAlertStore(db), { repeatHours: 24 }, 3_000, opts);
+    expect(sent[1]).toBe(`Oporavljeno: instalacija ${id} ponovo javlja licencu.`);
+    expect((await pool.query(`select 1 from alert_state`)).rowCount).toBe(0);
+  });
+
+  it('claim is exclusive in the database', async () => {
+    const st = new PgAlertStore(db);
+    expect(await st.claim('stale:x', 100, 1000)).toBe(true);
+    expect(await st.claim('stale:x', 500, 1000)).toBe(false);
+    expect(await st.claim('stale:x', 1101, 1000)).toBe(true);
+  });
+
+  it('the worker alert reads the real table: never beaten and old beat alert, fresh beat does not', async () => {
+    const sent: string[] = [];
+    const ch: AlertChannel = { enabled: true, send: async (t) => void sent.push(t) };
+    const run = async () => sweepWorkerHeartbeatAlert(await readWorkerAge(db), ch, new PgAlertStore(db), { repeatHours: 24 }, Date.now(), { sleep: async () => undefined });
     await run();
     expect(sent).toHaveLength(1);
     await db.execute(sql`INSERT INTO worker_heartbeat (id, beat_at) VALUES ('worker', now() - interval '10 minutes')`);
+    await db.execute(sql`DELETE FROM alert_state`);
     await run();
     expect(sent).toHaveLength(2);
     await db.execute(sql`UPDATE worker_heartbeat SET beat_at = now()`);
     await run();
-    expect(sent).toHaveLength(2);
+    expect(sent[2]).toBe('Oporavljeno: worker ponovo javlja signal.');
+  });
+
+  it('the worker job entry point does nothing and queries nothing with noop', async () => {
+    await installation({ beatMinutesAgo: 100 * 60 });
+    await runStaleLicenseAlerts(db, {});
+    expect((await pool.query(`select 1 from alert_state`)).rowCount).toBe(0);
   });
 });

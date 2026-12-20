@@ -2,7 +2,7 @@ import { AlertChannel, NoopAlertChannel, TelegramAlertChannel } from './telegram
 
 export interface AlertConfig {
   provider: 'noop' | 'telegram';
-  // Set only when provider is telegram. Never log this object.
+  // Set only when provider is telegram. Hidden from JSON.stringify.
   telegram: { token: string; chatId: string } | null;
   // An on-prem installation with no heartbeat or licence this long is reported (1 to 168 hours).
   staleLicenseHours: number;
@@ -32,6 +32,7 @@ export function parseAlertConfig(env: NodeJS.ProcessEnv): Readonly<AlertConfig> 
     if (!token) throw new Error('ALERT_PROVIDER=telegram needs TELEGRAM_BOT_TOKEN');
     if (!chatId) throw new Error('ALERT_PROVIDER=telegram needs TELEGRAM_CHAT_ID');
     telegram = { token, chatId };
+    Object.defineProperty(telegram, 'toJSON', { value: () => '[hidden]', enumerable: false });
   }
   return Object.freeze({
     provider,

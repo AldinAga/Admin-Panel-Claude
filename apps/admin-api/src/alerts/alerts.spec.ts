@@ -1,96 +1,202 @@
 import { Logger } from '@nestjs/common';
-import type { Tx } from '../db/database.module';
-import { AlertState, FAILED_RETRY_MS, sweepStaleLicenseAlerts, sweepWorkerHeartbeatAlert } from './alerts';
+import { MemoryAlertStore } from './alert-store';
+import {
+  CLAIM_TTL_MS,
+  FAILED_RETRY_MS,
+  MAX_ATTEMPTS,
+  MAX_PER_SWEEP,
+  SEND_PAUSE_MS,
+  staleLicenseMessage,
+  sweepStaleLicenseAlerts,
+  sweepWorkerHeartbeatAlert,
+} from './alerts';
 import { AlertChannel, AlertDeliveryError, NoopAlertChannel } from './telegram';
 
 const HOUR = 3_600_000;
-const cfg = { staleLicenseHours: 48, repeatHours: 24 };
-const fakeTx = (rows: unknown[]) => ({ execute: async () => ({ rows }) }) as unknown as Tx;
-const stale = (id: string, name = 'Kasa 1', client = 'Restoran Test', h = 50) => ({ id, name, client_name: client, stale_hours: h });
+const cfg = { repeatHours: 24 };
+const opts = { sleep: async () => undefined };
+const row = (id: string, h = 50) => ({ id, stale_hours: h });
 
 class FakeChannel implements AlertChannel {
   readonly enabled = true;
   sent: string[] = [];
-  fail: string | null = null;
+  fail: AlertDeliveryError | Error | null = null;
   async send(text: string) {
-    if (this.fail) throw new AlertDeliveryError(this.fail);
+    if (this.fail) throw this.fail;
     this.sent.push(text);
   }
 }
 
+let logs: string[];
+beforeEach(() => {
+  logs = [];
+  for (const m of ['warn', 'error', 'log'] as const) jest.spyOn(Logger.prototype, m).mockImplementation((msg: unknown) => void logs.push(String(msg)));
+});
+afterEach(() => jest.restoreAllMocks());
+
+const stale = (rows: ReturnType<typeof row>[], ch: AlertChannel, st: MemoryAlertStore, now: number, o = opts) => sweepStaleLicenseAlerts(rows, ch, st, cfg, now, o);
+
 describe('stale licence alerts', () => {
-  it('sends a short Serbian message with client and installation', async () => {
+  it('sends only the installation id and the reason: no client or installation name', async () => {
     const ch = new FakeChannel();
-    expect(await sweepStaleLicenseAlerts(fakeTx([stale('a')]), ch, new AlertState(), cfg, 0)).toEqual({ sent: 1, failed: 0 });
-    expect(ch.sent[0]).toBe('Upozorenje: instalacija „Kasa 1“ (klijent Restoran Test) nije javila licencu 50 h. Proverite vezu i uređaj.');
+    const r = await stale([row('11111111-aaaa')], ch, new MemoryAlertStore(), 0);
+    expect(r).toEqual({ status: 'ok', sent: 1, failed: 0, gaveUp: 0 });
+    expect(ch.sent).toEqual(['Upozorenje: instalacija 11111111-aaaa nije javila licencu 50 h.']);
+    expect(staleLicenseMessage('x', 1)).toBe('Upozorenje: instalacija x nije javila licencu 1 h.');
   });
 
   it('does not repeat every sweep, repeats after the interval', async () => {
     const ch = new FakeChannel();
-    const st = new AlertState();
-    await sweepStaleLicenseAlerts(fakeTx([stale('a')]), ch, st, cfg, 0);
-    await sweepStaleLicenseAlerts(fakeTx([stale('a')]), ch, st, cfg, 23 * HOUR);
+    const st = new MemoryAlertStore();
+    await stale([row('a')], ch, st, 0);
+    await stale([row('a')], ch, st, 23 * HOUR);
     expect(ch.sent).toHaveLength(1);
-    await sweepStaleLicenseAlerts(fakeTx([stale('a')]), ch, st, cfg, 24 * HOUR);
+    await stale([row('a')], ch, st, 24 * HOUR);
     expect(ch.sent).toHaveLength(2);
   });
 
-  it('alerts again at once when an installation recovers and goes stale anew', async () => {
-    const ch = new FakeChannel();
-    const st = new AlertState();
-    await sweepStaleLicenseAlerts(fakeTx([stale('a')]), ch, st, cfg, 0);
-    await sweepStaleLicenseAlerts(fakeTx([]), ch, st, cfg, HOUR);
-    await sweepStaleLicenseAlerts(fakeTx([stale('a')]), ch, st, cfg, 2 * HOUR);
-    expect(ch.sent).toHaveLength(2);
+  it('a second process reading the same state does not repeat the alert (restart)', async () => {
+    const st = new MemoryAlertStore();
+    await stale([row('a')], new FakeChannel(), st, 0);
+    const after = new FakeChannel();
+    await stale([row('a')], after, st, HOUR);
+    expect(after.sent).toHaveLength(0);
   });
 
-  it('a provider failure is reported as failed, not sent, and retried only after the cooldown', async () => {
-    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  it('says "oporavljeno" once when the problem clears, and a new episode alerts at once', async () => {
     const ch = new FakeChannel();
-    const st = new AlertState();
-    ch.fail = 'telegram_http_500';
-    expect(await sweepStaleLicenseAlerts(fakeTx([stale('a')]), ch, st, cfg, 0)).toEqual({ sent: 0, failed: 1 });
-    expect(await sweepStaleLicenseAlerts(fakeTx([stale('a')]), ch, st, cfg, FAILED_RETRY_MS - 1)).toEqual({ sent: 0, failed: 0 });
+    const st = new MemoryAlertStore();
+    await stale([row('a')], ch, st, 0);
+    await stale([], ch, st, HOUR);
+    await stale([], ch, st, 2 * HOUR);
+    expect(ch.sent).toEqual(['Upozorenje: instalacija a nije javila licencu 50 h.', 'Oporavljeno: instalacija a ponovo javlja licencu.']);
+    await stale([row('a')], ch, st, 3 * HOUR);
+    expect(ch.sent).toHaveLength(3);
+  });
+
+  it('no "oporavljeno" for a problem nobody was told about', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    ch.fail = new AlertDeliveryError('telegram_http_500');
+    await stale([row('a')], ch, st, 0);
     ch.fail = null;
-    expect(await sweepStaleLicenseAlerts(fakeTx([stale('a')]), ch, st, cfg, FAILED_RETRY_MS)).toEqual({ sent: 1, failed: 0 });
-    expect(warn.mock.calls[0][0]).toContain('telegram_http_500');
-    warn.mockRestore();
+    await stale([], ch, st, HOUR);
+    expect(ch.sent).toEqual([]);
+    expect(st.rows.size).toBe(0);
   });
 
-  it('noop sends nothing and does not even query', async () => {
-    let queried = false;
-    const tx = { execute: async () => ((queried = true), { rows: [stale('a')] }) } as unknown as Tx;
-    expect(await sweepStaleLicenseAlerts(tx, new NoopAlertChannel(), new AlertState(), cfg, 0)).toEqual({ sent: 0, failed: 0 });
-    expect(queried).toBe(false);
+  it('a provider failure is failed, not sent; the retry waits and the log has only the code', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    ch.fail = new AlertDeliveryError('telegram_http_500');
+    expect(await stale([row('a')], ch, st, 0)).toMatchObject({ sent: 0, failed: 1 });
+    expect(await stale([row('a')], ch, st, FAILED_RETRY_MS - 1)).toMatchObject({ sent: 0, failed: 0 });
+    ch.fail = null;
+    expect(await stale([row('a')], ch, st, FAILED_RETRY_MS)).toMatchObject({ sent: 1, failed: 0 });
+    expect(logs.join('\n')).toContain('telegram_http_500');
+  });
+
+  it('gives up after MAX_ATTEMPTS with one clear log line, then stays quiet until the problem clears', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    ch.fail = new AlertDeliveryError('telegram_http_401');
+    let now = 0;
+    let last = await stale([row('a')], ch, st, now);
+    for (let i = 1; i < MAX_ATTEMPTS; i++) {
+      now += FAILED_RETRY_MS * i;
+      last = await stale([row('a')], ch, st, now);
+    }
+    expect(last.gaveUp).toBe(1);
+    expect(logs.filter((l) => l.includes('given up'))).toHaveLength(1);
+    const before = logs.length;
+    ch.fail = null;
+    expect(await stale([row('a')], ch, st, now + 1000 * HOUR)).toMatchObject({ sent: 0, failed: 0 });
+    expect(logs).toHaveLength(before);
+    await stale([], ch, st, now + 1001 * HOUR);
+    expect(ch.sent).toEqual([]);
+    expect(st.rows.size).toBe(0);
+  });
+
+  it('waits what Telegram asked for after a 429', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    ch.fail = new AlertDeliveryError('telegram_http_429', 3 * HOUR);
+    await stale([row('a')], ch, st, 0);
+    ch.fail = null;
+    expect(await stale([row('a')], ch, st, 3 * HOUR - 1)).toMatchObject({ sent: 0 });
+    expect(await stale([row('a')], ch, st, 3 * HOUR)).toMatchObject({ sent: 1 });
+  });
+
+  it('skips an alert another sweep is sending right now, until its claim lapses', async () => {
+    const st = new MemoryAlertStore();
+    await st.claim('stale:a', 0, CLAIM_TTL_MS);
+    const ch = new FakeChannel();
+    expect(await stale([row('a')], ch, st, 1)).toMatchObject({ sent: 0 });
+    expect(await stale([row('a')], ch, st, CLAIM_TTL_MS + 1)).toMatchObject({ sent: 1 });
+  });
+
+  it('noop is reported as disabled and touches neither the channel nor the state', async () => {
+    const st = new MemoryAlertStore();
+    expect(await stale([row('a')], new NoopAlertChannel(), st, 0)).toEqual({ status: 'disabled', sent: 0, failed: 0, gaveUp: 0 });
+    expect(st.rows.size).toBe(0);
+  });
+
+  it('sends at most MAX_PER_SWEEP per sweep; the rest follow on the next one', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    const rows = Array.from({ length: MAX_PER_SWEEP + 5 }, (_, i) => row(`i${String(i).padStart(2, '0')}`));
+    expect((await stale(rows, ch, st, 0)).sent).toBe(MAX_PER_SWEEP);
+    expect((await stale(rows, ch, st, 1)).sent).toBe(5);
+    expect(ch.sent).toHaveLength(MAX_PER_SWEEP + 5);
+  });
+
+  it('pauses between messages but not before the first', async () => {
+    const sleeps: number[] = [];
+    await stale([row('a'), row('b'), row('c')], new FakeChannel(), new MemoryAlertStore(), 0, { sleep: async (ms) => void sleeps.push(ms) });
+    expect(sleeps).toEqual([SEND_PAUSE_MS, SEND_PAUSE_MS]);
   });
 
   it('an unexpected error text from a channel does not reach the log', async () => {
-    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-    const ch: AlertChannel = { enabled: true, send: async () => { throw new Error('https://api.telegram.org/botSECRET123/sendMessage'); } };
-    await sweepStaleLicenseAlerts(fakeTx([stale('a')]), ch, new AlertState(), cfg, 0);
-    expect(JSON.stringify(warn.mock.calls)).not.toContain('SECRET123');
-    warn.mockRestore();
+    const ch = new FakeChannel();
+    ch.fail = new Error('https://api.telegram.org/botSECRET123/sendMessage refused');
+    for (let i = 0; i < MAX_ATTEMPTS; i++) await stale([row('a')], ch, new MemoryAlertStore(), 0);
+    expect(logs.length).toBeGreaterThan(0);
+    expect(logs.join('\n')).not.toContain('SECRET123');
   });
 });
 
 describe('worker heartbeat alert', () => {
-  const run = (age: number | null, ch: FakeChannel, st: AlertState, now = 0) => sweepWorkerHeartbeatAlert(fakeTx([{ age }]), ch, st, cfg, now);
+  const run = (age: number | null, ch: FakeChannel, st: MemoryAlertStore, now = 0) => sweepWorkerHeartbeatAlert(age, ch, st, cfg, now, opts);
 
   it('stays quiet while the beat is fresh (180 s is still ok)', async () => {
     const ch = new FakeChannel();
-    await run(10, ch, new AlertState());
-    await run(180, ch, new AlertState());
+    await run(10, ch, new MemoryAlertStore());
+    await run(180, ch, new MemoryAlertStore());
     expect(ch.sent).toHaveLength(0);
   });
 
   it('alerts once when stale (181 s) and when it never beat, then dedups', async () => {
     const ch = new FakeChannel();
-    const st = new AlertState();
-    expect(await run(181, ch, st, 0)).toEqual({ sent: 1, failed: 0 });
+    const st = new MemoryAlertStore();
+    expect(await run(181, ch, st, 0)).toMatchObject({ sent: 1 });
     await run(400, ch, st, HOUR);
     expect(ch.sent).toEqual(['Upozorenje: worker ne javlja signal 3 min. Fakture i istek licenci se ne obrađuju.']);
     const never = new FakeChannel();
-    await run(null, never, new AlertState());
+    await run(null, never, new MemoryAlertStore());
     expect(never.sent[0]).toContain('još nije javio');
+  });
+
+  it('says it is back, and a new outage alerts straight away', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    await run(500, ch, st, 0);
+    await run(5, ch, st, HOUR);
+    expect(ch.sent[1]).toBe('Oporavljeno: worker ponovo javlja signal.');
+    await run(600, ch, st, 2 * HOUR);
+    expect(ch.sent).toHaveLength(3);
+  });
+
+  it('noop is disabled', async () => {
+    expect((await run(999, new NoopAlertChannel() as unknown as FakeChannel, new MemoryAlertStore())).status).toBe('disabled');
   });
 });

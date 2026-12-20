@@ -1,4 +1,5 @@
 import { isAbsolute } from 'node:path';
+import { parseAlertConfig } from './alerts/alert-config';
 import { parseTrustProxy } from './common/trust-proxy';
 
 export interface AppConfig {
@@ -165,6 +166,7 @@ export function parseBillingConfig(env: NodeJS.ProcessEnv): Readonly<BillingConf
 export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
   // Boot check only: a bad billing setting stops the process here (the value is read again where used).
   parseBillingConfig(env);
+  parseAlertConfig(env);
   return {
     port: intInRange(env, 'ADMIN_API_PORT', 4100, 1, 65535),
     databaseUrl: required(env, 'DATABASE_URL'),

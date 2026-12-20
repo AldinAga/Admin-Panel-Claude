@@ -1,0 +1,80 @@
+import { sql } from 'drizzle-orm';
+import type { Db } from '../db/database.module';
+
+// What is known about one alert key. Times are epoch milliseconds of the process that wrote them.
+export interface AlertRecord {
+  key: string;
+  // Last time the problem message was delivered; null if it never was.
+  sentAt: number | null;
+  attempts: number;
+  nextTryAt: number | null;
+  // Stopped after too many failures; nothing more is sent for this key until the problem clears.
+  gaveUp: boolean;
+  // Another sweep is sending this one right now (until this time).
+  claimedUntil: number | null;
+}
+
+export interface AlertStore {
+  list(prefix: string): Promise<AlertRecord[]>;
+  // Atomic: true for exactly one caller while the key is not claimed. Creates the record if missing.
+  claim(key: string, now: number, ttlMs: number): Promise<boolean>;
+  markSent(key: string, now: number): Promise<void>;
+  markFailed(key: string, attempts: number, nextTryAt: number, gaveUp: boolean): Promise<void>;
+  remove(key: string): Promise<void>;
+}
+
+export class MemoryAlertStore implements AlertStore {
+  readonly rows = new Map<string, AlertRecord>();
+  async list(prefix: string) {
+    return [...this.rows.values()].filter((r) => r.key.startsWith(prefix)).map((r) => ({ ...r }));
+  }
+  async claim(key: string, now: number, ttlMs: number) {
+    const r = this.rows.get(key) ?? { key, sentAt: null, attempts: 0, nextTryAt: null, gaveUp: false, claimedUntil: null };
+    if (r.claimedUntil !== null && r.claimedUntil >= now) return false;
+    this.rows.set(key, { ...r, claimedUntil: now + ttlMs });
+    return true;
+  }
+  async markSent(key: string, now: number) {
+    const r = this.rows.get(key);
+    if (r) this.rows.set(key, { ...r, sentAt: now, attempts: 0, nextTryAt: null, gaveUp: false, claimedUntil: null });
+  }
+  async markFailed(key: string, attempts: number, nextTryAt: number, gaveUp: boolean) {
+    const r = this.rows.get(key);
+    if (r) this.rows.set(key, { ...r, attempts, nextTryAt, gaveUp, claimedUntil: null });
+  }
+  async remove(key: string) {
+    this.rows.delete(key);
+  }
+}
+
+type Row = { key: string; sent_at_ms: string | null; attempts: number; next_try_at_ms: string | null; gave_up: boolean; claimed_until_ms: string | null };
+const num = (v: string | null) => (v === null ? null : Number(v));
+
+// Table alert_state (migration 0021). Every call is its own statement, so no transaction stays open while a message is sent.
+export class PgAlertStore implements AlertStore {
+  constructor(private readonly db: Db) {}
+
+  async list(prefix: string) {
+    const { rows } = await this.db.execute<Row>(
+      sql`SELECT key, sent_at_ms, attempts, next_try_at_ms, gave_up, claimed_until_ms FROM alert_state WHERE starts_with(key, ${prefix}) ORDER BY key`,
+    );
+    return rows.map((r) => ({ key: r.key, sentAt: num(r.sent_at_ms), attempts: r.attempts, nextTryAt: num(r.next_try_at_ms), gaveUp: r.gave_up, claimedUntil: num(r.claimed_until_ms) }));
+  }
+  async claim(key: string, now: number, ttlMs: number) {
+    const res = await this.db.execute(sql`
+      INSERT INTO alert_state (key, claimed_until_ms) VALUES (${key}, ${now + ttlMs})
+      ON CONFLICT (key) DO UPDATE SET claimed_until_ms = EXCLUDED.claimed_until_ms
+      WHERE alert_state.claimed_until_ms IS NULL OR alert_state.claimed_until_ms < ${now}
+      RETURNING key`);
+    return res.rows.length === 1;
+  }
+  async markSent(key: string, now: number) {
+    await this.db.execute(sql`UPDATE alert_state SET sent_at_ms = ${now}, attempts = 0, next_try_at_ms = NULL, gave_up = false, claimed_until_ms = NULL WHERE key = ${key}`);
+  }
+  async markFailed(key: string, attempts: number, nextTryAt: number, gaveUp: boolean) {
+    await this.db.execute(sql`UPDATE alert_state SET attempts = ${attempts}, next_try_at_ms = ${nextTryAt}, gave_up = ${gaveUp}, claimed_until_ms = NULL WHERE key = ${key}`);
+  }
+  async remove(key: string) {
+    await this.db.execute(sql`DELETE FROM alert_state WHERE key = ${key}`);
+  }
+}
