@@ -14,7 +14,7 @@ import { AlertChannel, AlertDeliveryError, NoopAlertChannel } from './telegram';
 
 const HOUR = 3_600_000;
 const cfg = { repeatHours: 24 };
-const opts = { sleep: async () => undefined };
+const opts: { sleep?: (ms: number) => Promise<void> } = { sleep: async () => undefined };
 const row = (id: string, h = 50) => ({ id, stale_hours: h });
 
 class FakeChannel implements AlertChannel {
@@ -30,7 +30,7 @@ class FakeChannel implements AlertChannel {
 let logs: string[];
 beforeEach(() => {
   logs = [];
-  for (const m of ['warn', 'error', 'log'] as const) jest.spyOn(Logger.prototype, m).mockImplementation((msg: unknown) => void logs.push(String(msg)));
+  for (const m of ['warn', 'error', 'log'] as const) jest.spyOn(Logger.prototype, m).mockImplementation(((msg: unknown) => { logs.push(String(msg)); }) as never);
 });
 afterEach(() => jest.restoreAllMocks());
 
