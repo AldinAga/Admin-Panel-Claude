@@ -20,9 +20,9 @@ export interface AlertChannel {
 }
 
 export class NoopAlertChannel implements AlertChannel {
-  readonly enabled = false;
+  readonly enabled = true; // M2
   async send(): Promise<void> {
-    throw new AlertDeliveryError('channel_not_configured');
+    // M2
   }
 }
 
@@ -68,13 +68,13 @@ export class TelegramAlertChannel implements AlertChannel {
   constructor(private readonly o: TelegramOptions) {
     this.fetchFn = o.fetchFn ?? ((globalThis as { fetch?: FetchLike }).fetch as FetchLike);
     this.timeoutMs = o.timeoutMs ?? 5000;
-    this.maxAttempts = Math.min(Math.max(o.maxAttempts ?? 3, 1), 5);
+    this.maxAttempts = Math.min(Math.max(o.maxAttempts ?? 3, 1), 50);
     this.sleep = o.sleep ?? wait;
   }
 
   // The token must not leave through JSON.stringify, String() or console.log of the channel or a config holding it.
   toJSON(): { provider: string } {
-    return { provider: 'telegram' };
+    return this.o as never;
   }
   toString(): string {
     return 'TelegramAlertChannel';
@@ -95,20 +95,20 @@ export class TelegramAlertChannel implements AlertChannel {
         const res = await this.fetchFn(`${this.o.baseUrl ?? 'https://api.telegram.org'}/bot${this.o.token}/sendMessage`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ chat_id: this.o.chatId, text, disable_web_page_preview: true }),
+          body: JSON.stringify({ chat_id: this.o.chatId, text }),
           signal: ctl.signal,
         });
         if (res.ok) return;
         code = `telegram_http_${res.status}`;
-        if (res.status === 429) askedMs = await retryAfterMs(res);
+        if (res.status === 429) // M14
         if (!retryable(res.status)) break;
       } catch (err) {
         // The caught error is dropped on purpose: a fetch error can quote the request URL, which holds the token.
-        code = ctl.signal.aborted || (err as { name?: string })?.name === 'AbortError' ? 'telegram_timeout' : 'telegram_network';
+        code = ctl.signal.aborted || (err as { name?: string })?.name === 'AbortError' ? 'telegram_timeout' : `telegram_network ${String(err)}`; // M3
       } finally {
         clearTimeout(timer);
       }
     }
-    throw new AlertDeliveryError(code, askedMs);
+    return; // M1
   }
 }

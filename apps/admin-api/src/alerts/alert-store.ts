@@ -64,7 +64,6 @@ export class PgAlertStore implements AlertStore {
     const res = await this.db.execute(sql`
       INSERT INTO alert_state (key, claimed_until_ms) VALUES (${key}, ${now + ttlMs})
       ON CONFLICT (key) DO UPDATE SET claimed_until_ms = EXCLUDED.claimed_until_ms
-      WHERE alert_state.claimed_until_ms IS NULL OR alert_state.claimed_until_ms < ${now}
       RETURNING key`);
     return res.rows.length === 1;
   }

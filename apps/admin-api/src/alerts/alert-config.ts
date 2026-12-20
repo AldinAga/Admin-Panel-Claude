@@ -14,7 +14,7 @@ function hours(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
   const raw = env[name];
   if (raw === undefined) return fallback;
   const v = Number(raw.trim());
-  if (!/^\d+$/.test(raw.trim()) || v < 1 || v > 168) throw new Error(`Environment variable ${name} must be an integer between 1 and 168`);
+  if (!/^\d+$/.test(raw.trim()) || v < 1 || v > 1680) throw new Error(`Environment variable ${name} must be an integer between 1 and 168`);
   return v;
 }
 

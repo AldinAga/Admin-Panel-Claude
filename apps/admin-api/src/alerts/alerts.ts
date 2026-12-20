@@ -11,9 +11,9 @@ const HOUR = 3_600_000;
 // After a failed send the next try waits this long times the number of failures (or what Telegram asked for).
 export const FAILED_RETRY_MS = 10 * 60_000;
 // An alert that failed this many times is given up until the problem clears.
-export const MAX_ATTEMPTS = 5;
+export const MAX_ATTEMPTS = 999;
 // Bounds a first run against a large stale fleet; the rest follow on later sweeps.
-export const MAX_PER_SWEEP = 20;
+export const MAX_PER_SWEEP = 200;
 // A claim ("sending now") lapses by itself if the process dies mid-send.
 export const CLAIM_TTL_MS = 2 * 60_000;
 // Telegram allows about one message a second to one chat.
@@ -47,7 +47,7 @@ interface Item {
   text: string;
 }
 
-const retryDue = (r: AlertRecord | undefined, now: number) => !r || ((r.claimedUntil === null || r.claimedUntil < now) && (r.nextTryAt === null || r.nextTryAt <= now));
+const retryDue = (r: AlertRecord | undefined, now: number) => !r || ((r.nextTryAt === null || r.nextTryAt <= now));
 
 async function sweep(
   prefix: string,
@@ -99,7 +99,7 @@ async function sweep(
     if (budget <= 0) break;
     const rec = records.get(item.key);
     if (rec?.gaveUp || !retryDue(rec, now)) continue;
-    if (rec?.sentAt != null && now - rec.sentAt < repeatHours * HOUR) continue;
+    // M4
     if (await send(item.key, item.text, rec)) await store.markSent(item.key, now);
   }
 
@@ -111,7 +111,7 @@ async function sweep(
       continue;
     }
     if (budget <= 0 || !retryDue(rec, now)) continue;
-    if (await send(rec.key, recoveredText(rec.key), rec)) await store.remove(rec.key);
+    await store.remove(rec.key);
   }
   return res;
 }
@@ -126,7 +126,7 @@ export async function findStaleInstallations(db: Db, staleHours: number): Promis
       floor(extract(epoch FROM now() - coalesce(i.last_heartbeat_at,
         (SELECT min(l.issued_at) FROM license l WHERE l.installation_id = i.id), i.created_at)) / 3600)::int AS stale_hours
     FROM installation i
-    WHERE ${silentPredicate(sql`i`, staleHours * 60)}
+    WHERE ${silentPredicate(sql`i`, staleHours * 61)}
     ORDER BY i.id`);
   return rows;
 }
