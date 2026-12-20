@@ -61,11 +61,13 @@ BACKUP_ENV=/volume1/ci/admin-panel/backup.env infra/backup/backup.sh; echo "izla
 
 Mora da piše `BACKUP OK`, izlaz `0`, a u Drive-u folderi `daily/` (a nedeljom i `weekly/`) sa tri `.age` fajla.
 
-**Alarmi (obavezno).** `PING_URL` u `backup.env` je obavezan; bez njega skript ne kreće. Napravite proveru na servisu u stilu
+**Alarmi (obavezno).** `PING_URL` u `backup.env` je obavezan; bez njega skript ne kreće, a vrednost sa `CHANGE_ME`, `example` ili `REPLACE` odbija
+kao neizmenjen primer. URL se šalje kroz `curl -K -` (stdin), pa ne stoji u `ps`. Napravite proveru na servisu u stilu
 healthchecks.io: period 1 dan, grace 3 sata, pa njen ping-URL upišite kao `PING_URL`. Skript ga zove samo posle potpuno
 proverenog backupa, pa noć bez poziva (skript nije ni krenuo, NAS je ugašen, cron ne radi) podiže alarm sama. Za brzo javljanje
 neuspeha upišite `FAIL_URL` (servis `/fail` adresa) ili `FAIL_CMD` (skript kome se kao argument daje izlazni kod; ovde ide
-kasniji Telegram). Oba se zovu pri svakom izlazu različitom od `0`, i pri Ctrl-C ili prekidu procesa.
+kasniji Telegram). Oba se zovu pri svakom izlazu različitom od `0`, i pri Ctrl-C ili prekidu procesa, a isto ih poziva i vežba
+oporavka kad padne. `kill -9` i nestanak struje ne mogu da jave ništa: njih hvata samo dead-man ping.
 
 **4. Raspored.** Jedna od tri varijante, sve zovu isti skript:
 
@@ -79,14 +81,20 @@ Skript koristi `docker exec` i `docker cp` na već pokrenutim kontejnerima, pa n
 
 ## Kako skript radi i šta znači izlazni kod
 
-Izlaz `0` znači: dump je bar `MIN_DB_BYTES` velik, `pg_restore -l` u njemu vidi podatke svake ključne tabele (`operator`, `client`,
+Izlaz `0` znači: dump je bar `MIN_DB_BYTES` velik (to samo hvata prazan fajl; dump prazne baze je mnogo veći, pa ga hvataju brojevi
+redova: `operator`, `license`, `signing_key` i `key_set` moraju imati redove, a `signing_key` mora izlistati bar jedan `key_id`;
+samo na sveže podignutom stagingu bez licenci to se privremeno isključuje sa `BACKUP_ALLOW_EMPTY=1` u `backup.env`, nikad podrazumevano), `pg_restore -l` u njemu vidi podatke svake ključne tabele (`operator`, `client`,
 `license`, `signing_key`, `key_set`, `invoice`, `outbox_event`, `schema_migrations`); za svaki `key_id` iz tabele `signing_key`
 arhiva ključeva ima svoj `<key_id>.pem` (poređenje po imenu, ne po broju); sva tri fajla su šifrovana, otpremljena i `rclone check`
 potvrđuje da se kopija na Drive-u poklapa. Bilo šta drugo je izlaz različit od `0` i poruka `BACKUP FAILED` u logu.
 
 Čuva se 14 dnevnih i 8 nedeljnih kompleta (komplet su sva tri fajla istog vremena; nedelja ide u oba skupa), plus 3 poslednja na NAS-u.
-Brisanje ide po broju kompleta, ne po starosti, i tek posle uspešnog otpremanja, pa dugi prekid ne briše poslednje dobre kopije i
-komplet nikad ne ostane napola obrisan. Fajlovi bez vremenske oznake u imenu se ne diraju. Nešifrovan dump i tar postoje samo u
+Brisanje ide po broju kompleta, ne po starosti, i tek posle uspešnog otpremanja, pa dugi prekid ne briše poslednje dobre kopije.
+Minimum je 1 komplet (`KEEP_DAILY=0` znači 1), pa se upravo otpremljeni komplet nikad ne briše. Prekid usred brisanja (tri fajla,
+jedan po jedan) može ostaviti star komplet nepotpun; `restore.sh` i vežba takve komplete preskaču, a naredno noćno brisanje ih
+dovrši. Neuspelo brisanje posle proverenog otpremanja ne obara backup: upozorenje u logu, uspešan dead-man ping i poseban signal
+`PRUNE_FAIL_URL` (ako je upisan). Fajlovi bez vremenske oznake u imenu se ne diraju. Ostaci prekinutih pokretanja (`.work.*`,
+`.drill.*` starije od jednog dana) brišu se na početku sledećeg pokretanja. Nešifrovan dump i tar postoje samo u
 privremenom folderu tokom rada skripta (na kraju se prepišu i obrišu `shred`-om, ako ga NAS ima), na istom NAS-u koji i inače drži te podatke.
 
 ## Vežba oporavka
@@ -107,7 +115,7 @@ shred -u /tmp/id.txt 2>/dev/null || rm -f /tmp/id.txt
 Skripta skida najnoviji komplet sa Drive-a (ne lokalni, da se proveri i kopija), dešifruje, puni praznu probnu bazu
 `admin_panel_restorecheck` i ne čita živu bazu. Proverava:
 
-- `schema_migrations` ima redove i njen najnoviji fajl postoji u repou;
+- `schema_migrations` ima redove, a njena poslednja migracija je fajl koji postoji u repou (prazna tabela ne prolazi);
 - broj redova svake tabele iz manifesta je jednak onome što je restorovano (kopija sa 1 od 10.000 licenci pada), a `operator`,
   `license`, `signing_key` i `key_set` ne smeju biti prazne (lista se menja sa `REQUIRE_NONEMPTY`; na svežem stagingu bez licenci
   vežba će namerno pasti dok se lista ne skrati);
@@ -130,9 +138,10 @@ Dešifrovane fajlove u `WORKDIR` obrišite sami (`shred -u`); redosled gašenja 
 ## Provera samih skripti
 
 `bash infra/backup/selftest.sh` pokreće sve tri skripte sa lažnim `docker`, `age`, `rclone` i `curl` (izlazni kodovi, alarmi pri neuspehu,
-pad otpremanja i neslaganje `rclone check`, odbijanje praznog dump-a, retencija po kompletima, provera ključeva, presude vežbe,
-čišćenje) i tri mutaciona testa: kad se u kopiji skripte ukloni zaštita, odgovarajući scenario mora da prođe, što dokazuje da
-test radi. Skripte su pisane bez `find -printf` i GNU-only opcija, ali rad na Synology DSM busybox-u nije proveren. To ne zamenjuje
+pad otpremanja, stvarno neslaganje jednog bajta koje `rclone check` mora da uoči poređenjem, prazna baza, neuspelo brisanje,
+retencija po kompletima, provera ključeva, presude vežbe, čišćenje) i četiri mutaciona testa, svaki za jednu zaštitu posebno
+(provera `rclone check`, otpremanje, neprazne tabele, lista dozvoljenih imena baze): kad se zaštita ukloni u kopiji skripte,
+odgovarajući scenario mora da prođe, što dokazuje da test radi. Skripte su pisane bez `find -printf` i GNU-only opcija, ali rad na Synology DSM busybox-u nije proveren. To ne zamenjuje
 pravu vežbu sa pravim `age` i Drive-om.
 
 ## Posle rotacije potpisnog ključa

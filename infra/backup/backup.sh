@@ -25,7 +25,7 @@ finish() {
   wipe "$WORK"   # the plaintext lives only in $WORK and only while this runs
   if [ $rc -ne 0 ]; then
     log "BACKUP FAILED (exit $rc)" >&2
-    if [ -n "${FAIL_URL:-}" ]; then curl -fsS -m 10 "$FAIL_URL" > /dev/null 2>&1 || log "warning: FAIL_URL call failed" >&2; fi
+    if [ -n "${FAIL_URL:-}" ]; then curl_url "$FAIL_URL" 2> /dev/null || log "warning: FAIL_URL call failed" >&2; fi
     if [ -n "${FAIL_CMD:-}" ]; then "$FAIL_CMD" "$rc" || log "warning: FAIL_CMD failed" >&2; fi
   fi
   exit $rc
@@ -43,12 +43,15 @@ CONF=${BACKUP_ENV:-/volume1/ci/admin-panel/backup.env}
 : "${RCLONE_REMOTE:?set RCLONE_REMOTE in backup.env}"
 : "${AGE_RECIPIENTS_FILE:?set AGE_RECIPIENTS_FILE in backup.env}"
 : "${PING_URL:?set PING_URL in backup.env: the dead-man ping is required, see docs/backup-restore.md}"
+case $PING_URL in *CHANGE_ME* | *example* | *REPLACE*) fail "PING_URL in backup.env is still the placeholder" ;; esac
 DOCKER=${DOCKER:-docker}; RCLONE=${RCLONE:-rclone}; AGE=${AGE:-age}
 PG_CONTAINER=${PG_CONTAINER:-postgres-claude}; PG_USER=${PG_USER:-admin_panel}; PG_DB=${PG_DB:-admin_panel}
 KEYS_CONTAINER=${KEYS_CONTAINER:-admin-api-claude}; KEYS_PATH=${KEYS_PATH:-/var/lib/admin-panel/keys}
 LOCAL_DIR=${LOCAL_DIR:-/volume1/ci/admin-panel/backups}
 KEEP_DAILY=${KEEP_DAILY:-14}; KEEP_WEEKLY=${KEEP_WEEKLY:-8}; KEEP_LOCAL=${KEEP_LOCAL:-3}
 MIN_DB_BYTES=${MIN_DB_BYTES:-2000}
+# Retention minimum is 1 set, so the set just uploaded can never be pruned.
+for v in KEEP_DAILY KEEP_WEEKLY KEEP_LOCAL; do if [ "${!v}" -lt 1 ] 2> /dev/null; then printf -v "$v" 1; fi; done
 if [ -n "${RCLONE_CONFIG:-}" ]; then export RCLONE_CONFIG; fi
 [ -s "$AGE_RECIPIENTS_FILE" ] || fail "recipients file $AGE_RECIPIENTS_FILE missing or empty"
 grep '^age1' "$AGE_RECIPIENTS_FILE" > /dev/null || fail "no age1... public recipient in $AGE_RECIPIENTS_FILE"
@@ -56,6 +59,7 @@ if grep 'AGE-SECRET-KEY' "$AGE_RECIPIENTS_FILE" > /dev/null; then fail "a PRIVAT
 
 TS=$(date -u +%Y%m%dT%H%M%SZ)
 mkdir -p "$LOCAL_DIR"
+clean_stale "$LOCAL_DIR"
 WORK=$(mktemp -d "$LOCAL_DIR/.work.XXXXXX")
 
 log "dump $PG_DB from $PG_CONTAINER"
@@ -71,12 +75,20 @@ done
 : > "$WORK/manifest.txt"
 for t in $TABLES; do n=$(rows_in_dump "$WORK/db.dump" "$t") || fail "cannot count rows of $t in the dump"; echo "$t $n" >> "$WORK/manifest.txt"; done
 [ "$(wc -l < "$WORK/manifest.txt")" -eq "$(echo $TABLES | wc -w)" ] || fail "manifest incomplete"
+# A dump of an empty database is far bigger than MIN_DB_BYTES, so size cannot tell. Row counts can.
+if [ "${BACKUP_ALLOW_EMPTY:-0}" != 1 ]; then
+  for t in $REQUIRE_NONEMPTY; do
+    n=$(awk -v t="$t" '$1 == t { print $2 }' "$WORK/manifest.txt")
+    [ "${n:-0}" -gt 0 ] || fail "table $t is empty in the dump (BACKUP_ALLOW_EMPTY=1 only on a fresh staging)"
+  done
+fi
 
 log "archive keys from $KEYS_CONTAINER:$KEYS_PATH"
 "$DOCKER" cp "$KEYS_CONTAINER:$KEYS_PATH" - > "$WORK/keys.tar"   # tar stream, starts no container
 tar -tf "$WORK/keys.tar" > "$WORK/keys.lst"
 # Every key_id the database lists must have its own <key_id>.pem in the archive (by name, not by count).
 ids=$("$DOCKER" exec "$PG_CONTAINER" psql -U "$PG_USER" -d "$PG_DB" -At -c 'select key_id from signing_key')
+if [ "${BACKUP_ALLOW_EMPTY:-0}" != 1 ] && [ -z "$ids" ]; then fail "signing_key has no rows"; fi
 nkeys=0
 for k in $ids; do
   grep -E "(^|/)$k\.pem$" "$WORK/keys.lst" > /dev/null || fail "keys archive has no $k.pem"
@@ -101,13 +113,19 @@ for t in $tiers; do
 done
 
 # Pruning comes only after a verified upload and counts sets (db + keys + manifest), not files or ages:
-# a long outage must never age every good copy out, and a set is never left half-deleted.
+# a long outage must never age every good copy out. A failed delete is a warning, not a failed backup
+# (the verified copy exists); it raises PRUNE_FAIL_URL once a night instead. An interrupt in the middle
+# of a delete can leave an old set incomplete; restore and the drill skip incomplete sets and the next
+# night's prune finishes the job.
+PRUNE_FAILED=0
 for t in daily:"$KEEP_DAILY" weekly:"$KEEP_WEEKLY"; do
   dir=${t%%:*}; keep=${t##*:}
-  { "$RCLONE" lsf "$RCLONE_REMOTE/$dir" --files-only 2> /dev/null || true; } | old_sets "$keep" |
-    while read -r old; do log "prune $dir/$old"; "$RCLONE" deletefile "$RCLONE_REMOTE/$dir/$old"; done
+  while read -r old; do
+    log "prune $dir/$old"
+    "$RCLONE" deletefile "$RCLONE_REMOTE/$dir/$old" || { PRUNE_FAILED=1; log "warning: could not delete $dir/$old" >&2; }
+  done < <({ "$RCLONE" lsf "$RCLONE_REMOTE/$dir" --files-only 2> /dev/null || true; } | old_sets "$keep")
 done
 ls -1 "$LOCAL_DIR" | old_sets "$KEEP_LOCAL" | while read -r old; do rm -f "$LOCAL_DIR/$old"; done
-
 log "BACKUP OK $TS (db $size bytes, $nkeys key files)"
-curl -fsS -m 10 "$PING_URL" > /dev/null || log "warning: dead-man ping failed" >&2
+curl_url "$PING_URL" || log "warning: dead-man ping failed" >&2
+if [ "$PRUNE_FAILED" = 1 ] && [ -n "${PRUNE_FAIL_URL:-}" ]; then curl_url "$PRUNE_FAIL_URL" || log "warning: PRUNE_FAIL_URL call failed" >&2; fi

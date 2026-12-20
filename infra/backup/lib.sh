@@ -6,6 +6,18 @@ log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*"; }
 # Tables whose data must be in every dump and whose row counts go into the manifest.
 TABLES=${MANIFEST_TABLES:-operator client license signing_key key_set invoice outbox_event schema_migrations}
 
+# Tables that must hold rows in a real backup and in a restore (an empty database must never count as a backup).
+REQUIRE_NONEMPTY=${REQUIRE_NONEMPTY:-operator license signing_key key_set}
+
+# GET a URL without putting it on the command line (a ping URL is a secret; ps would show it).
+curl_url() { printf 'url = "%s"\n' "$1" | curl -fsS -m 10 -K - -o /dev/null; }
+
+# Plaintext work dirs that a kill -9 or a power cut left behind (older than a day) are wiped.
+clean_stale() {
+  local d
+  for d in $(find "$1" -maxdepth 1 \( -name '.work.*' -o -name '.drill.*' \) -mtime +0 2> /dev/null); do wipe "$d"; done
+}
+
 # Overwrite then delete every file under $1 (plain rm -rf where shred is missing).
 wipe() {
   [ -n "${1:-}" ] && [ -e "$1" ] || return 0

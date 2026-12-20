@@ -19,15 +19,15 @@ DOCKER=${DOCKER:-docker}
 PG_CONTAINER=${PG_CONTAINER:-postgres-claude}; PG_USER=${PG_USER:-admin_panel}
 LOCAL_DIR=${LOCAL_DIR:-/volume1/ci/admin-panel/backups}
 MIGRATIONS_DIR=${MIGRATIONS_DIR:-/volume1/ci/admin-panel/src/apps/admin-api/src/db/migrations}
-# Tables that must hold rows in a real backup. A table here that is legitimately empty (a fresh
-# staging without licences) makes the drill fail on purpose: an empty restore must never pass.
-REQUIRE_NONEMPTY=${REQUIRE_NONEMPTY:-operator license signing_key key_set}
+# REQUIRE_NONEMPTY (lib.sh): a table in it that is legitimately empty (fresh staging without licences)
+# makes the drill fail on purpose: an empty restore must never pass.
 SCRATCH=admin_panel_restorecheck
 START=$(date +%s)
 problems=()
 problem() { problems+=("$1"); log "CHECK FAILED: $1" >&2; }
 
 mkdir -p "$LOCAL_DIR"
+clean_stale "$LOCAL_DIR"
 WORK=$(mktemp -d "$LOCAL_DIR/.drill.XXXXXX")
 cleanup() {
   trap - EXIT
@@ -49,9 +49,10 @@ else
   # 1. Migrations: rows exist and the newest restored file is one the repo knows.
   n=$(q 'select count(*) from schema_migrations') || n=0
   newest=$(q 'select name from schema_migrations order by name desc limit 1') || newest=
+  [ "${n:-0}" -gt 0 ] && [ -n "$newest" ] || problem "schema_migrations is empty"
   if [ -d "$MIGRATIONS_DIR" ]; then
     repo=$(find "$MIGRATIONS_DIR" -maxdepth 1 -name '*.sql' | wc -l)
-    [ -e "$MIGRATIONS_DIR/$newest" ] || problem "newest restored migration '$newest' is not in the repo"
+    [ -f "$MIGRATIONS_DIR/$newest" ] || problem "newest restored migration '$newest' is not in the repo"
     [ "$n" -le "$repo" ] || problem "restored DB has $n migrations, the repo only $repo"
     [ "$n" -eq "$repo" ] || log "note: backup has $n migrations, repo $repo (a deploy after the backup is normal)"
   else
@@ -94,9 +95,10 @@ fi
 elapsed=$(( $(date +%s) - START ))
 if [ ${#problems[@]} -eq 0 ]; then
   log "DRILL OK (backup ${TS:-?}, ${elapsed}s)"
-  if [ -n "${DRILL_PING_URL:-}" ]; then curl -fsS -m 10 "$DRILL_PING_URL" > /dev/null || log "warning: ping failed" >&2; fi
+  if [ -n "${DRILL_PING_URL:-}" ]; then curl_url "$DRILL_PING_URL" || log "warning: ping failed" >&2; fi
   exit 0
 fi
 log "DRILL FAILED: ${#problems[@]} problem(s), ${elapsed}s" >&2
-if [ -n "${FAIL_URL:-}" ]; then curl -fsS -m 10 "$FAIL_URL" > /dev/null 2>&1 || true; fi
+if [ -n "${FAIL_URL:-}" ]; then curl_url "$FAIL_URL" 2> /dev/null || true; fi
+if [ -n "${FAIL_CMD:-}" ]; then "$FAIL_CMD" 1 || true; fi
 exit 1
