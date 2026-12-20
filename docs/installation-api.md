@@ -39,15 +39,22 @@ trust. A key missing from an accepted set is revoked.
 
 ### Pinning the root set
 
-> **After the first rotation or revoke, do NOT copy the signed envelope from `GET /v1/keys`
-> into a new gateway pin** (`CENTRAL_ADMIN_ROOT_KEYSET`, `HOTEL_ROOT_KEYSET`). The gateways
-> verify a pasted envelope against its own keys, but the latest set is signed by the previous
-> key, which the same set lists with a non-null `active_until`, so they answer `unknown_key`
-> (POS gateway: `no_trusted_keys`; hotel API: does not start). Pin the bare form
-> `{ "issued_at": <payload.issued_at>, "keys": <payload.keys> }` taken from the current set.
+> **Pin the bare form `{ "issued_at": <payload.issued_at>, "keys": <payload.keys> }` taken from
+> the current set. It is valid on every build and is the safe choice.**
+>
+> After the first rotation or revoke, an older parser rejects the signed envelope from
+> `GET /v1/keys`: it verifies the pasted envelope against its own keys, but the latest set is
+> signed by the previous key, which the same set lists with a non-null `active_until`, so it
+> answers `unknown_key` (POS gateway: `no_trusted_keys`; hotel API: does not start).
+>
+> - Hotel API (`HOTEL_ROOT_KEYSET`) and hub (`HUB_ROOT_KEYSET`): since commit `17a41b2`
+>   (19 Dec 2026) both the envelope and the bare form are accepted. A hotel build from before
+>   19 Dec 2026 needs the bare form.
+> - POS gateway (`CENTRAL_ADMIN_ROOT_KEYSET`): not confirmed whether it is fixed. Use the bare
+>   form until it is.
+>
 > Steps and commands: [production-deploy-plan.md](production-deploy-plan.md), section 8,
-> "Pinning a gateway after a rotation". Ends when the gateway fix is installed
-> (FIXED IN: version TBD).
+> "Pinning a gateway after a rotation".
 
 ## Signed requests
 
