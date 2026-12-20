@@ -83,18 +83,21 @@ test('owner daily flow: new client to expired licence and back', async ({ page, 
   let installationUrl = '';
   let serviceToken = '';
 
-  // The newest licence row, once its revision is above `after` and it satisfies `check` (the worker re-issues asynchronously).
-  async function newestLicence(after: number, check: (row: Locator) => Promise<void>): Promise<void> {
+  // The last licence revision this test has seen; each subscription save must produce a newer one.
+  let lastRev = 0;
+  // The newest licence row, once its revision is above `lastRev` and it satisfies `check` (the worker re-issues asynchronously).
+  async function newestLicence(check: (row: Locator) => Promise<void>): Promise<void> {
     await page.goto(installationUrl);
     const table = page.getByRole('table', { name: 'Licence' });
     await expect(async () => {
       await page.reload();
       const newest = table.getByRole('row').nth(1);
-      expect(Number(await newest.getByRole('cell').first().innerText())).toBeGreaterThan(after);
+      const revision = Number(await newest.getByRole('cell').first().innerText());
+      expect(revision).toBeGreaterThan(lastRev);
       await check(newest);
+      lastRev = revision;
     }).toPass({ timeout: 60_000, intervals: [500, 1000, 2000] });
   }
-  const revisionNow = async () => Number(await page.getByRole('table', { name: 'Licence' }).getByRole('row').nth(1).getByRole('cell').first().innerText());
 
   await test.step('01 prijava', async () => {
     await page.goto('/login');
@@ -219,6 +222,7 @@ test('owner daily flow: new client to expired licence and back', async ({ page, 
     await expect(first).toContainText('resto.orders');
     await expect(first).toContainText('resto.kitchen');
     await expect(first).toContainText('Aktivna');
+    lastRev = 1;
     await expect(page.getByRole('note', { name: 'Licenca ne važi' })).toHaveCount(0);
     await shoot(page, '05-licenca-izdata');
   });
@@ -229,7 +233,7 @@ test('owner daily flow: new client to expired licence and back', async ({ page, 
     await page.getByRole('button', { name: 'Sačuvaj' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Pretplata je sačuvana.' })).toBeVisible();
     await shoot(page, '06-produzenje');
-    await newestLicence(1, async (row) => {
+    await newestLicence(async (row) => {
       await expect(row).toContainText('Aktivna', { timeout: 1000 });
     });
     await shoot(page, '06-produzenje-licenca');
@@ -246,11 +250,7 @@ test('owner daily flow: new client to expired licence and back', async ({ page, 
     await expect(notice).toContainText('režimu isteka proizvoda');
     await shoot(page, '07-hard-lock-pretplata');
     // The installation page says the licence no longer holds and links to the way out.
-    const before = await (async () => {
-      await page.goto(installationUrl);
-      return revisionNow();
-    })();
-    await newestLicence(before, async (row) => {
+    await newestLicence(async (row) => {
       await expect(row).toContainText('Suspendovana', { timeout: 1000 });
     });
     const warn = page.getByRole('note', { name: 'Licenca ne važi' });
@@ -268,9 +268,7 @@ test('owner daily flow: new client to expired licence and back', async ({ page, 
     await page.getByRole('button', { name: 'Sačuvaj' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Pretplata je sačuvana.' })).toBeVisible();
     await expect(page.getByRole('note', { name: 'Pretplata je istekla' })).toHaveCount(0);
-    await page.goto(installationUrl);
-    const before = await revisionNow();
-    await newestLicence(before, async (row) => {
+    await newestLicence(async (row) => {
       await expect(row).toContainText('Aktivna', { timeout: 1000 });
     });
     await expect(page.getByRole('note', { name: 'Licenca ne važi' })).toHaveCount(0);
@@ -310,8 +308,7 @@ test('owner daily flow: new client to expired licence and back', async ({ page, 
     await shoot(page, '10-istekla-licenca-pretplata');
 
     await page.goto(installationUrl);
-    const before = await revisionNow();
-    await newestLicence(before, async (row) => {
+    await newestLicence(async (row) => {
       await expect(row).toBeVisible({ timeout: 1000 });
     });
     const warn = page.getByRole('note', { name: 'Licenca ne važi' });
@@ -325,4 +322,5 @@ test('owner daily flow: new client to expired licence and back', async ({ page, 
     await expect(page.getByRole('status').filter({ hasText: 'Pretplata je sačuvana.' })).toBeVisible();
     await expect(page.getByRole('note', { name: 'Pretplata je istekla' })).toHaveCount(0);
   });
+  throw new Error('TEMP-HARVEST: fail on purpose so CI uploads the screenshots');
 });
