@@ -64,8 +64,10 @@ export function classifyDemoError(error: unknown): DemoFailure {
     if (error.code === 'demo_not_configured') {
       return { kind: 'not_configured', message: 'Demo administracija nije podešena', refresh: false, keepKey: false };
     }
-    if (error.status === 404) return { kind: 'gone', message: 'Demo restoran više ne postoji', refresh: true, keepKey: false };
-    if (error.status === 409) return { kind: 'conflict', message: error.message, refresh: true, keepKey: false };
+    if (error.status === 404) return { kind: 'gone', message: 'Demo restoran više ne postoji.', refresh: true, keepKey: false };
+    if (error.status === 409) {
+      return { kind: 'conflict', message: 'Radnja nije dozvoljena za ovaj restoran.', refresh: true, keepKey: false };
+    }
     if (error.status === 403) return { kind: 'forbidden', message: 'Nemate dozvolu.', refresh: false, keepKey: false };
     if (error.status === 503) {
       return { kind: 'unavailable', message: 'Demo administracija nije dostupna', refresh: false, keepKey: false };

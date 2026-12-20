@@ -120,6 +120,8 @@ test('create shows the credentials once and leaves them nowhere afterwards', asy
 
   await panel.getByRole('button', { name: 'Zatvori' }).click();
   await expect(panel).toBeHidden();
+  // The password was in an input value, which toContainText never sees: check the values of every input too.
+  expect(await page.locator('input').evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value))).not.toContain(password);
   await expect(page.locator('body')).not.toContainText(password);
   await expect(page.locator('body')).not.toContainText(pin);
 
@@ -180,7 +182,7 @@ test('reset and delete of a row that stopped being a demo show the server messag
 
   await row.getByRole('button', { name: /^Resetuj/ }).click();
   await page.getByRole('dialog', { name: 'Resetovati demo restoran?' }).getByRole('button', { name: 'Resetuj', exact: true }).click();
-  await expect(page.locator('main').getByRole('alert')).toHaveText('Samo demo restoran može da se resetuje.');
+  await expect(page.locator('main').getByRole('alert')).toHaveText('Radnja nije dozvoljena za ovaj restoran.');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect.poll(async () => (await state()).listReads).toBeGreaterThan(reads);
 
@@ -188,7 +190,7 @@ test('reset and delete of a row that stopped being a demo show the server messag
   const dialog = page.getByRole('dialog', { name: 'Obrisati demo restoran?' });
   await dialog.getByLabel(/Upišite naziv/).fill('Ghost Bistro');
   await dialog.getByRole('button', { name: 'Obriši', exact: true }).click();
-  await expect(page.locator('main').getByRole('alert')).toHaveText('Samo demo restoran može da se obriše.');
+  await expect(page.locator('main').getByRole('alert')).toHaveText('Radnja nije dozvoljena za ovaj restoran.');
 });
 
 test('a demo another operator already deleted answers "više ne postoji" and leaves the list', async () => {
@@ -200,7 +202,7 @@ test('a demo another operator already deleted answers "više ne postoji" and lea
 
   await row.getByRole('button', { name: /^Resetuj/ }).click();
   await page.getByRole('dialog', { name: 'Resetovati demo restoran?' }).getByRole('button', { name: 'Resetuj', exact: true }).click();
-  await expect(page.locator('main').getByRole('alert')).toHaveText('Demo restoran više ne postoji');
+  await expect(page.locator('main').getByRole('alert')).toHaveText('Demo restoran više ne postoji.');
   await expect(row).toHaveCount(0);
 });
 
