@@ -329,5 +329,4 @@ test('owner daily flow: new client to expired licence and back', async ({ page, 
     await expect(page.getByRole('status').filter({ hasText: 'Pretplata je sačuvana.' })).toBeVisible();
     await expect(page.getByRole('note', { name: 'Pretplata je istekla' })).toHaveCount(0);
   });
-  throw new Error('TEMP-HARVEST: fail on purpose so CI uploads the screenshots');
 });
