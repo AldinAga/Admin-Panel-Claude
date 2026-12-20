@@ -1,6 +1,7 @@
 import { ExecutionContext, Injectable } from '@nestjs/common';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { createHash } from 'node:crypto';
+import { ipBucket } from './client-ip';
 import { DomainError } from './errors';
 import { UUID } from './validation';
 
@@ -47,7 +48,7 @@ const BEARER = /^Bearer (pk_[A-Za-z0-9_-]{43})$/;
 export function installationTracker(req: Record<string, any>): Promise<string> {
   const raw = req?.headers?.['x-installation-id'];
   if (typeof raw === 'string' && UUID.test(raw)) return Promise.resolve(`installation:${raw.toLowerCase()}`);
-  return Promise.resolve(`ip:${req.ip}`);
+  return Promise.resolve(`ip:${ipBucket(req.ip)}`);
 }
 
 // The bucket is the SHA-256 of the bearer token, never the token itself, so the
@@ -57,7 +58,7 @@ export function installationTracker(req: Record<string, any>): Promise<string> {
 export function tokenTracker(req: Record<string, any>): Promise<string> {
   const match = BEARER.exec(typeof req?.headers?.authorization === 'string' ? req.headers.authorization : '');
   if (match) return Promise.resolve(`token:${createHash('sha256').update(match[1]).digest('hex')}`);
-  return Promise.resolve(`ip:${req.ip}`);
+  return Promise.resolve(`ip:${ipBucket(req.ip)}`);
 }
 
 // A guard that applies only the throttlers it names. ThrottlerGuard otherwise
@@ -76,6 +77,11 @@ export abstract class NamedThrottlerGuard extends ThrottlerGuard {
       throw new Error(`${this.constructor.name}: throttlers ${this.throttlerNames.join(', ')} are not all configured`);
     }
     this.throttlers = mine;
+  }
+
+  // Default (address) tracker: IPv6 collapses to its /64, see ipBucket.
+  protected async getTracker(req: Record<string, any>): Promise<string> {
+    return ipBucket(req.ip);
   }
 
   // Not per route: license and heartbeat (and the two hosted routes) count

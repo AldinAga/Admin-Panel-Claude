@@ -14,7 +14,7 @@ async function bootstrap(): Promise<void> {
     rawBody: true,
     logger: logLevels(process.env),
   });
-  configureApp(app, config.trustProxy);
+  configureApp(app, config.trustProxy, config.trustCfConnectingIp);
   // SIGTERM/SIGINT run the modules' shutdown hooks, so the PoolCloser ends the
   // database pool instead of the process dying with connections open.
   app.enableShutdownHooks();

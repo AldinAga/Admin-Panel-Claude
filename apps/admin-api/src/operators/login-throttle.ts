@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ThrottlerOptions } from '@nestjs/throttler';
+import { ipBucket } from '../common/client-ip';
 import {
   CRASH_REPORT_LIMIT,
   HOSTED_LIMIT,
@@ -27,7 +28,7 @@ export const ACTIVATION_IP_TTL_MS = 60_000;
 // (and exhaust) one global bucket.
 export function emailTracker(req: Record<string, any>): Promise<string> {
   const email = req?.body?.email;
-  const key = typeof email === 'string' && email.trim() !== '' ? `email:${email.trim().toLowerCase()}` : `noemail:${req.ip}`;
+  const key = typeof email === 'string' && email.trim() !== '' ? `email:${email.trim().toLowerCase()}` : `noemail:${ipBucket(req.ip)}`;
   return Promise.resolve(key);
 }
 
