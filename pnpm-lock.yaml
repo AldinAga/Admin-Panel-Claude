@@ -5,7 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@platform/licensing': file:vendor/platform/platform-licensing-0.3.0.tgz
+  '@platform/licensing': file:vendor/platform/platform-licensing-0.4.0.tgz
 
 importers:
 
@@ -26,8 +26,8 @@ importers:
         specifier: 6.4.0
         version: 6.4.0(@nestjs/common@10.4.22(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@10.4.22(@nestjs/common@10.4.22(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/platform-express@10.4.22)(reflect-metadata@0.2.2)(rxjs@7.8.2))(reflect-metadata@0.2.2)
       '@platform/licensing':
-        specifier: file:../../vendor/platform/platform-licensing-0.3.0.tgz
-        version: file:vendor/platform/platform-licensing-0.3.0.tgz
+        specifier: file:../../vendor/platform/platform-licensing-0.4.0.tgz
+        version: file:vendor/platform/platform-licensing-0.4.0.tgz
       drizzle-orm:
         specifier: ^0.45.2
         version: 0.45.4(@types/pg@8.23.1)(pg@8.23.1)
@@ -160,8 +160,8 @@ importers:
         specifier: ^10.4.0
         version: 10.4.22(reflect-metadata@0.2.2)(rxjs@7.8.2)
       '@platform/licensing':
-        specifier: file:../../vendor/platform/platform-licensing-0.3.0.tgz
-        version: file:vendor/platform/platform-licensing-0.3.0.tgz
+        specifier: file:../../vendor/platform/platform-licensing-0.4.0.tgz
+        version: file:vendor/platform/platform-licensing-0.4.0.tgz
       drizzle-orm:
         specifier: ^0.45.2
         version: 0.45.4(@types/pg@8.23.1)(pg@8.23.1)
@@ -991,9 +991,9 @@ packages:
     resolution: {integrity: sha512-+1VkjdD0QBLPodGrJUeqarH8VAIvQODIbwh9XpP5Syisf7YoQgsJKPNFoqqLQlu+VQ/tVSshMR6loPMn8U+dPg==}
     engines: {node: '>=14'}
 
-  '@platform/licensing@file:vendor/platform/platform-licensing-0.3.0.tgz':
-    resolution: {integrity: sha512-fKWh523RNzYtqislw9yPtOFNwtrUHtqmSTeKp9HW+Mg2L62aeFVsVsL6Ns7I2I5WGSd3mpqVt1YmuQ/bOfzgNQ==, tarball: file:vendor/platform/platform-licensing-0.3.0.tgz}
-    version: 0.3.0
+  '@platform/licensing@file:vendor/platform/platform-licensing-0.4.0.tgz':
+    resolution: {integrity: sha512-PYuTgxOVFbyerPx6XLNLNXQHpIrp0MfL0JhMAgMa//YQ1mpmK9j/erBaOMARB1Vq9SIPxVdxad40iYgUu8Z+tQ==, tarball: file:vendor/platform/platform-licensing-0.4.0.tgz}
+    version: 0.4.0
     engines: {node: '>=20'}
 
   '@playwright/test@1.55.1':
@@ -4866,7 +4866,7 @@ snapshots:
   '@pkgjs/parseargs@0.11.0':
     optional: true
 
-  '@platform/licensing@file:vendor/platform/platform-licensing-0.3.0.tgz': {}
+  '@platform/licensing@file:vendor/platform/platform-licensing-0.4.0.tgz': {}
 
   '@playwright/test@1.55.1':
     dependencies:
