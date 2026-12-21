@@ -304,6 +304,7 @@ Obnova preko žive baze: zaustavi worker, pa web, pa API; `postgres` ostaje; `dr
 ## 8. Rotacija potpisnog ključa
 
 Sve je pročitano iz `keys.service.ts`, `key-store.ts`, `keys.controller.ts` i `installation-api.md`.
+Postupak korak po korak (engleski, samo VLASNIK): [runbooks/key-rotation.md](runbooks/key-rotation.md).
 
 Ponašanje koda:
 

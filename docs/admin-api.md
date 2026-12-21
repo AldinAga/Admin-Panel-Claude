@@ -281,6 +281,8 @@ Errors: `404 subscription_not_found`, `409 subscription_not_live` (only trial an
 
 ### Signing keys (`key.rotate`)
 
+Production procedure (owner only): [runbooks/key-rotation.md](runbooks/key-rotation.md).
+
 `POST /admin/v1/keys/rotate` (TOTP): creates a new signing key, retires the active one after every licence it signed has
 run out, and publishes a new signed key set. Response `201 { newKeyId }`. Only key ids are audited, never key material.
 
