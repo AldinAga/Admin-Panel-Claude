@@ -1,3 +1,4 @@
+import { STUCK_AFTER_ATTEMPTS } from '../outbox/stuck';
 import { AlertChannel, NoopAlertChannel, TelegramAlertChannel } from './telegram';
 
 export interface AlertConfig {
@@ -8,6 +9,16 @@ export interface AlertConfig {
   staleLicenseHours: number;
   // The same alert is repeated only after this many hours (1 to 168), and only while the condition lasts.
   repeatHours: number;
+  // An unprocessed outbox event that failed this many times is reported (integer, 3 or more).
+  stuckOutboxAfterAttempts: number;
+}
+
+function attempts(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+  const raw = env[name];
+  if (raw === undefined) return fallback;
+  const v = Number(raw.trim());
+  if (!/^\d+$/.test(raw.trim()) || !Number.isSafeInteger(v) || v < 3) throw new Error(`Environment variable ${name} must be an integer of 3 or more`);
+  return v;
 }
 
 function hours(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
@@ -40,6 +51,7 @@ export function parseAlertConfig(env: NodeJS.ProcessEnv): Readonly<AlertConfig> 
     telegram,
     staleLicenseHours: hours(env, 'ALERT_STALE_LICENSE_HOURS', 48),
     repeatHours: hours(env, 'ALERT_REPEAT_HOURS', 24),
+    stuckOutboxAfterAttempts: attempts(env, 'STUCK_OUTBOX_AFTER_ATTEMPTS', STUCK_AFTER_ATTEMPTS),
   });
 }
 

@@ -250,6 +250,17 @@ describe('processOutboxBatch', () => {
     expect(again.lastError).toContain('different failure');
   });
 
+  // The stuck-outbox alarm (alerts.ts) only notifies. If the worker ever stopped at the alarm threshold,
+  // a suspended subscription could keep a VALID licence for good.
+  it.each([10, 25, 100])('R17: an event at %d attempts is still picked up once its backoff has passed, and completes', async (attempts) => {
+    const { seed } = await subscriptionWith(['active']);
+    await changed(seed.subscriptionId);
+    await db.update(schema.outboxEvent).set({ attempts, lastError: 'old failure' });
+    await db.execute(sql`UPDATE outbox_event SET last_attempt_at = now() - interval '3601 seconds'`);
+    expect(await processOutboxBatch(db, realIssue)).toEqual({ processed: 1, failed: 0 });
+    expect((await events())[0].processedAt).not.toBeNull();
+  });
+
   it('an event at 12 attempts is retried once its 3600 s backoff has passed, and then completes', async () => {
     const { seed } = await subscriptionWith(['active']);
     await changed(seed.subscriptionId);

@@ -46,11 +46,26 @@ describe('parseAlertConfig', () => {
   });
 });
 
+describe('STUCK_OUTBOX_AFTER_ATTEMPTS', () => {
+  it('is 10 when absent and accepts an integer of 3 or more', () => {
+    expect(parseAlertConfig({}).stuckOutboxAfterAttempts).toBe(10);
+    expect(parseAlertConfig({ STUCK_OUTBOX_AFTER_ATTEMPTS: '3' }).stuckOutboxAfterAttempts).toBe(3);
+    expect(parseAlertConfig({ STUCK_OUTBOX_AFTER_ATTEMPTS: '25' }).stuckOutboxAfterAttempts).toBe(25);
+  });
+
+  it.each(['2', '0', '-5', '10x', '1.5', '', ' ', '1e3'])('refuses %j and names the variable, not the value', (v) => {
+    const msg = err({ STUCK_OUTBOX_AFTER_ATTEMPTS: v });
+    expect(msg).toContain('STUCK_OUTBOX_AFTER_ATTEMPTS');
+    if (v.trim()) expect(msg).not.toContain(v);
+  });
+});
+
 describe('boot check', () => {
   const base = { DATABASE_URL: 'postgres://x', SIGNING_KEYS_DIR: resolve('keys') };
   it('loadConfig (API and worker start) stops on a wrong alert setting', () => {
     expect(() => loadConfig({ ...base, ALERT_PROVIDER: 'sms' })).toThrow('ALERT_PROVIDER');
     expect(() => loadConfig({ ...base, ALERT_PROVIDER: 'telegram' })).toThrow('TELEGRAM_BOT_TOKEN');
+    expect(() => loadConfig({ ...base, STUCK_OUTBOX_AFTER_ATTEMPTS: '10x' })).toThrow('STUCK_OUTBOX_AFTER_ATTEMPTS');
     expect(() => loadConfig(base)).not.toThrow();
   });
 });

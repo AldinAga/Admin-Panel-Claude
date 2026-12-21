@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import { safeErrorText } from '../../admin-api/src/common/errors';
 import { WORKER_JOBS_LOCK } from '../../admin-api/src/common/worker-locks';
 import { Db, Tx, withTransaction } from '../../admin-api/src/db/database.module';
-import { runStaleLicenseAlerts } from '../../admin-api/src/alerts/alerts-run';
+import { runStaleLicenseAlerts, runStuckOutboxAlerts } from '../../admin-api/src/alerts/alerts-run';
 import { sweepCrashReportRetention } from './jobs/crash-report-retention';
 import { sweepHeartbeatRetention } from './jobs/heartbeat-retention';
 import { sweepCreditNoteDelivery } from './jobs/credit-note-delivery';
@@ -35,6 +35,7 @@ export const JOBS: Job[] = [
   { name: 'silent-installations', everyMs: 60_000, run: sweepSilentInstallations },
   // Telegram call runs after commit and after the lock is released; state is in alert_state (docs/alerts.md).
   { name: 'stale-license-alerts', everyMs: 60_000, run: async () => ({ changed: 0, afterCommit: runStaleLicenseAlerts }) },
+  { name: 'stuck-outbox-alerts', everyMs: 60_000, run: async () => ({ changed: 0, afterCommit: runStuckOutboxAlerts }) },
   { name: 'heartbeat-retention', everyMs: 3_600_000, run: sweepHeartbeatRetention },
   { name: 'crash-report-retention', everyMs: 3_600_000, run: sweepCrashReportRetention },
   { name: 'invoice-generation', everyMs: 3_600_000, run: sweepInvoiceGeneration },

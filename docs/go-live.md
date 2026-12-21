@@ -206,6 +206,10 @@ rows stay, which is why step 6 names them as tests.
 
 ## Step 8: Telegram test
 
+This step is MANDATORY before production. With `ALERT_PROVIDER=noop` there is no alarm for an outbox event that keeps failing (a suspended subscription
+could then keep a VALID licence while nobody knows) and no Telegram alarm for a failed backup. The worker never gives up on such an event; the alarm
+(`stuck-outbox-alerts`, after `STUCK_OUTBOX_AFTER_ATTEMPTS`, default 10, about 17 minutes) is the only thing that tells a human. See [alerts.md](alerts.md).
+
 Doc: [alerts.md](alerts.md). Owner creates the bot with `@BotFather`, sends it one message, and writes the token and chat id into `app.env` on the server (mode 600):
 
 ```

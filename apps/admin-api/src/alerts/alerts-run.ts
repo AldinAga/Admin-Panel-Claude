@@ -4,7 +4,7 @@ import { DB, Db, DatabaseModule } from '../db/database.module';
 import { createAlertChannel, parseAlertConfig } from './alert-config';
 import { PgAlertStore } from './alert-store';
 import type { AlertChannel } from './telegram';
-import { findStaleInstallations, readWorkerAge, sweepStaleLicenseAlerts, sweepWorkerHeartbeatAlert, warnIfDisabled } from './alerts';
+import { findStaleInstallations, findStuckOutboxEvents, readWorkerAge, sweepStaleLicenseAlerts, sweepStuckOutboxAlerts, sweepWorkerHeartbeatAlert, warnIfDisabled } from './alerts';
 
 const logger = new Logger('Alerts');
 
@@ -18,6 +18,16 @@ export async function runStaleLicenseAlerts(db: Db, env: NodeJS.ProcessEnv, chan
   const rows = await findStaleInstallations(db, cfg.staleLicenseHours);
   const r = await sweepStaleLicenseAlerts(rows, channel, new PgAlertStore(db), cfg);
   if (r.sent + r.failed > 0) logger.log(`Stale licence alerts: ${r.sent} sent, ${r.failed} failed, ${r.gaveUp} given up`);
+}
+
+export async function runStuckOutboxAlerts(db: Db, env: NodeJS.ProcessEnv, channel?: AlertChannel): Promise<void> {
+  const cfg = parseAlertConfig(env);
+  channel ??= createAlertChannel(cfg);
+  warnIfDisabled(channel);
+  if (!channel.enabled) return;
+  const rows = await findStuckOutboxEvents(db, cfg.stuckOutboxAfterAttempts);
+  const r = await sweepStuckOutboxAlerts(rows, channel, new PgAlertStore(db), cfg);
+  if (r.sent + r.failed > 0) logger.log(`Stuck outbox alerts: ${r.sent} sent, ${r.failed} failed, ${r.gaveUp} given up`);
 }
 
 export async function runWorkerHeartbeatAlert(db: Db, env: NodeJS.ProcessEnv): Promise<void> {

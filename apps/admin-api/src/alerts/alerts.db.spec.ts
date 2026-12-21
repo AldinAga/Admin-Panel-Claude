@@ -5,8 +5,8 @@ import type { Db } from '../db/database.module';
 import { resetDb, setupTestDb } from '../../test/db-harness';
 import { seedInstallation, seedSubscription } from '../../test/license-fixtures';
 import { AlertRecord, PgAlertStore } from './alert-store';
-import { findStaleInstallations, readWorkerAge, sweepStaleLicenseAlerts, sweepWorkerHeartbeatAlert } from './alerts';
-import { runStaleLicenseAlerts } from './alerts-run';
+import { findStaleInstallations, findStuckOutboxEvents, readWorkerAge, stuckOutboxMessage, stuckOutboxRecovered, sweepStaleLicenseAlerts, sweepWorkerHeartbeatAlert } from './alerts';
+import { runStaleLicenseAlerts, runStuckOutboxAlerts } from './alerts-run';
 import { AlertChannel } from './telegram';
 
 describe('alerts (real Postgres)', () => {
@@ -189,6 +189,69 @@ describe('alerts (real Postgres)', () => {
     await db.execute(sql`UPDATE worker_heartbeat SET beat_at = now()`);
     await run();
     expect(sent[2]).toBe('Oporavljeno: worker ponovo javlja signal.');
+  });
+
+  describe('stuck outbox events', () => {
+    const event = async (attempts: number, processed = false) => {
+      const { rows } = await db.execute<{ id: string }>(sql`
+        INSERT INTO outbox_event (kind, payload, attempts, last_error, processed_at)
+        VALUES ('subscription.changed', '{}'::jsonb, ${attempts}, 'last_error SECRETTEXT', ${processed ? sql`now()` : null})
+        RETURNING id`);
+      return rows[0].id;
+    };
+    const env = { ALERT_PROVIDER: 'telegram', TELEGRAM_BOT_TOKEN: 't', TELEGRAM_CHAT_ID: '1' };
+    const capture = () => {
+      const sent: string[] = [];
+      const ch: AlertChannel = { enabled: true, send: async (t) => void sent.push(t) };
+      return { sent, ch };
+    };
+
+    it('9 attempts is not stuck, 10 is; processed events and other thresholds are respected', async () => {
+      await event(9);
+      const ten = await event(10);
+      await event(50, true);
+      expect((await findStuckOutboxEvents(db, 10)).map((r) => r.id)).toEqual([ten]);
+      expect(await findStuckOutboxEvents(db, 11)).toEqual([]);
+      expect(await findStuckOutboxEvents(db, 3)).toHaveLength(2);
+    });
+
+    it('the job sends nothing at 9 attempts and exactly one message at 10, none on the next run', async () => {
+      const { sent, ch } = capture();
+      await event(9);
+      await runStuckOutboxAlerts(db, env, ch);
+      expect(sent).toEqual([]);
+      const id = await event(10);
+      await runStuckOutboxAlerts(db, env, ch);
+      await runStuckOutboxAlerts(db, env, ch);
+      expect(sent).toEqual([stuckOutboxMessage(id, 'subscription.changed', 10)]);
+      expect(sent[0]).not.toContain('SECRETTEXT');
+      expect((await pool.query(`select key from alert_state`)).rows).toEqual([{ key: `outbox:${id}` }]);
+    });
+
+    it('STUCK_OUTBOX_AFTER_ATTEMPTS moves the threshold', async () => {
+      const { sent, ch } = capture();
+      await event(5);
+      await runStuckOutboxAlerts(db, { ...env, STUCK_OUTBOX_AFTER_ATTEMPTS: '5' }, ch);
+      expect(sent).toHaveLength(1);
+    });
+
+    it('sends one "Oporavljeno" after the event is processed, and a bad threshold stops the job', async () => {
+      const { sent, ch } = capture();
+      const id = await event(12);
+      await runStuckOutboxAlerts(db, env, ch);
+      await db.execute(sql`UPDATE outbox_event SET processed_at = now() WHERE id = ${id}`);
+      await runStuckOutboxAlerts(db, env, ch);
+      await runStuckOutboxAlerts(db, env, ch);
+      expect(sent).toEqual([stuckOutboxMessage(id, 'subscription.changed', 12), stuckOutboxRecovered(id)]);
+      expect((await pool.query(`select 1 from alert_state`)).rowCount).toBe(0);
+      await expect(runStuckOutboxAlerts(db, { ...env, STUCK_OUTBOX_AFTER_ATTEMPTS: '2' }, ch)).rejects.toThrow('STUCK_OUTBOX_AFTER_ATTEMPTS');
+    });
+
+    it('noop sends nothing and writes no state', async () => {
+      await event(20);
+      await runStuckOutboxAlerts(db, {});
+      expect((await pool.query(`select 1 from alert_state`)).rowCount).toBe(0);
+    });
   });
 
   it('the worker job entry point does nothing and queries nothing with noop', async () => {
