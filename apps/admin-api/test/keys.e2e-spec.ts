@@ -252,7 +252,7 @@ describe('signing keys (e2e)', () => {
       expect(events.map((e) => [e.kind, e.payload])).toEqual([['subscription.changed', { subscriptionId: inst.subscriptionId }]]);
     });
 
-    it('a rotation and a revocation at the same moment are serialised into one valid chain', async () => {
+    it.each(Array.from({ length: 30 }))('a rotation and a revocation at the same moment are serialised into one valid chain #%#', async () => {
       const owner = await login(['owner']);
       const { a } = await twoKeys(owner);
       const second = await seedOperator(db, { email: 'owner2@example.com', roles: ['owner'] });

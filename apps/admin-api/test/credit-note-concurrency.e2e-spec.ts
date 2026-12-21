@@ -87,7 +87,7 @@ describe('credit note concurrency (real Postgres)', () => {
   const paymentCredit = async (paymentId: string) =>
     n(sql`SELECT p.amount_minor - coalesce((SELECT sum(amount_minor) FROM payment_allocation WHERE payment_id = p.id), 0) AS n FROM payment p WHERE p.id = ${paymentId}::uuid`);
 
-  it('credit note vs reversal of the payment that paid the invoice: either order ends consistent (issued, credited, nothing allocated)', async () => {
+  it.each(Array.from({ length: 30 }))('credit note vs reversal of the payment that paid the invoice: either order ends consistent (issued, credited, nothing allocated) #%#', async () => {
     for (let round = 0; round < ROUNDS; round++) {
       const b = await seedBillable(db, { periodEnd: new Date(Date.now() + 2 * DAY) });
       const inv = await seedIssuedInvoice(db, { subscriptionId: b.subscriptionId, totalMinor: 1000, status: 'paid' });
@@ -124,7 +124,7 @@ describe('credit note concurrency (real Postgres)', () => {
     return { paymentId, invA, invB };
   }
 
-  it('credit note vs F9 allocation from the same payment, allocation first: the allocation is refused (only 200 free), the credit then frees 300', async () => {
+  it.each(Array.from({ length: 30 }))('credit note vs F9 allocation from the same payment, allocation first: the allocation is refused (only 200 free), the credit then frees 300 #%#', async () => {
     for (let round = 0; round < 3; round++) {
       const { paymentId, invA, invB } = await f9Setup();
       const hold = await holdInvoice(invA.invoiceId); // the credit waits here, the allocation runs past it
@@ -147,7 +147,7 @@ describe('credit note concurrency (real Postgres)', () => {
     }
   });
 
-  it('credit note vs F9 allocation from the same payment, credit first: the allocation then finds the freed credit and succeeds', async () => {
+  it.each(Array.from({ length: 30 }))('credit note vs F9 allocation from the same payment, credit first: the allocation then finds the freed credit and succeeds #%#', async () => {
     for (let round = 0; round < 3; round++) {
       const { paymentId, invA, invB } = await f9Setup();
       const hold = await holdInvoice(invB.invoiceId); // the allocation holds the payment row and waits here, the credit runs past it
@@ -170,7 +170,7 @@ describe('credit note concurrency (real Postgres)', () => {
     }
   });
 
-  it('credit note vs a payment on the same invoice, both queued on the invoice lock: either order keeps paid + credited within the total', async () => {
+  it.each(Array.from({ length: 30 }))('credit note vs a payment on the same invoice, both queued on the invoice lock: either order keeps paid + credited within the total #%#', async () => {
     const outcomes = { paymentLanded: 0, paymentRefused: 0 };
     for (let round = 0; round < ROUNDS; round++) {
       const b = await seedBillable(db, { periodEnd: new Date(Date.now() + 2 * DAY) });

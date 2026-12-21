@@ -61,7 +61,7 @@ describe('payment concurrency (real Postgres)', () => {
   const statuses = (rs: Array<{ status: number }>) => rs.map((r) => r.status).sort();
   const codes = (rs: Array<{ body: { code?: string } }>) => rs.map((r) => r.body.code).filter(Boolean);
 
-  it('Review Focus 2a: the same bank line posted twice at once gives one payment and one line_not_open', async () => {
+  it.each(Array.from({ length: 30 }))('Review Focus 2a: the same bank line posted twice at once gives one payment and one line_not_open #%#', async () => {
     let races = 0;
     for (let n = 0; n < ROUNDS; n++) {
       const b = await seedBillable(db);
@@ -76,7 +76,7 @@ describe('payment concurrency (real Postgres)', () => {
     expect(await count(sql`SELECT count(*) AS n FROM payment`)).toBe(ROUNDS);
   });
 
-  it('Review Focus 2b: two full payments of one invoice at once give one success, one over_allocation, one extension', async () => {
+  it.each(Array.from({ length: 30 }))('Review Focus 2b: two full payments of one invoice at once give one success, one over_allocation, one extension #%#', async () => {
     for (let n = 0; n < ROUNDS; n++) {
       const b = await seedBillable(db, { status: 'past_due', periodEnd: new Date(Date.now() - 3 * DAY) });
       const inv = await seedIssuedInvoice(db, { subscriptionId: b.subscriptionId, totalMinor: 100_000 });
@@ -91,7 +91,7 @@ describe('payment concurrency (real Postgres)', () => {
     expect(await count(sql`SELECT count(*) AS n FROM outbox_event`)).toBe(ROUNDS);
   });
 
-  it('Review Focus 2c: two 60% payments of one invoice at once: one wins, one over_allocation, invoice stays issued at 60%', async () => {
+  it.each(Array.from({ length: 30 }))('Review Focus 2c: two 60% payments of one invoice at once: one wins, one over_allocation, invoice stays issued at 60% #%#', async () => {
     for (let n = 0; n < ROUNDS; n++) {
       const b = await seedBillable(db);
       const inv = await seedIssuedInvoice(db, { subscriptionId: b.subscriptionId, totalMinor: 100_000 });
@@ -119,7 +119,7 @@ describe('payment concurrency (real Postgres)', () => {
     return 'locked';
   }
 
-  it('a void racing a partial payment: exactly one of them wins', async () => {
+  it.each(Array.from({ length: 30 }))('a void racing a partial payment: exactly one of them wins #%#', async () => {
     const outcomes = { paymentWon: 0, voidWon: 0 };
     for (let n = 0; n < ROUNDS; n++) {
       const b = await seedBillable(db);
@@ -161,7 +161,7 @@ describe('payment concurrency (real Postgres)', () => {
       sql`SELECT s.status, bool_and(s.current_period_end = i.period_end) AS matches FROM subscription s JOIN invoice i ON i.subscription_id = s.id WHERE s.id = ${id} GROUP BY s.id`,
     )).rows[0];
 
-  it('Review Focus 3: expiry sweep first, payment second: the sweep suspends, the payment still ends active', async () => {
+  it.each(Array.from({ length: 30 }))('Review Focus 3: expiry sweep first, payment second: the sweep suspends, the payment still ends active #%#', async () => {
     const { b, input } = await lapsed();
     const release = deferred();
     const swept = deferred<number>();
@@ -189,7 +189,7 @@ describe('payment concurrency (real Postgres)', () => {
     expect(await finalState(b.subscriptionId)).toEqual({ status: 'active', matches: true });
   });
 
-  it('F1: a payment over two subscriptions locks both before the feed lock, so a sweeper holding the second one cannot deadlock it', async () => {
+  it.each(Array.from({ length: 30 }))('F1: a payment over two subscriptions locks both before the feed lock, so a sweeper holding the second one cannot deadlock it #%#', async () => {
     // The old code extended in invoice-id order, so the sweeper must hold the subscription of the LARGER invoice id.
     const [x, y] = (await Promise.all([lapsed(), lapsed()])).sort((p, q) => (p.inv.invoiceId < q.inv.invoiceId ? -1 : 1));
     const input = {
@@ -230,7 +230,7 @@ describe('payment concurrency (real Postgres)', () => {
     expect((await db.execute<{ n: string }>(sql`SELECT count(*) AS n FROM invoice WHERE status = 'paid'`)).rows[0].n).toBe('2');
   });
 
-  it('Review Focus 3: payment first, sweep second: the sweep skips the locked row and the payment ends active', async () => {
+  it.each(Array.from({ length: 30 }))('Review Focus 3: payment first, sweep second: the sweep skips the locked row and the payment ends active #%#', async () => {
     const { b, input } = await lapsed();
     const release = deferred();
     const paid = deferred();
