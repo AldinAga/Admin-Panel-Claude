@@ -13,7 +13,7 @@ import { AlertChannel, AlertDeliveryError, NoopAlertChannel } from './telegram';
 
 const HOUR = 3_600_000;
 const cfg = { repeatHours: 24 };
-const opts: { sleep?: (ms: number) => Promise<void> } = { sleep: async () => undefined };
+const opts: { sleep?: (ms: number) => Promise<void>; tick?: () => number } ={ sleep: async () => undefined };
 const row = (id: string, h = 50) => ({ id, stale_hours: h });
 
 class FakeChannel implements AlertChannel {
@@ -162,6 +162,37 @@ describe('stale licence alerts', () => {
     await sweepStaleLicenseAlerts([], b, outdated as MemoryAlertStore, cfg, HOUR + 1, opts);
     expect(a.sent).toHaveLength(2);
     expect(b.sent).toHaveLength(0);
+  });
+
+  it('does not announce "oporavljeno" for a newer episode of the same key', async () => {
+    const st = new MemoryAlertStore();
+    const a = new FakeChannel();
+    await stale([row('a')], a, st, 0);
+    const episodeOne = { ...st.rows.get('stale:a')! };
+    // Another sweep ended episode one and announced a new outage in the meantime.
+    st.rows.set('stale:a', { ...episodeOne, sentAt: 5 * HOUR });
+    const outdated = Object.assign(Object.create(st), { list: async () => [episodeOne] });
+    const b = new FakeChannel();
+    await sweepStaleLicenseAlerts([], b, outdated as MemoryAlertStore, cfg, 6 * HOUR, opts);
+    expect(b.sent).toEqual([]);
+    expect(st.rows.get('stale:a')?.sentAt).toBe(5 * HOUR);
+  });
+
+  it('the claim lasts from the moment it is taken, not from the start of the sweep', async () => {
+    const st = new MemoryAlertStore();
+    let t = 1_000_000;
+    const claimedUntilDuringSend: Record<string, number | null | undefined> = {};
+    const ch: AlertChannel = {
+      enabled: true,
+      send: async (text) => {
+        const key = text.includes('instalacija a ') ? 'stale:a' : 'stale:b';
+        claimedUntilDuringSend[key] = st.rows.get(key)?.claimedUntil;
+        t += 5 * 60_000; // a Telegram that hangs for 5 minutes
+      },
+    };
+    await sweepStaleLicenseAlerts([row('a'), row('b')], ch, st, cfg, 0, { ...opts, tick: () => t });
+    expect(claimedUntilDuringSend['stale:a']).toBe(CLAIM_TTL_MS);
+    expect(claimedUntilDuringSend['stale:b']).toBe(5 * 60_000 + CLAIM_TTL_MS);
   });
 
   it('noop is reported as disabled and touches neither the channel nor the state', async () => {

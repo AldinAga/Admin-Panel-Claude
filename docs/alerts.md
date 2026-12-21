@@ -38,6 +38,20 @@ Odluka da se salje donosi sam claim u bazi, na osnovu stanja koje je u tabeli u 
 
 Poznato ogranicenje: ako slanje uspe, a upis `markSent` posle toga padne (baza nedostupna), claim ostaje 2 min i `sent_at_ms` je prazan, pa ista poruka moze stici ponovo posle isteka claim-a. Zamena je samo moguci duplikat, nikad izgubljeno upozorenje.
 
+Claim za "Oporavljeno" vezan je za epizodu: uzima red samo ako je `sent_at_ms` u bazi jednak onom koji je obilazak procitao. Obilazak sa starim citanjem zato ne javlja oporavak usred novog ispada. Claim traje 2 min racunato od trenutka kad je uzet, ne od pocetka obilaska.
+
+Poznato ogranicenje: ako slanje "Oporavljeno" uspe, a `remove` posle toga padne, red ostaje sa isteklim claim-om i posle 2 min stize druga poruka "Oporavljeno" za isti kljuc. Zamena je samo duplikat, nikad izgubljeno upozorenje.
+
+## Rucno brisanje stanja
+
+Ako je token bio pogresan pa su sva upozorenja odustala (`gave_up`), ispravan token sam od sebe ne budi odustala upozorenja dok problem ne prode. Stanje se brise rucno u bazi:
+
+```sql
+DELETE FROM alert_state;
+```
+
+Upozorenje: sledeci prolaz ponovo salje sva upozorenja za probleme koji i sada traju (i one koja su vec stigla), a "Oporavljeno" se za brisana stanja ne salje. Za jedan kljuc: `DELETE FROM alert_state WHERE key = 'stale:<id instalacije>';` ili `key = 'worker:heartbeat'`.
+
 Staging compose ne prosledjuje `ALERT_*` ni `TELEGRAM_*` u kontejnere: tamo je `noop`, bez slanja. Za Telegram na nekom okruzenju te varijable se dodaju u env tog okruzenja za API i worker (isti fajl), uz tajnu van repoa.
 Vremena u `alert_state` su milisekunde sata procesa koji pise (jedan sat po tabeli je dovoljan jer je posao u jednom workeru i jednom API-ju).
 
