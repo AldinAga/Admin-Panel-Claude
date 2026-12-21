@@ -32,10 +32,7 @@ export class MemoryAlertStore implements AlertStore {
   }
   async claim(key: string, now: number, ttlMs: number, repeatMs: number, recovery: boolean) {
     const old = this.rows.get(key);
-    if (recovery && (!old || old.sentAt === null)) return false;
     const r = old ?? { key, sentAt: null, attempts: 0, nextTryAt: null, gaveUp: false, claimedUntil: null };
-    if (r.gaveUp || (r.nextTryAt !== null && r.nextTryAt > now)) return false;
-    if (!recovery && r.sentAt !== null && r.sentAt + repeatMs > now) return false;
     if (r.claimedUntil !== null && r.claimedUntil >= now) return false;
     this.rows.set(key, { ...r, claimedUntil: now + ttlMs });
     return true;
@@ -77,7 +74,7 @@ export class PgAlertStore implements AlertStore {
       : await this.db.execute(sql`
           INSERT INTO alert_state (key, claimed_until_ms) VALUES (${key}, ${now + ttlMs})
           ON CONFLICT (key) DO UPDATE SET claimed_until_ms = EXCLUDED.claimed_until_ms
-          WHERE (alert_state.sent_at_ms IS NULL OR alert_state.sent_at_ms + ${repeatMs} <= ${now}) AND ${due}
+          WHERE alert_state.claimed_until_ms IS NULL OR alert_state.claimed_until_ms < ${now}
           RETURNING key`);
     return res.rows.length === 1;
   }  async markSent(key: string, now: number) {

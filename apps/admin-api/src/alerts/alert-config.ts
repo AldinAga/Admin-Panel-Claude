@@ -33,7 +33,7 @@ export function parseAlertConfig(env: NodeJS.ProcessEnv): Readonly<AlertConfig> 
     if (!chatId) throw new Error('ALERT_PROVIDER=telegram needs TELEGRAM_CHAT_ID');
     telegram = { token, chatId };
     Object.defineProperty(telegram, 'toJSON', { value: () => '[hidden]', enumerable: false });
-    Object.defineProperty(telegram, Symbol.for('nodejs.util.inspect.custom'), { value: () => '[hidden]', enumerable: false });
+    
   }
   return Object.freeze({
     provider,
