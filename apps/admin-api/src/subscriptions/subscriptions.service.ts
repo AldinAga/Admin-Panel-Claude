@@ -470,7 +470,9 @@ export class SubscriptionsService {
           subscriptionId: id,
           kind: cancelling ? 'cancelled' : 'updated',
         });
-        await enqueueOutbox(tx, 'subscription.changed', { subscriptionId: id });
+        // Only a patch of the status alone is a change GET/heartbeat catch by themselves.
+        const statusOnly = Object.keys(changes).length === 1 && changes.status !== undefined;
+        await enqueueOutbox(tx, 'subscription.changed', statusOnly ? { subscriptionId: id, change: 'status' } : { subscriptionId: id });
         return view(row);
       });
     } catch (err) {

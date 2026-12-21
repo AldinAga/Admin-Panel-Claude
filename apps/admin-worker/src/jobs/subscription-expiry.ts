@@ -49,7 +49,7 @@ async function transition(tx: Tx, to: string, due: SQL, action: string, cancelle
       subscriptionId: r.id,
       kind: cancelled ? 'cancelled' : 'updated',
     });
-    await enqueueOutbox(tx, 'subscription.changed', { subscriptionId: r.id });
+    await enqueueOutbox(tx, 'subscription.changed', { subscriptionId: r.id, change: 'status' });
   }
   return rows.length;
 }
