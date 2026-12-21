@@ -276,6 +276,7 @@ describe('installation and product isolation (e2e)', () => {
       const rx = await http().post('/v1/licenses/check').set(bearer(tx)).send({ clientId: x.clientId }).expect(200);
       expect(rx.body.modules).toEqual(['kds', 'pos']);
       expect(rx.body.modules).not.toContain('other.extra');
+      expect(JSON.stringify(rx.body.signed)).not.toContain('other.');
 
       const ry = await http().post('/v1/licenses/check').set(bearer(ty)).send({ clientId: x.clientId }).expect(200);
       expect(ry.body.modules).toEqual(['other.core', 'other.extra']);
@@ -287,7 +288,10 @@ describe('installation and product isolation (e2e)', () => {
       const y = await seedSubscription(db, { now: new Date() });
       const tx = await tokenFor(x.productId, 'hosted_service');
       const res = await http().post('/v1/licenses/check').set(bearer(tx)).send({ clientId: y.clientId }).expect(200);
-      expect(res.body).toEqual({ status: 'none', modules: [], limits: {} });
+      const { signed, ...answer } = res.body;
+      expect(answer).toEqual({ status: 'none', modules: [], limits: {} });
+      // The signed statement leaks no more than the unsigned one: it names the token's product only.
+      expect(signed.payload).toMatchObject({ result: 'none', product: x.productKey, modules: [], limits: {} });
     });
   });
 });

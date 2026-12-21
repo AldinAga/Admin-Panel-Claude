@@ -3,14 +3,17 @@ import { and, asc, eq, exists, gt, ne, sql } from 'drizzle-orm';
 import { DomainError } from '../common/errors';
 import { parseLimit, single } from '../common/pagination';
 import { asRecord, rejectUnknownFields, unprocessable, UUID } from '../common/validation';
-import { DB, Db, withTransaction } from '../db/database.module';
+import { DB, Db, Tx, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
 import { InstallationsService } from '../installations/installations.service';
+import { KEY_ROTATION_LOCK, KeysService } from '../keys/keys.service';
 import type { AuthenticatedServiceToken } from '../service-tokens/service-token.guard';
-
-const DAY_MS = 86_400_000;
+import { NONCE_PATTERN } from '@platform/licensing';
 import { LimitValue } from '../plans/entitlements';
 import { storedSubscriptionRights } from '../plans/subscription-rights';
+import { CHECK_MAX_AGE_MS, LicenseCheckPayload, SignedLicenseCheck, signLicenseCheck } from './signed-check';
+
+const DAY_MS = 86_400_000;
 
 export const MAX_CHANGES_PAGE = 500;
 
@@ -35,6 +38,7 @@ export class HostedApiService {
   constructor(
     @Inject(DB) private readonly db: Db,
     private readonly installations: InstallationsService,
+    private readonly keys: KeysService,
   ) {}
 
   // A child reads the client behind a subscription it serves. "Serves" is any
@@ -134,65 +138,125 @@ export class HostedApiService {
 
   // The product is the token's, never the caller's: a hosted service for one
   // product must not learn what a client holds in another.
-  async check(productId: string, body: unknown): Promise<LicenseCheck> {
+  //
+  // The answer carries the original unsigned fields (older hubs read those) plus
+  // `signed`: the same result in an envelope signed by the active signing key,
+  // bound to the product, client, optional installation and optional request
+  // nonce, and stale after CHECK_MAX_AGE_MS. A hub that verifies ignores the
+  // unsigned fields. No active key is a 503, never an unsigned "active".
+  async check(productId: string, body: unknown): Promise<LicenseCheck & { signed: SignedLicenseCheck }> {
     const b = asRecord(body);
-    rejectUnknownFields(b, ['clientId']);
+    rejectUnknownFields(b, ['clientId', 'installationId', 'nonce']);
     if (typeof b.clientId !== 'string' || !UUID.test(b.clientId)) {
       throw unprocessable('Polje "clientId" mora biti UUID.');
     }
     const clientId = b.clientId;
+    const installationId = optionalField(b.installationId, (v) => UUID.test(v), 'installationId', 'mora biti UUID');
+    const nonce = optionalField(b.nonce, (v) => NONCE_PATTERN.test(v), 'nonce', 'mora imati 16 do 64 karaktera (A-Z, a-z, 0-9, _ i -)');
 
-    return withTransaction(this.db, async (tx): Promise<LicenseCheck> => {
-      // At most one non-cancelled subscription per client and product (unique index).
-      const [sub] = await tx
-        .select()
-        .from(schema.subscription)
-        .where(
-          and(
-            eq(schema.subscription.clientId, clientId),
-            eq(schema.subscription.productId, productId),
-            ne(schema.subscription.status, 'cancelled'),
-          ),
-        );
-      if (!sub) return { status: 'none', modules: [], limits: {} };
-      if (sub.status === 'suspended') return { status: 'suspended', modules: [], limits: {} };
-      if (!LIVE_STATUSES.includes(sub.status)) return { status: 'none', modules: [], limits: {} };
-
-      // The same end an on-prem licence carries: the paid period plus the
-      // product's grace. Past it the answer is "expired", exactly as an
-      // installation's evaluateLicense would say (Ruling R18); without this a
-      // hosted product whose subscription nobody cancelled would keep granting
-      // its modules forever.
+    return withTransaction(this.db, async (tx) => {
+      // Shared, as an issuer takes it: a rotation cannot commit between reading
+      // the signer and stamping issued_at, which would put the stamp outside
+      // the key's window and make the answer unverifiable.
+      await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(${KEY_ROTATION_LOCK})`);
       const [prod] = await tx
-        .select({ graceDays: schema.product.graceDays })
+        .select({ key: schema.product.key, graceDays: schema.product.graceDays })
         .from(schema.product)
         .where(eq(schema.product.id, productId));
-      if (!prod) throw new Error('Integrity error: subscription without product');
-      const currentPeriodEnd = sub.currentPeriodEnd.toISOString();
-      const graceUntilDate = new Date(sub.currentPeriodEnd.getTime() + prod.graceDays * DAY_MS);
-      const graceUntil = graceUntilDate.toISOString();
-      if (Date.now() > graceUntilDate.getTime()) {
-        return { status: 'expired', modules: [], limits: {}, currentPeriodEnd, graceUntil };
-      }
+      if (!prod) throw new Error('Integrity error: token without product');
 
-      try {
-        const rights = await storedSubscriptionRights(tx, sub);
-        return {
-          status: 'active',
-          subscriptionStatus: sub.status,
-          modules: rights.modules,
-          limits: rights.limits,
-          currentPeriodEnd,
-          graceUntil,
-        };
-      } catch (err) {
-        // Catalogue drift: say so rather than invent modules the stored grant
-        // can no longer justify. Anything else is a real fault and stays a 500.
-        if (err instanceof DomainError && err.status === 422) return { status: 'error', code: err.code };
-        throw err;
-      }
+      const result = await this.evaluate(tx, productId, prod.graceDays, clientId, installationId);
+
+      const signer = await this.keys.currentSigner(tx);
+      const wall = new Date();
+      const issuedAt = wall.getTime() < signer.activeFrom.getTime() ? signer.activeFrom : wall;
+      const payload: LicenseCheckPayload = {
+        type: 'license_check',
+        product: prod.key,
+        client_id: clientId,
+        installation_id: installationId,
+        nonce,
+        result: result.status,
+        subscription_status: 'subscriptionStatus' in result ? result.subscriptionStatus : null,
+        modules: 'modules' in result ? result.modules : [],
+        limits: 'limits' in result ? result.limits : {},
+        current_period_end: 'currentPeriodEnd' in result ? result.currentPeriodEnd : null,
+        grace_until: 'graceUntil' in result ? result.graceUntil : null,
+        error_code: result.status === 'error' ? result.code : null,
+        issued_at: issuedAt.toISOString(),
+        expires_at: new Date(issuedAt.getTime() + CHECK_MAX_AGE_MS).toISOString(),
+      };
+      return { ...result, signed: signLicenseCheck(payload, signer) };
     });
   }
+
+  private async evaluate(tx: Tx, productId: string, graceDays: number, clientId: string, installationId: string | null): Promise<LicenseCheck> {
+    // At most one non-cancelled subscription per client and product (unique index).
+    const [sub] = await tx
+      .select()
+      .from(schema.subscription)
+      .where(
+        and(
+          eq(schema.subscription.clientId, clientId),
+          eq(schema.subscription.productId, productId),
+          ne(schema.subscription.status, 'cancelled'),
+        ),
+      );
+    if (!sub) return { status: 'none', modules: [], limits: {} };
+    // A signed answer names the installation, so it must be a live one of THIS
+    // subscription: anything else is "none", as an unknown client is.
+    if (installationId !== null) {
+      const [inst] = await tx
+        .select({ id: schema.installation.id })
+        .from(schema.installation)
+        .where(
+          and(
+            eq(schema.installation.id, installationId),
+            eq(schema.installation.subscriptionId, sub.id),
+            eq(schema.installation.status, 'active'),
+          ),
+        );
+      if (!inst) return { status: 'none', modules: [], limits: {} };
+    }
+    if (sub.status === 'suspended') return { status: 'suspended', modules: [], limits: {} };
+    if (!LIVE_STATUSES.includes(sub.status)) return { status: 'none', modules: [], limits: {} };
+
+    // The same end an on-prem licence carries: the paid period plus the
+    // product's grace. Past it the answer is "expired", exactly as an
+    // installation's evaluateLicense would say (Ruling R18); without this a
+    // hosted product whose subscription nobody cancelled would keep granting
+    // its modules forever.
+    const currentPeriodEnd = sub.currentPeriodEnd.toISOString();
+    const graceUntilDate = new Date(sub.currentPeriodEnd.getTime() + graceDays * DAY_MS);
+    const graceUntil = graceUntilDate.toISOString();
+    if (Date.now() > graceUntilDate.getTime()) {
+      return { status: 'expired', modules: [], limits: {}, currentPeriodEnd, graceUntil };
+    }
+
+    try {
+      const rights = await storedSubscriptionRights(tx, sub);
+      return {
+        status: 'active',
+        subscriptionStatus: sub.status,
+        modules: rights.modules,
+        limits: rights.limits,
+        currentPeriodEnd,
+        graceUntil,
+      };
+    } catch (err) {
+      // Catalogue drift: say so rather than invent modules the stored grant
+      // can no longer justify. Anything else is a real fault and stays a 500.
+      if (err instanceof DomainError && err.status === 422) return { status: 'error', code: err.code };
+      throw err;
+    }
+  }
+}
+
+// Absent or null is "not given"; anything else must be a string the check accepts.
+function optionalField(raw: unknown, ok: (v: string) => boolean, name: string, rule: string): string | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== 'string' || !ok(raw)) throw unprocessable(`Polje "${name}" ${rule}.`);
+  return raw;
 }
 
 const clientNotFound = () => new DomainError('client_not_found', 'Klijent nije pronađen.', 404);
