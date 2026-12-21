@@ -31,6 +31,7 @@ Paket `@platform/licensing` je u repou kao tarball (`vendor/platform/`), bez pri
 - CI (GitHub-hosted runneri, vendorovani `@platform/licensing`, kako čitati grešku): [docs/ci.md](docs/ci.md)
 - Staging na NAS-u, deploy, rollback, backup i restore: [docs/staging-runbook.md](docs/staging-runbook.md)
 - Plan produkcije (admin.ald1n.com: VPS, TLS, proxy, backup, rotacija ključeva, go-live; samo plan, ništa nije pokrenuto): [docs/production-deploy-plan.md](docs/production-deploy-plan.md)
+- Go-live, redosled prvog dana kao tabela (engleski): [docs/go-live.md](docs/go-live.md)
 
 ## Pokretanje
 
