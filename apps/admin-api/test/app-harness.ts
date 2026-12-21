@@ -63,6 +63,9 @@ export async function createTestApp(
   const app = mod.createNestApplication<NestExpressApplication>({ rawBody: true });
   configureApp(app, opts.trustProxy ?? false, opts.trustCf ?? false);
   await app.init();
+  // Listen once so supertest never owns the server: with no listener it starts one per request and closes it when
+  // that request ends, so concurrent requests race (TypeError: reading 'address'). app.close() in afterAll stops it.
+  await app.listen(0);
   await resetDb(db);
   harnessDb = db;
   return { app, db };

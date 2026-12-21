@@ -29,7 +29,6 @@ describe('credit note concurrency (real Postgres)', () => {
 
   beforeEach(async () => {
     ({ app, db } = await createTestApp());
-    await app.listen(0);
   });
   afterEach(async () => {
     await app.close();
