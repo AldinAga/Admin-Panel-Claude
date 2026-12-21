@@ -185,6 +185,17 @@ describe('owner invites (e2e)', () => {
       expect(r.status).toBe(409);
       expect(r.body.code).toBe('subscription_not_live');
     });
+
+    it('an active subscription whose period has ended gets no invite -> 409 subscription_not_live; a running period does', async () => {
+      const s = await seedSubscription(db, { now: new Date(), status: 'active', periodEndInDays: -3 });
+      const who = await operator('owner');
+      const r = await issue(who, s.subscriptionId);
+      expect([r.status, r.body.code]).toEqual([409, 'subscription_not_live']);
+      expect(await db.select().from(schema.ownerInvite)).toHaveLength(0);
+
+      await db.update(schema.subscription).set({ currentPeriodEnd: new Date(Date.now() + 3_600_000) }).where(eq(schema.subscription.id, s.subscriptionId));
+      expect((await issue(who, s.subscriptionId)).status).toBe(201);
+    });
   });
 
   describe('hosted: GET owner-invite', () => {
@@ -318,6 +329,21 @@ describe('owner invites (e2e)', () => {
       expect(res.body.code).toBe('subscription_not_live');
       expect((await db.select().from(schema.ownerInvite))[0].usedAt).toBeNull();
       expect(await audits('owner_invite.claim')).toHaveLength(0);
+    });
+
+    it('an active subscription whose period has ended -> 409 subscription_not_live, invite unused, no attempt counted; the same code claims once the period is extended', async () => {
+      const s = await seedSubscription(db, { now: new Date() });
+      const token = await tokenFor(s.productId);
+      const issued = await invite(s);
+      await db.update(schema.subscription).set({ currentPeriodEnd: new Date(Date.now() - 3_600_000) }).where(eq(schema.subscription.id, s.subscriptionId));
+      const res = await claim(s, token, { code: issued.code, email: EMAIL }).expect(409);
+      expect(res.body.code).toBe('subscription_not_live');
+      expect((await db.select().from(schema.ownerInvite))[0].usedAt).toBeNull();
+      expect(await attempts()).toBe(0);
+      expect(await audits('owner_invite.claim')).toHaveLength(0);
+
+      await db.update(schema.subscription).set({ currentPeriodEnd: new Date(Date.now() + 3_600_000) }).where(eq(schema.subscription.id, s.subscriptionId));
+      await claim(s, token, { code: issued.code, email: EMAIL }).expect(200);
     });
 
     it('no invite -> 404; missing/ill-typed fields, unknown fields and the removed codeHash -> 422', async () => {
