@@ -3,7 +3,7 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import request from 'supertest';
-import { acceptKeySet, type SignedKeySet } from '@platform/licensing';
+import { acceptKeySet, parseKeySetsResponse, type SignedKeySet } from '@platform/licensing';
 import { eq } from 'drizzle-orm';
 import { Db } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
@@ -106,6 +106,8 @@ describe('signing keys (e2e)', () => {
     expect(res.headers['cache-control']).toBe('public, max-age=300');
     expect(sorted(res.body)).toEqual(['keySets']); // wrapper, no other top-level field
     expect(res.body.keySets).toEqual([sets[1], sets[2]]);
+    // The kit's own parser (0.6.1) must read the real wrapper, as the hub's checkLicense does.
+    expect(parseKeySetsResponse(res.body)).toEqual([sets[1], sets[2]]);
     let trusted = acceptKeySet(sets[0], { issued_at: '2000-01-01T00:00:00.000Z', keys: sets[0].payload.keys });
     for (const s of res.body.keySets as SignedKeySet[]) {
       expectSignedKeySetShape(s);
@@ -131,6 +133,7 @@ describe('signing keys (e2e)', () => {
     expect(g1.headers['cache-control']).toBe('public, max-age=300');
     const first = g1.body as SignedKeySet;
     expectSignedKeySetShape(first); // a single set, not wrapped in { keySets }
+    expect(parseKeySetsResponse(g1.body)).toEqual([first]); // kit parser accepts the bare latest set
     expect(first.key_id).toBe(r1.body.newKeyId);
     const t1 = acceptKeySet(first, { issued_at: '2000-01-01T00:00:00.000Z', keys: first.payload.keys });
     expect(t1.ok).toBe(true);
