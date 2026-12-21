@@ -23,6 +23,8 @@ export type SweepResult = { status: 'disabled' | 'ok'; sent: number; failed: num
 interface Opts {
   sleep?: (ms: number) => Promise<void>;
   pauseMs?: number;
+  // Wall clock for the claim time (tests inject one); `now` stays the sweep's start used for sent_at and the retry times.
+  tick?: () => number;
 }
 
 // Only ids and a reason leave the system: a client name can be a private person's name.
@@ -66,10 +68,16 @@ async function sweep(
   const res: SweepResult = { status: 'ok', sent: 0, failed: 0, gaveUp: 0 };
   let budget = MAX_PER_SWEEP;
   let first = true;
+  const tick = opts.tick ?? Date.now;
+  const started = tick();
 
   // True when the message was delivered. A failure is recorded with its next try, or given up on.
   async function send(key: string, text: string, rec: AlertRecord | undefined, recovery: boolean): Promise<boolean> {
-    if (!(await store.claim(key, now, CLAIM_TTL_MS, repeatHours * HOUR, recovery))) return false;
+    // The claim lasts from the moment it is taken, not from the start of the sweep: earlier sends (and a hanging Telegram) take time.
+    const claimedAt = now + (tick() - started);
+    const episode = recovery && rec?.sentAt != null ? { sentAt: rec.sentAt } : false;
+    if (recovery && !episode) return false;
+    if (!(await store.claim(key, claimedAt, CLAIM_TTL_MS, repeatHours * HOUR, episode))) return false;
     budget--;
     if (!first) await sleep(opts.pauseMs ?? SEND_PAUSE_MS);
     first = false;

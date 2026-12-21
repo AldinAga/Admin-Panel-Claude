@@ -4,7 +4,7 @@ import { Pool } from 'pg';
 import type { Db } from '../db/database.module';
 import { resetDb, setupTestDb } from '../../test/db-harness';
 import { seedInstallation, seedSubscription } from '../../test/license-fixtures';
-import { PgAlertStore } from './alert-store';
+import { AlertRecord, PgAlertStore } from './alert-store';
 import { findStaleInstallations, readWorkerAge, sweepStaleLicenseAlerts, sweepWorkerHeartbeatAlert } from './alerts';
 import { runStaleLicenseAlerts } from './alerts-run';
 import { AlertChannel } from './telegram';
@@ -100,17 +100,55 @@ describe('alerts (real Postgres)', () => {
     expect(await st.claim('stale:z', 5000, 10, 1000, false)).toBe(true);
   });
 
-  it('recovery claim: only once, and never creates a row after the first sweep removed it', async () => {
+  it('recovery claim: needs a delivered problem of the same episode, one holder at a time, never creates a row', async () => {
     const st = new PgAlertStore(db);
     const day = 86_400_000;
-    expect(await st.claim('stale:r', 0, 10, day, true)).toBe(false);
+    const rows = async () => (await pool.query(`select 1 from alert_state where key = 'stale:r'`)).rowCount;
+    expect(await st.claim('stale:r', 0, 10, day, { sentAt: 3 })).toBe(false);
+    expect(await rows()).toBe(0);
+    // A row that exists, is due and has no claim, but whose problem was never delivered (sent_at is NULL).
     await st.claim('stale:r', 1, 10, day, false);
-    expect(await st.claim('stale:r', 2, 10, day, true)).toBe(false);
-    await st.markSent('stale:r', 3);
-    expect(await st.claim('stale:r', 4, 10, day, true)).toBe(true);
+    await st.markFailed('stale:r', 1, 0, false);
+    expect(await st.claim('stale:r', 20, 10, day, { sentAt: 3 })).toBe(false);
+    await st.markSent('stale:r', 50);
+    // sent_at is set, but the caller read another episode.
+    expect(await st.claim('stale:r', 60, 1000, day, { sentAt: 3 })).toBe(false);
+    expect(await st.claim('stale:r', 60, 1000, day, { sentAt: 50 })).toBe(true);
+    // The first recovery claim is still active.
+    expect(await st.claim('stale:r', 70, 1000, day, { sentAt: 50 })).toBe(false);
     await st.remove('stale:r');
-    expect(await st.claim('stale:r', 100, 10, day, true)).toBe(false);
-    expect((await pool.query(`select 1 from alert_state where key = 'stale:r'`)).rowCount).toBe(0);
+    expect(await st.claim('stale:r', 100, 10, day, { sentAt: 50 })).toBe(false);
+    expect(await rows()).toBe(0);
+  });
+
+  it('recovery with a stale read: no second "Oporavljeno", and none for a newer episode of the same key', async () => {
+    const id = await installation({ beatMinutesAgo: 60 * 60 });
+    const key = `stale:${id}`;
+    const opts = { sleep: async () => undefined };
+    const cfg = { repeatHours: 24 };
+    const live = await findStaleInstallations(db, 48);
+    const read = async () => (await new PgAlertStore(db).list('stale:')).map((r) => ({ ...r }));
+    const outdated = (snapshot: AlertRecord[]) => Object.assign(Object.create(new PgAlertStore(db)), { list: async () => snapshot });
+    const chan = (out: string[]): AlertChannel => ({ enabled: true, send: async (t) => void out.push(t) });
+    const first: string[] = [];
+    const late: string[] = [];
+    const again: string[] = [];
+
+    await sweepStaleLicenseAlerts(live, chan(first), new PgAlertStore(db), cfg, 1_000, opts);
+    const episodeOne = await read();
+    expect(episodeOne).toHaveLength(1);
+    await sweepStaleLicenseAlerts([], chan(first), new PgAlertStore(db), cfg, 2_000, opts);
+    expect(first).toEqual([`Upozorenje: instalacija ${id} nije javila licencu 60 h.`, `Oporavljeno: instalacija ${id} ponovo javlja licencu.`]);
+
+    // Read taken before the first recovery: the row is gone, so a second announcement must not happen.
+    await sweepStaleLicenseAlerts([], chan(late), outdated(episodeOne), cfg, 3_000, opts);
+    expect(late).toEqual([]);
+
+    // New outage announced; a sweep still holding the episode-one read must not announce its recovery.
+    await sweepStaleLicenseAlerts(live, chan(again), new PgAlertStore(db), cfg, 4_000, opts);
+    await sweepStaleLicenseAlerts([], chan(late), outdated(episodeOne), cfg, 5_000, opts);
+    expect(late).toEqual([]);
+    expect((await pool.query(`select key, sent_at_ms::text as s from alert_state`)).rows).toEqual([{ key, s: '4000' }]);
   });
 
   it('two sweeps over the same table, the second with an outdated read, send one message', async () => {
@@ -124,7 +162,7 @@ describe('alerts (real Postgres)', () => {
     await sweepStaleLicenseAlerts(live, { enabled: true, send: async (t) => void b.push(t) }, outdated, { repeatHours: 24 }, 2_000, opts);
     expect(a).toHaveLength(1);
     expect(b).toHaveLength(0);
-    expect(id).toBeTruthy();
+    expect(a).toEqual([`Upozorenje: instalacija ${id} nije javila licencu 60 h.`]);
   });
 
   it('the worker job entry point sends through the real store, once, and stays quiet on the next run', async () => {
