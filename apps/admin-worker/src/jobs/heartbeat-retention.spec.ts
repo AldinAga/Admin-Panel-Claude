@@ -28,16 +28,19 @@ describe('rollupAndPruneHeartbeats (real Postgres)', () => {
 
   const run = () => withTransaction(db, (tx) => rollupAndPruneHeartbeats(tx, process.env));
   // received_at is set in SQL, from the database clock, as production does.
-  const beatAt = (id: string, ago: string, version: string, errors: number | null = 0, backup?: string) =>
+  const beatAt = (id: string, ago: string, version: string, errors: number | null = 0, backup?: string, base = sql`now()`) =>
     db.execute(sql`INSERT INTO heartbeat (installation_id, received_at, version, error_count, last_backup_at)
-      VALUES (${id}, now() - ${ago}::interval, ${version}, ${errors}, ${backup ? sql`now() - ${backup}::interval` : null})`);
+      VALUES (${id}, ${base} - ${ago}::interval, ${version}, ${errors}, ${backup ? sql`${base} - ${backup}::interval` : null})`);
+  // Pinned clock: 'hh:mm' UTC on the day 5 days ago, so a test cannot straddle midnight
+  // whatever time the suite runs. The day is inside the 90-day rollup window.
+  const pinned = (hhmm: string) => sql`((((now() AT TIME ZONE 'UTC')::date - 5)::timestamp + ${hhmm}::time) AT TIME ZONE 'UTC')`;
+  const PINNED_DAY = 5;
   const daily = async (id = installationId) =>
     (await db.execute<{ day: string; beats: number; error_count: number; last_version: string; has_backup: boolean }>(sql`
       SELECT day::text AS day, beats, error_count, last_version, last_backup_at IS NOT NULL AS has_backup
       FROM heartbeat_daily WHERE installation_id = ${id} ORDER BY day`)).rows;
   const rawCount = async (id = installationId) =>
     Number((await db.execute<{ n: string }>(sql`SELECT count(*) AS n FROM heartbeat WHERE installation_id = ${id}`)).rows[0].n);
-  const today = async () => (await db.execute<{ d: string }>(sql`SELECT (now() AT TIME ZONE 'UTC')::date::text AS d`)).rows[0].d;
   const dayOffset = async (n: number) => (await db.execute<{ d: string }>(sql`SELECT ((now() AT TIME ZONE 'UTC')::date - ${n}::int)::text AS d`)).rows[0].d;
 
   it('two days of beats give two daily rows with the right beats, error sum and last version', async () => {
@@ -59,33 +62,38 @@ describe('rollupAndPruneHeartbeats (real Postgres)', () => {
   });
 
   it('keeps the latest backup time of the day and treats a null error count as 0', async () => {
-    await beatAt(installationId, '2 minutes', '1.0.0', null, '5 hours');
-    await beatAt(installationId, '1 minute', '1.0.0', 4, '2 hours');
+    const noon = pinned('12:00');
+    await beatAt(installationId, '2 minutes', '1.0.0', null, '5 hours', noon);
+    await beatAt(installationId, '1 minute', '1.0.0', 4, '2 hours', noon);
     await run();
     const rows = await daily();
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ day: await today(), beats: 2, error_count: 4, has_backup: true });
+    expect(rows[0]).toMatchObject({ day: await dayOffset(PINNED_DAY), beats: 2, error_count: 4, has_backup: true });
   });
 
-  it('one installation at the error cap cannot break the rollup for the fleet (sum is clamped to int4)', async () => {
+  // The 2,148 beats span 36 minutes. With a real now() a run in 00:00-00:36 UTC put them on two
+  // days (two rows). The beats are now laid out from a pinned clock and never cross its day start,
+  // so 12:00 and 00:10 UTC both give exactly one row.
+  it.each(['12:00', '00:10'])('one installation at the error cap cannot break the rollup for the fleet (sum is clamped to int4), clock %s UTC', async (hhmm) => {
     // 2,148 beats x 1,000,000 = 2,148,000,000 > int4 max; the old ::int cast threw and rolled everything back.
     await db.execute(sql`INSERT INTO heartbeat (installation_id, received_at, version, error_count)
-      SELECT ${installationId}, now() - (g || ' seconds')::interval, '1.0.0', 1000000 FROM generate_series(1, 2148) g`);
-    await beatAt(otherId, '1 minute', '2.0.0', 3);
+      SELECT ${installationId}, greatest(${pinned(hhmm)} - (g || ' seconds')::interval, ${pinned('00:00')}), '1.0.0', 1000000 FROM generate_series(1, 2148) g`);
+    await beatAt(otherId, '1 minute', '2.0.0', 3, undefined, pinned('12:00'));
     await run();
-    expect(await daily()).toMatchObject([{ beats: 2148, error_count: 2147483647 }]);
+    expect(await daily()).toMatchObject([{ day: await dayOffset(PINNED_DAY), beats: 2148, error_count: 2147483647 }]);
     expect(await daily(otherId)).toMatchObject([{ beats: 1, error_count: 3 }]);
   });
 
   it('a second run changes nothing; a later run picks up beats that arrived since', async () => {
-    await beatAt(installationId, '1 minute', '1.0.0', 1);
+    const noon = pinned('12:00');
+    await beatAt(installationId, '1 minute', '1.0.0', 1, undefined, noon);
     await run();
     const first = await daily();
     await run();
     expect(await daily()).toEqual(first);
-    await beatAt(installationId, '1 second', '1.0.1', 2);
+    await beatAt(installationId, '1 second', '1.0.1', 2, undefined, noon);
     await run();
-    expect(await daily()).toEqual([{ day: await today(), beats: 2, error_count: 3, last_version: '1.0.1', has_backup: false }]);
+    expect(await daily()).toEqual([{ day: await dayOffset(PINNED_DAY), beats: 2, error_count: 3, last_version: '1.0.1', has_backup: false }]);
   });
 
   it('deletes a raw beat 91 days old that HAS its daily row, and keeps the young ones', async () => {
