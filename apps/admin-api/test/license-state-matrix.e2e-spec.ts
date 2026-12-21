@@ -17,6 +17,7 @@ import {
 import { Db } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
 import { hashCode, newActivationCode } from '../src/installations/activation-code';
+import { InstallationApiService } from '../src/installation-api/installation-api.service';
 import { KeysService } from '../src/keys/keys.service';
 import { issueLicense } from '../src/licenses/license-issuer';
 import { hashServiceToken, newServiceToken } from '../src/service-tokens/service-token.guard';
@@ -323,26 +324,28 @@ describe('licence state matrix (e2e)', () => {
     // list their modules although they say suspended/cancelled. Built with a
     // safe_mode product (the issuer keeps modules there), then the product is
     // switched to hard_lock, which is the state of a pre-F3 licence on a hard_lock product.
-    it('backfill: a stored suspended licence that still lists modules of a hard_lock product is re-issued with none', async () => {
+    it.each(['suspended', 'cancelled'] as const)('backfill: a stored %s licence that still lists modules of a hard_lock product is re-issued with none', async (status) => {
       const sd = await seed({ status: 'active', endInDays: 30 });
       await db.update(schema.product).set({ defaultExpiryMode: 'safe_mode' }).where(eq(schema.product.id, sd.productId));
       const inst = await activatedInstallation(db, keys, { seed: sd });
-      await setStatus(sd.subscriptionId, 'suspended');
+      await setStatus(sd.subscriptionId, status);
       await db.transaction((tx) => issueLicense(tx, inst.installationId, keys));
       const [pre] = await licensesOf(inst.installationId).then((r) => r.slice(-1));
-      expect(pre.envelope).toMatchObject({ payload: { revision: 2, subscription_status: 'suspended', modules: MODULES } });
+      expect(pre.envelope).toMatchObject({ payload: { revision: 2, subscription_status: status, modules: MODULES } });
 
       // safe_mode product: the licence keeps its modules by design, so it is not stale.
       expect((await signedCall(inst, { path: '/v1/license' }).expect(200)).body.payload.revision).toBe(2);
 
       await db.update(schema.product).set({ defaultExpiryMode: 'hard_lock' }).where(eq(schema.product.id, sd.productId));
       const fixed = await signedCall(inst, { path: '/v1/license' }).expect(200);
-      expect(fixed.body.payload).toMatchObject({ revision: 3, subscription_status: 'suspended', modules: [], limits: {} });
+      expect(fixed.body.payload).toMatchObject({ revision: 3, subscription_status: status, modules: [], limits: {} });
       expect((await signedCall(inst, { path: '/v1/license' }).expect(200)).body.payload.revision).toBe(3);
       expect(await revisionsOf(inst.installationId)).toEqual([1, 2, 3]);
     });
 
-    it('a revoked installation still gets 403 on GET and heartbeat after a status change, and no licence is issued for it', async () => {
+    // Guard test only: the auth guard refuses a revoked installation before the service runs.
+    // The ordering inside the heartbeat is proven by the next test.
+    it('guard: a revoked installation gets 403 on GET and heartbeat after a status change, and no licence is issued for it', async () => {
       const sd = await seed({ status: 'active', endInDays: 30 });
       const inst = await activatedInstallation(db, keys, { seed: sd });
       await setStatus(sd.subscriptionId, 'suspended');
@@ -351,6 +354,80 @@ describe('licence state matrix (e2e)', () => {
       expect((await signedCall(inst, { path: '/v1/license' })).status).toBe(403);
       expect((await heartbeatOf(inst)).status).toBe(403);
       expect(await revisionsOf(inst.installationId)).toEqual([1]);
+    });
+
+    // Past the guard (revoked between authentication and the write): the beat's UPDATE refuses, and the
+    // re-issue never starts. Moving ensureCurrent before the UPDATE makes the spy below fail.
+    it('heartbeat of an installation revoked after authentication: 403, nothing recorded, no re-issue attempted', async () => {
+      const sd = await seed({ status: 'active', endInDays: 30 });
+      const inst = await activatedInstallation(db, keys, { seed: sd });
+      await setStatus(sd.subscriptionId, 'suspended');
+      const [row] = await db.select().from(schema.installation).where(eq(schema.installation.id, inst.installationId));
+      await db.update(schema.installation).set({ status: 'revoked' }).where(eq(schema.installation.id, inst.installationId));
+      const service = app.get(InstallationApiService);
+      const ensure = jest.spyOn(service as any, 'ensureCurrent');
+
+      await expect(service.heartbeat(row, { version: '1.0.0' })).rejects.toMatchObject({ code: 'installation_revoked' });
+
+      expect(ensure).not.toHaveBeenCalled();
+      expect(await revisionsOf(inst.installationId)).toEqual([1]);
+      expect(await db.select().from(schema.heartbeat).where(eq(schema.heartbeat.installationId, inst.installationId))).toHaveLength(0);
+      const [after] = await db.select().from(schema.installation).where(eq(schema.installation.id, inst.installationId));
+      expect(after.lastHeartbeatAt).toEqual(row.lastHeartbeatAt);
+      expect(after.version).toEqual(row.version);
+    });
+
+    it('an unexpected error while re-issuing: heartbeat still answers 200 (logged by name only), GET stays a 500', async () => {
+      const sd = await seed({ status: 'active', endInDays: 30 });
+      const inst = await activatedInstallation(db, keys, { seed: sd });
+      await setStatus(sd.subscriptionId, 'suspended');
+      const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      jest.spyOn(keys, 'currentSigner').mockRejectedValue(new Error('decrypt failed: SECRET-VALUE'));
+
+      const beat = await heartbeatOf(inst).expect(200);
+      expect(beat.body.latestRevision).toBe(1);
+      expect(beat.headers['x-license-refresh-error']).toBeUndefined();
+      expect(await db.select().from(schema.heartbeat).where(eq(schema.heartbeat.installationId, inst.installationId))).toHaveLength(1);
+      expect(logged).toHaveBeenCalledTimes(1);
+      expect(String(logged.mock.calls[0][0])).toContain('Error');
+      expect(String(logged.mock.calls[0][0])).not.toContain('SECRET-VALUE');
+
+      expect((await signedCall(inst, { path: '/v1/license' })).status).toBe(500);
+      expect(await revisionsOf(inst.installationId)).toEqual([1]);
+    });
+
+    it('GET, heartbeat and GET in parallel after a status change create exactly one new revision (repeated)', async () => {
+      for (let round = 0; round < 3; round++) {
+        await resetDb(db);
+        await keys.rotate(SYSTEM_ACTOR);
+        const sd = await seed({ status: 'active', endInDays: 30 });
+        const inst = await activatedInstallation(db, keys, { seed: sd });
+        await setStatus(sd.subscriptionId, 'suspended');
+        const before = (await licensesOf(inst.installationId)).length;
+        const [g1, hb, g2] = await Promise.all([
+          signedCall(inst, { path: '/v1/license' }),
+          heartbeatOf(inst),
+          signedCall(inst, { path: '/v1/license' }),
+        ]);
+        expect([g1.status, hb.status, g2.status]).toEqual([200, 200, 200]);
+        expect((await licensesOf(inst.installationId)).length).toBe(before + 1);
+        expect(await revisionsOf(inst.installationId)).toEqual([1, 2]);
+      }
+    });
+
+    // A product that keeps working in safe_mode keeps its modules on a lapsed licence: the status change
+    // is re-issued once, and since the licence copies the status, nothing is due again.
+    it('safe_mode product, status changed on a live licence: one re-issue that keeps its modules, repeats issue nothing', async () => {
+      const sd = await seed({ status: 'active', endInDays: 30 });
+      await db.update(schema.product).set({ defaultExpiryMode: 'safe_mode' }).where(eq(schema.product.id, sd.productId));
+      const inst = await activatedInstallation(db, keys, { seed: sd });
+      await setStatus(sd.subscriptionId, 'suspended');
+
+      const first = await signedCall(inst, { path: '/v1/license' }).expect(200);
+      expect(first.body.payload).toMatchObject({ revision: 2, subscription_status: 'suspended', modules: MODULES });
+      for (let n = 0; n < 3; n++) expect((await signedCall(inst, { path: '/v1/license' }).expect(200)).body.payload.revision).toBe(2);
+      expect((await heartbeatOf(inst).expect(200)).body.latestRevision).toBe(2);
+      expect(await revisionsOf(inst.installationId)).toEqual([1, 2]);
     });
 
     it('a lapsed subscription that is paid again gets a fresh licence on the next fetch, and is VALID', async () => {

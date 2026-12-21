@@ -274,7 +274,10 @@ Response `200`, `Cache-Control: no-store`:
   When it is higher than the revision the client holds, call `GET /v1/license`.
   If the subscription's status changed since the last licence, the heartbeat issues
   that licence first (status check only, never the lease check), so the number is
-  already the higher one.
+  already the higher one. If that issuing fails (any error, a business rule or not), the
+  heartbeat still answers `200` with the revision it has, and it does **not** send
+  `X-License-Refresh-Error` (only `GET /v1/license` does): the client gets no signal.
+  The server logs the error name only; the stuck-licence alert and the outbox are what catch it.
 - `releaseChannel` is `stable` or `beta`. Only an operator changes it.
 - `target` is `null` or the same object `GET /v1/releases/target` returns, decided by
   the same rules (next section). A `protocolVersion` sent in this very heartbeat counts.

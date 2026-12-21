@@ -209,8 +209,16 @@ export class InstallationApiService {
     // A subscription that changed status since the last licence gets its new licence now (status only,
     // not the lease check), so the revision below is already the higher one and the client fetches it.
     // After the beat's transaction: a revoked installation was refused above and never gets here.
-    const held = await this.latest(this.db, installation.id);
-    if (held) await this.ensureCurrent(installation.id, held, true);
+    // The beat is already committed and heartbeat never failed because of issuing: an unexpected error
+    // (db down, lock timeout, key decryption) is logged by name only and the normal answer still goes out.
+    // No X-License-Refresh-Error signal here; the alert/outbox path is what catches a stuck re-issue.
+    try {
+      const held = await this.latest(this.db, installation.id);
+      if (held) await this.ensureCurrent(installation.id, held, true);
+    } catch (err) {
+      if (err instanceof DomainError) throw err;
+      logger.error(`Licence re-issue on heartbeat failed for installation ${installation.id}: ${err instanceof Error ? err.name : 'unknown'}`);
+    }
     const [{ latest }] = await this.db
       .select({ latest: max(schema.license.revision) })
       .from(schema.license)
