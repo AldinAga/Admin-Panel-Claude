@@ -26,11 +26,6 @@ describe('signing keys (e2e)', () => {
     process.env.SIGNING_KEYS_DIR = dir;
     process.env.DATABASE_URL = testDatabaseUrl();
     ({ app, db } = await createTestApp());
-    // supertest listens on a port per request and closes the server when the request that opened it
-    // ends. Two concurrent requests (the rotate/revoke test) share it, so the faster one could close
-    // it before the other dispatched: "Cannot read properties of null (reading 'address')". Listening
-    // here keeps supertest from ever owning the server; app.close() in afterAll closes it.
-    await app.listen(0);
   });
   afterAll(async () => {
     await app.close();

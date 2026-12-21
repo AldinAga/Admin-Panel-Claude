@@ -20,9 +20,6 @@ describe('credit notes (e2e)', () => {
 
   beforeEach(async () => {
     ({ app, db } = await createTestApp());
-    // Listen once up front: supertest starts an ephemeral server per request when none listens, and two concurrent
-    // first requests race on server.address() (TypeError: reading 'address').
-    await app.listen(0);
     fin = await who('finance');
   });
   afterEach(async () => {
