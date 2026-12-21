@@ -371,7 +371,7 @@ transaction: when issuing fails, the code is not used up.
 | ------ | ----------------------- | ----------------------------------------------------------------------- |
 | 404    | `activation_code_unknown` | No such code.                                                         |
 | 409    | `activation_code_used`  | The code was used or has expired (one answer for both).                 |
-| 409    | `subscription_not_live` | The subscription is no longer trial or active; the code stays valid.   |
+| 409    | `subscription_not_live` | The subscription is no longer trial or active, or its current period has ended (even while the status still reads `active`); the code is not spent and works once the subscription is live again. |
 | 409    | `installation_not_pending` | The installation was revoked or already activated.                  |
 | 409    | `installation_busy`     | A rare lock conflict with a parallel change; retry.                     |
 | 422    | `invalid_public_key` / `validation_error` / `unknown_field` | The body is invalid.      |

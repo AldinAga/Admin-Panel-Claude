@@ -99,12 +99,11 @@ describe('licence state matrix (e2e)', () => {
       else process.env[name] = v;
     }
   });
-  let warn: jest.SpyInstance;
   beforeEach(async () => {
     await resetDb(db);
     await keys.rotate(SYSTEM_ACTOR);
     // The issuer warns on every licence it issues for an already lapsed period.
-    warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
   });
   afterEach(() => {
     jest.restoreAllMocks();
@@ -268,39 +267,74 @@ describe('licence state matrix (e2e)', () => {
   });
 
   describe('(c) installation request and activation', () => {
-    // The installation module allows trial|active by STATUS only; it does not look
-    // at current_period_end. Until the worker's expiry sweep has moved the row to
-    // past_due, a lapsed "active" subscription still gets installations and
-    // activations. The licence it is given is rated by the verifier, so the
-    // product is not unlocked, but the code is spent and an installation is bound.
+    // F2, closed: creation and activation refuse a subscription whose period has
+    // ended even while its status is still "active" (the worker's expiry sweep has
+    // not moved it to past_due yet). No grace for NEW installations, inside grace
+    // or past it. The licence of an installation that already exists is unchanged
+    // (rows (a) and (b) above).
     it.each([
-      ['inside grace', 'GRACE', -3],
-      ['past grace', 'EXPIRED', -10],
+      ['inside grace', -3],
+      ['past grace', -10],
     ] as const)(
-      'a status=active subscription whose period ended (%s) still gets an installation and activates; the licence is rated %s',
-      async (_label, verdict, endInDays) => {
+      'a status=active subscription whose period ended (%s) gets no installation and no activation: 409 subscription_not_live, the code is not spent',
+      async (_label, endInDays) => {
         const sd = await seed({ status: 'active', endInDays });
         const created = await http()
           .post(`/v1/products/${sd.productKey}/installations`)
           .set(await hostedToken(sd.productId))
           .send({ clientId: sd.clientId, name: 'Gateway' });
-        expect(created.status).toBe(201);
+        expect([created.status, created.body.code]).toEqual([409, 'subscription_not_live']);
+        expect(await db.select().from(schema.installation)).toHaveLength(0);
 
-        const res = await http()
-          .post('/v1/installations/activate')
-          .send({ code: created.body.activationCode, publicKey: generateSigningKeyPair().publicKey });
-        expect(res.status).toBe(200);
+        // A pending installation with a live code, as issued before the period ran out.
+        const [inst] = await db.insert(schema.installation).values({ subscriptionId: sd.subscriptionId, kind: 'on_prem', name: 'Lokal', status: 'pending' }).returning();
+        const code = newActivationCode();
+        await db.insert(schema.activationCode).values({ installationId: inst.id, codeHash: hashCode(code), expiresAt: new Date(Date.now() + DAY) });
 
-        const set = res.body.keySet as SignedKeySet;
+        const res = await http().post('/v1/installations/activate').send({ code, publicKey: generateSigningKeyPair().publicKey });
+        expect([res.status, res.body.code]).toEqual([409, 'subscription_not_live']);
+        const [codeRow] = await db.select().from(schema.activationCode).where(eq(schema.activationCode.installationId, inst.id));
+        expect(codeRow.usedAt).toBeNull();
+        const [row] = await db.select().from(schema.installation).where(eq(schema.installation.id, inst.id));
+        expect(row).toMatchObject({ status: 'pending', publicKey: null });
+        expect(await licensesOf(inst.id)).toHaveLength(0);
+
+        // Renewed: the SAME code now activates, and the licence is VALID.
+        await db
+          .update(schema.subscription)
+          .set({ currentPeriodEnd: new Date(Date.now() + 30 * DAY) })
+          .where(eq(schema.subscription.id, sd.subscriptionId));
+        const ok = await http().post('/v1/installations/activate').send({ code, publicKey: generateSigningKeyPair().publicKey });
+        expect(ok.status).toBe(200);
+        const set = ok.body.keySet as SignedKeySet;
         const trusted: KeySet = { issued_at: set.payload.issued_at, keys: set.payload.keys };
-        const ev = evaluateLicense({ envelope: res.body.license, installationId: res.body.installationId, keySet: trusted, memory: EMPTY_MEMORY, now: new Date() });
-        expect(ev.state).toBe(verdict);
-        expect(res.body.license.payload).toMatchObject({ subscription_status: 'active', modules: MODULES });
-        expect(warn).toHaveBeenCalledWith(expect.stringContaining('issued already expired'));
-        const [row] = await db.select().from(schema.installation).where(eq(schema.installation.id, res.body.installationId));
-        expect(row.status).toBe('active');
+        const ev = evaluateLicense({ envelope: ok.body.license, installationId: ok.body.installationId, keySet: trusted, memory: EMPTY_MEMORY, now: new Date() });
+        expect(ev.state).toBe('VALID');
+        expect(ok.body.license.payload).toMatchObject({ subscription_status: 'active', modules: MODULES });
       },
     );
+
+    it('a running period still gets an installation and activates (boundary: only an ended period is refused)', async () => {
+      const sd = await seedSubscription(db, { now: new Date(), status: 'active', periodEndInDays: 1 / 24 });
+      const created = await http()
+        .post(`/v1/products/${sd.productKey}/installations`)
+        .set(await hostedToken(sd.productId))
+        .send({ clientId: sd.clientId, name: 'Gateway' });
+      expect(created.status).toBe(201);
+      const res = await http().post('/v1/installations/activate').send({ code: created.body.activationCode, publicKey: generateSigningKeyPair().publicKey });
+      expect(res.status).toBe(200);
+    });
+
+    it('an expired code on a lapsed active subscription is activation_code_used, not subscription_not_live', async () => {
+      const sd = await seed({ status: 'active', endInDays: -3 });
+      const [inst] = await db.insert(schema.installation).values({ subscriptionId: sd.subscriptionId, kind: 'on_prem', name: 'Lokal', status: 'pending' }).returning();
+      const code = newActivationCode();
+      await db.insert(schema.activationCode).values({ installationId: inst.id, codeHash: hashCode(code), expiresAt: new Date(Date.now() - 1000) });
+
+      const res = await http().post('/v1/installations/activate').send({ code, publicKey: generateSigningKeyPair().publicKey });
+
+      expect([res.status, res.body.code]).toEqual([409, 'activation_code_used']);
+    });
 
     it('an expired code on a suspended subscription is activation_code_used, not subscription_not_live', async () => {
       const sd = await seed({ status: 'suspended', endInDays: 30 });

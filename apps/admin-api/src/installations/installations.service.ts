@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, count, eq, gt, isNull, ne, sql } from 'drizzle-orm';
+import { and, count, eq, getTableColumns, gt, isNull, ne, sql } from 'drizzle-orm';
 import type { LicenseEnvelope, SignedKeySet } from '@platform/licensing';
 import { AuditService } from '../audit/audit.service';
 import { DomainError, productArchived } from '../common/errors';
@@ -12,6 +12,7 @@ import { Actor } from '../operators/operators.service';
 import { INSTALLATIONS_LIMIT } from '../plans/entitlements';
 import { enqueueOutbox } from '../licenses/outbox';
 import { storedSubscriptionRights } from '../plans/subscription-rights';
+import { periodEnded } from '../subscriptions/period-ended';
 import { CODE_TTL_MS, hashCode, newActivationCode, parsePublicKey } from './activation-code';
 
 export const KINDS = ['on_prem', 'hosted'] as const;
@@ -68,7 +69,7 @@ export class InstallationsService {
         // and our INSERT. FOR UPDATE (not NO KEY UPDATE) so two creations
         // queue on each other as well as behind a subscription edit.
         const [sub] = await tx
-          .select()
+          .select({ ...getTableColumns(schema.subscription), lapsed: periodEnded })
           .from(schema.subscription)
           .where(eq(schema.subscription.id, subscriptionId))
           .for('update');
@@ -77,6 +78,15 @@ export class InstallationsService {
           throw new DomainError(
             'subscription_not_live',
             'Pretplata nije aktivna (probna ili aktivna) i ne može dobiti novu instalaciju.',
+            409,
+          );
+        }
+        // Still `active` but the period has run out (the sweep has not moved it
+        // yet): no new installation, no grace for new ones.
+        if (sub.lapsed) {
+          throw new DomainError(
+            'subscription_not_live',
+            'Period pretplate je istekao i ne može dobiti novu instalaciju.',
             409,
           );
         }
@@ -206,7 +216,7 @@ export class InstallationsService {
       // the claim back, so the code is not burned and works once the
       // subscription is live again.
       const [owner] = await tx
-        .select({ status: schema.subscription.status })
+        .select({ status: schema.subscription.status, lapsed: periodEnded })
         .from(schema.installation)
         .innerJoin(schema.subscription, eq(schema.subscription.id, schema.installation.subscriptionId))
         .where(eq(schema.installation.id, installationId))
@@ -215,6 +225,14 @@ export class InstallationsService {
         throw new DomainError(
           'subscription_not_live',
           'Pretplata nije aktivna (probna ili aktivna) i instalacija se ne može aktivirati.',
+          409,
+        );
+      }
+      // Period ended but the sweep has not yet moved the row off `active`: same refusal.
+      if (owner.lapsed) {
+        throw new DomainError(
+          'subscription_not_live',
+          'Period pretplate je istekao i instalacija se ne može aktivirati.',
           409,
         );
       }
