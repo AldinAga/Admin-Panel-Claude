@@ -5,7 +5,7 @@ import type { Db } from '../db/database.module';
 import { resetDb, setupTestDb } from '../../test/db-harness';
 import { seedInstallation, seedSubscription } from '../../test/license-fixtures';
 import { AlertRecord, PgAlertStore } from './alert-store';
-import { findStaleInstallations, findStuckOutboxEvents, readWorkerAge, stuckOutboxMessage, stuckOutboxRecovered, sweepStaleLicenseAlerts, sweepWorkerHeartbeatAlert } from './alerts';
+import { findStaleInstallations, findStuckOutboxEvents, MAX_STUCK_LISTED, readWorkerAge, stuckOutboxMessage, stuckOutboxRecovered, sweepStaleLicenseAlerts, sweepWorkerHeartbeatAlert } from './alerts';
 import { runStaleLicenseAlerts, runStuckOutboxAlerts } from './alerts-run';
 import { AlertChannel } from './telegram';
 
@@ -210,9 +210,21 @@ describe('alerts (real Postgres)', () => {
       await event(9);
       const ten = await event(10);
       await event(50, true);
-      expect((await findStuckOutboxEvents(db, 10)).map((r) => r.id)).toEqual([ten]);
-      expect(await findStuckOutboxEvents(db, 11)).toEqual([]);
-      expect(await findStuckOutboxEvents(db, 3)).toHaveLength(2);
+      expect((await findStuckOutboxEvents(db, 10)).rows.map((r) => r.id)).toEqual([ten]);
+      expect(await findStuckOutboxEvents(db, 11)).toEqual({ rows: [], total: 0, beyond: [] });
+      expect((await findStuckOutboxEvents(db, 3)).rows).toHaveLength(2);
+    });
+
+    it('lists the oldest MAX_STUCK_LISTED, and reports the count and ids of the rest', async () => {
+      const made: string[] = [];
+      for (let i = 0; i < MAX_STUCK_LISTED + 3; i++) made.push(await event(10));
+      const found = await findStuckOutboxEvents(db, 10);
+      expect(found.rows.map((r) => r.id)).toEqual(made.slice(0, MAX_STUCK_LISTED));
+      expect(found.beyond).toEqual(made.slice(MAX_STUCK_LISTED));
+      expect(found.total).toBe(MAX_STUCK_LISTED + 3);
+      // Exactly at the limit there is no overflow.
+      await db.execute(sql`UPDATE outbox_event SET processed_at = now() WHERE id IN (${sql.join(made.slice(MAX_STUCK_LISTED).map((i) => sql`${i}`), sql`, `)})`);
+      expect(await findStuckOutboxEvents(db, 10)).toMatchObject({ total: MAX_STUCK_LISTED, beyond: [] });
     });
 
     it('the job sends nothing at 9 attempts and exactly one message at 10, none on the next run', async () => {

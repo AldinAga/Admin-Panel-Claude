@@ -4,7 +4,9 @@ import {
   CLAIM_TTL_MS,
   FAILED_RETRY_MS,
   MAX_PER_SWEEP,
+  MAX_STUCK_LISTED,
   SEND_PAUSE_MS,
+  stuckOutboxOverflowMessage,
   staleLicenseMessage,
   stuckOutboxMessage,
   stuckOutboxRecovered,
@@ -230,7 +232,38 @@ describe('stale licence alerts', () => {
 
 describe('stuck outbox alerts', () => {
   const ev = (id: string, attempts = 10) => ({ id, kind: 'subscription.changed', attempts });
-  const stuck = (rows: ReturnType<typeof ev>[], ch: AlertChannel, st: MemoryAlertStore, now: number) => sweepStuckOutboxAlerts(rows, ch, st, cfg, now, opts);
+  const stuck = (rows: ReturnType<typeof ev>[], ch: AlertChannel, st: MemoryAlertStore, now: number) =>
+    sweepStuckOutboxAlerts({ rows, total: rows.length, beyond: [] }, ch, st, cfg, now, opts);
+  // What findStuckOutboxEvents returns when more than MAX_STUCK_LISTED events are stuck: the oldest listed, the rest as ids.
+  const overflowing = (listed: ReturnType<typeof ev>[], beyond: string[]) => ({ rows: listed, total: listed.length + beyond.length, beyond });
+  const ids = (from: number, n: number) => Array.from({ length: n }, (_, i) => `e${from + i}`);
+
+  it('past the limit: one summary "još N zapelih", the listed ones get their own alert, nothing is called recovered', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    const listed = ids(1, MAX_STUCK_LISTED).map((i) => ev(i));
+    const r = await sweepStuckOutboxAlerts(overflowing(listed, ['e11', 'e12', 'e13']), ch, st, cfg, 0, opts);
+    expect(r).toMatchObject({ sent: MAX_STUCK_LISTED + 1, failed: 0 });
+    expect(ch.sent.filter((m) => m.startsWith('Oporavljeno'))).toEqual([]);
+    expect(ch.sent[ch.sent.length - 1]).toBe(stuckOutboxOverflowMessage(3));
+    expect(ch.sent[ch.sent.length - 1]).toContain('3');
+  });
+
+  it('an event that moves past the limit is still stuck: no "oporavljeno" for it, and the summary says how many', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    // Sweep 1: e5..e14 are stuck and all listed.
+    await stuck(ids(5, 10).map((i) => ev(i)), ch, st, 0);
+    ch.sent.length = 0;
+    // Sweep 2: older e1 became stuck too, so e14 falls past the limit (it is still stuck).
+    await sweepStuckOutboxAlerts(overflowing(['e1', ...ids(5, 9)].map((i) => ev(i)), ['e14']), ch, st, cfg, HOUR, opts);
+    expect(ch.sent).toEqual([stuckOutboxMessage('e1', 'subscription.changed', 10), stuckOutboxOverflowMessage(1)]);
+    expect(st.rows.has('outbox:e14')).toBe(true);
+    // Sweep 3: e14 really is processed (not stuck, not beyond): now it is recovered, and the summary ends.
+    ch.sent.length = 0;
+    await stuck(['e1', ...ids(5, 9)].map((i) => ev(i)), ch, st, 2 * HOUR);
+    expect([...ch.sent].sort()).toEqual([stuckOutboxRecovered('e14'), 'Oporavljeno: nema više viška zapelih outbox događaja.'].sort());
+  });
 
   it('sends exactly one message with only the event id, kind and attempts, keyed outbox:<id>', async () => {
     const ch = new FakeChannel();
