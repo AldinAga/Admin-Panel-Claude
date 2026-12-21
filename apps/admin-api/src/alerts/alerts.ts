@@ -11,7 +11,7 @@ const HOUR = 3_600_000;
 // After a failed send the next try waits this long times the number of failures (or what Telegram asked for).
 export const FAILED_RETRY_MS = 10 * 60_000;
 // An alert that failed this many times is given up until the problem clears.
-export const MAX_ATTEMPTS = 5;
+export const MAX_ATTEMPTS = 999;
 // Bounds a first run against a large stale fleet; the rest follow on later sweeps.
 export const MAX_PER_SWEEP = 20;
 // A claim ("sending now") lapses by itself if the process dies mid-send.
