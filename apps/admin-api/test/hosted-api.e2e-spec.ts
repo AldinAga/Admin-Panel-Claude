@@ -6,7 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import request from 'supertest';
-import { findKey, verifyPayloadSignature, type SignedKeySet } from '@platform/licensing';
+import { findKey, verifyPayloadSignature, verifySignedLicenseCheck, type SignedKeySet } from '@platform/licensing';
 import { Db } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
 import { Controller, Get, Module, UseGuards } from '@nestjs/common';
@@ -520,6 +520,83 @@ describe('hosted-service API (e2e)', () => {
         expect(e.body.signed.payload).toMatchObject({ result: 'error', modules: [], error_code: e.body.code });
         expect(typeof e.body.signed.payload.error_code).toBe('string');
         for (const r of [s, n, e]) expect(verifiesAgainst(r.body.signed, set)).toBe(true);
+      });
+
+      // A valid request is never a 500: bad stored data is a signed `error` the hub reads as an outage.
+      it('a stored fractional limit is a 200 signed error, with no modules or limits', async () => {
+        const a = await seedSubscription(db, { now: new Date() });
+        await db.update(schema.plan).set({ limits: { seats: 1.5 } }).where(eq(schema.plan.id, a.planId));
+        const res = await check(await tokenFor(a.productId), { clientId: a.clientId }).expect(200);
+        expect(res.body).toMatchObject({ status: 'error', code: expect.any(String) });
+        expect(res.body.signed.payload).toMatchObject({ result: 'error', error_code: res.body.code, modules: [], limits: {} });
+        expect(verifiesAgainst(res.body.signed, await keySet())).toBe(true);
+      });
+
+      it('a grace so long that its date does not exist is a 200 signed error', async () => {
+        const a = await seedSubscription(db, { now: new Date() });
+        await db.update(schema.product).set({ graceDays: 2_000_000_000 }).where(eq(schema.product.id, a.productId));
+        const res = await check(await tokenFor(a.productId), { clientId: a.clientId }).expect(200);
+        expect(res.body).toMatchObject({ status: 'error', code: 'license_check_invalid' });
+        expect(res.body.signed.payload).toMatchObject({ result: 'error', error_code: 'license_check_invalid', modules: [], limits: {} });
+      });
+
+      // Every subscription state x period position x installation binding: 200, never 500.
+      const lifecycle: Array<[string, number]> = [];
+      for (const status of ['trial', 'active', 'past_due', 'suspended', 'cancelled']) {
+        for (const days of [30, -3, -10]) lifecycle.push([status, days]);
+      }
+      it.each(lifecycle)('%s with the period ending in %i days answers 200 for every installation binding', async (status, days) => {
+        const a = await seedSubscription(db, { now: new Date(), status, periodEndInDays: days });
+        const other = await seedSubscription(db, { now: new Date() });
+        const mine = await seedInstallation(db, a.subscriptionId);
+        const revoked = await seedInstallation(db, a.subscriptionId);
+        await db.update(schema.installation).set({ status: 'revoked' }).where(eq(schema.installation.id, revoked));
+        const foreign = await seedInstallation(db, other.subscriptionId);
+        const t = await tokenFor(a.productId);
+        const set = await keySet();
+        const nonce = 'matrix-nonce_0123456789';
+        for (const installationId of [undefined, mine, revoked, foreign]) {
+          const res = await check(t, { clientId: a.clientId, installationId, nonce });
+          expect([status, days, installationId, res.status]).toEqual([status, days, installationId, 200]);
+          expect(verifiesAgainst(res.body.signed, set)).toBe(true);
+        }
+      });
+
+      // What a hub calls: the kit's own verifier, with the nonce it sent and the key set it trusts.
+      it('the kit\'s verifySignedLicenseCheck accepts every answer kind and binds it to the request', async () => {
+        const nonce = 'hub-nonce_0123456789';
+        const a = await seedSubscription(db, { now: new Date() });
+        const mine = await activatedInstallation(db, keys, { seed: a, withLicense: false });
+        const exp = await seedSubscription(db, { now: new Date() });
+        const end = new Date(Date.now() - 8 * 86_400_000);
+        await db.update(schema.subscription).set({ currentPeriodStart: new Date(end.getTime() - 30 * 86_400_000), currentPeriodEnd: end }).where(eq(schema.subscription.id, exp.subscriptionId));
+        const sus = await seedSubscription(db, { now: new Date(), status: 'suspended' });
+        const drifted = await seedSubscription(db, { now: new Date() });
+        await db.update(schema.plan).set({ modules: ['ghost'] }).where(eq(schema.plan.id, drifted.planId));
+        const set = await keySet();
+        const trusted = { issued_at: set.payload.issued_at, keys: set.payload.keys };
+        const none = '00000000-0000-4000-8000-000000000000';
+        const verdict = (signed: unknown, expected: { product: string; clientId: string; installationId?: string | null; nonce: string }) =>
+          verifySignedLicenseCheck({ signed, keySet: trusted, expected, now: new Date() });
+
+        const cases: Array<[string, Seed, string, string | null, string]> = [
+          ['active', a, a.clientId, mine.installationId, 'active'],
+          ['expired', exp, exp.clientId, null, 'expired'],
+          ['suspended', sus, sus.clientId, null, 'suspended'],
+          ['none', sus, none, null, 'none'],
+          ['error', drifted, drifted.clientId, null, 'error'],
+        ];
+        for (const [what, seed, clientId, installationId, result] of cases) {
+          const res = await check(await tokenFor(seed.productId), { clientId, installationId, nonce }).expect(200);
+          const expected = { product: seed.productKey, clientId, installationId, nonce };
+          const v = verdict(res.body.signed, expected);
+          expect([what, v.ok]).toEqual([what, true]);
+          if (v.ok) expect(v.payload.result).toBe(result);
+          // The same answer is not accepted for another request.
+          expect([what, verdict(res.body.signed, { ...expected, nonce: 'other-nonce_012345678' })]).toEqual([what, { ok: false, reason: 'wrong_nonce' }]);
+          expect([what, verdict(res.body.signed, { ...expected, clientId: '00000000-0000-4000-8000-0000000000ff' })]).toEqual([what, { ok: false, reason: 'wrong_client' }]);
+          expect([what, verdict(res.body.signed, { ...expected, product: 'other_product' })]).toEqual([what, { ok: false, reason: 'wrong_product' }]);
+        }
       });
 
       it('after a key rotation the answer is signed by the new active key', async () => {

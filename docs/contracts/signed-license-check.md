@@ -20,7 +20,7 @@ replayed response) could hand the hub `active` with any modules and limits.
    returns an unsigned `active`.
 5. Tests in `apps/admin-api/test/hosted-api.e2e-spec.ts` (verify, tamper, rotation).
 
-Files: `src/hosted-api/signed-check.ts` (payload type, signer), `hosted-api.service.ts` (`check`),
+Files: `hosted-api.service.ts` (`check`, `licenseCheckPayload`; signing is the kit's `signLicenseCheck`),
 `hosted-api.module.ts` (imports `KeysModule`).
 
 ## Request
@@ -97,9 +97,12 @@ Payload fields are always present; `null` means "does not apply".
 
 Ed25519 over the RFC 8785 canonical JSON of `payload` (UTF-8), base64url without padding. This is
 the scheme of licences and key sets; `verifyPayloadSignature(payload, signature, publicKey)` from
-`@platform/licensing` verifies it. `@platform/licensing` 0.4.0 does not export its generic signer,
-so `signLicenseCheck` in `signed-check.ts` repeats those three lines. If a later package version
-exports one, switch to it.
+`@platform/licensing` verifies it. Since 0.5.1 we sign with the kit's own `signLicenseCheck`, which
+copies the payload and throws a TypeError for any answer a hub would reject (contradictory result,
+modules, limits, dates or error code; a lifetime over 10 minutes). The service catches that
+refusal and answers a signed `error` with code `license_check_invalid` (no modules, no limits, no
+dates), which a hub treats as an outage and holds its state; only the code is logged. A key that
+cannot sign stays a 503, and other failures are not caught. `license-check-payload.spec.ts` pins each of those rules against our payloads.
 
 Signing is done under the shared key-rotation lock that licence issuance uses, so a rotation
 cannot commit between reading the key and stamping `issued_at`.
