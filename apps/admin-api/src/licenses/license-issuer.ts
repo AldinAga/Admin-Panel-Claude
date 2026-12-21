@@ -135,7 +135,8 @@ export async function issueLicense(
       .where(eq(schema.license.installationId, installationId))
       .orderBy(desc(schema.license.revision))
       .limit(1);
-    const p = last?.envelope.payload;
+    const lastEnvelope = last?.envelope as LicenseEnvelope | undefined;
+    const p = lastEnvelope?.payload;
     const fixed = (x: Pick<LicensePayload, (typeof COPY_FIELDS)[number]>) => stableJson(COPY_FIELDS.map((f) => x[f]));
     // A period-bound licence must end where this one would; a lease-bound one must have the same span.
     const periodBound = validUntil.getTime() === sub.currentPeriodEnd.getTime();
@@ -151,7 +152,7 @@ export async function issueLicense(
         : last.validUntil.getTime() - last.issuedAt.getTime() === validUntil.getTime() - at.getTime() &&
           last.validUntil.getTime() - at.getTime() >= (last.validUntil.getTime() - last.issuedAt.getTime()) / 2)
     ) {
-      return { revision: last.revision, envelope: last.envelope };
+      return { revision: last.revision, envelope: lastEnvelope as LicenseEnvelope };
     }
   }
 
