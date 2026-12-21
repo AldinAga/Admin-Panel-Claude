@@ -554,7 +554,7 @@ describe('hosted-service API (e2e)', () => {
           if (v.ok) expect(v.payload.result).toBe(result);
           // The same answer is not accepted for another request.
           expect([what, verdict(res.body.signed, { ...expected, nonce: 'other-nonce_012345678' })]).toEqual([what, { ok: false, reason: 'wrong_nonce' }]);
-          expect([what, verdict(res.body.signed, { ...expected, clientId: none })]).toEqual([what, { ok: false, reason: 'wrong_client' }]);
+          expect([what, verdict(res.body.signed, { ...expected, clientId: '00000000-0000-4000-8000-0000000000ff' })]).toEqual([what, { ok: false, reason: 'wrong_client' }]);
           expect([what, verdict(res.body.signed, { ...expected, product: 'other_product' })]).toEqual([what, { ok: false, reason: 'wrong_product' }]);
         }
       });
