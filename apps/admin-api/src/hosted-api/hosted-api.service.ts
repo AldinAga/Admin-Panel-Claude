@@ -50,6 +50,10 @@ type CheckContext = Parameters<typeof licenseCheckPayload>[1];
 // not infrastructure: the client gets a signed `error` with no modules or limits, which a
 // hub treats as an outage and holds its state. Any other failure (an unreadable key, say)
 // is not caught here. Only the code is logged, never the values.
+// Kit 0.5.2's copyJson throws TypeErrors WITHOUT that prefix ("non-finite number", "not a
+// plain object", "too many nodes"). They are deliberately not caught: limits come from stored
+// JSON (no NaN/Infinity) and evaluate() checks dates before formatting them, so we only build
+// plain JSON. One of them means a bug of ours and must surface as a 500, not be signed away.
 export function signCheck(
   result: LicenseCheck,
   ctx: CheckContext,
