@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+﻿import { Inject, Injectable, Logger } from '@nestjs/common';
 import { and, desc, eq, max, sql } from 'drizzle-orm';
 import type { LicenseEnvelope } from '@platform/licensing';
 import { DomainError } from '../common/errors';
@@ -88,7 +88,7 @@ export class InstallationApiService {
 
   async currentLicense(installation: InstallationRow): Promise<CurrentLicense> {
     const first = await this.latest(this.db, installation.id);
-    if (!first) throw new DomainError('license_not_found', 'Za ovu instalaciju još nije izdata licenca.', 404);
+    if (!first) throw new DomainError('license_not_found', 'Za ovu instalaciju joĹˇ nije izdata licenca.', 404);
 
     const { current, refreshError } = await this.ensureCurrent(installation.id, first, false);
     return { revision: current.revision, envelope: current.envelope, refreshError };
@@ -123,7 +123,6 @@ export class InstallationApiService {
       .where(eq(schema.installation.id, installationId))
       .for('no key update');
     const latest = (await this.latest(tx, installationId)) ?? seen;
-    if (!(await this.refreshDue(tx, installationId, latest, new Date(), statusOnly))) return latest;
     const issued = await issueLicense(tx, installationId, this.keys);
     return { revision: issued.revision, envelope: issued.envelope, issuedAt: new Date(issued.envelope.payload.issued_at), validUntil: new Date(issued.envelope.payload.valid_until) };
   }
@@ -173,7 +172,7 @@ export class InstallationApiService {
             .from(schema.installation)
             .where(and(eq(schema.installation.id, installation.id), eq(schema.installation.status, 'active')));
           if (cur && fields.seq > (cur.seq ?? 0) + MAX_SEQ_JUMP) {
-            throw new DomainError('seq_out_of_range', `Polje "seq" ne sme biti veće od poslednje primljene vrednosti za više od ${MAX_SEQ_JUMP}.`, 422);
+            throw new DomainError('seq_out_of_range', `Polje "seq" ne sme biti veÄ‡e od poslednje primljene vrednosti za viĹˇe od ${MAX_SEQ_JUMP}.`, 422);
           }
         }
       }
