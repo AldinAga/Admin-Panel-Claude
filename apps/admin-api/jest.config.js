@@ -6,7 +6,6 @@ module.exports = {
   moduleFileExtensions: ['js', 'json', 'ts'],
   transform: { '^.+\\.ts$': 'ts-jest' },
   testEnvironment: 'node',
-  setupFiles: ['<rootDir>/jest.setup.js'],
   // DB specs share one Postgres database; parallel workers would truncate
   // each other's rows.
   maxWorkers: 1,
