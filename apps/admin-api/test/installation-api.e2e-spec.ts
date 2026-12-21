@@ -386,6 +386,64 @@ describe('installation API (e2e)', () => {
       }
     });
 
+    // Boundaries 0/1: the first failure of a status refresh is always retried (a suspend must not wait),
+    // the second in a row opens the 60 s pause, a new subscription status ends it. Mutations this kills:
+    // pausing after one failure (call 2 would be held), never pausing (call 3 would open a transaction),
+    // ignoring the status in the key (the cancel would be held).
+    it('a status refresh that keeps failing is paused for a minute only after its second failure, and a new status ends the pause', async () => {
+      const i = await inst({ remainingDays: 20 });
+      const service = app.get(InstallationApiService);
+      const row = { id: i.installationId } as InstallationRow;
+      const tx = jest.spyOn(app.get<Db>(DB), 'transaction');
+      let t = Date.now();
+      jest.spyOn(Date, 'now').mockImplementation(() => t);
+      const setStatus = (status: string) => db.update(schema.subscription).set({ status }).where(eq(schema.subscription.id, i.subscriptionId));
+      try {
+        await db.update(schema.signingKey).set({ status: 'retired' });
+        await setStatus('suspended');
+        expect((await service.currentLicense(row)).refreshError).toBe('no_signing_key');
+        expect(tx).toHaveBeenCalledTimes(1);
+
+        t += 1; // the first failure is always retried
+        expect((await service.currentLicense(row)).refreshError).toBe('no_signing_key');
+        expect(tx).toHaveBeenCalledTimes(2);
+
+        t += 1; // second failure in a row: held, same licence and code come back at once
+        const held = await service.currentLicense(row);
+        expect(held.refreshError).toBe('no_signing_key');
+        expect(held.revision).toBe(1);
+        expect(tx).toHaveBeenCalledTimes(2);
+        t += 59_998; // 59 999 ms after the last attempt
+        await service.currentLicense(row);
+        expect(tx).toHaveBeenCalledTimes(2);
+
+        t += 1; // exactly 60 s: retried
+        await service.currentLicense(row);
+        expect(tx).toHaveBeenCalledTimes(3);
+
+        // A different subscription status is a new situation: attempted at once, inside the pause.
+        await setStatus('cancelled');
+        await service.currentLicense(row);
+        expect(tx).toHaveBeenCalledTimes(4);
+
+        // A success clears everything: with a key again, the lapsed licence is issued.
+        await keys.rotate(SYSTEM_ACTOR);
+        t += 1;
+        const issued = await service.currentLicense(row);
+        expect(issued.refreshError).toBeUndefined();
+        expect(issued.envelope.payload.subscription_status).toBe('cancelled');
+        expect((service as unknown as { failedAt: Map<string, unknown> }).failedAt.has(i.installationId)).toBe(false);
+      } finally {
+        jest.restoreAllMocks();
+      }
+    });
+
+    it('the failure memory stays bounded', () => {
+      const service = app.get(InstallationApiService) as unknown as { failedAt: Map<string, unknown>; markFailed: (id: string, code: string, reason: 'status' | 'lease', subStatus: string) => void };
+      for (let n = 0; n < 10_050; n++) service.markFailed(`inst-${n}`, 'no_signing_key', 'status', 'suspended');
+      expect(service.failedAt.size).toBeLessThanOrEqual(10_000);
+    });
+
     it.each([
       ['a revision conflict', new DomainError('license_revision_conflict', 'conflict', 409), 'license_revision_conflict'],
       ['an unexpected error', new Error('db down'), undefined],

@@ -182,7 +182,8 @@ It never returns another installation's licence.
   `hard_lock` product that still lists modules (signed before the lapsed-licence
   rule below) is replaced the same way. If that issue fails, the old licence comes
   back with `X-License-Refresh-Error` (see below). A status change is never held back
-  by the 60-second pause described under "Honest failure".
+  by a lease failure, and is paused for 60 seconds only after repeated failures of
+  the same kind, as described under "Honest failure".
 - **Lapsed licences carry no rights.** A licence issued for a `suspended` or
   `cancelled` subscription, or after the subscription's grace has ended, has
   `modules: []` and `limits: {}` unless the product's expiry mode (a per-product
@@ -200,7 +201,11 @@ It never returns another installation's licence.
   Compare `payload.revision` to know whether you got a new one. After a failed
   lease renewal (the clock, not a status change) the server does not try again for
   that installation for 60 seconds (per process, in memory): within that minute the
-  same licence and the same error code come back at once. A revision conflict, a
+  same licence and the same error code come back at once. A failed status renewal
+  (for example `no_signing_key` while suspending) is always retried once; only after
+  it failed twice in a row with the same code for the same subscription status are
+  further calls held back for 60 seconds. A new subscription status, or any success,
+  ends the pause at once, so an actual suspend or cancel is never delayed. A revision conflict, a
   database error or any other unexpected failure is not remembered; an unexpected
   failure is still a `500`.
 - **Caching.** `ETag: "<revision>"` and `Cache-Control: private, no-cache`. Send
