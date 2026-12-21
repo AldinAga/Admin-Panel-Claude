@@ -12,9 +12,11 @@ import type { TargetView } from '../releases/releases.service';
 import { parseHeartbeat } from './heartbeat-input';
 import type { InstallationRow } from './installation-auth.guard';
 
-// Subscription states that still earn a fresh lease. suspended and cancelled
-// get their last licence back unchanged (their end is already in it).
+// Subscription states that still earn a fresh lease by the clock. suspended and
+// cancelled never do; they are re-issued only when the stored licence disagrees
+// with the subscription (see refreshDue).
 const REFRESHABLE_STATUSES = ['trial', 'active', 'past_due'];
+const LAPSED_STATUSES = ['suspended', 'cancelled'];
 // Largest step a heartbeat seq may take above the stored one (poisoning guard, docs/installation-api.md).
 const MAX_SEQ_JUMP = 1_000_000;
 
@@ -53,17 +55,29 @@ export class InstallationApiService {
   // the paid period would otherwise be re-issued, identical, on every call. A
   // period that is extended later reaches the installation through the
   // subscription.changed outbox event.
-  private async refreshDue(exec: Reader, installationId: string, current: { issuedAt: Date; validUntil: Date }, now: Date): Promise<boolean> {
+  //
+  // Before any of that: a licence whose status differs from the subscription's is
+  // stale and is re-issued at once (suspended or cancelled after the last issue,
+  // or paid again after a lapse), without waiting for the outbox worker. Loop-safe:
+  // the issued payload copies the status. A stored suspended/cancelled licence of a
+  // hard_lock product that still lists modules (signed before F3) is stale too; the
+  // re-issue lists none. statusOnly (the heartbeat) skips the lease check.
+  private async refreshDue(exec: Reader, installationId: string, current: { envelope: LicenseEnvelope; issuedAt: Date; validUntil: Date }, now: Date, statusOnly = false): Promise<boolean> {
     const [row] = await exec
       .select({
         status: schema.subscription.status,
         periodEnd: schema.subscription.currentPeriodEnd,
+        expiryMode: schema.product.defaultExpiryMode,
       })
       .from(schema.installation)
       .innerJoin(schema.subscription, eq(schema.subscription.id, schema.installation.subscriptionId))
       .innerJoin(schema.product, eq(schema.product.id, schema.subscription.productId))
       .where(eq(schema.installation.id, installationId));
-    if (!row || !REFRESHABLE_STATUSES.includes(row.status)) return false;
+    if (!row) return false;
+    const stored = current.envelope.payload;
+    if (row.status !== stored.subscription_status) return true;
+    if (LAPSED_STATUSES.includes(row.status)) return row.expiryMode !== 'safe_mode' && (stored.modules ?? []).length > 0;
+    if (statusOnly || !REFRESHABLE_STATUSES.includes(row.status)) return false;
     const { issuedAt, validUntil } = current;
     if (validUntil.getTime() >= row.periodEnd.getTime()) return false;
     // The licence's own span, not the product's lease_days: the issuer shortens
@@ -76,27 +90,32 @@ export class InstallationApiService {
     const first = await this.latest(this.db, installation.id);
     if (!first) throw new DomainError('license_not_found', 'Za ovu instalaciju još nije izdata licenca.', 404);
 
-    let current = first;
-    let refreshError: string | undefined;
-    if (await this.refreshDue(this.db, installation.id, first, new Date())) {
-      try {
-        current = await withTransaction(this.db, (tx) => this.refresh(tx, installation.id, first));
-      } catch (err) {
-        // Honest degradation: the installation keeps working on the licence it
-        // has and is told why it did not get a new one. Anything that is not a
-        // business-rule failure is a bug and stays a 500.
-        if (!(err instanceof DomainError)) throw err;
-        refreshError = err.code;
-        logger.warn(`Licence refresh for installation ${installation.id} failed: ${err.code}`);
-      }
-    }
+    const { current, refreshError } = await this.ensureCurrent(installation.id, first, false);
     return { revision: current.revision, envelope: current.envelope, refreshError };
+  }
+
+  private async ensureCurrent<L extends { revision: number; envelope: LicenseEnvelope; issuedAt: Date; validUntil: Date }>(
+    installationId: string,
+    first: L,
+    statusOnly: boolean,
+  ): Promise<{ current: L; refreshError?: string }> {
+    if (!(await this.refreshDue(this.db, installationId, first, new Date(), statusOnly))) return { current: first };
+    try {
+      return { current: (await withTransaction(this.db, (tx) => this.refresh(tx, installationId, first, statusOnly))) as L };
+    } catch (err) {
+      // Honest degradation: the installation keeps working on the licence it
+      // has and is told why it did not get a new one. Anything that is not a
+      // business-rule failure is a bug and stays a 500.
+      if (!(err instanceof DomainError)) throw err;
+      logger.warn(`Licence refresh for installation ${installationId} failed: ${err.code}`);
+      return { current: first, refreshError: err.code };
+    }
   }
 
   // Claim, don't check-then-write: the installation row is locked (in the same
   // order issueLicense uses) and the need is re-checked under that lock, so
   // parallel requests at the threshold produce ONE new revision, not one each.
-  private async refresh(tx: Tx, installationId: string, seen: { revision: number; envelope: LicenseEnvelope; issuedAt: Date; validUntil: Date }) {
+  private async refresh(tx: Tx, installationId: string, seen: { revision: number; envelope: LicenseEnvelope; issuedAt: Date; validUntil: Date }, statusOnly: boolean) {
     await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(${KEY_ROTATION_LOCK})`);
     await tx
       .select({ id: schema.installation.id })
@@ -104,7 +123,7 @@ export class InstallationApiService {
       .where(eq(schema.installation.id, installationId))
       .for('no key update');
     const latest = (await this.latest(tx, installationId)) ?? seen;
-    if (!(await this.refreshDue(tx, installationId, latest, new Date()))) return latest;
+    if (!(await this.refreshDue(tx, installationId, latest, new Date(), statusOnly))) return latest;
     const issued = await issueLicense(tx, installationId, this.keys);
     return { revision: issued.revision, envelope: issued.envelope, issuedAt: new Date(issued.envelope.payload.issued_at), validUntil: new Date(issued.envelope.payload.valid_until) };
   }
@@ -126,7 +145,7 @@ export class InstallationApiService {
   async heartbeat(installation: InstallationRow, body: unknown): Promise<{ serverTime: string; latestRevision: number | null; releaseChannel: string; target: TargetView | null; metricsDropped: number }> {
     const { fields, metrics, dropped } = parseHeartbeat(body, await this.metricTypes(installation));
 
-    const latest = await withTransaction(this.db, async (tx) => {
+    await withTransaction(this.db, async (tx) => {
       // The UPDATE is the guard: an installation revoked after authentication
       // but before this write is refused (and nothing is recorded), not stored
       // as alive. Fields that were not sent keep their column (undefined is
@@ -185,13 +204,17 @@ export class InstallationApiService {
         metrics,
         metricsDropped: dropped,
       });
-
-      const [{ latest: revision }] = await tx
-        .select({ latest: max(schema.license.revision) })
-        .from(schema.license)
-        .where(eq(schema.license.installationId, installation.id));
-      return revision;
     });
+
+    // A subscription that changed status since the last licence gets its new licence now (status only,
+    // not the lease check), so the revision below is already the higher one and the client fetches it.
+    // After the beat's transaction: a revoked installation was refused above and never gets here.
+    const held = await this.latest(this.db, installation.id);
+    if (held) await this.ensureCurrent(installation.id, held, true);
+    const [{ latest }] = await this.db
+      .select({ latest: max(schema.license.revision) })
+      .from(schema.license)
+      .where(eq(schema.license.installationId, installation.id));
     return {
       serverTime: new Date().toISOString(),
       latestRevision: latest ?? null,

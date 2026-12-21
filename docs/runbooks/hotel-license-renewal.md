@@ -79,7 +79,7 @@ Tačne brojeve limita zadaje vlasnik. Ako plan ili pretplata nemaju neki modul i
 2. Isto stanje u panelu: `GET /admin/v1/subscriptions/<id>` (ili stranica pretplate) pokazuje `status: active` i novi period.
 3. Hotel hub vidi `active`: u logu hub-a se vidi uspešan poziv ka centralnom adminu, a hotel više ne prikazuje zaključan ekran (hard-lock skinut). Hub proverava u svom ritmu; ako ekran ostaje, sačekati
    jedan ciklus provere pre bilo kakve druge akcije. Restart hub-a samo uz odobrenje vlasnika.
-4. Instalacija u hotelu: nova licenca stiže pri sledećem `GET /v1/license`/heartbeat-u (osvežava se kad joj ostane manje od pola trajanja ili kad se revizija promeni).
+4. Instalacija u hotelu: nova licenca stiže pri sledećem `GET /v1/license` (ne preko heartbeat-a). Server je izda odmah kad se status pretplate razlikuje od statusa u čuvanoj licenci, a inače kad joj ostane manje od pola trajanja. Heartbeat samo vrati veći `latestRevision` i time pokaže da treba pozvati `GET /v1/license`.
 
 ## Ako ne uspe
 
