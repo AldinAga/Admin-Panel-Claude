@@ -423,3 +423,18 @@ affected and keep working through grace. To get a new installation or activation
 again, the client has to pay (the renewed period lifts the refusal) or support has to
 extend the period. A refused activation does not spend the code, and a refused owner-invite
 claim does not count a failed attempt.
+
+The order of the checks is not the same in both flows. Activation claims the code first
+and reads the subscription after it, so a used or expired code answers
+`activation_code_used` even on a lapsed subscription. The owner invite reads the
+subscription period first and the code after it, so a lapsed subscription answers
+`subscription_not_live` whatever the code. Both refusals spend nothing.
+
+### Lapsed installations
+
+Decision, 21.12.2026: `POST /v1/heartbeat` and `GET /v1/license` answer 200 for an
+installation whose subscription is suspended, cancelled or expired. Only a revoked
+installation gets 403 `installation_revoked`. A heartbeat is telemetry and liveness, so
+refusing it would blind the fleet view exactly when an operator needs it. The status
+travels in the licence (`subscription_status`, empty `modules` and `limits` for
+`hard_lock` products), and the verifier on the installation locks access from there.

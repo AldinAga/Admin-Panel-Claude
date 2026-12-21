@@ -80,6 +80,9 @@ export async function issueLicense(
   const requested = now ?? new Date();
   const at = requested.getTime() < signer.activeFrom.getTime() ? signer.activeFrom : requested;
 
+  // Not an error: an existing installation may legitimately be re-issued after its period ended
+  // (status change, outbox). Activation, which must not start a lapsed installation, refuses
+  // before this point and passes the instant it checked as `now` (installations.service.ts).
   if (sub.currentPeriodEnd.getTime() <= at.getTime()) {
     logger.warn(`Subscription ${sub.id}: period already ended at ${sub.currentPeriodEnd.toISOString()}; licence for installation ${installationId} is issued already expired`);
   }

@@ -92,6 +92,8 @@ export class InstallationAuthGuard implements CanActivate {
     });
     if (!valid) return fail('bad signature', installationId);
 
+    // Decision F4 (21.12.2026): 403 is for a revoked installation only; a suspended, cancelled or
+    // expired subscription still gets 200 and carries its status in the licence.
     if (installation.status === 'revoked') throw revoked();
 
     const claimed = await this.db
