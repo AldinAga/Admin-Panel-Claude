@@ -1,0 +1,92 @@
+# Licence state matrix
+
+What every consumer of a licence gets for one subscription in each state. Each
+cell names the test that proves it (key below); a cell marked **not covered** has
+no test yet. Time is moved by writing `current_period_end` directly, never by
+waiting. Product defaults used throughout: grace 7 days, expiry mode `hard_lock`.
+
+Consumers:
+
+- **Check**: `POST /v1/licenses/check` (hosted services, service token). Answer = legacy unsigned fields plus `signed`, an envelope signed by the active key.
+- **GET licence**: `GET /v1/license` (an installation, signed request). Returns the licence document; the verifier (`evaluateLicense`) and the access resolver decide what the product may do.
+- **Heartbeat**: `POST /v1/heartbeat`.
+- **Activation**: `POST /v1/products/:key/installations` (hosted request) or `POST /admin/v1/subscriptions/:id/installations` (operator), then `POST /v1/installations/activate`.
+- **Issuance**: `issueLicense`, called by activation, by `GET /v1/license` when a lease is due, and by the outbox worker on `subscription.changed`.
+
+"Verifier" columns are what `evaluateLicense` says at the time of the request; "locked" means the `hard_lock` resolver refuses the licensed module (`expired_hard_lock`).
+
+## The matrix
+
+| State (subscription) | Check (HTTP / result / modules+limits / signed) | GET licence (HTTP / document / verifier) | Heartbeat | Activation (create + activate) | Issuance (issuer, outbox) |
+|---|---|---|---|---|---|
+| **active**, period running | 200 / `active`, `subscription_status: active` / modules `kds,pos`, limits `installations:1, sms:100` / signed, verifies. T1 | 200 / revision 1, modules present / VALID, not locked. T2 | 200, `latestRevision` 1. T2 | create 201, activate 200, licence VALID. T3 | issued; outbox renews it. T4, T5 |
+| **trial**, period running | 200 / `active`, `subscription_status: trial` / modules and limits / signed. T1 | 200 / as active / VALID. T2 | 200. T2 | create 201 and activate 200. T6 | issued, status copied. T7 |
+| **active, period ended, inside grace** | 200 / `active` (dates `current_period_end`, `grace_until` reported) / modules and limits / signed. T1, T8 | 200 / not re-issued (licence already ends at period end), modules present / GRACE, still allowed (`grace`). T2 | 200. T2 | create **201**, activate **200**, licence GRACE (finding F1). T9 | issued **already lapsed**, warning logged, not refused. T9, T2 |
+| **past_due, inside grace** | 200 / `active`, `subscription_status: past_due` / modules and limits / signed. T1, T10 | 200 / modules present / GRACE, allowed. T2 | 200. T2 | create 409 `subscription_not_live`; activate 409 `subscription_not_live`, code not spent. T12, T13 | issued, status copied. T7 |
+| **past_due or active, past grace** | 200 / `expired`, `subscription_status: null` / modules `[]`, limits `{}` / signed, dates reported. T1, T14 | 200 / last licence, modules still in the document (F2) / EXPIRED, **locked**. T2 | 200. T2 | past_due: as above, 409. status `active` past grace: create **201**, activate **200**, licence EXPIRED (F1). T9, T12, T13 | issued already expired (worker: past_due; issuer: warning). T9, T15 |
+| **lapsed, then paid again** | not covered (the hosted answer follows the row, see the `active` row) | next GET issues revision 2 / VALID. T16 | 200 | not applicable | refresh issues the new revision. T16 |
+| **suspended** | 200 / `suspended` (also when the period is lapsed) / modules `[]`, limits `{}` / signed, no dates. T1, T17, T18 | 200 / last licence is returned, **no new revision**, modules present, `subscription_status: suspended` / EXPIRED, **locked**, even with a running period. T2, T19 | 200. T2 | create 409 `subscription_not_live`; activate 409 `subscription_not_live`. T12, T13 | issued, status copied (verifier EXPIRED). T20, T15 |
+| **cancelled** | 200 / `none` (the same answer as a client that never subscribed) / modules `[]`, limits `{}` / signed. T1, T21 | 200 / last licence, no new revision / EXPIRED, **locked**. T2, T19 | 200. T2 | create 409; activate 409. T12, T13 | issued, status copied. T20, T15 |
+| **revoked installation** | 200 / `none` for a revoked installation id, whatever the subscription state / `[]` / signed. T17, T22 | **403 `installation_revoked`**, no licence. 401 for a bad signature. T23 | **403**, nothing stored. T24 | pending installation revoked: activate 409 `installation_not_pending`. T25 | `issueLicense` refuses: 409 `installation_not_active`. Outbox skips it. T26, T27 |
+| **no subscription** (unknown client, or only another product) | 200 / `none` / `[]` / signed. T28 | not applicable: an installation always belongs to a subscription | not applicable | hosted request: 404 `client_not_found`. T29 | not applicable |
+| **activation code**: used, expired, unknown | n/a | n/a | n/a | used or expired: 409 `activation_code_used` (same body, whatever the subscription state); unknown: 404 `activation_code_unknown`. T30, T31, T32 | none issued |
+
+## Findings
+
+**F1. A lapsed subscription whose status is still `active` gets installations and activations.** Installation creation and activation check the status allow-list (`trial`, `active`) and never `current_period_end`. Until the expiry sweep (`apps/admin-worker/src/jobs/subscription-expiry.ts`) moves the row to `past_due`, a hosted request gives a 201 and an activation code, and the activation returns 200 with a licence that is already GRACE or EXPIRED. The product is not unlocked (the verifier locks it, the issuer logs a warning), but the code is spent and an installation slot is bound. Pinned by T9. Production code is unchanged; whether creation and activation should also look at the period end is an owner decision.
+
+**F2. The licence document of a suspended, cancelled or expired subscription still lists its modules and limits.** Only the verifier state (`EXPIRED`) and the expiry mode deny access. A consumer that reads `payload.modules` without `evaluateLicense` would grant everything. The hosted check, in contrast, answers `modules: []`. T2 asserts both halves (modules present, verifier EXPIRED, access refused).
+
+**F3. `GET /v1/license` and the heartbeat never refuse a suspended, cancelled or lapsed installation.** Both answer 200; only a revoked installation gets 403. This is designed (the installation keeps the last licence and the verifier locks it) and is pinned by T2.
+
+**F4. `past_due` is treated differently by the consumers.** Inside grace the hosted check says `active` and the licence is GRACE (allowed), but creating an installation or activating a code is refused with 409. Looks intentional (nothing new for a customer who owes money), noted so it stays a decision.
+
+**F5. On the hosted check, `cancelled` and "never subscribed" are the same answer (`none`), and an `expired` answer has `subscription_status: null`** even though the row says `past_due` or `active`. Informational.
+
+## Not covered
+
+- Exact boundary instants (now equal to `valid_until`, `grace_until` or the check's `Date.now() > graceUntil`): the code reads the system clock and there is no injected clock, so the specs use periods safely on one side.
+- The expiry sweep moving a row to `past_due` / `suspended` and the next API answer, end to end (the sweep has its own spec in `apps/admin-worker/src/jobs/subscription-expiry.spec.ts`; the API specs set the status directly).
+- `safe_mode` products per state (the expiry-mode behaviour is proven once in `license-issuance-contract.e2e-spec.ts`, `after expiry a %s licence resolves to ...`).
+- `If-None-Match` / 304 for a lapsed, suspended or cancelled installation; `clock_rollback` on the installation side.
+- Several installations on one subscription across states; signing-key rotation per state.
+- The hosted check for a drifted catalogue (`error`) combined with a lapsed period.
+
+## Test key
+
+Files are in `apps/admin-api/test/` unless noted. `M` = `license-state-matrix.e2e-spec.ts`, added with this matrix. `A` = `activation.e2e-spec.ts`, `H` = `hosted-api.e2e-spec.ts`, `HC` = `hosted-children.e2e-spec.ts`, `I` = `installation-api.e2e-spec.ts`, `HB` = `heartbeat.e2e-spec.ts`.
+
+| Id | File and test name |
+|---|---|
+| T1 | M, `(a) POST /v1/licenses/check, hosted service` > `hosted check: <state>` (active, trial, active period ended inside grace, past_due inside grace, past_due past grace, active past grace, suspended running, suspended past grace, cancelled) |
+| T2 | M, `(b) installation API: GET /v1/license and POST /v1/heartbeat` > `installation API: <state>` (same nine states; checks 200, revision 1, `subscription_status`, modules, verifier state, resolver outcome, no new licence row, heartbeat 200 with `latestRevision` 1) |
+| T3 | A, `activates with the code, binds the key, and returns a licence a verifier rates VALID with the returned key set`; HC, `creates an on_prem installation on the client's live subscription and shows the code once` |
+| T4 | `license-issuance-contract.e2e-spec.ts`, `is VALID inside valid_until and carries exactly the paid modules and limits` |
+| T5 | `apps/admin-worker/src/process-outbox.spec.ts`, `a subscription.changed event for a ... subscription (period end ... days) still issues a licence; a verifier rates it ...` (running period, active row) |
+| T6 | A, `a trial subscription is live`, `a trial subscription activates` |
+| T7 | `apps/admin-api/src/licenses/license-issuer.spec.ts`, `copies a %s status as-is and still follows the dates` (trial, past_due) |
+| T8 | H, `period ended but still inside grace (7 d, product default): still active, dates reported` |
+| T9 | M, `(c) installation request and activation` > `a status=active subscription whose period ended (%s) still gets an installation and activates; the licence is rated %s` (inside grace, past grace) |
+| T10 | H, `trial and past_due are active, suspended is suspended, cancelled is none` |
+| T11 | I, `a %s subscription is refreshed` (trial, active, past_due: a due lease is renewed) |
+| T12 | A, `a %s subscription gets no installation: 409 subscription_not_live` (past_due, suspended, cancelled); HC, `a suspended or past_due subscription -> 409 subscription_not_live; a cancelled-only client has no live subscription -> 409 too` |
+| T13 | A, `a subscription that became %s after the code was issued refuses activation: 409 subscription_not_live, nothing spent or written` |
+| T14 | H, `a %s subscription past period end + grace is expired with no modules or limits, and the dates` (trial, active, past_due); H, `an expired answer is signed and verifies, with no modules and the dates` |
+| T15 | process-outbox.spec.ts (as T5), rows past_due past grace, suspended, cancelled |
+| T16 | M, `(b) installation API ...` > `a lapsed subscription that is paid again gets a fresh licence on the next fetch, and is VALID` |
+| T17 | M, `(a) ...` > `a suspended subscription answers suspended for its live installation, and none for a revoked one` |
+| T18 | H, `an expired period does not hide behind suspended: suspended still answers suspended` |
+| T19 | I, `a %s subscription is NOT refreshed: the last licence comes back, nothing issued` (suspended, cancelled) |
+| T20 | license-issuer.spec.ts, `copies a %s subscription status, which the verifier reads as EXPIRED` (suspended, cancelled) |
+| T21 | H, `trial and past_due are active, suspended is suspended, cancelled is none` |
+| T22 | H, `binds an installation of this client, and answers none for anyone else's` (revoked part) |
+| T23 | I, `a revoked installation with a valid signature is 403 installation_revoked`; `a revoked installation with a bad signature is 401, not 403 (status is not disclosed to a forger)` |
+| T24 | I, `a revoked installation cannot send a heartbeat`; HB, `a revoked installation gets 403 and writes no row; another installation's row stays` |
+| T25 | A, `an installation revoked while pending cannot be activated: 409 installation_not_pending, code and row unchanged` |
+| T26 | license-issuer.spec.ts, `refuses a %s installation with 409 and writes nothing` (pending, revoked) |
+| T27 | process-outbox.spec.ts, `reissues a licence for every ACTIVE installation of the subscription, and only those` |
+| T28 | H, `a client with only another product's subscription -> none, never that product's data` |
+| T29 | HC, `a client with only another product's subscription -> 404 client_not_found and nothing is created` |
+| T30 | A, `a second attempt with the same code is 409 activation_code_used and changes nothing` |
+| T31 | A, `an expired code is the same 409 with the same message as a used one, and its installation stays pending`; M, `an expired code on a suspended subscription is activation_code_used, not subscription_not_live` |
+| T32 | A, `an unknown code is 404 activation_code_unknown` |
