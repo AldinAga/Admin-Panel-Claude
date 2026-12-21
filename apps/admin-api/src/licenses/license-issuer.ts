@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { eq, sql } from 'drizzle-orm';
+import { desc, eq, sql } from 'drizzle-orm';
 import { signLicense, type LicenseEnvelope, type LicensePayload, type Signer } from '@platform/licensing';
 import { DomainError } from '../common/errors';
 import { isUniqueViolationOn } from '../common/validation';
@@ -17,6 +17,20 @@ const MAX_REVISION_ATTEMPTS = 3;
 const REVISION_CONSTRAINT = 'license_installation_id_revision_key';
 
 const logger = new Logger('LicenseIssuer');
+
+// Payload fields whose equality makes a stored revision a copy of a new one (skipIfCopy). The rest are
+// license_id, revision and the term (issued_at, valid_until, grace_until), compared separately.
+// A spec asserts that these and those cover every key an issued payload has.
+export const COPY_FIELDS = ['type', 'client_id', 'product', 'installation_id', 'subscription_status', 'modules', 'limits', 'expiry_mode', 'claims'] as const;
+
+// JSON with object keys sorted at every depth: jsonb hands keys back by length, the rights are built alphabetically.
+export function stableJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`;
+  if (v && typeof v === 'object') {
+    return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stableJson((v as Record<string, unknown>)[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(v) ?? 'null';
+}
 
 // The only thing the issuer needs from KeysService; keeps it testable and lets
 // the worker build it without the HTTP layer.
@@ -37,6 +51,7 @@ export async function issueLicense(
   installationId: string,
   keys: SignerSource,
   now?: Date,
+  skipIfCopy = false,
 ): Promise<{ revision: number; envelope: LicenseEnvelope }> {
   await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(${KEY_ROTATION_LOCK})`);
   // NO KEY UPDATE: issuances for one installation queue behind each other (so
@@ -107,6 +122,38 @@ export async function issueLicense(
     } catch (err) {
       if (!(ended && err instanceof DomainError && err.status === 422)) throw err;
       logger.warn(`Subscription ${sub.id}: catalogue drift (${err.code}); ${sub.status} licence for installation ${installationId} is issued without rights`);
+    }
+  }
+
+  // The outbox worker asks not to duplicate: when the latest revision already says everything this one
+  // would (every payload field but id, revision and the issue clock, signed by the current key, with the
+  // same term), it is returned as is. No clock is compared; the caller decides whether skipping is allowed
+  // (the worker only does for events whose change a GET or heartbeat already catches, see COPY_SKIPPABLE_CHANGES).
+  if (skipIfCopy) {
+    const [last] = await tx
+      .select({ revision: schema.license.revision, envelope: schema.license.envelope, issuedAt: schema.license.issuedAt, validUntil: schema.license.validUntil, keyId: schema.license.keyId })
+      .from(schema.license)
+      .where(eq(schema.license.installationId, installationId))
+      .orderBy(desc(schema.license.revision))
+      .limit(1);
+    const lastEnvelope = last?.envelope as LicenseEnvelope | undefined;
+    const p = lastEnvelope?.payload;
+    const fixed = (x: Pick<LicensePayload, (typeof COPY_FIELDS)[number]>) => stableJson(COPY_FIELDS.map((f) => x[f]));
+    // A period-bound licence must end where this one would; a lease-bound one must have the same span.
+    const periodBound = validUntil.getTime() === sub.currentPeriodEnd.getTime();
+    if (
+      last && p &&
+      last.keyId === signer.keyId &&
+      fixed(p) === fixed({ type: 'license', client_id: sub.clientId, product: prod.key, installation_id: installationId, subscription_status: sub.status as LicensePayload['subscription_status'], modules: rights.modules, limits: rights.limits, expiry_mode: prod.defaultExpiryMode as LicensePayload['expiry_mode'], claims: {} }) &&
+      Date.parse(p.grace_until) - last.validUntil.getTime() === graceMs &&
+      (periodBound
+        ? last.validUntil.getTime() === validUntil.getTime()
+        // Same span, and not already past half of it (the rule refreshDue applies): an expired or nearly
+        // expired lease is renewed even though its content is unchanged.
+        : last.validUntil.getTime() - last.issuedAt.getTime() === validUntil.getTime() - at.getTime() &&
+          last.validUntil.getTime() - at.getTime() >= (last.validUntil.getTime() - last.issuedAt.getTime()) / 2)
+    ) {
+      return { revision: last.revision, envelope: lastEnvelope as LicenseEnvelope };
     }
   }
 

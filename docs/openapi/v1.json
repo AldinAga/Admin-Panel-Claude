@@ -71,7 +71,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The licence. ETag is the revision; X-License-Refresh-Error is set when a due renewal failed.",
+            "description": "The licence. ETag is the revision; X-License-Refresh-Error is set when a due renewal failed; after a failed lease renewal the server does not retry for that installation for 60 seconds, a status change is never held back.",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Envelope" } } }
           },
           "304": { "description": "The client already holds the current revision. No body." },

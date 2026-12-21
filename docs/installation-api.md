@@ -181,7 +181,8 @@ It never returns another installation's licence.
   outbox worker gets to it. A stored `suspended` or `cancelled` licence of a
   `hard_lock` product that still lists modules (signed before the lapsed-licence
   rule below) is replaced the same way. If that issue fails, the old licence comes
-  back with `X-License-Refresh-Error` (see below).
+  back with `X-License-Refresh-Error` (see below). A status change is never held back
+  by the 60-second pause described under "Honest failure".
 - **Lapsed licences carry no rights.** A licence issued for a `suspended` or
   `cancelled` subscription, or after the subscription's grace has ended, has
   `modules: []` and `limits: {}` unless the product's expiry mode (a per-product
@@ -196,7 +197,12 @@ It never returns another installation's licence.
   response is still `200` with the last licence and a header
   `X-License-Refresh-Error: <code>`. The installation keeps working on that
   licence and may log or surface the code; it must not read the 200 as a renewal.
-  Compare `payload.revision` to know whether you got a new one.
+  Compare `payload.revision` to know whether you got a new one. After a failed
+  lease renewal (the clock, not a status change) the server does not try again for
+  that installation for 60 seconds (per process, in memory): within that minute the
+  same licence and the same error code come back at once. A revision conflict, a
+  database error or any other unexpected failure is not remembered; an unexpected
+  failure is still a `500`.
 - **Caching.** `ETag: "<revision>"` and `Cache-Control: private, no-cache`. Send
   `If-None-Match: "<revision>"` to avoid the download: if it equals the current
   revision (after any renewal above) the answer is `304` with no body. A client
@@ -278,6 +284,11 @@ Response `200`, `Cache-Control: no-store`:
   heartbeat still answers `200` with the revision it has, and it does **not** send
   `X-License-Refresh-Error` (only `GET /v1/license` does): the client gets no signal.
   The server logs the error name only; the stuck-licence alert and the outbox are what catch it.
+  The re-issue takes the shared key-rotation advisory lock, so a heartbeat that needs one
+  waits while a key rotation is running (a rotation is a short transaction, normally well
+  under a second). The server sets no lock timeout of its own: the client simply sees a slow
+  response and should keep its usual request timeout and retry on the next beat. A heartbeat
+  with no status change does not touch the lock.
 - `releaseChannel` is `stable` or `beta`. Only an operator changes it.
 - `target` is `null` or the same object `GET /v1/releases/target` returns, decided by
   the same rules (next section). A `protocolVersion` sent in this very heartbeat counts.

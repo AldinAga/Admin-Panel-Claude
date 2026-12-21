@@ -5,12 +5,14 @@ import { EMPTY_MEMORY, evaluateLicense } from '@platform/licensing';
 import { DomainError } from '../../admin-api/src/common/errors';
 import type { Db, Tx } from '../../admin-api/src/db/database.module';
 import * as schema from '../../admin-api/src/db/schema';
-import { issueLicense } from '../../admin-api/src/licenses/license-issuer';
-import { enqueueOutbox } from '../../admin-api/src/licenses/outbox';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { COPY_FIELDS, issueLicense } from '../../admin-api/src/licenses/license-issuer';
+import { COPY_SKIPPABLE_CHANGES, enqueueOutbox } from '../../admin-api/src/licenses/outbox';
 import type { KeysService } from '../../admin-api/src/keys/keys.service';
 import { resetDb, setupTestDb } from '../../admin-api/test/db-harness';
 import { makeKeys, publishedKeySet, seedInstallation, seedSubscription } from '../../admin-api/test/license-fixtures';
-import { IssueFn, processOutboxBatch, warnStuckEvents } from './process-outbox';
+import { IssueFn, issueForOutbox, mayReuseCopy, processOutboxBatch, warnStuckEvents } from './process-outbox';
 import { BATCH_SIZE, tick } from './tick';
 
 const actor = { id: '00000000-0000-4000-8000-000000000001', ip: '10.0.0.1' };
@@ -45,10 +47,12 @@ describe('processOutboxBatch', () => {
   const realIssue: IssueFn = (tx, id) => issueLicense(tx, id, keys);
   const events = () => db.select().from(schema.outboxEvent).orderBy(schema.outboxEvent.seq);
   const licenses = () => db.select().from(schema.license);
-  const changed = (subscriptionId: string) => db.transaction((tx) => enqueueOutbox(tx, 'subscription.changed', { subscriptionId }));
+  const withTx = <T>(fn: (tx: Tx) => Promise<T>) => db.transaction(fn);
+  const changed = (subscriptionId: string, change?: string) =>
+    db.transaction((tx) => enqueueOutbox(tx, 'subscription.changed', { subscriptionId, ...(change ? { change } : {}) } as { subscriptionId: string }));
 
-  async function subscriptionWith(statuses: string[]) {
-    const seed = await seedSubscription(db, { now: new Date() });
+  async function subscriptionWith(statuses: string[], opts: { periodEndInDays?: number } = {}) {
+    const seed = await seedSubscription(db, { now: new Date(), ...opts });
     const ids: string[] = [];
     for (const s of statuses) ids.push(await seedInstallation(db, seed.subscriptionId, s));
     return { seed, ids };
@@ -69,9 +73,116 @@ describe('processOutboxBatch', () => {
     expect(ev.lastError).toBeNull();
   });
 
+  // The production binding (main.ts uses the same function).
+  const prodIssue = () => issueForOutbox(keys);
+
+  it('a status event does not duplicate a latest revision that is already a full copy (two limits, jsonb key order)', async () => {
+    const { seed, ids } = await subscriptionWith(['active']);
+    await withTx((tx) => issueLicense(tx, ids[0], keys)); // what a GET issued after the status change
+    await changed(seed.subscriptionId, 'status');
+
+    expect(await processOutboxBatch(db, prodIssue())).toEqual({ processed: 1, failed: 0 });
+    const rows = await licenses();
+    expect(rows).toHaveLength(1);
+    expect(Object.keys((rows[0].payload as { limits: object }).limits).length).toBeGreaterThan(1);
+  });
+
+  // Anything but a status change always issues, even over an identical latest revision: a paid extension
+  // of a lease-bound licence (operator flow step 06), a plan, product or key change, and any type this
+  // code has not heard of (default = issue).
+  it.each([[undefined], ['extension'], ['plan'], ['product'], ['key'], ['some-future-type'], ['']])('an event with change %j issues over an identical latest revision', async (change) => {
+    const { seed, ids } = await subscriptionWith(['active']);
+    await withTx((tx) => issueLicense(tx, ids[0], keys));
+    await changed(seed.subscriptionId, change);
+    expect(await processOutboxBatch(db, prodIssue())).toEqual({ processed: 1, failed: 0 });
+    expect(await licenses()).toHaveLength(2);
+  });
+
+  it('the changes the services emit are exactly the ones the worker may answer with a copy', () => {
+    const files: string[] = [];
+    const walk = (dir: string) => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        if (e.isDirectory()) walk(p);
+        else if (p.endsWith('.ts') && !p.endsWith('.spec.ts')) files.push(p);
+      }
+    };
+    walk(join(__dirname, '..', '..', 'admin-api', 'src'));
+    walk(__dirname);
+    const emitted = new Set<string>();
+    let sites = 0;
+    for (const f of files) {
+      for (const m of readFileSync(f, 'utf8').matchAll(/enqueueOutbox\(\s*tx,\s*'subscription\.changed',([^;]*?)\);/g)) {
+        sites++;
+        for (const c of m[1].matchAll(/change:\s*'([^']+)'/g)) emitted.add(c[1]);
+      }
+    }
+    expect(sites).toBeGreaterThanOrEqual(7); // extension, plan, product, key revoke, create, patch, expiry sweep
+    expect([...emitted].sort()).toEqual([...COPY_SKIPPABLE_CHANGES].sort());
+    expect(mayReuseCopy({ change: 'status' })).toBe(true);
+    for (const other of [undefined, 'extension', 'x', null]) expect(mayReuseCopy({ change: other })).toBe(false);
+    expect(mayReuseCopy(null)).toBe(false);
+  });
+
+  // Each of these changes something the latest revision does not carry yet: the worker must issue.
+  // Mutations that each of these rows kills: dropping modules / limits from COPY_FIELDS, making the term
+  // clause always true, dropping the half-span rule, dropping the key or grace check. All use a status
+  // event, the only kind that may be answered with a copy.
+  const DAY_MS = 86_400_000;
+  type Seeded = Awaited<ReturnType<typeof seedSubscription>>;
+  const rows: Array<[string, { periodEndInDays?: number; issuedDaysAgo?: number }, (s: Seeded, installationId: string) => Promise<unknown>]> = [
+    ['status', {}, (s) => db.update(schema.subscription).set({ status: 'past_due' }).where(eq(schema.subscription.id, s.subscriptionId))],
+    ['grace days', {}, (s) => db.update(schema.product).set({ graceDays: 20 }).where(eq(schema.product.id, s.productId))],
+    ['expiry mode', {}, (s) => db.update(schema.product).set({ defaultExpiryMode: 'safe_mode' }).where(eq(schema.product.id, s.productId))],
+    ['signing key', {}, async () => { await keys.rotate(actor); }],
+    ['plan modules', {}, (s) => db.update(schema.plan).set({ modules: [] }).where(eq(schema.plan.id, s.planId))],
+    ['limit overrides', {}, (s) => db.update(schema.subscription).set({ limitOverrides: { sms: 5 } }).where(eq(schema.subscription.id, s.subscriptionId))],
+    ['lease days', {}, (s) => db.update(schema.product).set({ leaseDays: 60 }).where(eq(schema.product.id, s.productId))],
+    // A period-bound licence (period 10 days, lease 30): a payment that extends the period needs a new end.
+    ['period end of a period-bound licence', { periodEndInDays: 10 }, (s) => db.update(schema.subscription).set({ currentPeriodEnd: new Date(Date.now() + 15 * DAY_MS) }).where(eq(schema.subscription.id, s.subscriptionId))],
+    // Same content, same span, but the lease ran out while the installation was offline: renewed, not returned.
+    // The licence table is append-only, so the first revision is issued 40 days ago (lease 30: it ended 10 days ago).
+    ['lease that has run out', { issuedDaysAgo: 40 }, async () => undefined],
+  ];
+  it.each(rows)('still issues when the %s changed since the latest revision', async (_label, seedOpts, mutate) => {
+    const { issuedDaysAgo, ...subscriptionOpts } = seedOpts;
+    const { seed, ids } = await subscriptionWith(['active'], subscriptionOpts);
+    const at = issuedDaysAgo ? new Date(Date.now() - issuedDaysAgo * DAY_MS) : undefined;
+    // The issuer never stamps before the signer's active_from, so move that back for the old issue.
+    if (at) await db.update(schema.signingKey).set({ activeFrom: new Date(at.getTime() - DAY_MS) });
+    await withTx((tx) => issueLicense(tx, ids[0], keys, at));
+    await mutate(seed, ids[0]);
+    await changed(seed.subscriptionId, 'status'); // only the content comparison can tell the revision is stale
+
+    expect(await processOutboxBatch(db, prodIssue())).toEqual({ processed: 1, failed: 0 });
+    expect(await licenses()).toHaveLength(2);
+  });
+
+  it('a status event does not duplicate a period-bound licence whose period did not change', async () => {
+    const { seed, ids } = await subscriptionWith(['active'], { periodEndInDays: 10 });
+    await withTx((tx) => issueLicense(tx, ids[0], keys));
+    await changed(seed.subscriptionId, 'status');
+    expect(await processOutboxBatch(db, prodIssue())).toEqual({ processed: 1, failed: 0 });
+    expect(await licenses()).toHaveLength(1);
+  });
+
+  it('every payload field is either compared by skipIfCopy or deliberately left out', async () => {
+    const { ids } = await subscriptionWith(['active']);
+    const { envelope } = await withTx((tx) => issueLicense(tx, ids[0], keys));
+    const term = ['license_id', 'revision', 'issued_at', 'valid_until', 'grace_until'];
+    expect(Object.keys(envelope.payload).sort()).toEqual([...COPY_FIELDS, ...term].sort());
+  });
+
+  it('main.ts wires the worker through issueForOutbox, not a bare issueLicense', () => {
+    const main = readFileSync(join(__dirname, 'main.ts'), 'utf8');
+    expect(main).toContain('issueForOutbox(keys)');
+    expect(main).not.toMatch(/issueLicense\s*\(/);
+  });
+
   // docs/license-state-matrix.md, outbox row: the worker renews the licence of
-  // every ACTIVE installation whatever the subscription's state is. It never
-  // withholds a licence; the status and dates it carries are what lock the product.
+  // every ACTIVE installation whatever the subscription's state is. The only thing it
+  // does not issue is an exact copy of the latest revision for a status event (skipIfCopy); the status and
+  // dates a licence carries are what lock the product.
   it.each([
     ['running period', 'active', 30, 'VALID'],
     ['inside grace', 'past_due', -3, 'GRACE'],

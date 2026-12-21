@@ -4,6 +4,8 @@ import type { LicenseEnvelope } from '@platform/licensing';
 import { DomainError, safeErrorMessage } from '../../admin-api/src/common/errors';
 import { Db, Tx, withTransaction } from '../../admin-api/src/db/database.module';
 import * as schema from '../../admin-api/src/db/schema';
+import { issueLicense, type SignerSource } from '../../admin-api/src/licenses/license-issuer';
+import { COPY_SKIPPABLE_CHANGES } from '../../admin-api/src/licenses/outbox';
 import { STUCK_AFTER_ATTEMPTS } from '../../admin-api/src/outbox/stuck';
 
 const MAX_ERROR_LENGTH = 1000;
@@ -12,7 +14,17 @@ const logger = new Logger('OutboxWorker');
 
 // Issues one licence inside the event's transaction. The worker binds the signer
 // source; tests substitute failing or counting doubles.
-export type IssueFn = (tx: Tx, installationId: string) => Promise<{ revision: number; envelope: LicenseEnvelope }>;
+export type IssueFn = (tx: Tx, installationId: string, skipIfCopy?: boolean) => Promise<{ revision: number; envelope: LicenseEnvelope }>;
+
+// The production binding (main.ts): issueLicense, which skips an exact copy only when asked to.
+export const issueForOutbox = (keys: SignerSource): IssueFn => (tx, id, skipIfCopy) => issueLicense(tx, id, keys, undefined, skipIfCopy);
+
+// Only a change that GET and heartbeat already catch (COPY_SKIPPABLE_CHANGES) may be answered with the
+// latest revision; a missing or unknown change always issues.
+export function mayReuseCopy(payload: unknown): boolean {
+  const change = (payload as { change?: unknown } | null)?.change;
+  return (COPY_SKIPPABLE_CHANGES as readonly unknown[]).includes(change);
+}
 
 type EventRow = typeof schema.outboxEvent.$inferSelect;
 
@@ -35,7 +47,7 @@ async function handle(tx: Tx, event: EventRow, issue: IssueFn): Promise<void> {
       .orderBy(asc(schema.installation.id));
     for (const { id } of installations) {
       try {
-        await issue(tx, id);
+        await issue(tx, id, mayReuseCopy(event.payload));
       } catch (err) {
         // Revoked between the SELECT above and issueLicense's row lock: it needs
         // no licence, and failing the event would roll back the renewals of the

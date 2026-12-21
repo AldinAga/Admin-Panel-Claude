@@ -14,8 +14,7 @@ import { createPool } from '../../admin-api/src/db/pool';
 import * as schema from '../../admin-api/src/db/schema';
 import { KeyStore } from '../../admin-api/src/keys/key-store';
 import { KeysService } from '../../admin-api/src/keys/keys.service';
-import { issueLicense } from '../../admin-api/src/licenses/license-issuer';
-import { warnStuckEvents } from './process-outbox';
+import { issueForOutbox, warnStuckEvents } from './process-outbox';
 import { BATCH_SIZE, tick } from './tick';
 
 const logger = new Logger('AdminWorker');
@@ -68,7 +67,7 @@ async function main(): Promise<void> {
     }
     let full = false;
     try {
-      const { processed, failed, again } = await tick(db, (tx, id) => issueLicense(tx, id, keys), BATCH_SIZE, lastRun);
+      const { processed, failed, again } = await tick(db, issueForOutbox(keys), BATCH_SIZE, lastRun);
       if (processed + failed > 0) logger.log(`Batch: ${processed} processed, ${failed} failed`);
       full = again;
     } catch (err) {

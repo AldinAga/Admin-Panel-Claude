@@ -5,7 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import request from 'supertest';
 import { EMPTY_MEMORY, evaluateLicense, generateSigningKeyPair, type KeySet, type SignedKeySet } from '@platform/licensing';
-import { Db } from '../src/db/database.module';
+import { DomainError } from '../src/common/errors';
+import { DB, Db } from '../src/db/database.module';
+import { InstallationApiService } from '../src/installation-api/installation-api.service';
+import type { InstallationRow } from '../src/installation-api/installation-auth.guard';
 import * as schema from '../src/db/schema';
 import { KeysService } from '../src/keys/keys.service';
 import { createTestApp, loginToken, seedOperator } from './app-harness';
@@ -38,6 +41,9 @@ describe('installation API (e2e)', () => {
       if (v === undefined) delete process.env[name];
       else process.env[name] = v;
     }
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
   });
   beforeEach(async () => {
     await resetDb(db);
@@ -338,6 +344,62 @@ describe('installation API (e2e)', () => {
       expect(res.body.payload.revision).toBe(1);
       expect(res.headers['x-license-refresh-error']).toBe('no_signing_key');
       expect(await licensesOf(i.installationId)).toHaveLength(1);
+    });
+
+    it('a failed refresh is not retried for that installation within a minute; after it, and after a success, it is', async () => {
+      const i = await inst({ remainingDays: 10 });
+      const other = await inst({ remainingDays: 10 });
+      const service = app.get(InstallationApiService);
+      const row = { id: i.installationId } as InstallationRow;
+      const tx = jest.spyOn(app.get<Db>(DB), 'transaction');
+      let t = Date.now();
+      jest.spyOn(Date, 'now').mockImplementation(() => t);
+      try {
+        await db.update(schema.signingKey).set({ status: 'retired' });
+        expect((await service.currentLicense(row)).refreshError).toBe('no_signing_key');
+        expect(tx).toHaveBeenCalledTimes(1);
+
+        // One installation's failure does not hold back another's attempt.
+        expect((await service.currentLicense({ id: other.installationId } as InstallationRow)).refreshError).toBe('no_signing_key');
+        expect(tx).toHaveBeenCalledTimes(2);
+        tx.mockClear();
+
+        t += 59_999;
+        expect((await service.currentLicense(row)).refreshError).toBe('no_signing_key');
+        expect(tx).toHaveBeenCalledTimes(0); // held back
+
+        t += 1; // exactly 60 s: retried
+        expect((await service.currentLicense(row)).refreshError).toBe('no_signing_key');
+        expect(tx).toHaveBeenCalledTimes(1);
+
+        // A status change is never held back by the lease backoff: the suspension is attempted at once.
+        await db.update(schema.subscription).set({ status: 'suspended' }).where(eq(schema.subscription.id, i.subscriptionId));
+        await keys.rotate(SYSTEM_ACTOR); // itself uses db.transaction
+        const before = tx.mock.calls.length;
+        const suspended = await service.currentLicense(row);
+        expect(suspended.refreshError).toBeUndefined();
+        expect(suspended.envelope.payload.subscription_status).toBe('suspended');
+        expect(tx).toHaveBeenCalledTimes(before + 1);
+        expect((service as unknown as { failedAt: Map<string, unknown> }).failedAt.has(i.installationId)).toBe(false);
+      } finally {
+        jest.restoreAllMocks();
+      }
+    });
+
+    it.each([
+      ['a revision conflict', new DomainError('license_revision_conflict', 'conflict', 409), 'license_revision_conflict'],
+      ['an unexpected error', new Error('db down'), undefined],
+    ] as const)('%s is not remembered: the next call tries again', async (_label, failure, header) => {
+      const i = await inst({ remainingDays: 10 });
+      const service = app.get(InstallationApiService);
+      const row = { id: i.installationId } as InstallationRow;
+      const refresh = jest.spyOn(service as unknown as { refresh: () => Promise<unknown> }, 'refresh').mockRejectedValue(failure);
+      for (let n = 1; n <= 2; n++) {
+        if (header) expect((await service.currentLicense(row)).refreshError).toBe(header);
+        else await expect(service.currentLicense(row)).rejects.toThrow('db down');
+        expect(refresh).toHaveBeenCalledTimes(n);
+      }
+      expect((service as unknown as { failedAt: Map<string, unknown> }).failedAt.has(i.installationId)).toBe(false);
     });
 
     it('if the stored rights no longer compute, the refresh error carries that code', async () => {
