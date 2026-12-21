@@ -6,7 +6,10 @@ import {
   MAX_PER_SWEEP,
   SEND_PAUSE_MS,
   staleLicenseMessage,
+  stuckOutboxMessage,
+  stuckOutboxRecovered,
   sweepStaleLicenseAlerts,
+  sweepStuckOutboxAlerts,
   sweepWorkerHeartbeatAlert,
 } from './alerts';
 import { AlertChannel, AlertDeliveryError, NoopAlertChannel } from './telegram';
@@ -222,6 +225,69 @@ describe('stale licence alerts', () => {
     for (let i = 0; i < 5; i++) await stale([row('a')], ch, new MemoryAlertStore(), 0);
     expect(logs.length).toBeGreaterThan(0);
     expect(logs.join('\n')).not.toContain('SECRET123');
+  });
+});
+
+describe('stuck outbox alerts', () => {
+  const ev = (id: string, attempts = 10) => ({ id, kind: 'subscription.changed', attempts });
+  const stuck = (rows: ReturnType<typeof ev>[], ch: AlertChannel, st: MemoryAlertStore, now: number) => sweepStuckOutboxAlerts(rows, ch, st, cfg, now, opts);
+
+  it('sends exactly one message with only the event id, kind and attempts, keyed outbox:<id>', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    expect(await stuck([ev('e1', 10)], ch, st, 0)).toEqual({ status: 'ok', sent: 1, failed: 0, gaveUp: 0 });
+    expect(ch.sent).toEqual([stuckOutboxMessage('e1', 'subscription.changed', 10)]);
+    expect(ch.sent[0]).toContain('e1');
+    expect(ch.sent[0]).toContain('subscription.changed');
+    expect(ch.sent[0]).toContain('10');
+    expect([...st.rows.keys()]).toEqual(['outbox:e1']);
+  });
+
+  it('does not repeat within repeatHours, repeats after', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    await stuck([ev('e1')], ch, st, 0);
+    await stuck([ev('e1', 11)], ch, st, 23 * HOUR);
+    expect(ch.sent).toHaveLength(1);
+    await stuck([ev('e1', 30)], ch, st, 24 * HOUR);
+    expect(ch.sent).toHaveLength(2);
+  });
+
+  it('says "oporavljeno" once when the event is processed (no longer listed)', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    await stuck([ev('e1')], ch, st, 0);
+    await stuck([], ch, st, HOUR);
+    await stuck([], ch, st, 2 * HOUR);
+    expect(ch.sent).toEqual([stuckOutboxMessage('e1', 'subscription.changed', 10), stuckOutboxRecovered('e1')]);
+    expect(ch.sent[1]).toMatch(/^Oporavljeno/);
+    expect(st.rows.size).toBe(0);
+  });
+
+  it('a Telegram failure reuses the give-up path: retried with a wait, abandoned after MAX_ATTEMPTS, then quiet', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    ch.fail = new AlertDeliveryError('telegram_http_401');
+    expect(await stuck([ev('e1')], ch, st, 0)).toMatchObject({ sent: 0, failed: 1 });
+    expect(await stuck([ev('e1')], ch, st, FAILED_RETRY_MS - 1)).toMatchObject({ failed: 0 });
+    let now = FAILED_RETRY_MS;
+    let last = await stuck([ev('e1')], ch, st, now);
+    for (let i = 3; i < 5; i++) {
+      now += FAILED_RETRY_MS * i;
+      last = await stuck([ev('e1')], ch, st, now);
+    }
+    now += FAILED_RETRY_MS * 5;
+    last = await stuck([ev('e1')], ch, st, now);
+    expect(last.gaveUp).toBe(1);
+    ch.fail = null;
+    expect(await stuck([ev('e1')], ch, st, now + 1000 * HOUR)).toMatchObject({ sent: 0, failed: 0 });
+    expect(ch.sent).toEqual([]);
+  });
+
+  it('noop is disabled and leaves no state', async () => {
+    const st = new MemoryAlertStore();
+    expect((await stuck([ev('e1')], new NoopAlertChannel(), st, 0)).status).toBe('disabled');
+    expect(st.rows.size).toBe(0);
   });
 });
 

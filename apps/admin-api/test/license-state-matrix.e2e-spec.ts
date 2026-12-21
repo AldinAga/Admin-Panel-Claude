@@ -45,11 +45,14 @@ const LIMITS = { installations: 1, sms: 100 };
 
 type Verdict = 'VALID' | 'GRACE' | 'EXPIRED';
 // What the licence verifier says at the moment of the request, and what the
-// access resolver then does with the licensed module "pos" (hard_lock product).
+// access resolver then does with the module "pos" (hard_lock product). An EXPIRED
+// row here is always a lapsed one (suspended, cancelled, past grace), so its
+// licence lists no modules (F3, fixed): the resolver refuses with
+// module_not_licensed before it gets to the expiry mode.
 const ACCESS: Record<Verdict, [boolean, string]> = {
   VALID: [true, 'ok'],
   GRACE: [true, 'grace'],
-  EXPIRED: [false, 'expired_hard_lock'],
+  EXPIRED: [false, 'module_not_licensed'],
 };
 
 interface LifeState {
@@ -192,14 +195,16 @@ describe('licence state matrix (e2e)', () => {
       const inst = await activatedInstallation(db, keys, { seed: sd });
 
       const lic = await signedCall(inst, { path: '/v1/license' });
-      // A licence is always handed back, whatever the state: the document carries
-      // the rights, the verifier and the expiry mode decide what the product may do.
+      // A licence is always handed back, whatever the state. A lapsed hard_lock
+      // licence (EXPIRED) lists no modules or limits (F3); the others carry the rights.
+      const lapsed = s.verdict === 'EXPIRED';
       expect(lic.status).toBe(200);
       expect(lic.body.payload).toMatchObject({
         revision: 1,
         installation_id: inst.installationId,
         subscription_status: s.status,
-        modules: MODULES,
+        modules: lapsed ? [] : MODULES,
+        limits: lapsed ? {} : LIMITS,
         expiry_mode: 'hard_lock',
       });
       const ev = await rate(lic.body, inst.installationId);
@@ -242,10 +247,10 @@ describe('licence state matrix (e2e)', () => {
         await db.transaction((tx) => issueLicense(tx, inst.installationId, keys));
 
         const fresh = await signedCall(inst, { path: '/v1/license' }).expect(200);
-        expect(fresh.body.payload).toMatchObject({ revision: 2, subscription_status: status });
+        expect(fresh.body.payload).toMatchObject({ revision: 2, subscription_status: status, modules: [], limits: {} });
         const freshVerdict = await rate(fresh.body, inst.installationId);
         expect(freshVerdict.state).toBe('EXPIRED');
-        expect(resolvePos(freshVerdict)).toMatchObject({ allowed: false, reason: 'expired_hard_lock' });
+        expect(resolvePos(freshVerdict)).toMatchObject({ allowed: false, reason: 'module_not_licensed' });
       },
     );
 

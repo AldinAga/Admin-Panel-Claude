@@ -174,6 +174,14 @@ It never returns another installation's licence.
   issues a new revision and returns that one. Parallel requests produce one new
   revision, not one each. `suspended` and `cancelled` subscriptions are never
   renewed; they get their last licence back unchanged.
+- **Lapsed licences carry no rights.** A licence issued for a `suspended` or
+  `cancelled` subscription, or after the subscription's grace has ended, has
+  `modules: []` and `limits: {}` when the product's expiry mode is `hard_lock`
+  (a per-product setting from the manifest). Products in `safe_mode` keep their
+  modules and limits, because safe mode reads them. A licence that only runs out
+  by the clock after it was issued still lists its modules, so always run
+  `evaluateLicense`; the verifier is the authority. The resolver then answers
+  `module_not_licensed` for the empty list, not `expired_hard_lock`.
 - **Honest failure.** If a renewal was due but could not be issued (for example no
   usable signing key, or the subscription's stored rights no longer compute), the
   response is still `200` with the last licence and a header
