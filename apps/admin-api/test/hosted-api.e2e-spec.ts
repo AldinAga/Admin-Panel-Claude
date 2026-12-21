@@ -6,7 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import request from 'supertest';
-import { findKey, verifyPayloadSignature, type SignedKeySet } from '@platform/licensing';
+import { findKey, verifyPayloadSignature, verifySignedLicenseCheck, type SignedKeySet } from '@platform/licensing';
 import { Db } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
 import { Controller, Get, Module, UseGuards } from '@nestjs/common';
@@ -520,6 +520,43 @@ describe('hosted-service API (e2e)', () => {
         expect(e.body.signed.payload).toMatchObject({ result: 'error', modules: [], error_code: e.body.code });
         expect(typeof e.body.signed.payload.error_code).toBe('string');
         for (const r of [s, n, e]) expect(verifiesAgainst(r.body.signed, set)).toBe(true);
+      });
+
+      // What a hub calls: the kit's own verifier, with the nonce it sent and the key set it trusts.
+      it('the kit\'s verifySignedLicenseCheck accepts every answer kind and binds it to the request', async () => {
+        const nonce = 'hub-nonce_0123456789';
+        const a = await seedSubscription(db, { now: new Date() });
+        const mine = await activatedInstallation(db, keys, { seed: a, withLicense: false });
+        const exp = await seedSubscription(db, { now: new Date() });
+        const end = new Date(Date.now() - 8 * 86_400_000);
+        await db.update(schema.subscription).set({ currentPeriodStart: new Date(end.getTime() - 30 * 86_400_000), currentPeriodEnd: end }).where(eq(schema.subscription.id, exp.subscriptionId));
+        const sus = await seedSubscription(db, { now: new Date(), status: 'suspended' });
+        const drifted = await seedSubscription(db, { now: new Date() });
+        await db.update(schema.plan).set({ modules: ['ghost'] }).where(eq(schema.plan.id, drifted.planId));
+        const set = await keySet();
+        const trusted = { issued_at: set.payload.issued_at, keys: set.payload.keys };
+        const none = '00000000-0000-4000-8000-000000000000';
+        const verdict = (signed: unknown, expected: { product: string; clientId: string; installationId?: string | null; nonce: string }) =>
+          verifySignedLicenseCheck({ signed, keySet: trusted, expected, now: new Date() });
+
+        const cases: Array<[string, Seed, string, string | null, string]> = [
+          ['active', a, a.clientId, mine.installationId, 'active'],
+          ['expired', exp, exp.clientId, null, 'expired'],
+          ['suspended', sus, sus.clientId, null, 'suspended'],
+          ['none', sus, none, null, 'none'],
+          ['error', drifted, drifted.clientId, null, 'error'],
+        ];
+        for (const [what, seed, clientId, installationId, result] of cases) {
+          const res = await check(await tokenFor(seed.productId), { clientId, installationId, nonce }).expect(200);
+          const expected = { product: seed.productKey, clientId, installationId, nonce };
+          const v = verdict(res.body.signed, expected);
+          expect([what, v.ok]).toEqual([what, true]);
+          if (v.ok) expect(v.payload.result).toBe(result);
+          // The same answer is not accepted for another request.
+          expect([what, verdict(res.body.signed, { ...expected, nonce: 'other-nonce_012345678' })]).toEqual([what, { ok: false, reason: 'wrong_nonce' }]);
+          expect([what, verdict(res.body.signed, { ...expected, clientId: none })]).toEqual([what, { ok: false, reason: 'wrong_client' }]);
+          expect([what, verdict(res.body.signed, { ...expected, product: 'other_product' })]).toEqual([what, { ok: false, reason: 'wrong_product' }]);
+        }
       });
 
       it('after a key rotation the answer is signed by the new active key', async () => {

@@ -8,10 +8,15 @@ import * as schema from '../db/schema';
 import { InstallationsService } from '../installations/installations.service';
 import { KEY_ROTATION_LOCK, KeysService } from '../keys/keys.service';
 import type { AuthenticatedServiceToken } from '../service-tokens/service-token.guard';
-import { NONCE_PATTERN } from '@platform/licensing';
+import {
+  CHECK_MAX_AGE_MS,
+  NONCE_PATTERN,
+  signLicenseCheck,
+  type LicenseCheckEnvelope,
+  type LicenseCheckPayload,
+} from '@platform/licensing';
 import { LimitValue } from '../plans/entitlements';
 import { storedSubscriptionRights } from '../plans/subscription-rights';
-import { CHECK_MAX_AGE_MS, LicenseCheckPayload, SignedLicenseCheck, signLicenseCheck } from './signed-check';
 
 const DAY_MS = 86_400_000;
 
@@ -20,7 +25,7 @@ export const MAX_CHANGES_PAGE = 500;
 export type LicenseCheck =
   | {
       status: 'active';
-      subscriptionStatus: string;
+      subscriptionStatus: LiveStatus;
       modules: string[];
       limits: Record<string, LimitValue>;
       currentPeriodEnd: string;
@@ -31,7 +36,33 @@ export type LicenseCheck =
   | { status: 'error'; code: string };
 
 // Allow-list: a status added later is "none" until someone decides what it grants.
-const LIVE_STATUSES = ['trial', 'active', 'past_due'];
+const LIVE_STATUSES = ['trial', 'active', 'past_due'] as const;
+type LiveStatus = (typeof LIVE_STATUSES)[number];
+const isLive = (s: string): s is LiveStatus => (LIVE_STATUSES as readonly string[]).includes(s);
+
+// The signed statement of one answer. Every field is always present (null when it
+// does not apply); the kit's signLicenseCheck rejects the contradictory shapes.
+export function licenseCheckPayload(
+  result: LicenseCheck,
+  ctx: { product: string; clientId: string; installationId: string | null; nonce: string | null; issuedAt: Date },
+): LicenseCheckPayload {
+  return {
+    type: 'license_check',
+    product: ctx.product,
+    client_id: ctx.clientId,
+    installation_id: ctx.installationId,
+    nonce: ctx.nonce,
+    result: result.status,
+    subscription_status: 'subscriptionStatus' in result ? result.subscriptionStatus : null,
+    modules: 'modules' in result ? result.modules : [],
+    limits: 'limits' in result ? result.limits : {},
+    current_period_end: 'currentPeriodEnd' in result ? result.currentPeriodEnd : null,
+    grace_until: 'graceUntil' in result ? result.graceUntil : null,
+    error_code: result.status === 'error' ? result.code : null,
+    issued_at: ctx.issuedAt.toISOString(),
+    expires_at: new Date(ctx.issuedAt.getTime() + CHECK_MAX_AGE_MS).toISOString(),
+  };
+}
 
 @Injectable()
 export class HostedApiService {
@@ -144,7 +175,7 @@ export class HostedApiService {
   // bound to the product, client, optional installation and optional request
   // nonce, and stale after CHECK_MAX_AGE_MS. A hub that verifies ignores the
   // unsigned fields. No active key is a 503, never an unsigned "active".
-  async check(productId: string, body: unknown): Promise<LicenseCheck & { signed: SignedLicenseCheck }> {
+  async check(productId: string, body: unknown): Promise<LicenseCheck & { signed: LicenseCheckEnvelope }> {
     const b = asRecord(body);
     rejectUnknownFields(b, ['clientId', 'installationId', 'nonce']);
     if (typeof b.clientId !== 'string' || !UUID.test(b.clientId)) {
@@ -170,22 +201,8 @@ export class HostedApiService {
       const signer = await this.keys.currentSigner(tx);
       const wall = new Date();
       const issuedAt = wall.getTime() < signer.activeFrom.getTime() ? signer.activeFrom : wall;
-      const payload: LicenseCheckPayload = {
-        type: 'license_check',
-        product: prod.key,
-        client_id: clientId,
-        installation_id: installationId,
-        nonce,
-        result: result.status,
-        subscription_status: 'subscriptionStatus' in result ? result.subscriptionStatus : null,
-        modules: 'modules' in result ? result.modules : [],
-        limits: 'limits' in result ? result.limits : {},
-        current_period_end: 'currentPeriodEnd' in result ? result.currentPeriodEnd : null,
-        grace_until: 'graceUntil' in result ? result.graceUntil : null,
-        error_code: result.status === 'error' ? result.code : null,
-        issued_at: issuedAt.toISOString(),
-        expires_at: new Date(issuedAt.getTime() + CHECK_MAX_AGE_MS).toISOString(),
-      };
+      const payload = licenseCheckPayload(result, { product: prod.key, clientId, installationId, nonce, issuedAt });
+      // The kit refuses any answer a hub would reject (a TypeError, so a 500, never a bad signature).
       return { ...result, signed: signLicenseCheck(payload, signer) };
     });
   }
@@ -219,7 +236,7 @@ export class HostedApiService {
       if (!inst) return { status: 'none', modules: [], limits: {} };
     }
     if (sub.status === 'suspended') return { status: 'suspended', modules: [], limits: {} };
-    if (!LIVE_STATUSES.includes(sub.status)) return { status: 'none', modules: [], limits: {} };
+    if (!isLive(sub.status)) return { status: 'none', modules: [], limits: {} };
 
     // The same end an on-prem licence carries: the paid period plus the
     // product's grace. Past it the answer is "expired", exactly as an
