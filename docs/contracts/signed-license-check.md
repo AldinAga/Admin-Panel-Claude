@@ -105,6 +105,15 @@ dates), which a hub treats as an outage and holds its state; the log line carrie
 error branches inside `evaluate()` (a NaN period end or grace, catalogue drift) also answer a signed
 `error`, but without a log line. A key that cannot sign stays a 503, and other failures are not caught. `license-check-payload.spec.ts` pins each of those rules against our payloads.
 
+Since 0.5.2 the kit copies the payload with its own `copyJson`, which throws a TypeError without the
+`signLicenseCheck: ` prefix for values JSON cannot hold (NaN, Infinity, BigInt, a non-plain object, too many
+nodes). We do not catch those: `signCheck` only turns prefixed refusals into a signed `error`, so an unprefixed one
+propagates as a 500 and is never signed. `license-check-payload.spec.ts` pins this.
+
+0.6.1 changes nothing here. Per the kit's changelog it adds `checkLicense`, `walkKeyChain` and
+`parseKeySetsResponse` (the hub-side client) and a `detail` on a rejected `unknown_key`; the signing and verifying
+of the check are as in 0.5.2. `keys.e2e-spec.ts` feeds `GET /v1/keys` to the kit's `parseKeySetsResponse`.
+
 Signing is done under the shared key-rotation lock that licence issuance uses, so a rotation
 cannot commit between reading the key and stamping `issued_at`.
 
