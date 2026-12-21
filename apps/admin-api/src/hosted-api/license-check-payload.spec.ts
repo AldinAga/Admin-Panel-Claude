@@ -1,5 +1,5 @@
 import { generateSigningKeyPair, signLicenseCheck, type LicenseCheckPayload } from '@platform/licensing';
-import { CHECK_INVALID, licenseCheckPayload, signCheck, type LicenseCheck } from './hosted-api.service';
+import { CHECK_INVALID, HostedApiService, licenseCheckPayload, signCheck, type LicenseCheck } from './hosted-api.service';
 
 const signer = { keyId: 'k1', privateKeyPem: generateSigningKeyPair().privateKeyPem };
 const ctx = {
@@ -104,6 +104,9 @@ describe('licence-check payload against the kit\'s signLicenseCheck', () => {
       ['a TypeError without the kit prefix', () => new TypeError('x')],
       ['a RangeError', () => new RangeError('Invalid time value')],
       ['a TypeError whose message only contains the prefix', () => new TypeError('wrapped: signLicenseCheck: x')],
+      // Prefix but not a TypeError: pins the instanceof half of the filter.
+      ['a RangeError with the kit prefix', () => new RangeError('signLicenseCheck: x')],
+      ['an Error with the kit prefix', () => new Error('signLicenseCheck: x')],
     ])('does not swallow %s: it propagates and nothing is logged', (_what, make) => {
       const boom = make();
       const throwing = {
@@ -116,6 +119,16 @@ describe('licence-check payload against the kit\'s signLicenseCheck', () => {
       expect(() => signCheck(answers.none, ctx, throwing, (c) => logged.push(c))).toThrow(boom);
       expect(logged).toEqual([]);
     });
+  });
+
+  // evaluate() must test the date before formatting it: toISOString() throws a RangeError on an Invalid Date.
+  it('evaluate() answers license_check_invalid, not a RangeError, for an invalid period end', async () => {
+    const sub = { id: 's1', status: 'active', currentPeriodEnd: new Date(NaN) };
+    const rows = Promise.resolve([sub]);
+    const tx = { select: () => ({ from: () => ({ where: () => rows }) }) };
+    const svc = new HostedApiService(null as never, null as never, null as never);
+    const out = await (svc as unknown as { evaluate: (...a: unknown[]) => Promise<LicenseCheck> }).evaluate(tx, 'p', 7, 'c', null, {});
+    expect(out).toEqual({ status: 'error', code: CHECK_INVALID });
   });
 
   it('our lifetime is exactly the kit\'s maximum', () => {
