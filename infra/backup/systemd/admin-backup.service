@@ -1,0 +1,10 @@
+[Unit]
+Description=Admin Panel encrypted backup
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=BACKUP_ENV=/opt/admin-panel/backup.env
+ExecStart=/opt/admin-panel/repo/infra/backup/backup.sh
+# A non-zero exit marks the unit failed; a later alert can use OnFailure=notify-telegram@%n.service.
