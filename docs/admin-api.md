@@ -41,7 +41,10 @@ The product is always the token's own.
   `{ changes: [{ seq, kind, clientId, subscriptionId }], nextSince }`. `seq` is
   increasing in commit order but not dense; resume from `nextSince`.
   `since` must be a non-negative integer (else `400 validation_error`).
-- `POST /v1/licenses/check { clientId }`:
+- `POST /v1/licenses/check { clientId, installationId?, nonce? }`: every answer below also
+  carries `signed`, an envelope signed with the `GET /v1/keys` signing keys; a verifying hub
+  trusts only that. Shape, verification steps and the 503 on a missing key:
+  [contracts/signed-license-check.md](contracts/signed-license-check.md). The unsigned fields:
   - `{ status: 'active', subscriptionStatus, modules, limits, currentPeriodEnd, graceUntil }`
     while the subscription is trial/active/past_due and now <= `graceUntil`.
     `graceUntil` is `currentPeriodEnd` plus the product's `graceDays` (ISO 8601 UTC):
