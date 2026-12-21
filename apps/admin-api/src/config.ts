@@ -1,4 +1,5 @@
 import { isAbsolute } from 'node:path';
+import { parseAlertConfig } from './alerts/alert-config';
 import { parseTrustProxy } from './common/trust-proxy';
 
 export interface AppConfig {
@@ -167,6 +168,7 @@ export function parseBillingConfig(env: NodeJS.ProcessEnv): Readonly<BillingConf
 export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
   // Boot check only: a bad billing setting stops the process here (the value is read again where used).
   parseBillingConfig(env);
+  parseAlertConfig(env);
   const trustProxy = parseTrustProxy(env.TRUST_PROXY);
   const rawCf = env.TRUST_CF_CONNECTING_IP;
   if (rawCf !== undefined && rawCf !== 'true' && rawCf !== 'false') {

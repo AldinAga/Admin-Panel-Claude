@@ -1,0 +1,56 @@
+import { resolve } from 'node:path';
+import { loadConfig } from '../config';
+import { createAlertChannel, parseAlertConfig } from './alert-config';
+import { NoopAlertChannel, TelegramAlertChannel } from './telegram';
+
+const err = (env: NodeJS.ProcessEnv): string => {
+  try {
+    parseAlertConfig(env);
+  } catch (e) {
+    return (e as Error).message;
+  }
+  throw new Error('did not throw');
+};
+
+describe('parseAlertConfig', () => {
+  it('defaults to noop with 48 h and 24 h', () => {
+    const c = parseAlertConfig({});
+    expect(c).toMatchObject({ provider: 'noop', telegram: null, staleLicenseHours: 48, repeatHours: 24 });
+    expect(createAlertChannel(c)).toBeInstanceOf(NoopAlertChannel);
+  });
+
+  it('noop ignores a stray token', () => {
+    expect(createAlertChannel(parseAlertConfig({ TELEGRAM_BOT_TOKEN: 'x' }))).toBeInstanceOf(NoopAlertChannel);
+  });
+
+  it('telegram needs both token and chat id', () => {
+    expect(err({ ALERT_PROVIDER: 'telegram', TELEGRAM_CHAT_ID: '1' })).toContain('TELEGRAM_BOT_TOKEN');
+    expect(err({ ALERT_PROVIDER: 'telegram', TELEGRAM_BOT_TOKEN: 't' })).toContain('TELEGRAM_CHAT_ID');
+    expect(createAlertChannel(parseAlertConfig({ ALERT_PROVIDER: 'telegram', TELEGRAM_BOT_TOKEN: 't', TELEGRAM_CHAT_ID: '1' }))).toBeInstanceOf(TelegramAlertChannel);
+  });
+
+  it('error messages name the variable and never print the value', () => {
+    expect(err({ ALERT_PROVIDER: 'sms-SECRETVALUE' })).toContain('ALERT_PROVIDER');
+    expect(err({ ALERT_PROVIDER: 'sms-SECRETVALUE' })).not.toContain('SECRETVALUE');
+    expect(err({ ALERT_STALE_LICENSE_HOURS: '0SECRETVALUE' })).toContain('ALERT_STALE_LICENSE_HOURS');
+    expect(err({ ALERT_STALE_LICENSE_HOURS: '0SECRETVALUE' })).not.toContain('SECRETVALUE');
+    expect(err({ ALERT_REPEAT_HOURS: '' })).toContain('ALERT_REPEAT_HOURS');
+  });
+
+  it('hours accept 1 to 168 and refuse 0 and 169', () => {
+    expect(parseAlertConfig({ ALERT_STALE_LICENSE_HOURS: '1', ALERT_REPEAT_HOURS: '168' })).toMatchObject({ staleLicenseHours: 1, repeatHours: 168 });
+    expect(err({ ALERT_STALE_LICENSE_HOURS: '0' })).toContain('ALERT_STALE_LICENSE_HOURS');
+    expect(err({ ALERT_STALE_LICENSE_HOURS: '169' })).toContain('ALERT_STALE_LICENSE_HOURS');
+    expect(err({ ALERT_REPEAT_HOURS: '169' })).toContain('ALERT_REPEAT_HOURS');
+    expect(err({ ALERT_REPEAT_HOURS: '1.5' })).toContain('ALERT_REPEAT_HOURS');
+  });
+});
+
+describe('boot check', () => {
+  const base = { DATABASE_URL: 'postgres://x', SIGNING_KEYS_DIR: resolve('keys') };
+  it('loadConfig (API and worker start) stops on a wrong alert setting', () => {
+    expect(() => loadConfig({ ...base, ALERT_PROVIDER: 'sms' })).toThrow('ALERT_PROVIDER');
+    expect(() => loadConfig({ ...base, ALERT_PROVIDER: 'telegram' })).toThrow('TELEGRAM_BOT_TOKEN');
+    expect(() => loadConfig(base)).not.toThrow();
+  });
+});

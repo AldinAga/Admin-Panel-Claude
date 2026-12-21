@@ -1,0 +1,163 @@
+import { Logger } from '@nestjs/common';
+import { sql } from 'drizzle-orm';
+import type { Db } from '../db/database.module';
+import { silentPredicate } from '../fleet/silent';
+import { WORKER_STALE_AFTER_S } from '../health.controller';
+import { AlertRecord, AlertStore } from './alert-store';
+import { AlertChannel, AlertDeliveryError } from './telegram';
+
+const logger = new Logger('Alerts');
+const HOUR = 3_600_000;
+// After a failed send the next try waits this long times the number of failures (or what Telegram asked for).
+export const FAILED_RETRY_MS = 10 * 60_000;
+// An alert that failed this many times is given up until the problem clears.
+export const MAX_ATTEMPTS = 5;
+// Bounds a first run against a large stale fleet; the rest follow on later sweeps.
+export const MAX_PER_SWEEP = 20;
+// A claim ("sending now") lapses by itself if the process dies mid-send.
+export const CLAIM_TTL_MS = 2 * 60_000;
+// Telegram allows about one message a second to one chat.
+export const SEND_PAUSE_MS = 1100;
+
+export type SweepResult = { status: 'disabled' | 'ok'; sent: number; failed: number; gaveUp: number };
+interface Opts {
+  sleep?: (ms: number) => Promise<void>;
+  pauseMs?: number;
+}
+
+// Only ids and a reason leave the system: a client name can be a private person's name.
+export const staleLicenseMessage = (installationId: string, hours: number) => `Upozorenje: instalacija ${installationId} nije javila licencu ${hours} h.`;
+export const staleLicenseRecovered = (installationId: string) => `Oporavljeno: instalacija ${installationId} ponovo javlja licencu.`;
+export const workerStaleMessage = (ageSeconds: number | null) =>
+  ageSeconds === null
+    ? 'Upozorenje: worker još nije javio signal. Fakture i istek licenci se ne obrađuju.'
+    : `Upozorenje: worker ne javlja signal ${Math.floor(ageSeconds / 60)} min. Fakture i istek licenci se ne obrađuju.`;
+export const workerRecovered = () => 'Oporavljeno: worker ponovo javlja signal.';
+
+let warnedDisabled = false;
+// One line per process, so a forgotten ALERT_PROVIDER does not stay silent and does not flood the log either.
+export function warnIfDisabled(channel: AlertChannel): void {
+  if (channel.enabled || warnedDisabled) return;
+  warnedDisabled = true;
+  logger.warn('ALERT_PROVIDER is noop: no alerts will be sent');
+}
+
+interface Item {
+  key: string;
+  text: string;
+}
+
+const retryDue = (r: AlertRecord | undefined, now: number) => !r || ((r.claimedUntil === null || r.claimedUntil < now) && (r.nextTryAt === null || r.nextTryAt <= now));
+
+async function sweep(
+  prefix: string,
+  live: Item[],
+  recoveredText: (key: string) => string,
+  channel: AlertChannel,
+  store: AlertStore,
+  repeatHours: number,
+  now: number,
+  opts: Opts,
+): Promise<SweepResult> {
+  if (!channel.enabled) return { status: 'disabled', sent: 0, failed: 0, gaveUp: 0 };
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const records = new Map<string, AlertRecord>((await store.list(prefix)).map((r) => [r.key, r] as [string, AlertRecord]));
+  const liveKeys = new Set(live.map((i) => i.key));
+  const res: SweepResult = { status: 'ok', sent: 0, failed: 0, gaveUp: 0 };
+  let budget = MAX_PER_SWEEP;
+  let first = true;
+
+  // True when the message was delivered. A failure is recorded with its next try, or given up on.
+  async function send(key: string, text: string, rec: AlertRecord | undefined, recovery: boolean): Promise<boolean> {
+    if (!(await store.claim(key, now, CLAIM_TTL_MS, repeatHours * HOUR, recovery))) return false;
+    budget--;
+    if (!first) await sleep(opts.pauseMs ?? SEND_PAUSE_MS);
+    first = false;
+    try {
+      await channel.send(text);
+      res.sent++;
+      return true;
+    } catch (err) {
+      // Only the code: the error text of a transport can carry a URL.
+      const code = err instanceof AlertDeliveryError ? err.code : 'unknown_error';
+      const attempts = (rec?.attempts ?? 0) + 1;
+      const gaveUp = attempts >= MAX_ATTEMPTS;
+      const wait = err instanceof AlertDeliveryError && err.retryAfterMs !== undefined ? err.retryAfterMs : FAILED_RETRY_MS * attempts;
+      await store.markFailed(key, attempts, now + wait, gaveUp);
+      res.failed++;
+      if (gaveUp) {
+        res.gaveUp++;
+        logger.warn(`Alert ${key.split(':')[0]} given up after ${attempts} failed attempts (${code}); nothing more is sent for it until the problem clears`);
+      } else {
+        logger.warn(`Alert ${key.split(':')[0]} not delivered: ${code}`);
+      }
+      return false;
+    }
+  }
+
+  for (const item of live) {
+    if (budget <= 0) break;
+    const rec = records.get(item.key);
+    if (rec?.gaveUp || !retryDue(rec, now)) continue;
+    if (rec?.sentAt != null && now - rec.sentAt < repeatHours * HOUR) continue;
+    if (await send(item.key, item.text, rec, false)) await store.markSent(item.key, now);
+  }
+
+  for (const rec of records.values()) {
+    if (liveKeys.has(rec.key)) continue;
+    // Nobody was told about it, or the alert was abandoned: nothing to announce as over.
+    if (rec.sentAt === null || rec.gaveUp) {
+      await store.remove(rec.key);
+      continue;
+    }
+    if (budget <= 0 || !retryDue(rec, now)) continue;
+    if (await send(rec.key, recoveredText(rec.key), rec, true)) await store.remove(rec.key);
+  }
+  return res;
+}
+
+type StaleRow = { id: string; stale_hours: number };
+
+// The same "no signal" definition as the fleet's silent mark (fleet/silent.ts) with a longer limit:
+// last heartbeat, else first licence, else creation. One statement, no transaction held afterwards.
+export async function findStaleInstallations(db: Db, staleHours: number): Promise<StaleRow[]> {
+  const { rows } = await db.execute<StaleRow>(sql`
+    SELECT i.id,
+      floor(extract(epoch FROM now() - coalesce(i.last_heartbeat_at,
+        (SELECT min(l.issued_at) FROM license l WHERE l.installation_id = i.id), i.created_at)) / 3600)::int AS stale_hours
+    FROM installation i
+    WHERE ${silentPredicate(sql`i`, staleHours * 60)}
+    ORDER BY i.id`);
+  return rows;
+}
+
+export function sweepStaleLicenseAlerts(
+  rows: StaleRow[],
+  channel: AlertChannel,
+  store: AlertStore,
+  cfg: { repeatHours: number },
+  now = Date.now(),
+  opts: Opts = {},
+): Promise<SweepResult> {
+  return sweep('stale:', rows.map((r) => ({ key: `stale:${r.id}`, text: staleLicenseMessage(r.id, r.stale_hours) })), (k) => staleLicenseRecovered(k.slice('stale:'.length)), channel, store, cfg.repeatHours, now, opts);
+}
+
+// Age of the worker's last beat in seconds from the database clock; null when it never beat.
+export async function readWorkerAge(db: Db): Promise<number | null> {
+  const { rows } = await db.execute<{ age: number | null }>(sql`SELECT floor(extract(epoch FROM now() - max(beat_at)))::int AS age FROM worker_heartbeat`);
+  return rows[0]?.age ?? null;
+}
+
+// Must run in a process that outlives the worker (the API): a dead worker cannot report itself.
+// Same rule as GET /health/worker: older than three missed beats, or never beaten.
+export function sweepWorkerHeartbeatAlert(
+  age: number | null,
+  channel: AlertChannel,
+  store: AlertStore,
+  cfg: { repeatHours: number },
+  now = Date.now(),
+  opts: Opts = {},
+): Promise<SweepResult> {
+  const stale = age === null || age > WORKER_STALE_AFTER_S;
+  return sweep('worker:', stale ? [{ key: 'worker:heartbeat', text: workerStaleMessage(age) }] : [], workerRecovered, channel, store, cfg.repeatHours, now, opts);
+}

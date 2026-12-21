@@ -1,0 +1,48 @@
+import { AlertChannel, NoopAlertChannel, TelegramAlertChannel } from './telegram';
+
+export interface AlertConfig {
+  provider: 'noop' | 'telegram';
+  // Set only when provider is telegram. Hidden from JSON.stringify.
+  telegram: { token: string; chatId: string } | null;
+  // An on-prem installation with no heartbeat or licence this long is reported (1 to 168 hours).
+  staleLicenseHours: number;
+  // The same alert is repeated only after this many hours (1 to 168), and only while the condition lasts.
+  repeatHours: number;
+}
+
+function hours(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+  const raw = env[name];
+  if (raw === undefined) return fallback;
+  const v = Number(raw.trim());
+  if (!/^\d+$/.test(raw.trim()) || v < 1 || v > 168) throw new Error(`Environment variable ${name} must be an integer between 1 and 168`);
+  return v;
+}
+
+// Messages name the variable, never its value, so a bad token cannot reach a log through a boot error.
+export function parseAlertConfig(env: NodeJS.ProcessEnv): Readonly<AlertConfig> {
+  const raw = env.ALERT_PROVIDER;
+  if (raw !== undefined && raw !== 'noop' && raw !== 'telegram') {
+    throw new Error('Environment variable ALERT_PROVIDER: unknown provider (use "noop" or "telegram")');
+  }
+  const provider = raw ?? 'noop';
+  let telegram: AlertConfig['telegram'] = null;
+  if (provider === 'telegram') {
+    const token = env.TELEGRAM_BOT_TOKEN?.trim();
+    const chatId = env.TELEGRAM_CHAT_ID?.trim();
+    if (!token) throw new Error('ALERT_PROVIDER=telegram needs TELEGRAM_BOT_TOKEN');
+    if (!chatId) throw new Error('ALERT_PROVIDER=telegram needs TELEGRAM_CHAT_ID');
+    telegram = { token, chatId };
+    Object.defineProperty(telegram, 'toJSON', { value: () => '[hidden]', enumerable: false });
+    Object.defineProperty(telegram, Symbol.for('nodejs.util.inspect.custom'), { value: () => '[hidden]', enumerable: false });
+  }
+  return Object.freeze({
+    provider,
+    telegram,
+    staleLicenseHours: hours(env, 'ALERT_STALE_LICENSE_HOURS', 48),
+    repeatHours: hours(env, 'ALERT_REPEAT_HOURS', 24),
+  });
+}
+
+export function createAlertChannel(cfg: AlertConfig): AlertChannel {
+  return cfg.telegram ? new TelegramAlertChannel(cfg.telegram) : new NoopAlertChannel();
+}

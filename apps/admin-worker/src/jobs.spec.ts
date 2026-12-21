@@ -271,3 +271,13 @@ describe('runDueJobs (real Postgres)', () => {
     expect(result).toMatchObject({ processed: 0, failed: 0, again: false, pruned: 1 });
   });
 });
+
+describe('JOBS table', () => {
+  it('runs the stale licence alert job every minute and sends after commit, not inside the job transaction', async () => {
+    const job = JOBS.find((j) => j.name === 'stale-license-alerts');
+    expect(job).toBeDefined();
+    expect(job!.everyMs).toBe(60_000);
+    const outcome = await job!.run(undefined as never, {});
+    expect(typeof outcome === 'object' && typeof outcome.afterCommit).toBe('function');
+  });
+});
