@@ -438,7 +438,8 @@ describe('installations and activation (e2e)', () => {
       try {
         await rotation.query('BEGIN');
         await rotation.query('SELECT pg_advisory_xact_lock($1)', [KEY_ROTATION_LOCK]);
-        const pending = fire();
+        // supertest sends only when awaited; Promise.resolve starts it now.
+        const pending = Promise.resolve(fire());
         for (let i = 0; ; i++) {
           const { rows } = await rotation.query(
             "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND classid = 0 AND objid = $1 AND NOT granted",
@@ -499,7 +500,7 @@ describe('installations and activation (e2e)', () => {
       try {
         await holder.query('BEGIN');
         await holder.query('SELECT 1 FROM installation WHERE id = $1 FOR UPDATE', [id]);
-        const pending = activate({ code, publicKey: newPublicKey() });
+        const pending = Promise.resolve(activate({ code, publicKey: newPublicKey() }));
         for (let i = 0; ; i++) {
           const { rows } = await holder.query("SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE 'update \"installation\"%'");
           if (rows.length > 0) break;
