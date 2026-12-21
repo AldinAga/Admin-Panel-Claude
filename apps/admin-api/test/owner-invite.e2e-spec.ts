@@ -186,8 +186,23 @@ describe('owner invites (e2e)', () => {
       expect(r.body.code).toBe('subscription_not_live');
     });
 
-    it('an active subscription whose period has ended gets no invite -> 409 subscription_not_live; a running period does', async () => {
-      const s = await seedSubscription(db, { now: new Date(), status: 'active', periodEndInDays: -3 });
+    it('a trial whose period has ended, or an active one whose cancel_at has arrived, gets no invite -> 409 subscription_not_live', async () => {
+      const who = await operator('owner');
+      const trial = await seedSubscription(db, { now: new Date(), status: 'trial', periodEndInDays: -3 });
+      const r1 = await issue(who, trial.subscriptionId);
+      expect([r1.status, r1.body.code]).toEqual([409, 'subscription_not_live']);
+
+      const cancelled = await seedSubscription(db, { now: new Date() });
+      await db.update(schema.subscription).set({ cancelAt: new Date(Date.now() - 3_600_000) }).where(eq(schema.subscription.id, cancelled.subscriptionId));
+      const r2 = await issue(who, cancelled.subscriptionId);
+      expect([r2.status, r2.body.code]).toEqual([409, 'subscription_not_live']);
+      expect(await db.select().from(schema.ownerInvite)).toHaveLength(0);
+
+      await db.update(schema.subscription).set({ cancelAt: new Date(Date.now() + 3_600_000) }).where(eq(schema.subscription.id, cancelled.subscriptionId));
+      expect((await issue(who, cancelled.subscriptionId)).status).toBe(201);
+    });
+
+    it('an active subscription whose period has ended gets no invite -> 409 subscription_not_live; a running period does', async () => {      const s = await seedSubscription(db, { now: new Date(), status: 'active', periodEndInDays: -3 });
       const who = await operator('owner');
       const r = await issue(who, s.subscriptionId);
       expect([r.status, r.body.code]).toEqual([409, 'subscription_not_live']);
@@ -346,8 +361,27 @@ describe('owner invites (e2e)', () => {
       await claim(s, token, { code: issued.code, email: EMAIL }).expect(200);
     });
 
-    it('no invite -> 404; missing/ill-typed fields, unknown fields and the removed codeHash -> 422', async () => {
+    it('a WRONG code on a lapsed period is subscription_not_live and does not count an attempt (period is judged before the code); trial and cancel_at lapse the same way', async () => {
       const s = await seedSubscription(db, { now: new Date() });
+      const token = await tokenFor(s.productId);
+      await invite(s);
+      const set = (v: Partial<typeof schema.subscription.$inferInsert>) => db.update(schema.subscription).set(v).where(eq(schema.subscription.id, s.subscriptionId));
+
+      for (const lapse of [{ currentPeriodEnd: new Date(Date.now() - 3_600_000) }, { status: 'trial', currentPeriodEnd: new Date(Date.now() - 3_600_000) }, { cancelAt: new Date(Date.now() - 3_600_000) }]) {
+        await set({ status: 'active', currentPeriodEnd: new Date(Date.now() + 3_600_000), cancelAt: null });
+        await set(lapse);
+        const res = await claim(s, token, { code: 'AAAAAAAAAAAA', email: EMAIL }).expect(409);
+        expect(res.body.code).toBe('subscription_not_live');
+        expect(await attempts()).toBe(0);
+      }
+
+      // Control: once live again the same wrong code IS counted, so the zero above is the guard's doing.
+      await set({ status: 'active', currentPeriodEnd: new Date(Date.now() + 3_600_000), cancelAt: null });
+      expect((await claim(s, token, { code: 'AAAAAAAAAAAA', email: EMAIL }).expect(409)).body.code).toBe('invite_invalid');
+      expect(await attempts()).toBe(1);
+    });
+
+    it('no invite -> 404; missing/ill-typed fields, unknown fields and the removed codeHash -> 422', async () => {      const s = await seedSubscription(db, { now: new Date() });
       const token = await tokenFor(s.productId);
       expect((await claim(s, token, { code: 'ABC', email: EMAIL }).expect(404)).body.code).toBe('invite_not_found');
       const issued = await invite(s);

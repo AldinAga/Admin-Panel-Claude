@@ -89,7 +89,7 @@ Payload fields are always present; `null` means "does not apply".
 | `subscription_status` | `trial`, `active` or `past_due` when `result` is `active`, else `null`. |
 | `modules`, `limits` | As in the unsigned answer. Empty unless `result` is `active`. A limit the plan does not carry is absent, not `null` (`null` means unlimited). |
 | `current_period_end`, `grace_until` | ISO UTC when `result` is `active` or `expired`, else `null`. |
-| `error_code` | Catalogue-drift code when `result` is `error`, else `null`. |
+| `error_code` | When `result` is `error`, else `null`: a catalogue-drift code (for example `invalid_limit`), or `license_check_invalid` when the stored data cannot be expressed as a valid licence (a grace so long that its date is past year 9999, or a date that is NaN; a fractional limit is `invalid_limit` instead). Either way `modules` and `limits` are empty and a hub treats it as an outage. |
 | `issued_at` | Server time of signing. Never earlier than the signing key's `active_from`. |
 | `expires_at` | `issued_at` + 10 minutes (`CHECK_MAX_AGE_MS`). |
 
@@ -101,8 +101,9 @@ the scheme of licences and key sets; `verifyPayloadSignature(payload, signature,
 copies the payload and throws a TypeError for any answer a hub would reject (contradictory result,
 modules, limits, dates or error code; a lifetime over 10 minutes). The service catches that
 refusal and answers a signed `error` with code `license_check_invalid` (no modules, no limits, no
-dates), which a hub treats as an outage and holds its state; only the code is logged. A key that
-cannot sign stays a 503, and other failures are not caught. `license-check-payload.spec.ts` pins each of those rules against our payloads.
+dates), which a hub treats as an outage and holds its state; the log line carries the code and the subscription id, nothing else. The
+error branches inside `evaluate()` (a NaN period end or grace, catalogue drift) also answer a signed
+`error`, but without a log line. A key that cannot sign stays a 503, and other failures are not caught. `license-check-payload.spec.ts` pins each of those rules against our payloads.
 
 Signing is done under the shared key-rotation lock that licence issuance uses, so a rotation
 cannot commit between reading the key and stamping `issued_at`.
