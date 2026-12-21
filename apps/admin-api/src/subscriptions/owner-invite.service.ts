@@ -15,6 +15,7 @@ import { DB, Db, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
 import { hashCode, newActivationCode } from '../installations/activation-code';
 import { Actor } from '../operators/operators.service';
+import { periodEnded } from './period-ended';
 
 // 12 characters from the 31-symbol activation alphabet = ~59 bits. The invite
 // is the only credential between the public internet and a restaurant's owner
@@ -75,7 +76,7 @@ export class OwnerInviteService {
     try {
       return await withTransaction(this.db, async (tx) => {
         const [sub] = await tx
-          .select({ status: schema.subscription.status })
+          .select({ status: schema.subscription.status, lapsed: periodEnded })
           .from(schema.subscription)
           .where(eq(schema.subscription.id, subscriptionId))
           .for('update');
@@ -84,6 +85,14 @@ export class OwnerInviteService {
           throw new DomainError(
             'subscription_not_live',
             'Pretplata nije aktivna (probna ili aktivna) i ne može dobiti pozivnicu za vlasnika.',
+            409,
+          );
+        }
+        // Still `active` with the period run out (the sweep has not moved it yet).
+        if (sub.lapsed) {
+          throw new DomainError(
+            'subscription_not_live',
+            'Period pretplate je istekao i ne može dobiti pozivnicu za vlasnika.',
             409,
           );
         }
@@ -183,7 +192,7 @@ export class OwnerInviteService {
     const outcome = await withTransaction(this.db, async (tx): Promise<ClaimOutcome> => {
       // Scoped to the token's product; FOR SHARE keeps the status steady until we commit.
       const [sub] = await tx
-        .select({ status: schema.subscription.status })
+        .select({ status: schema.subscription.status, lapsed: periodEnded })
         .from(schema.subscription)
         .where(and(eq(schema.subscription.id, subscriptionId), eq(schema.subscription.productId, token.productId)))
         .for('share');
@@ -194,6 +203,16 @@ export class OwnerInviteService {
           error: new DomainError(
             'subscription_not_live',
             'Pretplata nije aktivna (probna ili aktivna) i pozivnica se ne može iskoristiti.',
+            409,
+          ),
+        };
+      }
+      if (sub.lapsed) {
+        return {
+          ok: false,
+          error: new DomainError(
+            'subscription_not_live',
+            'Period pretplate je istekao i pozivnica se ne može iskoristiti.',
             409,
           ),
         };
