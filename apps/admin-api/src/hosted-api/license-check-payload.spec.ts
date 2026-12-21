@@ -69,6 +69,8 @@ describe('licence-check payload against the kit\'s signLicenseCheck', () => {
       ['a fractional limit', asActive({ limits: { seats: 1.5 } })],
       ['a negative limit', asActive({ limits: { seats: -1 } })],
       ['a status outside trial, active and past_due', asActive({ subscriptionStatus: 'cancelled' })],
+      // A grace of 4M days is a valid Date but its ISO string has a 6-digit year, which the kit refuses.
+      ['a grace date beyond year 9999', asActive({ graceUntil: new Date(Date.parse(PERIOD_END) + 4_000_000 * 86_400_000).toISOString() })],
     ];
 
     it.each(refused)('%s: signed error with no modules or limits, only the code logged', (_what, result) => {
@@ -95,6 +97,24 @@ describe('licence-check payload against the kit\'s signLicenseCheck', () => {
 
     it('does not swallow a failure that is not about the answer (an unreadable key)', () => {
       expect(() => signCheck(answers.none, ctx, { keyId: 'k1', privateKeyPem: 'not a key' })).toThrow();
+    });
+
+    // The filter is the "signLicenseCheck: " prefix on a TypeError, nothing wider.
+    it.each([
+      ['a TypeError without the kit prefix', () => new TypeError('x')],
+      ['a RangeError', () => new RangeError('Invalid time value')],
+      ['a TypeError whose message only contains the prefix', () => new TypeError('wrapped: signLicenseCheck: x')],
+    ])('does not swallow %s: it propagates and nothing is logged', (_what, make) => {
+      const boom = make();
+      const throwing = {
+        keyId: 'k1',
+        get privateKeyPem(): string {
+          throw boom;
+        },
+      };
+      const logged: string[] = [];
+      expect(() => signCheck(answers.none, ctx, throwing, (c) => logged.push(c))).toThrow(boom);
+      expect(logged).toEqual([]);
     });
   });
 

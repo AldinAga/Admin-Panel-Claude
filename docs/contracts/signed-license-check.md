@@ -89,7 +89,7 @@ Payload fields are always present; `null` means "does not apply".
 | `subscription_status` | `trial`, `active` or `past_due` when `result` is `active`, else `null`. |
 | `modules`, `limits` | As in the unsigned answer. Empty unless `result` is `active`. A limit the plan does not carry is absent, not `null` (`null` means unlimited). |
 | `current_period_end`, `grace_until` | ISO UTC when `result` is `active` or `expired`, else `null`. |
-| `error_code` | Catalogue-drift code when `result` is `error`, else `null`. |
+| `error_code` | When `result` is `error`, else `null`: a catalogue-drift code (for example `invalid_limit`), or `license_check_invalid` when the stored data cannot be expressed as a valid licence (a limit that is not a whole number, a date the kit refuses). Either way `modules` and `limits` are empty and a hub treats it as an outage. |
 | `issued_at` | Server time of signing. Never earlier than the signing key's `active_from`. |
 | `expires_at` | `issued_at` + 10 minutes (`CHECK_MAX_AGE_MS`). |
 
