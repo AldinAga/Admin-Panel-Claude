@@ -9,7 +9,7 @@ import request from 'supertest';
 import { findKey, verifyPayloadSignature, verifySignedLicenseCheck, type SignedKeySet } from '@platform/licensing';
 import { Db } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
-import { Controller, Get, Module, UseGuards } from '@nestjs/common';
+import { Controller, Get, Logger, Module, UseGuards } from '@nestjs/common';
 import { KeysService } from '../src/keys/keys.service';
 import { recordSubscriptionChange } from '../src/licenses/outbox';
 import { routeHandlers } from '../src/operators/permissions';
@@ -523,13 +523,31 @@ describe('hosted-service API (e2e)', () => {
       });
 
       // A valid request is never a 500: bad stored data is a signed `error` the hub reads as an outage.
-      it('a stored fractional limit is a 200 signed error, with no modules or limits', async () => {
+      // This one is caught in evaluate() (catalogue drift), before signCheck is reached.
+      it('a stored fractional limit is a 200 signed invalid_limit error (evaluate path), with no modules or limits', async () => {
         const a = await seedSubscription(db, { now: new Date() });
         await db.update(schema.plan).set({ limits: { seats: 1.5 } }).where(eq(schema.plan.id, a.planId));
         const res = await check(await tokenFor(a.productId), { clientId: a.clientId }).expect(200);
-        expect(res.body).toMatchObject({ status: 'error', code: expect.any(String) });
-        expect(res.body.signed.payload).toMatchObject({ result: 'error', error_code: res.body.code, modules: [], limits: {} });
+        expect(res.body).toMatchObject({ status: 'error', code: 'invalid_limit' });
+        expect(res.body.signed.payload).toMatchObject({ result: 'error', error_code: 'invalid_limit', modules: [], limits: {} });
         expect(verifiesAgainst(res.body.signed, await keySet())).toBe(true);
+      });
+
+      // 4M days of grace is a valid Date, so evaluate() answers `active`; its ISO year has six digits,
+      // the kit refuses it, and signCheck turns that into the signed error. The only way here from the API.
+      it('a grace past year 9999 reaches signCheck: 200 signed license_check_invalid, logged with the subscription id only', async () => {
+        const a = await seedSubscription(db, { now: new Date() });
+        await db.update(schema.product).set({ graceDays: 4_000_000 }).where(eq(schema.product.id, a.productId));
+        const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+        try {
+          const res = await check(await tokenFor(a.productId), { clientId: a.clientId, nonce: 'grace-nonce_0123456789' }).expect(200);
+          expect(res.body).toMatchObject({ status: 'error', code: 'license_check_invalid' });
+          expect(res.body.signed.payload).toMatchObject({ result: 'error', error_code: 'license_check_invalid', modules: [], limits: {}, grace_until: null });
+          expect(verifiesAgainst(res.body.signed, await keySet())).toBe(true);
+          expect(warn.mock.calls.map((c) => c[0])).toEqual([`licence check answered error: license_check_invalid (subscription ${a.subscriptionId})`]);
+        } finally {
+          warn.mockRestore();
+        }
       });
 
       it('a grace so long that its date does not exist is a 200 signed error', async () => {
@@ -559,6 +577,11 @@ describe('hosted-service API (e2e)', () => {
           const res = await check(t, { clientId: a.clientId, installationId, nonce });
           expect([status, days, installationId, res.status]).toEqual([status, days, installationId, 200]);
           expect(verifiesAgainst(res.body.signed, set)).toBe(true);
+          // Grace is 7 days: -3 is inside it, -10 is past it. A bound installation must be a live one of this subscription.
+          const bound = installationId === undefined || installationId === mine; // revoked and foreign are not
+          const expected =
+            status === 'cancelled' || !bound ? 'none' : status === 'suspended' ? 'suspended' : days === -10 ? 'expired' : 'active';
+          expect([status, days, installationId, res.body.signed.payload.result, res.body.status]).toEqual([status, days, installationId, expected, expected]);
         }
       });
 

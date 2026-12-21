@@ -224,18 +224,28 @@ export class HostedApiService {
         .where(eq(schema.product.id, productId));
       if (!prod) throw new Error('Integrity error: token without product');
 
-      const result = await this.evaluate(tx, productId, prod.graceDays, clientId, installationId);
+      const seen: { subscriptionId?: string } = {};
+      const result = await this.evaluate(tx, productId, prod.graceDays, clientId, installationId, seen);
 
       const signer = await this.keys.currentSigner(tx);
       const wall = new Date();
       const issuedAt = wall.getTime() < signer.activeFrom.getTime() ? signer.activeFrom : wall;
+      // The subscription id says which tenant is affected; no values, modules or limits.
       return signCheck(result, { product: prod.key, clientId, installationId, nonce, issuedAt }, signer, (code) =>
-        this.logger.warn(`licence check answered error: ${code}`),
+        this.logger.warn(`licence check answered error: ${code} (subscription ${seen.subscriptionId ?? 'unknown'})`),
       );
     });
   }
 
-  private async evaluate(tx: Tx, productId: string, graceDays: number, clientId: string, installationId: string | null): Promise<LicenseCheck> {
+  // `seen` reports the subscription it judged, so a later signing failure can name the tenant.
+  private async evaluate(
+    tx: Tx,
+    productId: string,
+    graceDays: number,
+    clientId: string,
+    installationId: string | null,
+    seen: { subscriptionId?: string },
+  ): Promise<LicenseCheck> {
     // At most one non-cancelled subscription per client and product (unique index).
     const [sub] = await tx
       .select()
@@ -248,6 +258,7 @@ export class HostedApiService {
         ),
       );
     if (!sub) return { status: 'none', modules: [], limits: {} };
+    seen.subscriptionId = sub.id;
     // A signed answer names the installation, so it must be a live one of THIS
     // subscription: anything else is "none", as an unknown client is.
     if (installationId !== null) {
@@ -271,12 +282,13 @@ export class HostedApiService {
     // installation's evaluateLicense would say (Ruling R18); without this a
     // hosted product whose subscription nobody cancelled would keep granting
     // its modules forever.
-    const currentPeriodEnd = sub.currentPeriodEnd.toISOString();
     const graceUntilDate = new Date(sub.currentPeriodEnd.getTime() + graceDays * DAY_MS);
-    // A grace so long that the date does not exist is bad data, not a reason for a 500.
+    // A date that does not exist (or a grace so long it overflows) is bad data, not a reason for a 500.
+    // Checked before toISOString, which throws a RangeError on an invalid Date.
     if (Number.isNaN(graceUntilDate.getTime()) || Number.isNaN(sub.currentPeriodEnd.getTime())) {
       return { status: 'error', code: CHECK_INVALID };
     }
+    const currentPeriodEnd = sub.currentPeriodEnd.toISOString();
     const graceUntil = graceUntilDate.toISOString();
     if (Date.now() > graceUntilDate.getTime()) {
       return { status: 'expired', modules: [], limits: {}, currentPeriodEnd, graceUntil };
