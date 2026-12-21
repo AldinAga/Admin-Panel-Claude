@@ -57,7 +57,6 @@ export async function issueLicense(
   if (!sub) throw new Error('Integrity error: installation without subscription');
   const [prod] = await tx.select().from(schema.product).where(eq(schema.product.id, sub.productId));
   if (!prod) throw new Error('Integrity error: subscription without product');
-  const rights = await storedSubscriptionRights(tx, sub);
 
   const signer = await keys.currentSigner(tx);
   // Never earlier than the signer's own start: under clock skew (or a pinned
@@ -82,6 +81,18 @@ export async function issueLicense(
     validUntil = clamped;
   }
   const graceUntil = new Date(validUntil.getTime() + graceMs);
+
+  // A licence for a subscription that is already over (suspended, cancelled, or
+  // past its grace at issue time) of a product whose manifest says hard_lock
+  // carries no rights: a consumer that reads payload.modules without running the
+  // verifier gets nothing. The rights are not even computed, so a catalogue that
+  // has drifted cannot block issuing the licence that takes access away. safe_mode
+  // products keep theirs: the safe-mode allow-list is checked against modules.
+  // Limit: a licence that lapses only by the clock after issue still lists its
+  // modules, it is already signed; the verifier is the authority there.
+  const lapsed = sub.status === 'suspended' || sub.status === 'cancelled' || at.getTime() >= graceUntil.getTime();
+  const rights: Awaited<ReturnType<typeof storedSubscriptionRights>> =
+    lapsed && prod.defaultExpiryMode === 'hard_lock' ? { modules: [], limits: {} } : await storedSubscriptionRights(tx, sub);
 
   for (let attempt = 1; ; attempt++) {
     const [{ next }] = (

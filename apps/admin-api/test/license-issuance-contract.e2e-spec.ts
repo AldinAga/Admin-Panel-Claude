@@ -124,6 +124,18 @@ describe('licence as issued by the Admin Panel, verified by @platform/licensing'
     expect(other.allowed).toBe(false);
   });
 
+  it('accepts a licence with empty modules and limits (a lapsed hard_lock licence) as well-formed, never bad_format', async () => {
+    const { now, installationId, envelope } = await issued();
+    const pair = generateSigningKeyPair();
+    const keySet: KeySet = {
+      issued_at: now.toISOString(),
+      keys: [{ key_id: 'empty-rights', public_key: pair.publicKey, active_from: new Date(now.getTime() - DAY).toISOString(), active_until: null }],
+    };
+    const empty: LicenseEnvelope = signLicense({ ...envelope.payload, modules: [], limits: {} }, { keyId: 'empty-rights', privateKeyPem: pair.privateKeyPem });
+
+    expect(evaluate(empty, installationId, keySet, now).state).toBe('VALID');
+  });
+
   it('is INVALID wrong_installation for the same envelope on another installation', async () => {
     const { now, envelope, keySet } = await issued();
 
