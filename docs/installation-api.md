@@ -172,8 +172,16 @@ It never returns another installation's licence.
   or it has already run out) and a new licence would actually run longer (the paid
   period does not end at or before the current `valid_until`), the server first
   issues a new revision and returns that one. Parallel requests produce one new
-  revision, not one each. `suspended` and `cancelled` subscriptions are never
-  renewed; they get their last licence back unchanged.
+  revision, not one each. `suspended` and `cancelled` subscriptions never earn a
+  renewal by the clock.
+- **Status change.** If the subscription's status differs from the one in the stored
+  licence (suspended or cancelled after the last issue, or paid again), the server
+  issues a new signed revision first, whatever the lease says, and returns it: a
+  suspended installation sees the lapsed licence on its next fetch, not when the
+  outbox worker gets to it. A stored `suspended` or `cancelled` licence of a
+  `hard_lock` product that still lists modules (signed before the lapsed-licence
+  rule below) is replaced the same way. If that issue fails, the old licence comes
+  back with `X-License-Refresh-Error` (see below).
 - **Lapsed licences carry no rights.** A licence issued for a `suspended` or
   `cancelled` subscription, or after the subscription's grace has ended, has
   `modules: []` and `limits: {}` unless the product's expiry mode (a per-product
@@ -264,6 +272,12 @@ Response `200`, `Cache-Control: no-store`:
 - `serverTime` lets a client detect its own clock drift before the five-minute window rejects it.
 - `latestRevision` is the highest licence revision issued for the installation, or `null`.
   When it is higher than the revision the client holds, call `GET /v1/license`.
+  If the subscription's status changed since the last licence, the heartbeat issues
+  that licence first (status check only, never the lease check), so the number is
+  already the higher one. If that issuing fails (any error, a business rule or not), the
+  heartbeat still answers `200` with the revision it has, and it does **not** send
+  `X-License-Refresh-Error` (only `GET /v1/license` does): the client gets no signal.
+  The server logs the error name only; the stuck-licence alert and the outbox are what catch it.
 - `releaseChannel` is `stable` or `beta`. Only an operator changes it.
 - `target` is `null` or the same object `GET /v1/releases/target` returns, decided by
   the same rules (next section). A `protocolVersion` sent in this very heartbeat counts.

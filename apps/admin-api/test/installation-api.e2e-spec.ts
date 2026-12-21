@@ -279,7 +279,10 @@ describe('installation API (e2e)', () => {
       expect((await getLicense(i).expect(200)).body.payload.revision).toBe(2);
     });
 
-    it.each(['suspended', 'cancelled'])('a %s subscription is NOT refreshed: the last licence comes back, nothing issued', async (status) => {
+    // The lease clock does not apply to suspended/cancelled: a licence that already
+    // says so (and, for hard_lock, lists no modules) is final. A licence that says
+    // something else is replaced at once; that is the matrix spec (T33).
+    it.each(['suspended', 'cancelled'])('a %s subscription whose licence already says so is not re-issued, however little lease is left', async (status) => {
       const i = await inst({ status, remainingDays: 10 });
       const res = await getLicense(i).expect(200);
       expect(res.body.payload.revision).toBe(1);
