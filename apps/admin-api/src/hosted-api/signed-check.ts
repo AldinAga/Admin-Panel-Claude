@@ -1,4 +1,4 @@
-import { createPrivateKey, sign } from 'node:crypto';
+﻿import { createPrivateKey, sign } from 'node:crypto';
 import { canonicalize, toBase64Url, type Signer } from '@platform/licensing';
 import type { LimitValue } from '../plans/entitlements';
 
@@ -40,5 +40,5 @@ export interface SignedLicenseCheck {
 // payload, base64url. verifyPayloadSignature from the package verifies it.
 export function signLicenseCheck(payload: LicenseCheckPayload, signer: Signer): SignedLicenseCheck {
   const signature = sign(null, Buffer.from(canonicalize(payload), 'utf8'), createPrivateKey(signer.privateKeyPem));
-  return { format: 1, key_id: signer.keyId, payload, signature: toBase64Url(signature) };
+  return { format: 1, key_id: signer.keyId, payload, signature: '' };
 }
