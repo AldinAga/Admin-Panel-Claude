@@ -3,15 +3,16 @@ import { safeErrorText } from '../common/errors';
 import { DB, Db, DatabaseModule } from '../db/database.module';
 import { createAlertChannel, parseAlertConfig } from './alert-config';
 import { PgAlertStore } from './alert-store';
+import type { AlertChannel } from './telegram';
 import { findStaleInstallations, readWorkerAge, sweepStaleLicenseAlerts, sweepWorkerHeartbeatAlert, warnIfDisabled } from './alerts';
 
 const logger = new Logger('Alerts');
 
 // Worker side: called by the worker's job table after the job transaction has committed (no lock, no open
 // transaction while Telegram is called). Reads once, then sends; state lives in alert_state.
-export async function runStaleLicenseAlerts(db: Db, env: NodeJS.ProcessEnv): Promise<void> {
+export async function runStaleLicenseAlerts(db: Db, env: NodeJS.ProcessEnv, channel?: AlertChannel): Promise<void> {
   const cfg = parseAlertConfig(env);
-  const channel = createAlertChannel(cfg);
+  channel ??= createAlertChannel(cfg);
   warnIfDisabled(channel);
   if (!channel.enabled) return;
   const rows = await findStaleInstallations(db, cfg.staleLicenseHours);

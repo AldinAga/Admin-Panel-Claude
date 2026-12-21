@@ -75,9 +75,67 @@ describe('alerts (real Postgres)', () => {
 
   it('claim is exclusive in the database', async () => {
     const st = new PgAlertStore(db);
-    expect(await st.claim('stale:x', 100, 1000)).toBe(true);
-    expect(await st.claim('stale:x', 500, 1000)).toBe(false);
-    expect(await st.claim('stale:x', 1101, 1000)).toBe(true);
+    const day = 86_400_000;
+    expect(await st.claim('stale:x', 100, 1000, day, false)).toBe(true);
+    expect(await st.claim('stale:x', 500, 1000, day, false)).toBe(false);
+    expect(await st.claim('stale:x', 1101, 1000, day, false)).toBe(true);
+  });
+
+  it('claim decides on the stored state: after markSent a stale reader cannot claim the same alert again', async () => {
+    const st = new PgAlertStore(db);
+    const day = 86_400_000;
+    expect(await st.claim('stale:y', 100, 1000, day, false)).toBe(true);
+    await st.markSent('stale:y', 150);
+    expect(await st.claim('stale:y', 200, 1000, day, false)).toBe(false);
+    expect(await st.claim('stale:y', 150 + day, 1000, day, false)).toBe(true);
+    await st.markFailed('stale:y', 5, 0, true);
+    expect(await st.claim('stale:y', 150 + 3 * day, 1000, day, false)).toBe(false);
+  });
+
+  it('a retry wait is kept by the claim as well', async () => {
+    const st = new PgAlertStore(db);
+    await st.claim('stale:z', 0, 10, 1000, false);
+    await st.markFailed('stale:z', 1, 5000, false);
+    expect(await st.claim('stale:z', 4999, 10, 1000, false)).toBe(false);
+    expect(await st.claim('stale:z', 5000, 10, 1000, false)).toBe(true);
+  });
+
+  it('recovery claim: only once, and never creates a row after the first sweep removed it', async () => {
+    const st = new PgAlertStore(db);
+    const day = 86_400_000;
+    expect(await st.claim('stale:r', 0, 10, day, true)).toBe(false);
+    await st.claim('stale:r', 1, 10, day, false);
+    expect(await st.claim('stale:r', 2, 10, day, true)).toBe(false);
+    await st.markSent('stale:r', 3);
+    expect(await st.claim('stale:r', 4, 10, day, true)).toBe(true);
+    await st.remove('stale:r');
+    expect(await st.claim('stale:r', 100, 10, day, true)).toBe(false);
+    expect((await pool.query(`select 1 from alert_state where key = 'stale:r'`)).rowCount).toBe(0);
+  });
+
+  it('two sweeps over the same table, the second with an outdated read, send one message', async () => {
+    const id = await installation({ beatMinutesAgo: 60 * 60 });
+    const a: string[] = [];
+    const b: string[] = [];
+    const opts = { sleep: async () => undefined };
+    const live = await findStaleInstallations(db, 48);
+    await sweepStaleLicenseAlerts(live, { enabled: true, send: async (t) => void a.push(t) }, new PgAlertStore(db), { repeatHours: 24 }, 1_000, opts);
+    const outdated = Object.assign(Object.create(new PgAlertStore(db)), { list: async () => [] });
+    await sweepStaleLicenseAlerts(live, { enabled: true, send: async (t) => void b.push(t) }, outdated, { repeatHours: 24 }, 2_000, opts);
+    expect(a).toHaveLength(1);
+    expect(b).toHaveLength(0);
+    expect(id).toBeTruthy();
+  });
+
+  it('the worker job entry point sends through the real store, once, and stays quiet on the next run', async () => {
+    const id = await installation({ beatMinutesAgo: 60 * 60 });
+    const sent: string[] = [];
+    const ch: AlertChannel = { enabled: true, send: async (t) => void sent.push(t) };
+    const env = { ALERT_PROVIDER: 'telegram', TELEGRAM_BOT_TOKEN: 't', TELEGRAM_CHAT_ID: '1' };
+    await runStaleLicenseAlerts(db, env, ch);
+    await runStaleLicenseAlerts(db, env, ch);
+    expect(sent).toEqual([`Upozorenje: instalacija ${id} nije javila licencu 60 h.`]);
+    expect((await pool.query(`select key from alert_state`)).rows).toEqual([{ key: `stale:${id}` }]);
   });
 
   it('the worker alert reads the real table: never beaten and old beat alert, fresh beat does not', async () => {

@@ -16,8 +16,10 @@ export interface AlertRecord {
 
 export interface AlertStore {
   list(prefix: string): Promise<AlertRecord[]>;
-  // Atomic: true for exactly one caller while the key is not claimed. Creates the record if missing.
-  claim(key: string, now: number, ttlMs: number): Promise<boolean>;
+  // Atomic, and decided on the stored state at the moment of the call, not on what the caller read earlier: true for exactly
+  // one caller while the alert is still due (not given up, not sent within repeatMs, not waiting for a retry, not claimed).
+  // A problem claim creates the record if missing; a recovery claim only takes an existing record whose problem was delivered.
+  claim(key: string, now: number, ttlMs: number, repeatMs: number, recovery: boolean): Promise<boolean>;
   markSent(key: string, now: number): Promise<void>;
   markFailed(key: string, attempts: number, nextTryAt: number, gaveUp: boolean): Promise<void>;
   remove(key: string): Promise<void>;
@@ -28,8 +30,12 @@ export class MemoryAlertStore implements AlertStore {
   async list(prefix: string) {
     return [...this.rows.values()].filter((r) => r.key.startsWith(prefix)).map((r) => ({ ...r }));
   }
-  async claim(key: string, now: number, ttlMs: number) {
-    const r = this.rows.get(key) ?? { key, sentAt: null, attempts: 0, nextTryAt: null, gaveUp: false, claimedUntil: null };
+  async claim(key: string, now: number, ttlMs: number, repeatMs: number, recovery: boolean) {
+    const old = this.rows.get(key);
+    if (recovery && (!old || old.sentAt === null)) return false;
+    const r = old ?? { key, sentAt: null, attempts: 0, nextTryAt: null, gaveUp: false, claimedUntil: null };
+    if (r.gaveUp || (r.nextTryAt !== null && r.nextTryAt > now)) return false;
+    if (!recovery && r.sentAt !== null && r.sentAt + repeatMs > now) return false;
     if (r.claimedUntil !== null && r.claimedUntil >= now) return false;
     this.rows.set(key, { ...r, claimedUntil: now + ttlMs });
     return true;
@@ -60,15 +66,21 @@ export class PgAlertStore implements AlertStore {
     );
     return rows.map((r) => ({ key: r.key, sentAt: num(r.sent_at_ms), attempts: r.attempts, nextTryAt: num(r.next_try_at_ms), gaveUp: r.gave_up, claimedUntil: num(r.claimed_until_ms) }));
   }
-  async claim(key: string, now: number, ttlMs: number) {
-    const res = await this.db.execute(sql`
-      INSERT INTO alert_state (key, claimed_until_ms) VALUES (${key}, ${now + ttlMs})
-      ON CONFLICT (key) DO UPDATE SET claimed_until_ms = EXCLUDED.claimed_until_ms
-      WHERE alert_state.claimed_until_ms IS NULL OR alert_state.claimed_until_ms < ${now}
-      RETURNING key`);
+  async claim(key: string, now: number, ttlMs: number, repeatMs: number, recovery: boolean) {
+    // The conditions are in the statement so a sweep that read the state earlier cannot send what another already sent.
+    const due = sql`NOT alert_state.gave_up
+      AND (alert_state.next_try_at_ms IS NULL OR alert_state.next_try_at_ms <= ${now})
+      AND (alert_state.claimed_until_ms IS NULL OR alert_state.claimed_until_ms < ${now})`;
+    const res = recovery
+      ? await this.db.execute(sql`UPDATE alert_state SET claimed_until_ms = ${now + ttlMs}
+          WHERE key = ${key} AND sent_at_ms IS NOT NULL AND ${due} RETURNING key`)
+      : await this.db.execute(sql`
+          INSERT INTO alert_state (key, claimed_until_ms) VALUES (${key}, ${now + ttlMs})
+          ON CONFLICT (key) DO UPDATE SET claimed_until_ms = EXCLUDED.claimed_until_ms
+          WHERE (alert_state.sent_at_ms IS NULL OR alert_state.sent_at_ms + ${repeatMs} <= ${now}) AND ${due}
+          RETURNING key`);
     return res.rows.length === 1;
-  }
-  async markSent(key: string, now: number) {
+  }  async markSent(key: string, now: number) {
     await this.db.execute(sql`UPDATE alert_state SET sent_at_ms = ${now}, attempts = 0, next_try_at_ms = NULL, gave_up = false, claimed_until_ms = NULL WHERE key = ${key}`);
   }
   async markFailed(key: string, attempts: number, nextTryAt: number, gaveUp: boolean) {

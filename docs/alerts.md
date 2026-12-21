@@ -34,6 +34,11 @@ Poruka nosi samo id instalacije i razlog. Ime klijenta i naziv instalacije se ne
 
 `alert_state` pamti kad je upozorenje poslato, broj neuspeha, sledeci pokusaj, odustajanje i oznaku "u toku" (claim, 2 min). Restart workera ne ponavlja upozorenje. Dva obilaska u isto vreme (preklop pri deploy-u) ne salju istu poruku dvaput jer claim uzima samo jedan. Slanje ide posle commit-a posla i bez otvorene transakcije; nema HTTP poziva pod advisory lock-om.
 
+Odluka da se salje donosi sam claim u bazi, na osnovu stanja koje je u tabeli u tom trenutku, a ne onoga sto je obilazak procitao na pocetku. Obilazak sa zastarelim citanjem ne moze da posalje poruku koju je drugi vec poslao, ni "Oporavljeno" po drugi put.
+
+Poznato ogranicenje: ako slanje uspe, a upis `markSent` posle toga padne (baza nedostupna), claim ostaje 2 min i `sent_at_ms` je prazan, pa ista poruka moze stici ponovo posle isteka claim-a. Zamena je samo moguci duplikat, nikad izgubljeno upozorenje.
+
+Staging compose ne prosledjuje `ALERT_*` ni `TELEGRAM_*` u kontejnere: tamo je `noop`, bez slanja. Za Telegram na nekom okruzenju te varijable se dodaju u env tog okruzenja za API i worker (isti fajl), uz tajnu van repoa.
 Vremena u `alert_state` su milisekunde sata procesa koji pise (jedan sat po tabeli je dovoljan jer je posao u jednom workeru i jednom API-ju).
 
 ## Test

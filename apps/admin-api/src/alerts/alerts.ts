@@ -68,8 +68,8 @@ async function sweep(
   let first = true;
 
   // True when the message was delivered. A failure is recorded with its next try, or given up on.
-  async function send(key: string, text: string, rec: AlertRecord | undefined): Promise<boolean> {
-    if (!(await store.claim(key, now, CLAIM_TTL_MS))) return false;
+  async function send(key: string, text: string, rec: AlertRecord | undefined, recovery: boolean): Promise<boolean> {
+    if (!(await store.claim(key, now, CLAIM_TTL_MS, repeatHours * HOUR, recovery))) return false;
     budget--;
     if (!first) await sleep(opts.pauseMs ?? SEND_PAUSE_MS);
     first = false;
@@ -100,7 +100,7 @@ async function sweep(
     const rec = records.get(item.key);
     if (rec?.gaveUp || !retryDue(rec, now)) continue;
     if (rec?.sentAt != null && now - rec.sentAt < repeatHours * HOUR) continue;
-    if (await send(item.key, item.text, rec)) await store.markSent(item.key, now);
+    if (await send(item.key, item.text, rec, false)) await store.markSent(item.key, now);
   }
 
   for (const rec of records.values()) {
@@ -111,7 +111,7 @@ async function sweep(
       continue;
     }
     if (budget <= 0 || !retryDue(rec, now)) continue;
-    if (await send(rec.key, recoveredText(rec.key), rec)) await store.remove(rec.key);
+    if (await send(rec.key, recoveredText(rec.key), rec, true)) await store.remove(rec.key);
   }
   return res;
 }

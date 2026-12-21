@@ -132,10 +132,36 @@ describe('stale licence alerts', () => {
 
   it('skips an alert another sweep is sending right now, until its claim lapses', async () => {
     const st = new MemoryAlertStore();
-    await st.claim('stale:a', 0, CLAIM_TTL_MS);
+    await st.claim('stale:a', 0, CLAIM_TTL_MS, 24 * HOUR, false);
     const ch = new FakeChannel();
     expect(await stale([row('a')], ch, st, 1)).toMatchObject({ sent: 0 });
     expect(await stale([row('a')], ch, st, CLAIM_TTL_MS + 1)).toMatchObject({ sent: 1 });
+  });
+
+  // A sweep that read the state before another one finished must not send the same message again.
+  const stale2 = (st: MemoryAlertStore) => ({ ...st, list: async () => [], claim: st.claim.bind(st), markSent: st.markSent.bind(st), markFailed: st.markFailed.bind(st), remove: st.remove.bind(st) });
+
+  it('a sweep with an outdated read does not send what another sweep already sent', async () => {
+    const st = new MemoryAlertStore();
+    const a = new FakeChannel();
+    const b = new FakeChannel();
+    await stale([row('a')], a, st, 0);
+    await sweepStaleLicenseAlerts([row('a')], b, stale2(st) as MemoryAlertStore, cfg, 1, opts);
+    expect(a.sent).toHaveLength(1);
+    expect(b.sent).toHaveLength(0);
+  });
+
+  it('the same for "oporavljeno": the second sweep does not announce it again', async () => {
+    const st = new MemoryAlertStore();
+    const a = new FakeChannel();
+    const b = new FakeChannel();
+    await stale([row('a')], a, st, 0);
+    const snapshot = { ...st.rows.get('stale:a')! };
+    const outdated = { ...st, list: async () => [snapshot], claim: st.claim.bind(st), markSent: st.markSent.bind(st), markFailed: st.markFailed.bind(st), remove: st.remove.bind(st) };
+    await stale([], a, st, HOUR);
+    await sweepStaleLicenseAlerts([], b, outdated as MemoryAlertStore, cfg, HOUR + 1, opts);
+    expect(a.sent).toHaveLength(2);
+    expect(b.sent).toHaveLength(0);
   });
 
   it('noop is reported as disabled and touches neither the channel nor the state', async () => {

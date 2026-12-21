@@ -77,7 +77,7 @@ describe('TelegramAlertChannel (fake fetch)', () => {
   it('the token does not leave through JSON, String or inspect of the channel or the config', () => {
     const ch = make(async () => ({ ok: true, status: 200 }));
     const cfg = parseAlertConfig({ ALERT_PROVIDER: 'telegram', TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_CHAT_ID: '-100123' });
-    for (const text of [JSON.stringify(ch), String(ch), inspect(ch), `${ch}`, JSON.stringify(cfg)]) expect(text).not.toContain(TOKEN);
+    for (const text of [JSON.stringify(ch), String(ch), inspect(ch), `${ch}`, JSON.stringify(cfg), inspect(cfg), inspect({ nested: cfg.telegram })]) expect(text).not.toContain(TOKEN);
   });
 });
 
