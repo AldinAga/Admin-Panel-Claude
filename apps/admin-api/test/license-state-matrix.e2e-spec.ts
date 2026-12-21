@@ -506,7 +506,7 @@ describe('licence state matrix (e2e)', () => {
       expect(res.status).toBe(200);
     });
 
-    it('an expired code on a lapsed active subscription is activation_code_used, not subscription_not_live', async () => {
+    it('order of checks: the code is judged before the subscription, so an expired code on a lapsed active subscription is activation_code_used, not subscription_not_live', async () => {
       const sd = await seed({ status: 'active', endInDays: -3 });
       const [inst] = await db.insert(schema.installation).values({ subscriptionId: sd.subscriptionId, kind: 'on_prem', name: 'Lokal', status: 'pending' }).returning();
       const code = newActivationCode();
@@ -517,7 +517,7 @@ describe('licence state matrix (e2e)', () => {
       expect([res.status, res.body.code]).toEqual([409, 'activation_code_used']);
     });
 
-    it('an expired code on a suspended subscription is activation_code_used, not subscription_not_live', async () => {
+    it('order of checks: the code is judged before the subscription, so an expired code on a suspended subscription is activation_code_used, not subscription_not_live', async () => {
       const sd = await seed({ status: 'suspended', endInDays: 30 });
       const [inst] = await db.insert(schema.installation).values({ subscriptionId: sd.subscriptionId, kind: 'on_prem', name: 'Lokal', status: 'pending' }).returning();
       const code = newActivationCode();

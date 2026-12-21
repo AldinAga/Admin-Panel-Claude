@@ -400,3 +400,15 @@ transaction: when issuing fails, the code is not used up.
 | 422    | `invalid_public_key` / `validation_error` / `unknown_field` | The body is invalid.      |
 | 429    | `rate_limited`          | More than 10 attempts per minute from one address.                      |
 
+### Lapsed periods and grace
+
+Activation, creating an installation and issuing an owner invite are refused with
+`409 subscription_not_live` as soon as the subscription's period has ended
+(`current_period_end` in the past) or its `cancel_at` has arrived, for trial and active
+subscriptions alike, even before the expiry sweep has moved the status off `active`.
+This is on purpose: the grace period keeps installations that are already running
+licensed, it does not let a new one start. Installations that are already active are not
+affected and keep working through grace. To get a new installation or activation going
+again, the client has to pay (the renewed period lifts the refusal) or support has to
+extend the period. A refused activation does not spend the code, and a refused owner-invite
+claim does not count a failed attempt.
