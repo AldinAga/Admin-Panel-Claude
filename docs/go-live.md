@@ -29,9 +29,9 @@ C="docker compose --env-file /volume1/docker/admin-prod/prod.env -f <repo>/infra
 1. There is no production `Dockerfile` in the repo and the compose file needs the image `admin-panel:<sha>`. Where it is built is
    an open decision (plan, section 5 and open decision 2). Step 1 cannot start without that image.
 2. `infra/production/` has no `backup.sh`, `monitor.sh`, `notify.sh` or `release.sh` (plan, R2). The backup scripts that exist are in
-   `infra/backup/` and were written for staging container names (step 9).
+   `infra/backup/` and were written for staging container names (step 10).
 3. A Telegram message when a backup fails does not exist (`FAIL_CMD` needs a script nobody has written). Backup alarms come from the
-   dead-man `PING_URL` service, which is mandatory (step 9).
+   dead-man `PING_URL` service, which is mandatory (step 10).
 
 ## The table
 
@@ -45,8 +45,9 @@ C="docker compose --env-file /volume1/docker/admin-prod/prod.env -f <repo>/infra
 | 6 | First client and first licence | Owner | Clients, "Novi klijent", then "Nova pretplata", then "Nova instalacija". See [step 6](#step-6-first-client-and-subscription) | A test client with a `trial` subscription and a one-time activation code. | Subscription page shows the installation as pending | Cancel the subscription. |
 | 7 | Trial activation of one installation | Owner or product, Claude verifies | See [step 7](#step-7-trial-activation) | Installation `active`, licence revision 1 signed by the active key. | Installation page, `/v1/licenses/check` | Revoke the installation, cancel the subscription. |
 | 8 | Telegram test message | Owner (bot), Claude (trigger) | See [step 8](#step-8-telegram-test) | A "worker stale" message, then "Oporavljeno". | Messages in the Telegram chat, API log | `ALERT_PROVIDER=noop`, `$C up -d` |
-| 9 | Backup run and restore drill | Owner (age key, Drive, ping), Claude (runs) | See [step 9](#step-9-backup-and-restore-drill) | `BACKUP OK`, then `DRILL OK`. Three `.age` files on Drive. | Exit codes, Drive folders, drill timing | Nothing live is touched. |
-| 10 | Final checklist | Owner and Claude | [Final checklist](#final-checklist) | Every box ticked and dated. | Each line has its own check | n/a |
+| 9 | Hotel hub: pinned key set, service token, activation | Owner (all settings and the activation code), Claude (read-only verification, nothing on production) | See [step 9](#step-9-hotel-hub) | Hub holds the pinned set, the `hosted_service` token and the activation code. Its licence check answers with a verified `signed` block. | `POST /v1/licenses/check` with fresh `nonce` and `installationId`; verify `signed` against `/v1/keys` | Revoke the token, unset the hub variables. See step 9. |
+| 10 | Backup run and restore drill | Owner (age key, Drive, ping), Claude (runs) | See [step 10](#step-10-backup-and-restore-drill) | `BACKUP OK`, then `DRILL OK`. Three `.age` files on Drive. | Exit codes, Drive folders, drill timing | Nothing live is touched. |
+| 11 | Final checklist | Owner and Claude | [Final checklist](#final-checklist) | Every box ticked and dated. | Each line has its own check | n/a |
 
 ## Step 1: deploy stack, tunnel and Access
 
@@ -60,7 +61,7 @@ Owner, in Cloudflare (menu names change, so these are **unverified** against the
 3. Access: a Self-hosted application on `admin.ald1n.com` with an Allow rule for the owner's email only, for every path except `/v1/*`
    (two applications, or one with a Bypass for `^/v1/`; the exact form is **unverified**). Installations call `/v1/*`, so it stays public.
    Access must be working before the first operator exists.
-4. SSL/TLS: Always Use HTTPS on. HSTS at `max-age` 3600 without `includeSubDomains` and `preload`; raise it after a week (step 10).
+4. SSL/TLS: Always Use HTTPS on. HSTS at `max-age` 3600 without `includeSubDomains` and `preload`; raise it after a week (step 11).
 
 Owner, on the NAS:
 
@@ -124,8 +125,8 @@ Doc: [runbooks/key-rotation.md](runbooks/key-rotation.md) (owner only). Until th
 Rollback: there is no un-rotate (the controller has only `rotate` and `revoke`). A failed rotation rolls back by itself. `503 signing_key_unavailable`
 means a `.pem` is missing: restore it from the key archive, never generate a replacement (runbook, section 7).
 
-Gap: from now until the first backup (step 9) the private key exists only on the NAS. The backup refuses empty `license` and `key_set` tables, so
-it cannot pass before step 7. Do steps 3 to 9 in one sitting. If that is not possible, the owner may run one backup earlier with
+Gap: from now until the first backup (step 10) the private key exists only on the NAS. The backup refuses empty `license` and `key_set` tables, so
+it cannot pass before step 7. Do steps 3 to 10 in one sitting. If that is not possible, the owner may run one backup earlier with
 `BACKUP_ALLOW_EMPTY=1` in `backup.env`. The script documents that flag for a fresh staging only, so using it once on production is an owner decision.
 
 ## Step 4: pin the root key set
@@ -232,7 +233,60 @@ If the first token was wrong, the alert gives up (`gave_up`) and a corrected tok
 "Rucno brisanje stanja" (`DELETE FROM alert_state;`, which resends every alert for problems that still exist). Rollback: `ALERT_PROVIDER=noop` and `$C up -d`.
 Real Telegram delivery has never been tried in this repo (alerts.md, "Nije pokriveno"), so this is its first live run.
 
-## Step 9: backup and restore drill
+## Step 9: hotel hub
+
+Doc: [contracts/signed-license-check.md](contracts/signed-license-check.md) (the answer the hub verifies), [installation-api.md](installation-api.md),
+"Pinning the root set", [admin-api.md](admin-api.md). The hub is the hotel repo's hub server. The hotel repo is not part of this repository, so every hub
+variable name below is **as given by the hotel session, confirm against the hotel repo** before the owner types it. The Admin Panel side (token role,
+endpoint, request and answer) is read from this repo.
+
+Delivery order, hard rule: the Admin Panel with PR #45 (signed check) must be live before hub #14 goes out. An older Admin Panel rejects the
+unknown request fields `nonce` and `installationId` with `422 unknown_field`, so the hub's very first check would fail. Step 1 deploys the current
+`master`; confirm it includes PR #45 before starting this step. The check also needs the active signing key from step 3 (else `503 no_signing_key`).
+
+Owner, on the hub server (nothing here goes in git or chat):
+
+1. Take `PRODUCTION_ROOT_PUBLIC_KEYS` from the first production signing key: the public part of the active key in
+   `curl -s https://admin.ald1n.com/v1/keys` (step 3). Never the private key, never a `.pem`.
+2. Set `HUB_ROOT_KEYSET`, the pinned key set. Use the bare form `{issued_at, keys}` from step 4. The hotel hub also accepts the signed envelope since commit
+   `17a41b2`; the bare form stays the recommendation.
+3. Create the token: Admin UI, Products, product `hotel`, "Servisni tokeni", "Novi token", role `hosted_service`, with a fresh TOTP code. The API behind it is
+   `POST /admin/v1/products/<productId>/service-tokens`. The token is shown once. Store it in the hub server env only. The variable name that holds it is
+   as given by the hotel session, confirm against the hotel repo (the POS staging name is `CENTRAL_ADMIN_SERVICE_TOKEN`).
+   The product `hotel` must exist first (step 5, "Hotel later, same way"); that its manifest is published is **unverified** for the hub.
+4. Set `HUB_CENTRAL_ADMIN_URL=https://admin.ald1n.com`.
+5. Set `HOTEL_SECRET_KEY` on the hub server (as given by the hotel session; its format is **unverified**, generate it on the server).
+6. Enter the activation code in the hub. The code is made the way step 6 makes one, for a hotel client (Clients, subscription, "Nova instalacija").
+   How the hub UI takes the code, and whether it needs a hotel client with its own subscription, is **unverified**.
+
+Claude does nothing on production. Verification is read-only and uses the hub's own check. The hub sends a fresh `nonce` (16 to 64 characters from
+`[A-Za-z0-9_-]`) and the `installationId` with `POST /v1/licenses/check`. The answer carries `signed`. Verify it against `GET /v1/keys`:
+
+| Check | Expected |
+| --- | --- |
+| `signed.format`, `payload.type` | `1`, `license_check` |
+| `signed.key_id` | Equals the active key from step 3 (a rotated key means refetch `/v1/keys` once) |
+| Signature | Ed25519 over the RFC 8785 canonical `payload`, base64url, verifies with that key's public part |
+| `payload.product`, `client_id`, `installation_id`, `nonce` | Equal what the hub asked, nonce is the fresh one |
+| `payload.expires_at` | `issued_at` plus 10 minutes. The hub allows 5 minutes of clock skew. |
+
+How the hub answers each result (hub behaviour as given by the hotel session, not checked against its code):
+
+| Check answer | Meaning | Hub |
+| --- | --- | --- |
+| `active` | Licence live | Takes modules and limits from `signed.payload` only |
+| `none`, `suspended`, `expired` | Legitimate signed answers | Applies them. These are not faults. |
+| `error` | Catalogue drift on the Admin Panel (`error_code`); the hub maps it to AdminPanelUnavailable | Keeps the last known state |
+| `503 no_signing_key` or `503 signing_key_unavailable` | The Admin Panel has no usable key (step 3 or the key archive) | Keeps the last known state |
+| `signed` missing or invalid | Fails closed | Treats the check as failed, never falls back to the unsigned fields |
+
+Verify on the Admin Panel: the installation page shows the hotel installation `active`.
+
+Rollback: delete the token under "Servisni tokeni" (`DELETE /admin/v1/products/<productId>/service-tokens/<tokenId>`, the controller has `GET`, `POST` and `DELETE :tokenId`),
+unset the hub variables and restart the hub; with no valid token the hub keeps its last known state. A wrong pin is replaced by setting the previous value. Revoke the hotel
+installation and cancel its subscription as in step 7 if the activation itself was wrong. The pinned set is public data.
+
+## Step 10: backup and restore drill
 
 Doc: [backup-restore.md](backup-restore.md); plan section 7. Scripts: `infra/backup/backup.sh`, `restore-drill.sh`.
 
@@ -272,6 +326,7 @@ Date and initial each line.
 - [ ] Production gateway and hub builds pin the bare key set and the production address.
 - [ ] Manifest published, plan exists, both service tokens stored on the product server only.
 - [ ] Trial installation activated; signed licence check returns the active `key_id`.
+- [ ] Hotel hub live after PR #45, holds the bare pinned set and its own `hosted_service` token; a signed check verified.
 - [ ] Telegram stale and recovery messages received.
 - [ ] `BACKUP OK` after the latest rotation; `DRILL OK`; recovery time recorded; ping service green.
 - [ ] Audit `operator.login` shows the owner's real public address.
@@ -305,5 +360,6 @@ Date and initial each line.
 - Whether the POS gateway accepts the signed envelope; the bare form is recommended everywhere.
 - That POS and hotel gateways walk the chain with `?since=` and trust the Cloudflare certificate authority.
 - The service-token variable names in the production POS environment, and the token delete path.
+- Hub variable names (`HUB_ROOT_KEYSET`, `HUB_CENTRAL_ADMIN_URL`, `HOTEL_SECRET_KEY`, `PRODUCTION_ROOT_PUBLIC_KEYS`), the hub's token variable, the hub's handling of each check answer, and how the hub takes the activation code: from the hotel session, not checked against the hotel repo.
 - A Telegram alert for a failed backup, and the external uptime service (both open).
 - That Pi-hole lets `*.argotunnel.com` and `api.telegram.org` through.
