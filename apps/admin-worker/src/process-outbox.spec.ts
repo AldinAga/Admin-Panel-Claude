@@ -79,16 +79,26 @@ describe('processOutboxBatch', () => {
     const { seed, ids } = await subscriptionWith(['active']);
     await withTx((tx) => issueLicense(tx, ids[0], keys));
     await changed(seed.subscriptionId);
+    await withTx((tx) => issueLicense(tx, ids[0], keys)); // what a GET issues after the change
 
     expect(await processOutboxBatch(db, prodIssue())).toEqual({ processed: 1, failed: 0 });
     const rows = await licenses();
-    expect(rows).toHaveLength(1);
+    expect(rows).toHaveLength(2);
     expect(Object.keys((rows[0].payload as { limits: object }).limits).length).toBeGreaterThan(1);
+  });
+
+  it('issues when the identical latest revision predates the event (a paid extension of a lease-bound licence)', async () => {
+    const { seed, ids } = await subscriptionWith(['active']);
+    await withTx((tx) => issueLicense(tx, ids[0], keys));
+    await changed(seed.subscriptionId);
+    expect(await processOutboxBatch(db, prodIssue())).toEqual({ processed: 1, failed: 0 });
+    expect(await licenses()).toHaveLength(2);
   });
 
   // Each of these changes something the latest revision does not carry yet: the worker must issue.
   // Mutations that each of these rows kills: dropping modules / limits from COPY_FIELDS, making the term
-  // clause always true, dropping the half-span rule, dropping the key or grace check.
+  // clause always true, dropping the half-span rule, dropping the key or grace check. The event's own
+  // test above ("predates the event") kills dropping the clock condition.
   const DAY_MS = 86_400_000;
   type Seeded = Awaited<ReturnType<typeof seedSubscription>>;
   const rows: Array<[string, { periodEndInDays?: number }, (s: Seeded, installationId: string) => Promise<unknown>]> = [
@@ -109,13 +119,17 @@ describe('processOutboxBatch', () => {
       await db.execute(sql`UPDATE license SET issued_at = ${ia}::timestamptz, valid_until = ${vu}::timestamptz,
         envelope = jsonb_set(jsonb_set(envelope, '{payload,valid_until}', to_jsonb(${vu}::text)), '{payload,grace_until}', to_jsonb(${gu}::text))
         WHERE installation_id = ${installationId}`);
+      // The event is older still, so only the half-span rule (not the clock) can reject the copy.
+      await db.execute(sql`UPDATE outbox_event SET created_at = now() - interval '50 days'`);
     }],
   ];
   it.each(rows)('still issues when the %s changed since the latest revision', async (_label, seedOpts, mutate) => {
     const { seed, ids } = await subscriptionWith(['active'], seedOpts);
+    // The revision is issued AFTER the event (as a GET would) but with the old state, so only the content
+    // comparison can tell it is stale once the change below lands.
+    await changed(seed.subscriptionId);
     await withTx((tx) => issueLicense(tx, ids[0], keys));
     await mutate(seed, ids[0]);
-    await changed(seed.subscriptionId);
 
     expect(await processOutboxBatch(db, prodIssue())).toEqual({ processed: 1, failed: 0 });
     expect(await licenses()).toHaveLength(2);
@@ -125,8 +139,9 @@ describe('processOutboxBatch', () => {
     const { seed, ids } = await subscriptionWith(['active'], { periodEndInDays: 10 });
     await withTx((tx) => issueLicense(tx, ids[0], keys));
     await changed(seed.subscriptionId);
+    await withTx((tx) => issueLicense(tx, ids[0], keys));
     expect(await processOutboxBatch(db, prodIssue())).toEqual({ processed: 1, failed: 0 });
-    expect(await licenses()).toHaveLength(1);
+    expect(await licenses()).toHaveLength(2);
   });
 
   it('every payload field is either compared by skipIfCopy or deliberately left out', async () => {

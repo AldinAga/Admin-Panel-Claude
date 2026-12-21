@@ -366,11 +366,11 @@ describe('installation API (e2e)', () => {
 
         t += 59_999;
         expect((await service.currentLicense(row)).refreshError).toBe('no_signing_key');
-        expect(tx).toHaveBeenCalledTimes(1);
+        expect(tx).toHaveBeenCalledTimes(0); // held back
 
         t += 1; // exactly 60 s: retried
         expect((await service.currentLicense(row)).refreshError).toBe('no_signing_key');
-        expect(tx).toHaveBeenCalledTimes(2);
+        expect(tx).toHaveBeenCalledTimes(1);
 
         // A status change is never held back by the lease backoff: the suspension is attempted at once.
         await db.update(schema.subscription).set({ status: 'suspended' }).where(eq(schema.subscription.id, i.subscriptionId));

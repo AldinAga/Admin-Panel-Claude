@@ -51,7 +51,7 @@ export async function issueLicense(
   installationId: string,
   keys: SignerSource,
   now?: Date,
-  skipIfCopy = false,
+  copySince?: Date,
 ): Promise<{ revision: number; envelope: LicenseEnvelope }> {
   await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(${KEY_ROTATION_LOCK})`);
   // NO KEY UPDATE: issuances for one installation queue behind each other (so
@@ -127,8 +127,11 @@ export async function issueLicense(
 
   // The outbox worker asks not to duplicate: when the latest revision already says everything this one
   // would (every payload field but id, revision and the issue clock, signed by the current key, with the
-  // same term), it is returned as is. No clock comparison: only content decides.
-  if (skipIfCopy) {
+  // same term) and was issued at or after `copySince` (the event's creation), it is returned as is.
+  // The clock only narrows it further (the full content decides): a copy that predates the event is
+  // not skipped, so a change that leaves a lease-bound licence identical (a paid extension) still gets
+  // its new revision, as the operator flow expects; only a revision a GET issued after the change is reused.
+  if (copySince) {
     const [last] = await tx
       .select({ revision: schema.license.revision, envelope: schema.license.envelope, issuedAt: schema.license.issuedAt, validUntil: schema.license.validUntil, keyId: schema.license.keyId })
       .from(schema.license)
@@ -142,6 +145,7 @@ export async function issueLicense(
     const periodBound = validUntil.getTime() === sub.currentPeriodEnd.getTime();
     if (
       last && p &&
+      last.issuedAt.getTime() >= copySince.getTime() &&
       last.keyId === signer.keyId &&
       fixed(p) === fixed({ type: 'license', client_id: sub.clientId, product: prod.key, installation_id: installationId, subscription_status: sub.status as LicensePayload['subscription_status'], modules: rights.modules, limits: rights.limits, expiry_mode: prod.defaultExpiryMode as LicensePayload['expiry_mode'], claims: {} }) &&
       Date.parse(p.grace_until) - last.validUntil.getTime() === graceMs &&
