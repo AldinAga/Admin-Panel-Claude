@@ -8,6 +8,7 @@
 //
 // Env (never in the repo, never printed):
 //   STAGING_API_URL                 e.g. http://192.168.1.199:4100   (admin-api, not the web BFF)
+//   STAGING_ALLOWED_HOST            optional; one exact extra host name (default: only 192.168.1.199 is allowed)
 //   STAGING_OPERATOR_TOKEN          bearer token of an operator session, OR
 //   STAGING_OPERATOR_EMAIL, STAGING_OPERATOR_PASSWORD, STAGING_OPERATOR_TOTP   (login; the code is single-use)
 //   STAGING_SEED_PRODUCT_KEY        optional; required when staging has more than one active product
@@ -26,7 +27,9 @@ const TARGETS = STATES.map((s) => ({
 const NOTE = 'TEST data for licence-state verification on staging. Safe to cancel and archive. See docs/staging-license-seed.md.';
 
 // ---- host guard: staging NAS only, never production -------------------------------------------------
-export function checkTarget(raw) {
+// Exact host match only: the NAS address, plus at most one named host the user passes explicitly
+// (STAGING_ALLOWED_HOST). A substring such as "staging" proves nothing about who owns the name.
+export function checkTarget(raw, allowedHost = '') {
   let u;
   try {
     u = new URL(raw);
@@ -35,22 +38,32 @@ export function checkTarget(raw) {
   }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') return 'only http(s) is allowed';
   if (u.username || u.password) return 'credentials in the URL are not allowed';
-  const host = u.hostname.toLowerCase();
-  if (/(^|\.)ald1n\.com$/.test(host) || host.includes('prod')) return `refusing "${host}": production host`;
-  if (host !== '192.168.1.199' && !host.includes('staging')) {
-    return `refusing "${host}": not the staging NAS (192.168.1.199) and the name does not contain "staging"`;
+  // "host." and "host" are the same name to DNS, so compare without the trailing dots.
+  const host = u.hostname.toLowerCase().replace(/\.+$/, '');
+  const extra = allowedHost.trim().toLowerCase().replace(/\.+$/, '');
+  if (/(^|\.)ald1n\.com$/.test(host) || host.includes('prod') || /(^|\.)ald1n\.com$/.test(extra) || extra.includes('prod')) {
+    return `refusing "${host}": production host`;
+  }
+  if (host !== '192.168.1.199' && !(extra && host === extra)) {
+    return `refusing "${host}": only 192.168.1.199 (or the host named in STAGING_ALLOWED_HOST) is allowed`;
   }
   return null;
 }
 
 if (process.argv.includes('--self-test')) {
-  for (const ok of ['http://192.168.1.199:4100', 'http://staging.lan:4100', 'https://admin-staging.example.net']) {
-    assert.equal(checkTarget(ok), null, ok);
-  }
+  for (const ok of ['http://192.168.1.199:4100', 'http://192.168.1.199.:4100']) assert.equal(checkTarget(ok), null, ok);
+  assert.equal(checkTarget('http://staging.lan:4100', 'staging.lan'), null);
+  assert.equal(checkTarget('http://staging.lan.:4100', 'Staging.lan.'), null);
   for (const bad of [
     'https://admin.ald1n.com',
     'https://pos.ald1n.com',
     'https://staging.ald1n.com',
+    'https://staging.ald1n.com.',
+    'https://staging.ald1n.com...',
+    'https://STAGING.ALD1N.COM.:443',
+    'https://staging.evil.com',
+    'https://admin-staging.example.net',
+    'http://staging.lan:4100', // contains "staging" but is not allowed without STAGING_ALLOWED_HOST
     'http://192.168.1.198:4100',
     'http://localhost:4100',
     'http://prod-staging.lan',
@@ -61,15 +74,22 @@ if (process.argv.includes('--self-test')) {
   ]) {
     assert.notEqual(checkTarget(bad), null, bad);
   }
+  assert.notEqual(checkTarget('https://staging.ald1n.com', 'staging.ald1n.com'), null);
+  assert.notEqual(checkTarget('https://staging.ald1n.com.', 'staging.ald1n.com.'), null);
+  assert.notEqual(checkTarget('http://192.168.1.199', 'admin.ald1n.com'), null);
+  assert.notEqual(checkTarget('http://staging.evil.com', 'staging.lan'), null);
   console.log('self-test ok: host guard');
   process.exit(0);
 }
 
 // ---- arguments --------------------------------------------------------------------------------------
 const args = process.argv.slice(2);
+const unknownFlag = args.find((a) => a.startsWith('-') && a !== '--dry-run');
+if (unknownFlag) die(`unknown option "${unknownFlag}" (only --dry-run and --self-test exist)`);
 const dryRun = args.includes('--dry-run');
-const [command = 'seed', ...rest] = args.filter((a) => !a.startsWith('--'));
-if (!['seed', 'status', 'flip', 'cleanup'].includes(command)) die(`unknown command "${command}"`);
+const [command, ...rest] = args.filter((a) => !a.startsWith('-'));
+if (!['seed', 'status', 'flip', 'cleanup'].includes(command ?? '')) die('give a command: seed | status | flip <target> <state> | cleanup');
+if (command !== 'flip' && rest.length > 0) die(`unexpected argument "${rest[0]}"`);
 if (command === 'flip') {
   const [t, s] = rest;
   if (!TARGETS.some((x) => x.key === t) || !STATES.includes(s)) die('usage: flip <active|expired|suspended> <active|expired|suspended>');
@@ -82,7 +102,7 @@ function die(msg) {
 
 const base = (process.env.STAGING_API_URL ?? '').replace(/\/+$/, '');
 if (!base) die('STAGING_API_URL is not set');
-const refused = checkTarget(base);
+const refused = checkTarget(base, process.env.STAGING_ALLOWED_HOST ?? '');
 if (refused) die(refused);
 const host = new URL(base).host;
 
@@ -92,19 +112,26 @@ if (dryRun) {
 }
 
 // ---- HTTP -------------------------------------------------------------------------------------------
-let token = process.env.STAGING_OPERATOR_TOKEN ?? '';
+let token = (process.env.STAGING_OPERATOR_TOKEN ?? '').trim();
+if (/[\x00-\x1f\x7f\s]/.test(token)) die('STAGING_OPERATOR_TOKEN contains whitespace or control characters');
 
 async function http(method, path, body, auth = true) {
-  const res = await fetch(base + path, {
-    method,
-    redirect: 'manual', // a redirect must never carry the token to another host
-    signal: AbortSignal.timeout(20_000),
-    headers: {
-      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
-      ...(auth ? { authorization: `Bearer ${token}` } : {}),
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  let res;
+  try {
+    res = await fetch(base + path, {
+      method,
+      redirect: 'manual', // a redirect must never carry the token to another host
+      signal: AbortSignal.timeout(20_000),
+      headers: {
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        ...(auth ? { authorization: `Bearer ${token}` } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (err) {
+    // Deliberately not err.message or err.cause: they can echo header values.
+    throw new Error(`${method} ${path} failed (${err?.name ?? 'error'}): no response`);
+  }
   if (res.status >= 300 && res.status < 400) throw new Error(`${method} ${path} -> redirect ${res.status}, refusing to follow`);
   const text = await res.text();
   if (!res.ok) throw new Error(`${method} ${path} -> ${res.status} ${text.slice(0, 300)}`);
@@ -119,7 +146,17 @@ async function login() {
 }
 
 const iso = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
-const all = async (path) => (await http('GET', path)).items; // first page (limit 200) is plenty for TEST data
+// Every page: if the API ignored a filter, a first page alone could miss a TEST client and create a duplicate.
+async function all(path) {
+  const items = [];
+  let cursor = null;
+  do {
+    const page = await http('GET', path + (cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''));
+    items.push(...page.items);
+    cursor = page.nextCursor ?? null;
+  } while (cursor);
+  return items;
+}
 
 // ---- domain -----------------------------------------------------------------------------------------
 async function pickProduct() {
@@ -163,9 +200,9 @@ async function ensureClient(t, rows) {
   return found;
 }
 
-async function liveSubscription(client) {
-  return (await all(`/admin/v1/clients/${client.id}/subscriptions?limit=200`)).find((s) => s.status !== 'cancelled');
-}
+const liveSubscriptions = async (client) =>
+  (await all(`/admin/v1/clients/${client.id}/subscriptions?limit=200`)).filter((s) => s.status !== 'cancelled');
+const liveSubscription = async (client) => (await liveSubscriptions(client))[0];
 
 async function installationsOf(client, subscriptionId) {
   return (await all(`/admin/v1/installations?limit=200&clientId=${client.id}`)).filter(
@@ -198,6 +235,8 @@ async function seedOne(t, ctx, now) {
       const created = await http('POST', `/admin/v1/subscriptions/${sub.id}/installations`, { kind: ctx.kind, name: t.installation });
       inst = created;
       code = { value: created.activationCode, expiresAt: created.activationCodeExpiresAt };
+      // Printed at once: the code is never shown again, and a later failure must not lose it.
+      console.log(`${t.client}: installation ${created.id} created, activation code ${code.value} (valid until ${code.expiresAt})`);
       notes.push('created installation');
     }
   }
@@ -208,7 +247,7 @@ async function seedOne(t, ctx, now) {
     } else if (sub.status !== 'suspended') {
       notes.push('WAITING: activate the installation on the POS, then rerun to suspend');
     }
-  } else if (!matches(sub, t.key, now) && sub.status !== 'cancelled') {
+  } else if (!matches(sub, t.key, now)) {
     sub = await http('PATCH', `/admin/v1/clients/${client.id}/subscriptions/${sub.id}`, {
       status: 'active',
       currentPeriodStart: iso(period.start),
@@ -285,7 +324,9 @@ if (command === 'status') {
   for (const t of TARGETS) {
     const r = await statusOne(t);
     if (!r.client) continue;
-    if (r.sub) await http('PATCH', `/admin/v1/clients/${r.client.id}/subscriptions/${r.sub.id}`, { status: 'cancelled' });
+    for (const s of await liveSubscriptions(r.client)) {
+      await http('PATCH', `/admin/v1/clients/${r.client.id}/subscriptions/${s.id}`, { status: 'cancelled' });
+    }
     await http('PATCH', `/admin/v1/clients/${r.client.id}`, { status: 'archived' });
     console.log(`cleaned ${t.client}`);
   }

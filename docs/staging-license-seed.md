@@ -27,6 +27,7 @@ Environment variables only. Nothing goes into the repo and the script never prin
 | `STAGING_API_URL`                                                  | admin-api, for example `http://192.168.1.199:4100` (not the web port 3100)                      |
 | `STAGING_OPERATOR_TOKEN`                                           | bearer token of an operator session; or the three variables below                              |
 | `STAGING_OPERATOR_EMAIL`, `STAGING_OPERATOR_PASSWORD`, `STAGING_OPERATOR_TOTP` | login; the TOTP code is single-use and valid for about 30 seconds                    |
+| `STAGING_ALLOWED_HOST`                                             | optional; one exact host name to allow besides `192.168.1.199`                                 |
 | `STAGING_SEED_PRODUCT_KEY`                                         | needed only when staging has more than one active product (the error lists the keys)           |
 | `STAGING_SEED_PLAN_ID`, `STAGING_SEED_KIND`                        | optional                                                                                       |
 
@@ -34,9 +35,12 @@ The operator needs `client.write`, `subscription.write`, `installation.create`, 
 
 ## Guards
 
-- The script refuses unless the host of `STAGING_API_URL` is `192.168.1.199` or contains `staging`. It refuses anything ending in `ald1n.com` (so `admin.ald1n.com` and `pos.ald1n.com`), any host containing `prod`, URLs with embedded credentials, and non-http(s) schemes. `node scripts/staging-seed-licenses.mjs --self-test` checks this offline.
-- Redirects are never followed, so a token cannot be sent to another host.
-- Re-running does not duplicate: clients are found by exact name, then the live subscription, then the non-revoked installation with the TEST name. An archived TEST client is unarchived.
+- The script refuses unless the host of `STAGING_API_URL` is exactly `192.168.1.199`, or exactly the one name given in `STAGING_ALLOWED_HOST` (for a named staging host; a name that merely contains "staging" is not enough). Trailing dots are removed before any check. It refuses anything ending in `ald1n.com` (`admin.ald1n.com`, `pos.ald1n.com`, `staging.ald1n.com`, also with a trailing dot) and any host containing `prod`, even if `STAGING_ALLOWED_HOST` names it. URLs with embedded credentials and non-http(s) schemes are refused. `node scripts/staging-seed-licenses.mjs --self-test` checks this offline.
+- The command is required (no default), and an unknown `--` option is an error, so a typo such as `--dryrun` cannot start a real run.
+- Redirects are never followed, so a token cannot be sent to another host. The token is trimmed, refused if it contains whitespace or control characters, and network errors are reported without the request headers.
+- The script does not print the token, password or TOTP code. It does print the activation codes, which is the point.
+- Re-running does not duplicate: clients are found by exact name across all result pages, then the live subscription of that client, then the non-revoked installation of that subscription (it is created with the TEST name, but found by subscription). An archived TEST client is unarchived.
+- Each activation code is printed right after its installation is created, so a failure on a later client does not lose it.
 - `--dry-run` prints the plan and makes no network call. It still needs `STAGING_API_URL` so the host guard runs.
 
 ## Run
@@ -82,7 +86,7 @@ The code cannot be shown again. Revoke the installation in the operator UI (revo
 node scripts/staging-seed-licenses.mjs cleanup
 ```
 
-Cancels the live subscriptions of the three TEST clients and archives them. There is no delete in the API, so the rows stay, archived. The script does not revoke installations because revoking asks for a fresh TOTP per call; revoke the three in the operator UI if the devices should stop at once. A later `seed` unarchives the clients and creates new subscriptions and installations.
+Cancels every live subscription of the three TEST clients and archives them. There is no delete in the API, so the rows stay, archived. The script does not revoke installations because revoking asks for a fresh TOTP per call; revoke the three in the operator UI if the devices should stop at once. A later `seed` unarchives the clients and creates new subscriptions and installations.
 
 ## Not verified
 
