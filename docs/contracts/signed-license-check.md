@@ -99,8 +99,10 @@ Ed25519 over the RFC 8785 canonical JSON of `payload` (UTF-8), base64url without
 the scheme of licences and key sets; `verifyPayloadSignature(payload, signature, publicKey)` from
 `@platform/licensing` verifies it. Since 0.5.1 we sign with the kit's own `signLicenseCheck`, which
 copies the payload and throws a TypeError for any answer a hub would reject (contradictory result,
-modules, limits, dates or error code; a lifetime over 10 minutes). Such a bug is a 500, never a
-signed answer. `license-check-payload.spec.ts` pins each of those rules against our payloads.
+modules, limits, dates or error code; a lifetime over 10 minutes). The service catches that
+refusal and answers a signed `error` with code `license_check_invalid` (no modules, no limits, no
+dates), which a hub treats as an outage and holds its state; only the code is logged. A key that
+cannot sign stays a 503, and other failures are not caught. `license-check-payload.spec.ts` pins each of those rules against our payloads.
 
 Signing is done under the shared key-rotation lock that licence issuance uses, so a rotation
 cannot commit between reading the key and stamping `issued_at`.

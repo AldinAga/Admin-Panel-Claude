@@ -522,6 +522,46 @@ describe('hosted-service API (e2e)', () => {
         for (const r of [s, n, e]) expect(verifiesAgainst(r.body.signed, set)).toBe(true);
       });
 
+      // A valid request is never a 500: bad stored data is a signed `error` the hub reads as an outage.
+      it('a stored fractional limit is a 200 signed error, with no modules or limits', async () => {
+        const a = await seedSubscription(db, { now: new Date() });
+        await db.update(schema.plan).set({ limits: { seats: 1.5 } }).where(eq(schema.plan.id, a.planId));
+        const res = await check(await tokenFor(a.productId), { clientId: a.clientId }).expect(200);
+        expect(res.body).toMatchObject({ status: 'error', code: expect.any(String) });
+        expect(res.body.signed.payload).toMatchObject({ result: 'error', error_code: res.body.code, modules: [], limits: {} });
+        expect(verifiesAgainst(res.body.signed, await keySet())).toBe(true);
+      });
+
+      it('a grace so long that its date does not exist is a 200 signed error', async () => {
+        const a = await seedSubscription(db, { now: new Date() });
+        await db.update(schema.product).set({ graceDays: 2_000_000_000 }).where(eq(schema.product.id, a.productId));
+        const res = await check(await tokenFor(a.productId), { clientId: a.clientId }).expect(200);
+        expect(res.body).toMatchObject({ status: 'error', code: 'license_check_invalid' });
+        expect(res.body.signed.payload).toMatchObject({ result: 'error', error_code: 'license_check_invalid', modules: [], limits: {} });
+      });
+
+      // Every subscription state x period position x installation binding: 200, never 500.
+      const lifecycle: Array<[string, number]> = [];
+      for (const status of ['trial', 'active', 'past_due', 'suspended', 'cancelled']) {
+        for (const days of [30, -3, -10]) lifecycle.push([status, days]);
+      }
+      it.each(lifecycle)('%s with the period ending in %i days answers 200 for every installation binding', async (status, days) => {
+        const a = await seedSubscription(db, { now: new Date(), status, periodEndInDays: days });
+        const other = await seedSubscription(db, { now: new Date() });
+        const mine = await seedInstallation(db, a.subscriptionId);
+        const revoked = await seedInstallation(db, a.subscriptionId);
+        await db.update(schema.installation).set({ status: 'revoked' }).where(eq(schema.installation.id, revoked));
+        const foreign = await seedInstallation(db, other.subscriptionId);
+        const t = await tokenFor(a.productId);
+        const set = await keySet();
+        const nonce = 'matrix-nonce_0123456789';
+        for (const installationId of [undefined, mine, revoked, foreign]) {
+          const res = await check(t, { clientId: a.clientId, installationId, nonce });
+          expect([status, days, installationId, res.status]).toEqual([status, days, installationId, 200]);
+          expect(verifiesAgainst(res.body.signed, set)).toBe(true);
+        }
+      });
+
       // What a hub calls: the kit's own verifier, with the nonce it sent and the key set it trusts.
       it('the kit\'s verifySignedLicenseCheck accepts every answer kind and binds it to the request', async () => {
         const nonce = 'hub-nonce_0123456789';

@@ -1,5 +1,5 @@
 import { generateSigningKeyPair, signLicenseCheck, type LicenseCheckPayload } from '@platform/licensing';
-import { licenseCheckPayload, type LicenseCheck } from './hosted-api.service';
+import { CHECK_INVALID, licenseCheckPayload, signCheck, type LicenseCheck } from './hosted-api.service';
 
 const signer = { keyId: 'k1', privateKeyPem: generateSigningKeyPair().privateKeyPem };
 const ctx = {
@@ -60,6 +60,42 @@ describe('licence-check payload against the kit\'s signLicenseCheck', () => {
     const good = licenseCheckPayload(answers[name], ctx);
     expect(() => signLicenseCheck(good, signer)).not.toThrow(); // control: only the mutation is wrong
     expect(() => signLicenseCheck(mutate(good), signer)).toThrow(TypeError);
+  });
+
+  // What the client gets when the kit refuses what we hold: a signed `error`, never a throw.
+  describe('signCheck', () => {
+    const asActive = (patch: Record<string, unknown>) => ({ ...answers['active (active)'], ...patch }) as LicenseCheck;
+    const refused: Array<[string, LicenseCheck]> = [
+      ['a fractional limit', asActive({ limits: { seats: 1.5 } })],
+      ['a negative limit', asActive({ limits: { seats: -1 } })],
+      ['a status outside trial, active and past_due', asActive({ subscriptionStatus: 'cancelled' })],
+    ];
+
+    it.each(refused)('%s: signed error with no modules or limits, only the code logged', (_what, result) => {
+      const logged: string[] = [];
+      const out = signCheck(result, ctx, signer, (code) => logged.push(code));
+      expect(out).toMatchObject({ status: 'error', code: CHECK_INVALID });
+      expect(out.signed.payload).toMatchObject({
+        result: 'error',
+        error_code: CHECK_INVALID,
+        subscription_status: null,
+        modules: [],
+        limits: {},
+        current_period_end: null,
+        grace_until: null,
+      });
+      expect(logged).toEqual([CHECK_INVALID]);
+    });
+
+    it('leaves an answer the kit accepts alone', () => {
+      const out = signCheck(answers['active (active)'], ctx, signer);
+      expect(out.status).toBe('active');
+      expect(out.signed.payload.result).toBe('active');
+    });
+
+    it('does not swallow a failure that is not about the answer (an unreadable key)', () => {
+      expect(() => signCheck(answers.none, ctx, { keyId: 'k1', privateKeyPem: 'not a key' })).toThrow();
+    });
   });
 
   it('our lifetime is exactly the kit\'s maximum', () => {

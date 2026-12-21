@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { and, asc, eq, exists, gt, ne, sql } from 'drizzle-orm';
 import { DomainError } from '../common/errors';
 import { parseLimit, single } from '../common/pagination';
@@ -14,6 +14,7 @@ import {
   signLicenseCheck,
   type LicenseCheckEnvelope,
   type LicenseCheckPayload,
+  type Signer,
 } from '@platform/licensing';
 import { LimitValue } from '../plans/entitlements';
 import { storedSubscriptionRights } from '../plans/subscription-rights';
@@ -39,6 +40,31 @@ export type LicenseCheck =
 const LIVE_STATUSES = ['trial', 'active', 'past_due'] as const;
 type LiveStatus = (typeof LIVE_STATUSES)[number];
 const isLive = (s: string): s is LiveStatus => (LIVE_STATUSES as readonly string[]).includes(s);
+
+export const CHECK_INVALID = 'license_check_invalid';
+type CheckContext = Parameters<typeof licenseCheckPayload>[1];
+
+// Signs the answer. The kit refuses an answer a hub would reject with a TypeError that
+// starts "signLicenseCheck: " (data we hold is not representable as a licence, e.g. a
+// stored limit that is not a whole number). That is a data problem, not a bad request and
+// not infrastructure: the client gets a signed `error` with no modules or limits, which a
+// hub treats as an outage and holds its state. Any other failure (an unreadable key, say)
+// is not caught here. Only the code is logged, never the values.
+export function signCheck(
+  result: LicenseCheck,
+  ctx: CheckContext,
+  signer: Signer,
+  onInvalid: (code: string) => void = () => undefined,
+): LicenseCheck & { signed: LicenseCheckEnvelope } {
+  try {
+    return { ...result, signed: signLicenseCheck(licenseCheckPayload(result, ctx), signer) };
+  } catch (err) {
+    if (!(err instanceof TypeError) || !err.message.startsWith('signLicenseCheck: ')) throw err;
+    onInvalid(CHECK_INVALID);
+    const error: LicenseCheck = { status: 'error', code: CHECK_INVALID };
+    return { ...error, signed: signLicenseCheck(licenseCheckPayload(error, ctx), signer) };
+  }
+}
 
 // The signed statement of one answer. Every field is always present (null when it
 // does not apply); the kit's signLicenseCheck rejects the contradictory shapes.
@@ -66,6 +92,8 @@ export function licenseCheckPayload(
 
 @Injectable()
 export class HostedApiService {
+  private readonly logger = new Logger(HostedApiService.name);
+
   constructor(
     @Inject(DB) private readonly db: Db,
     private readonly installations: InstallationsService,
@@ -201,9 +229,9 @@ export class HostedApiService {
       const signer = await this.keys.currentSigner(tx);
       const wall = new Date();
       const issuedAt = wall.getTime() < signer.activeFrom.getTime() ? signer.activeFrom : wall;
-      const payload = licenseCheckPayload(result, { product: prod.key, clientId, installationId, nonce, issuedAt });
-      // The kit refuses any answer a hub would reject (a TypeError, so a 500, never a bad signature).
-      return { ...result, signed: signLicenseCheck(payload, signer) };
+      return signCheck(result, { product: prod.key, clientId, installationId, nonce, issuedAt }, signer, (code) =>
+        this.logger.warn(`licence check answered error: ${code}`),
+      );
     });
   }
 
@@ -245,6 +273,10 @@ export class HostedApiService {
     // its modules forever.
     const currentPeriodEnd = sub.currentPeriodEnd.toISOString();
     const graceUntilDate = new Date(sub.currentPeriodEnd.getTime() + graceDays * DAY_MS);
+    // A grace so long that the date does not exist is bad data, not a reason for a 500.
+    if (Number.isNaN(graceUntilDate.getTime()) || Number.isNaN(sub.currentPeriodEnd.getTime())) {
+      return { status: 'error', code: CHECK_INVALID };
+    }
     const graceUntil = graceUntilDate.toISOString();
     if (Date.now() > graceUntilDate.getTime()) {
       return { status: 'expired', modules: [], limits: {}, currentPeriodEnd, graceUntil };
