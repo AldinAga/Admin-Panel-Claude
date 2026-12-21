@@ -3,7 +3,6 @@ import { MemoryAlertStore } from './alert-store';
 import {
   CLAIM_TTL_MS,
   FAILED_RETRY_MS,
-  MAX_ATTEMPTS,
   MAX_PER_SWEEP,
   SEND_PAUSE_MS,
   staleLicenseMessage,
@@ -102,10 +101,14 @@ describe('stale licence alerts', () => {
     ch.fail = new AlertDeliveryError('telegram_http_401');
     let now = 0;
     let last = await stale([row('a')], ch, st, now);
-    for (let i = 1; i < MAX_ATTEMPTS; i++) {
+    // Literal 5, not MAX_ATTEMPTS: the test must not move with the constant it checks.
+    for (let i = 1; i < 4; i++) {
       now += FAILED_RETRY_MS * i;
       last = await stale([row('a')], ch, st, now);
     }
+    expect(last.gaveUp).toBe(0);
+    now += FAILED_RETRY_MS * 4;
+    last = await stale([row('a')], ch, st, now);
     expect(last.gaveUp).toBe(1);
     expect(logs.filter((l) => l.includes('given up'))).toHaveLength(1);
     const before = logs.length;
@@ -159,7 +162,7 @@ describe('stale licence alerts', () => {
   it('an unexpected error text from a channel does not reach the log', async () => {
     const ch = new FakeChannel();
     ch.fail = new Error('https://api.telegram.org/botSECRET123/sendMessage refused');
-    for (let i = 0; i < MAX_ATTEMPTS; i++) await stale([row('a')], ch, new MemoryAlertStore(), 0);
+    for (let i = 0; i < 5; i++) await stale([row('a')], ch, new MemoryAlertStore(), 0);
     expect(logs.length).toBeGreaterThan(0);
     expect(logs.join('\n')).not.toContain('SECRET123');
   });
