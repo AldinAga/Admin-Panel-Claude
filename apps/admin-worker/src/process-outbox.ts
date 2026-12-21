@@ -12,7 +12,7 @@ const logger = new Logger('OutboxWorker');
 
 // Issues one licence inside the event's transaction. The worker binds the signer
 // source; tests substitute failing or counting doubles.
-export type IssueFn = (tx: Tx, installationId: string) => Promise<{ revision: number; envelope: LicenseEnvelope }>;
+export type IssueFn = (tx: Tx, installationId: string, unchangedSince?: Date) => Promise<{ revision: number; envelope: LicenseEnvelope }>;
 
 type EventRow = typeof schema.outboxEvent.$inferSelect;
 
@@ -35,7 +35,7 @@ async function handle(tx: Tx, event: EventRow, issue: IssueFn): Promise<void> {
       .orderBy(asc(schema.installation.id));
     for (const { id } of installations) {
       try {
-        await issue(tx, id);
+        await issue(tx, id, event.createdAt);
       } catch (err) {
         // Revoked between the SELECT above and issueLicense's row lock: it needs
         // no licence, and failing the event would roll back the renewals of the

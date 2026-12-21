@@ -68,7 +68,7 @@ async function main(): Promise<void> {
     }
     let full = false;
     try {
-      const { processed, failed, again } = await tick(db, (tx, id) => issueLicense(tx, id, keys), BATCH_SIZE, lastRun);
+      const { processed, failed, again } = await tick(db, (tx, id, since) => issueLicense(tx, id, keys, undefined, since), BATCH_SIZE, lastRun);
       if (processed + failed > 0) logger.log(`Batch: ${processed} processed, ${failed} failed`);
       full = again;
     } catch (err) {

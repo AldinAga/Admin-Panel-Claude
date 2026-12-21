@@ -19,6 +19,8 @@ const REFRESHABLE_STATUSES = ['trial', 'active', 'past_due'];
 const LAPSED_STATUSES = ['suspended', 'cancelled'];
 // Largest step a heartbeat seq may take above the stored one (poisoning guard, docs/installation-api.md).
 const MAX_SEQ_JUMP = 1_000_000;
+const REFRESH_RETRY_MS = 60_000;
+const MAX_FAILED_TRACKED = 10_000;
 
 export interface CurrentLicense {
   revision: number;
@@ -38,6 +40,17 @@ export class InstallationApiService {
     private readonly keys: KeysService,
     private readonly targets: TargetResolver,
   ) {}
+
+  // installation id -> last failed refresh. In memory and per process: a restart or a second
+  // instance retries once, which is harmless. Bounded: expired entries are swept when it is full.
+  private readonly failedAt = new Map<string, { at: number; code: string }>();
+  private markFailed(installationId: string, code: string): void {
+    if (this.failedAt.size >= MAX_FAILED_TRACKED) {
+      for (const [id, f] of this.failedAt) if (Date.now() - f.at >= REFRESH_RETRY_MS) this.failedAt.delete(id);
+      if (this.failedAt.size >= MAX_FAILED_TRACKED) this.failedAt.clear();
+    }
+    this.failedAt.set(installationId, { at: Date.now(), code });
+  }
 
   private async latest(exec: Reader, installationId: string) {
     const [row] = await exec
@@ -100,9 +113,16 @@ export class InstallationApiService {
     statusOnly: boolean,
   ): Promise<{ current: L; refreshError?: string }> {
     if (!(await this.refreshDue(this.db, installationId, first, new Date(), statusOnly))) return { current: first };
+    // A refresh that just failed is not retried for this installation for a minute: a permanently
+    // failing issue would otherwise open a transaction on every GET and heartbeat.
+    const failed = this.failedAt.get(installationId);
+    if (failed && Date.now() - failed.at < REFRESH_RETRY_MS) return { current: first, refreshError: failed.code };
     try {
-      return { current: (await withTransaction(this.db, (tx) => this.refresh(tx, installationId, first, statusOnly))) as L };
+      const current = (await withTransaction(this.db, (tx) => this.refresh(tx, installationId, first, statusOnly))) as L;
+      this.failedAt.delete(installationId);
+      return { current };
     } catch (err) {
+      this.markFailed(installationId, err instanceof DomainError ? err.code : 'internal_error');
       // Honest degradation: the installation keeps working on the licence it
       // has and is told why it did not get a new one. Anything that is not a
       // business-rule failure is a bug and stays a 500.

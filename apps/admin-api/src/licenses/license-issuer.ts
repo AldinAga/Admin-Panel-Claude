@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { eq, sql } from 'drizzle-orm';
+import { desc, eq, sql } from 'drizzle-orm';
 import { signLicense, type LicenseEnvelope, type LicensePayload, type Signer } from '@platform/licensing';
 import { DomainError } from '../common/errors';
 import { isUniqueViolationOn } from '../common/validation';
@@ -37,6 +37,7 @@ export async function issueLicense(
   installationId: string,
   keys: SignerSource,
   now?: Date,
+  unchangedSince?: Date,
 ): Promise<{ revision: number; envelope: LicenseEnvelope }> {
   await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(${KEY_ROTATION_LOCK})`);
   // NO KEY UPDATE: issuances for one installation queue behind each other (so
@@ -107,6 +108,28 @@ export async function issueLicense(
     } catch (err) {
       if (!(ended && err instanceof DomainError && err.status === 422)) throw err;
       logger.warn(`Subscription ${sub.id}: catalogue drift (${err.code}); ${sub.status} licence for installation ${installationId} is issued without rights`);
+    }
+  }
+
+  // The outbox worker passes the event's creation time: a revision issued since then (a GET or
+  // heartbeat re-issue) that already says what this one would is returned, not duplicated.
+  if (unchangedSince) {
+    const [last] = await tx
+      .select({ revision: schema.license.revision, envelope: schema.license.envelope, issuedAt: schema.license.issuedAt, validUntil: schema.license.validUntil })
+      .from(schema.license)
+      .where(eq(schema.license.installationId, installationId))
+      .orderBy(desc(schema.license.revision))
+      .limit(1);
+    const p = last?.envelope.payload;
+    if (
+      last && p &&
+      last.issuedAt.getTime() >= unchangedSince.getTime() &&
+      p.subscription_status === sub.status &&
+      JSON.stringify(p.modules) === JSON.stringify(rights.modules) &&
+      JSON.stringify(p.limits) === JSON.stringify(rights.limits) &&
+      last.validUntil.getTime() >= Math.min(sub.currentPeriodEnd.getTime(), unchangedSince.getTime() + prod.leaseDays * DAY_MS)
+    ) {
+      return { revision: last.revision, envelope: last.envelope };
     }
   }
 

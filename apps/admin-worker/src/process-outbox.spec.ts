@@ -45,6 +45,7 @@ describe('processOutboxBatch', () => {
   const realIssue: IssueFn = (tx, id) => issueLicense(tx, id, keys);
   const events = () => db.select().from(schema.outboxEvent).orderBy(schema.outboxEvent.seq);
   const licenses = () => db.select().from(schema.license);
+  const withTx = <T>(fn: (tx: Tx) => Promise<T>) => db.transaction(fn);
   const changed = (subscriptionId: string) => db.transaction((tx) => enqueueOutbox(tx, 'subscription.changed', { subscriptionId }));
 
   async function subscriptionWith(statuses: string[]) {
@@ -67,6 +68,26 @@ describe('processOutboxBatch', () => {
     const [ev] = await events();
     expect(ev.processedAt).not.toBeNull();
     expect(ev.lastError).toBeNull();
+  });
+
+  // The production binding (main.ts) passes the event's creation time.
+  const sinceIssue: IssueFn = (tx, id, since) => issueLicense(tx, id, keys, undefined, since);
+
+  it('does not duplicate a revision that a GET already issued after the event, but still issues when nothing newer exists', async () => {
+    const { seed, ids } = await subscriptionWith(['active']);
+    await withTx((tx) => issueLicense(tx, ids[0], keys)); // revision 1, before the change
+    await changed(seed.subscriptionId);
+    await sleep(5);
+    await withTx((tx) => issueLicense(tx, ids[0], keys)); // revision 2: the GET re-issue after the change
+
+    expect(await processOutboxBatch(db, sinceIssue)).toEqual({ processed: 1, failed: 0 });
+    expect(await licenses()).toHaveLength(2);
+
+    // A new event with no newer revision behind it still renews.
+    await sleep(5);
+    await changed(seed.subscriptionId);
+    expect(await processOutboxBatch(db, sinceIssue)).toEqual({ processed: 1, failed: 0 });
+    expect(await licenses()).toHaveLength(3);
   });
 
   // docs/license-state-matrix.md, outbox row: the worker renews the licence of

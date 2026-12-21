@@ -278,6 +278,13 @@ Response `200`, `Cache-Control: no-store`:
   heartbeat still answers `200` with the revision it has, and it does **not** send
   `X-License-Refresh-Error` (only `GET /v1/license` does): the client gets no signal.
   The server logs the error name only; the stuck-licence alert and the outbox are what catch it.
+  After a failed issue the server does not try again for that installation for 60 seconds
+  (per process, in memory); within that minute the same old revision is answered at once.
+  The re-issue takes the shared key-rotation advisory lock, so a heartbeat that needs one
+  waits while a key rotation is running (a rotation is a short transaction, normally well
+  under a second). The server sets no lock timeout of its own: the client simply sees a slow
+  response and should keep its usual request timeout and retry on the next beat. A heartbeat
+  with no status change does not touch the lock.
 - `releaseChannel` is `stable` or `beta`. Only an operator changes it.
 - `target` is `null` or the same object `GET /v1/releases/target` returns, decided by
   the same rules (next section). A `protocolVersion` sent in this very heartbeat counts.
