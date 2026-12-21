@@ -83,16 +83,32 @@ export async function issueLicense(
   const graceUntil = new Date(validUntil.getTime() + graceMs);
 
   // A licence for a subscription that is already over (suspended, cancelled, or
-  // past its grace at issue time) of a product whose manifest says hard_lock
-  // carries no rights: a consumer that reads payload.modules without running the
-  // verifier gets nothing. The rights are not even computed, so a catalogue that
-  // has drifted cannot block issuing the licence that takes access away. safe_mode
-  // products keep theirs: the safe-mode allow-list is checked against modules.
+  // past its grace at issue time) of a product whose expiry mode
+  // (product.default_expiry_mode) is anything but safe_mode carries no rights: a
+  // consumer that reads payload.modules without running the verifier gets nothing.
+  // An unknown mode value therefore fails closed. The rights are not even
+  // computed, so a drifted catalogue cannot block the licence that takes access
+  // away. safe_mode products keep theirs: the safe-mode allow-list is checked
+  // against modules. For a suspended or cancelled safe_mode subscription the
+  // rights are still computed (there is no stored grant to reuse without the
+  // catalogue), but if the catalogue has drifted (422) the licence is issued with
+  // empty rights instead of failing. Past grace by the clock, safe_mode computes
+  // as before. "Past grace" is strictly after grace_until: the verifier says GRACE
+  // up to and including it.
   // Limit: a licence that lapses only by the clock after issue still lists its
   // modules, it is already signed; the verifier is the authority there.
-  const lapsed = sub.status === 'suspended' || sub.status === 'cancelled' || at.getTime() >= graceUntil.getTime();
-  const rights: Awaited<ReturnType<typeof storedSubscriptionRights>> =
-    lapsed && prod.defaultExpiryMode === 'hard_lock' ? { modules: [], limits: {} } : await storedSubscriptionRights(tx, sub);
+  const ended = sub.status === 'suspended' || sub.status === 'cancelled';
+  const lapsed = ended || at.getTime() > graceUntil.getTime();
+  const noRights: Awaited<ReturnType<typeof storedSubscriptionRights>> = { modules: [], limits: {} };
+  let rights = noRights;
+  if (!(lapsed && prod.defaultExpiryMode !== 'safe_mode')) {
+    try {
+      rights = await storedSubscriptionRights(tx, sub);
+    } catch (err) {
+      if (!(ended && err instanceof DomainError && err.status === 422)) throw err;
+      logger.warn(`Subscription ${sub.id}: catalogue drift (${err.code}); ${sub.status} licence for installation ${installationId} is issued without rights`);
+    }
+  }
 
   for (let attempt = 1; ; attempt++) {
     const [{ next }] = (
