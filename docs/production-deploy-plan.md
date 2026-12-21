@@ -7,6 +7,8 @@ Osnova: `infra/staging/` (samo čitanje), [staging-runbook.md](staging-runbook.m
 [worker.md](worker.md), [installation-api.md](installation-api.md), `apps/admin-api/src/config.ts` i modul `keys`.
 Šta repo ne potvrđuje, označeno je sa **Pretpostavka**. Komande označene sa "proveriti" nisu pokretane nigde.
 
+Redosled prvog dana kao tabela (korak, ko, komanda, očekivano, provera, povratak): [go-live.md](go-live.md) (engleski).
+
 Ko radi šta: **VLASNIK** drži Cloudflare nalog, Google nalog, Telegram bota, prijavu na NAS i svaku tajnu.
 **CLAUDE** menja repo i proverava rezultate. Korak sa oba imena traži oba.
 
