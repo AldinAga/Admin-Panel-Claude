@@ -351,14 +351,15 @@ Povratak: rotacija se ne može poništiti kroz API.
 
 ### Pinovanje gateway-a posle rotacije (goli skup)
 
-> **UPOZORENJE: posle prve rotacije ili opoziva NE kopiraj potpisanu omotnicu iz `GET /v1/keys` u novi pin gateway-a.**
-> POS gateway (`parseRootKeySet`, `CENTRAL_ADMIN_ROOT_KEYSET`) i hotelski API (`parseRootKeySet`, `HOTEL_ROOT_KEYSET`) proveravaju
-> nalepljenu omotnicu prema ključevima koje ona navodi. Posle rotacije poslednji skup potpisuje **prethodni** ključ, a taj isti
-> skup navodi prethodni ključ sa `active_until`, pa provera pada na `unknown_key`. POS gateway tada javlja `no_trusted_keys`;
-> hotelski API se ne pokreće. Samo prvi skup se samoproverava.
+> **Pinuj goli oblik `{issued_at, keys}`. Važi na svakom buildu i preporučen je kao siguran izbor.**
+> Stariji parser posle prve rotacije ili opoziva odbija potpisanu omotnicu iz `GET /v1/keys`: proverava nalepljenu omotnicu
+> prema ključevima koje ona navodi, a poslednji skup potpisuje **prethodni** ključ, koji isti skup navodi sa `active_until`,
+> pa provera pada na `unknown_key`. POS gateway tada javlja `no_trusted_keys`, a hotelski API sa starijeg builda se ne pokreće.
+> Samo prvi skup se samoproverava.
 >
-> POPRAVLJENO U: <verzija TBD> (POS chat 3 i hotel chat 1 rade na tome). Do tada pinuj **goli oblik**. Kad popravljen build
-> bude instaliran, omotnica opet radi, ali goli oblik ostaje važeći.
+> POPRAVLJENO: hotelski API (`HOTEL_ROOT_KEYSET`) i hub (`HUB_ROOT_KEYSET`) od commita `17a41b2` (19.12.2026) prihvataju i
+> omotnicu i goli oblik; hotel build stariji od 19.12.2026 traži goli oblik. POS gateway (`CENTRAL_ADMIN_ROOT_KEYSET`):
+> nepotvrđeno, pinuj goli oblik dok se ne potvrdi.
 
 Goli oblik je sadržaj omotnice bez potpisa. Kod ga prihvata kad ima string `issued_at` i neprazan niz `keys`.
 
@@ -510,8 +511,8 @@ Redosled je važan. Upiši datum i ko je uradio.
    `email_not_configured`, a upozorenja o tihim instalacijama (R8) idu samo ako se napravi Telegram notifikator. Poziv vlasniku
    se ne šalje mejlom, kod se prikazuje na stranici pretplate (važi 72 sata).
 9. CLAUDE: u repoima POS-a i hotela proveri da produkcijski buildovi uzimaju produkcijsku adresu i koren skupa, šetaju
-   lanac ključeva i ne mogu da dosegnu staging adresu. **Upozorenje:** posle prve rotacije ili opoziva ne kopiraj omotnicu u pin,
-   već goli `{ issued_at, keys }` iz sekcije 8.
+   lanac ključeva i ne mogu da dosegnu staging adresu. **Napomena:** posle prve rotacije ili opoziva pinuj goli `{ issued_at, keys }` iz sekcije 8;
+   omotnicu prihvata samo hotel build od 19.12.2026 (POS gateway nepotvrđeno).
 10. VLASNIK: Cloudflare Access ispred operaterskog weba je podešen i proveren (sekcija 2, korak 8). Tek onda prvi operater, u terminalu na NAS-u (komanda traži TTY za lozinku; lozinka ima 12+ znakova i nikad u komandnoj liniji):
     ```
     docker compose --env-file /volume1/docker/admin-prod/prod.env -f <putanja do repoa>/infra/production/docker-compose.yml \
