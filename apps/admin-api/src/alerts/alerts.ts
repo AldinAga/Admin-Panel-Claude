@@ -150,6 +150,33 @@ export function sweepStaleLicenseAlerts(
   return sweep('stale:', rows.map((r) => ({ key: `stale:${r.id}`, text: staleLicenseMessage(r.id, r.stale_hours) })), (k) => staleLicenseRecovered(k.slice('stale:'.length)), channel, store, cfg.repeatHours, now, opts);
 }
 
+// Only the event id, kind and attempt count leave the system: last_error can quote data, and no client name is read at all.
+export const stuckOutboxMessage = (eventId: string, kind: string, attempts: number) =>
+  `Upozorenje: outbox događaj ${eventId} (${kind}) ne uspeva ${attempts} puta. Worker ga i dalje pokušava, ali licenca se možda ne obnavlja.`;
+export const stuckOutboxRecovered = (eventId: string) => `Oporavljeno: outbox događaj ${eventId} je obrađen.`;
+
+type StuckRow = { id: string; kind: string; attempts: number };
+
+// Unprocessed events that failed at least `minAttempts` times. Read only: the worker never gives up on them (R17).
+export async function findStuckOutboxEvents(db: Db, minAttempts: number): Promise<StuckRow[]> {
+  const { rows } = await db.execute<StuckRow>(sql`
+    SELECT id, kind, attempts FROM outbox_event
+    WHERE processed_at IS NULL AND attempts >= ${minAttempts}
+    ORDER BY seq`);
+  return rows;
+}
+
+export function sweepStuckOutboxAlerts(
+  rows: StuckRow[],
+  channel: AlertChannel,
+  store: AlertStore,
+  cfg: { repeatHours: number },
+  now = Date.now(),
+  opts: Opts = {},
+): Promise<SweepResult> {
+  return sweep('outbox:', rows.map((r) => ({ key: `outbox:${r.id}`, text: stuckOutboxMessage(r.id, r.kind, r.attempts) })), (k) => stuckOutboxRecovered(k.slice('outbox:'.length)), channel, store, cfg.repeatHours, now, opts);
+}
+
 // Age of the worker's last beat in seconds from the database clock; null when it never beat.
 export async function readWorkerAge(db: Db): Promise<number | null> {
   const { rows } = await db.execute<{ age: number | null }>(sql`SELECT floor(extract(epoch FROM now() - max(beat_at)))::int AS age FROM worker_heartbeat`);

@@ -6,6 +6,7 @@ import type { Db } from '../../admin-api/src/db/database.module';
 import * as schema from '../../admin-api/src/db/schema';
 import { resetDb, setupTestDb, testDatabaseUrl } from '../../admin-api/test/db-harness';
 import { seedInstallation, seedSubscription } from '../../admin-api/test/license-fixtures';
+import { runStuckOutboxAlerts } from '../../admin-api/src/alerts/alerts-run';
 import { Job, JOBS, runDueJobs } from './jobs';
 import { tick } from './tick';
 
@@ -279,5 +280,13 @@ describe('JOBS table', () => {
     expect(job!.everyMs).toBe(60_000);
     const outcome = await job!.run(undefined as never, {});
     expect(typeof outcome === 'object' && typeof outcome.afterCommit).toBe('function');
+  });
+
+  it('runs the stuck outbox alert job every minute, with changed 0 and the send after commit', async () => {
+    const job = JOBS.find((j) => j.name === 'stuck-outbox-alerts');
+    expect(job).toBeDefined();
+    expect(job!.everyMs).toBe(60_000);
+    const outcome = await job!.run(undefined as never, {});
+    expect(outcome).toEqual({ changed: 0, afterCommit: runStuckOutboxAlerts });
   });
 });
