@@ -35,8 +35,10 @@ The operator needs `client.write`, `subscription.write`, `installation.create`, 
 
 ## Guards
 
-- The script refuses unless the host of `STAGING_API_URL` is exactly `192.168.1.199`, or exactly the one name given in `STAGING_ALLOWED_HOST` (for a named staging host; a name that merely contains "staging" is not enough). Trailing dots are removed before any check. It refuses anything ending in `ald1n.com` (`admin.ald1n.com`, `pos.ald1n.com`, `staging.ald1n.com`, also with a trailing dot) and any host containing `prod`, even if `STAGING_ALLOWED_HOST` names it. URLs with embedded credentials and non-http(s) schemes are refused. `node scripts/staging-seed-licenses.mjs --self-test` checks this offline.
-- The command is required (no default), and an unknown `--` option is an error, so a typo such as `--dryrun` cannot start a real run.
+- The script refuses unless the host of `STAGING_API_URL` is exactly `192.168.1.199`, or exactly the one name given in `STAGING_ALLOWED_HOST` (for a named staging host; a name that merely contains "staging" is not enough). Trailing dots are removed before any check. Decimal, hex and mixed IPv4 forms of the NAS address (`3232235975`, `0xC0A801C7`) are turned into `192.168.1.199` by the URL parser and so are accepted as that address; IPv6 (`[::1]`) never matches. `STAGING_ALLOWED_HOST` must be a host name: an IP literal there is refused. It refuses anything ending in `ald1n.com` (`admin.ald1n.com`, `pos.ald1n.com`, `staging.ald1n.com`, also with a trailing dot) and any host containing `prod`, even if `STAGING_ALLOWED_HOST` names it. URLs with embedded credentials and non-http(s) schemes are refused. `node scripts/staging-seed-licenses.mjs --self-test` checks this offline, together with the paging limits and the client marker below. Importing the script as a module runs nothing.
+- The command is required (no default), extra arguments are an error (`flip` takes exactly two), and an unknown `--` option is an error, so a typo such as `--dryrun` cannot start a real run.
+- The client name is not unique in the schema. A client with a TEST name is only touched (unarchived, its subscriptions changed or cancelled, archived) if its notes equal the note the script writes on create. Otherwise the script stops with an error naming the client id; rename or remove that client by hand.
+- Paged lists stop with an error on a repeated cursor or after 200 pages. A login response without a `token` field stops the run; the login response is never printed.
 - Redirects are never followed, so a token cannot be sent to another host. The token is trimmed, refused if it contains whitespace or control characters, and network errors are reported without the request headers.
 - The script does not print the token, password or TOTP code. It does print the activation codes, which is the point.
 - Re-running does not duplicate: clients are found by exact name across all result pages, then the live subscription of that client, then the non-revoked installation of that subscription (it is created with the TEST name, but found by subscription). An archived TEST client is unarchived.
@@ -48,9 +50,11 @@ The operator needs `client.write`, `subscription.write`, `installation.create`, 
 From the repo root, Node 20 or newer (no install step):
 
 ```
-node scripts/staging-seed-licenses.mjs --dry-run
+node scripts/staging-seed-licenses.mjs seed --dry-run
 node scripts/staging-seed-licenses.mjs seed
 ```
+
+The command is required: `<seed|status|flip|cleanup>`. A bare `node scripts/staging-seed-licenses.mjs --dry-run` is refused.
 
 PowerShell: set the variables with `$env:STAGING_API_URL = '...'` and so on; bash: `export`.
 
@@ -67,7 +71,7 @@ Then, on each device or POS gateway under test, activate with its code. Once the
 ## Flip states
 
 ```
-node scripts/staging-seed-licenses.mjs flip <client> <state>     # both: active | expired | suspended
+node scripts/staging-seed-licenses.mjs flip <client> <state>     # exactly two arguments, each: active | expired | suspended
 node scripts/staging-seed-licenses.mjs flip suspended active     # lift the suspension
 node scripts/staging-seed-licenses.mjs flip active expired       # push the ACTIVE client into expiry
 ```

@@ -164,7 +164,7 @@ describe('issueLicense', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it.each(['suspended', 'cancelled'])('copies a %s subscription status, which the verifier reads as EXPIRED', async (status) => {
+  it.each(['suspended', 'cancelled'])('copies a %s subscription status, which the verifier reads as EXPIRED; a hard_lock licence lists no modules or limits', async (status) => {
     const now = new Date();
     const seed = await seedSubscription(db, { now, status });
     const inst = await seedInstallation(db, seed.subscriptionId);
@@ -172,6 +172,89 @@ describe('issueLicense', () => {
     const { envelope } = await issue(inst, now);
 
     expect(envelope.payload.subscription_status).toBe(status);
+    expect(envelope.payload.modules).toEqual([]);
+    expect(envelope.payload.limits).toEqual({});
+    // Empty rights are a well-formed licence: EXPIRED, not INVALID bad_format.
+    expect((await verify(envelope, inst, now)).state).toBe('EXPIRED');
+  });
+
+  it.each(['suspended', 'cancelled'])('a %s safe_mode licence keeps its modules and limits (safe mode reads them)', async (status) => {
+    const now = new Date();
+    const seed = await seedSubscription(db, { now, status, expiryMode: 'safe_mode' });
+    const inst = await seedInstallation(db, seed.subscriptionId);
+
+    const { envelope } = await issue(inst, now);
+
+    expect(envelope.payload).toMatchObject({ modules: ['kds', 'pos'], limits: { installations: 1, sms: 100 }, expiry_mode: 'safe_mode' });
+    expect((await verify(envelope, inst, now)).state).toBe('EXPIRED');
+  });
+
+  it('an active hard_lock licence issued past its grace lists no modules; inside grace it still does', async () => {
+    const now = new Date();
+    const past = await seedInstallation(db, (await seedSubscription(db, { now, periodEndInDays: -10, graceDays: 7 })).subscriptionId);
+    const inside = await seedInstallation(db, (await seedSubscription(db, { now, periodEndInDays: -3, graceDays: 7 })).subscriptionId);
+
+    const pastEnv = (await issue(past, now)).envelope;
+    const insideEnv = (await issue(inside, now)).envelope;
+
+    expect(pastEnv.payload).toMatchObject({ modules: [], limits: {} });
+    expect((await verify(pastEnv, past, now)).state).toBe('EXPIRED');
+    expect(insideEnv.payload).toMatchObject({ modules: ['kds', 'pos'], limits: { installations: 1, sms: 100 } });
+    expect((await verify(insideEnv, inside, now)).state).toBe('GRACE');
+  });
+
+  // grace_until = period end + 7 d = now exactly. The verifier says GRACE up to and
+  // including grace_until, so the licence keeps its modules at that instant and is
+  // empty one millisecond later. Mutating `>` to `>=` in the issuer fails the first
+  // half (the licence at exactly grace_until would be empty).
+  it('keeps modules at exactly grace_until (GRACE) and lists none one millisecond later', async () => {
+    const now = new Date();
+    const at = await seedInstallation(db, (await seedSubscription(db, { now, periodEndInDays: -7, graceDays: 7 })).subscriptionId);
+    const after = await seedInstallation(db, (await seedSubscription(db, { now, periodEndInDays: -7, graceDays: 7 })).subscriptionId);
+
+    const onTheEdge = (await issue(at, now)).envelope;
+    const later = new Date(now.getTime() + 1);
+    const pastEdge = (await issue(after, later)).envelope;
+
+    expect(onTheEdge.payload.grace_until).toBe(now.toISOString());
+    expect(onTheEdge.payload.modules).toEqual(['kds', 'pos']);
+    expect((await verify(onTheEdge, at, now)).state).toBe('GRACE');
+    expect(pastEdge.payload).toMatchObject({ modules: [], limits: {} });
+    expect((await verify(pastEdge, after, later)).state).toBe('EXPIRED');
+  });
+
+  it.each(['suspended', 'cancelled'])('a drifted catalogue does not block a %s safe_mode licence either; it is issued without rights', async (status) => {
+    const now = new Date();
+    const seed = await seedSubscription(db, { now, status, expiryMode: 'safe_mode' });
+    const inst = await seedInstallation(db, seed.subscriptionId);
+    await db.update(schema.productModule).set({ dependsOn: ['audit'] }).where(eq(schema.productModule.key, 'kds'));
+
+    const { envelope } = await issue(inst, now);
+
+    expect(envelope.payload).toMatchObject({ subscription_status: status, modules: [], limits: {}, expiry_mode: 'safe_mode' });
+    expect((await verify(envelope, inst, now)).state).toBe('EXPIRED');
+  });
+
+  it('a safe_mode licence issued past its grace keeps its modules', async () => {
+    const now = new Date();
+    const seed = await seedSubscription(db, { now, periodEndInDays: -10, graceDays: 7, expiryMode: 'safe_mode' });
+    const inst = await seedInstallation(db, seed.subscriptionId);
+
+    const { envelope } = await issue(inst, now);
+
+    expect(envelope.payload.modules).toEqual(['kds', 'pos']);
+    expect((await verify(envelope, inst, now)).state).toBe('EXPIRED');
+  });
+
+  it('a drifted catalogue does not block issuing the licence of a suspended hard_lock subscription', async () => {
+    const now = new Date();
+    const seed = await seedSubscription(db, { now, status: 'suspended' });
+    const inst = await seedInstallation(db, seed.subscriptionId);
+    await db.update(schema.productModule).set({ dependsOn: ['audit'] }).where(eq(schema.productModule.key, 'kds'));
+
+    const { envelope } = await issue(inst, now);
+
+    expect(envelope.payload).toMatchObject({ subscription_status: 'suspended', modules: [], limits: {} });
     expect((await verify(envelope, inst, now)).state).toBe('EXPIRED');
   });
 

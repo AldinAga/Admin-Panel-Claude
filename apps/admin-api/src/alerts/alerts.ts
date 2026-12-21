@@ -60,11 +60,13 @@ async function sweep(
   repeatHours: number,
   now: number,
   opts: Opts,
+  // Keys that are still a problem but were left out of `live` (past a listing limit): never announced as recovered.
+  held: string[] = [],
 ): Promise<SweepResult> {
   if (!channel.enabled) return { status: 'disabled', sent: 0, failed: 0, gaveUp: 0 };
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const records = new Map<string, AlertRecord>((await store.list(prefix)).map((r) => [r.key, r] as [string, AlertRecord]));
-  const liveKeys = new Set(live.map((i) => i.key));
+  const liveKeys = new Set([...live.map((i) => i.key), ...held]);
   const res: SweepResult = { status: 'ok', sent: 0, failed: 0, gaveUp: 0 };
   let budget = MAX_PER_SWEEP;
   let first = true;
@@ -148,6 +150,58 @@ export function sweepStaleLicenseAlerts(
   opts: Opts = {},
 ): Promise<SweepResult> {
   return sweep('stale:', rows.map((r) => ({ key: `stale:${r.id}`, text: staleLicenseMessage(r.id, r.stale_hours) })), (k) => staleLicenseRecovered(k.slice('stale:'.length)), channel, store, cfg.repeatHours, now, opts);
+}
+
+// Only the event id, kind and attempt count leave the system: last_error can quote data, and no client name is read at all.
+export const stuckOutboxMessage = (eventId: string, kind: string, attempts: number) =>
+  `Upozorenje: outbox događaj ${eventId} (${kind}) ne uspeva ${attempts} puta. Worker ga i dalje pokušava, ali licenca se možda ne obnavlja.`;
+export const stuckOutboxRecovered = (eventId: string) => `Oporavljeno: outbox događaj ${eventId} je obrađen.`;
+
+type StuckRow = { id: string; kind: string; attempts: number };
+
+// At most this many stuck events get an alert of their own (below MAX_PER_SWEEP, so the summary always fits).
+export const MAX_STUCK_LISTED = 10;
+export const OUTBOX_OVERFLOW_KEY = 'outbox:overflow';
+export const stuckOutboxOverflowMessage = (more: number) => `Upozorenje: još ${more} zapelih outbox događaja (pojedinačno se javlja ${MAX_STUCK_LISTED} najstarijih).`;
+const stuckOutboxOverflowRecovered = () => 'Oporavljeno: nema više viška zapelih outbox događaja.';
+
+export interface StuckFound {
+  // The oldest (by seq) up to MAX_STUCK_LISTED.
+  rows: StuckRow[];
+  total: number;
+  // Ids of the stuck events past the limit: still stuck, so never "recovered".
+  beyond: string[];
+}
+
+// Unprocessed events that failed at least `minAttempts` times. Read only: the worker never gives up on them (R17).
+export async function findStuckOutboxEvents(db: Db, minAttempts: number): Promise<StuckFound> {
+  const { rows } = await db.execute<StuckRow>(sql`
+    SELECT id, kind, attempts FROM outbox_event
+    WHERE processed_at IS NULL AND attempts >= ${minAttempts}
+    ORDER BY seq
+    LIMIT ${MAX_STUCK_LISTED + 1}`);
+  if (rows.length <= MAX_STUCK_LISTED) return { rows, total: rows.length, beyond: [] };
+  // Only ids and a count for the rest: enough to keep them from looking recovered and to say how many.
+  const rest = await db.execute<{ id: string }>(sql`
+    SELECT id FROM outbox_event
+    WHERE processed_at IS NULL AND attempts >= ${minAttempts}
+    ORDER BY seq
+    OFFSET ${MAX_STUCK_LISTED}`);
+  return { rows: rows.slice(0, MAX_STUCK_LISTED), total: MAX_STUCK_LISTED + rest.rows.length, beyond: rest.rows.map((r) => r.id) };
+}
+
+export function sweepStuckOutboxAlerts(
+  found: StuckFound,
+  channel: AlertChannel,
+  store: AlertStore,
+  cfg: { repeatHours: number },
+  now = Date.now(),
+  opts: Opts = {},
+): Promise<SweepResult> {
+  const live = found.rows.map((r) => ({ key: `outbox:${r.id}`, text: stuckOutboxMessage(r.id, r.kind, r.attempts) }));
+  if (found.beyond.length > 0) live.push({ key: OUTBOX_OVERFLOW_KEY, text: stuckOutboxOverflowMessage(found.total - found.rows.length) });
+  const recovered = (k: string) => (k === OUTBOX_OVERFLOW_KEY ? stuckOutboxOverflowRecovered() : stuckOutboxRecovered(k.slice('outbox:'.length)));
+  return sweep('outbox:', live, recovered, channel, store, cfg.repeatHours, now, opts, found.beyond.map((id) => `outbox:${id}`));
 }
 
 // Age of the worker's last beat in seconds from the database clock; null when it never beat.

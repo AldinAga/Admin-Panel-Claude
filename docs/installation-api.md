@@ -174,6 +174,15 @@ It never returns another installation's licence.
   issues a new revision and returns that one. Parallel requests produce one new
   revision, not one each. `suspended` and `cancelled` subscriptions are never
   renewed; they get their last licence back unchanged.
+- **Lapsed licences carry no rights.** A licence issued for a `suspended` or
+  `cancelled` subscription, or after the subscription's grace has ended, has
+  `modules: []` and `limits: {}` unless the product's expiry mode (a per-product
+  setting) is `safe_mode`. Products in `safe_mode` keep their modules and limits,
+  because safe mode reads them (only if the catalogue has drifted is a suspended
+  or cancelled `safe_mode` licence issued with empty rights). A licence that only runs out
+  by the clock after it was issued still lists its modules, so always run
+  `evaluateLicense`; the verifier is the authority. The resolver then answers
+  `module_not_licensed` for the empty list, not `expired_hard_lock`.
 - **Honest failure.** If a renewal was due but could not be issued (for example no
   usable signing key, or the subscription's stored rights no longer compute), the
   response is still `200` with the last licence and a header
@@ -371,7 +380,7 @@ transaction: when issuing fails, the code is not used up.
 | ------ | ----------------------- | ----------------------------------------------------------------------- |
 | 404    | `activation_code_unknown` | No such code.                                                         |
 | 409    | `activation_code_used`  | The code was used or has expired (one answer for both).                 |
-| 409    | `subscription_not_live` | The subscription is no longer trial or active; the code stays valid.   |
+| 409    | `subscription_not_live` | The subscription is no longer trial or active, or its current period has ended (even while the status still reads `active`); the code is not spent and works once the subscription is live again. |
 | 409    | `installation_not_pending` | The installation was revoked or already activated.                  |
 | 409    | `installation_busy`     | A rare lock conflict with a parallel change; retry.                     |
 | 422    | `invalid_public_key` / `validation_error` / `unknown_field` | The body is invalid.      |

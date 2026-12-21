@@ -4,9 +4,14 @@ import {
   CLAIM_TTL_MS,
   FAILED_RETRY_MS,
   MAX_PER_SWEEP,
+  MAX_STUCK_LISTED,
   SEND_PAUSE_MS,
+  stuckOutboxOverflowMessage,
   staleLicenseMessage,
+  stuckOutboxMessage,
+  stuckOutboxRecovered,
   sweepStaleLicenseAlerts,
+  sweepStuckOutboxAlerts,
   sweepWorkerHeartbeatAlert,
 } from './alerts';
 import { AlertChannel, AlertDeliveryError, NoopAlertChannel } from './telegram';
@@ -222,6 +227,100 @@ describe('stale licence alerts', () => {
     for (let i = 0; i < 5; i++) await stale([row('a')], ch, new MemoryAlertStore(), 0);
     expect(logs.length).toBeGreaterThan(0);
     expect(logs.join('\n')).not.toContain('SECRET123');
+  });
+});
+
+describe('stuck outbox alerts', () => {
+  const ev = (id: string, attempts = 10) => ({ id, kind: 'subscription.changed', attempts });
+  const stuck = (rows: ReturnType<typeof ev>[], ch: AlertChannel, st: MemoryAlertStore, now: number) =>
+    sweepStuckOutboxAlerts({ rows, total: rows.length, beyond: [] }, ch, st, cfg, now, opts);
+  // What findStuckOutboxEvents returns when more than MAX_STUCK_LISTED events are stuck: the oldest listed, the rest as ids.
+  const overflowing = (listed: ReturnType<typeof ev>[], beyond: string[]) => ({ rows: listed, total: listed.length + beyond.length, beyond });
+  const ids = (from: number, n: number) => Array.from({ length: n }, (_, i) => `e${from + i}`);
+
+  it('past the limit: one summary "još N zapelih", the listed ones get their own alert, nothing is called recovered', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    const listed = ids(1, MAX_STUCK_LISTED).map((i) => ev(i));
+    const r = await sweepStuckOutboxAlerts(overflowing(listed, ['e11', 'e12', 'e13']), ch, st, cfg, 0, opts);
+    expect(r).toMatchObject({ sent: MAX_STUCK_LISTED + 1, failed: 0 });
+    expect(ch.sent.filter((m) => m.startsWith('Oporavljeno'))).toEqual([]);
+    expect(ch.sent[ch.sent.length - 1]).toBe(stuckOutboxOverflowMessage(3));
+    expect(ch.sent[ch.sent.length - 1]).toContain('3');
+  });
+
+  it('an event that moves past the limit is still stuck: no "oporavljeno" for it, and the summary says how many', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    // Sweep 1: e5..e14 are stuck and all listed.
+    await stuck(ids(5, 10).map((i) => ev(i)), ch, st, 0);
+    ch.sent.length = 0;
+    // Sweep 2: older e1 became stuck too, so e14 falls past the limit (it is still stuck).
+    await sweepStuckOutboxAlerts(overflowing(['e1', ...ids(5, 9)].map((i) => ev(i)), ['e14']), ch, st, cfg, HOUR, opts);
+    expect(ch.sent).toEqual([stuckOutboxMessage('e1', 'subscription.changed', 10), stuckOutboxOverflowMessage(1)]);
+    expect(st.rows.has('outbox:e14')).toBe(true);
+    // Sweep 3: e14 really is processed (not stuck, not beyond): now it is recovered, and the summary ends.
+    ch.sent.length = 0;
+    await stuck(['e1', ...ids(5, 9)].map((i) => ev(i)), ch, st, 2 * HOUR);
+    expect([...ch.sent].sort()).toEqual([stuckOutboxRecovered('e14'), 'Oporavljeno: nema više viška zapelih outbox događaja.'].sort());
+  });
+
+  it('sends exactly one message with only the event id, kind and attempts, keyed outbox:<id>', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    expect(await stuck([ev('e1', 10)], ch, st, 0)).toEqual({ status: 'ok', sent: 1, failed: 0, gaveUp: 0 });
+    expect(ch.sent).toEqual([stuckOutboxMessage('e1', 'subscription.changed', 10)]);
+    expect(ch.sent[0]).toContain('e1');
+    expect(ch.sent[0]).toContain('subscription.changed');
+    expect(ch.sent[0]).toContain('10');
+    expect([...st.rows.keys()]).toEqual(['outbox:e1']);
+  });
+
+  it('does not repeat within repeatHours, repeats after', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    await stuck([ev('e1')], ch, st, 0);
+    await stuck([ev('e1', 11)], ch, st, 23 * HOUR);
+    expect(ch.sent).toHaveLength(1);
+    await stuck([ev('e1', 30)], ch, st, 24 * HOUR);
+    expect(ch.sent).toHaveLength(2);
+  });
+
+  it('says "oporavljeno" once when the event is processed (no longer listed)', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    await stuck([ev('e1')], ch, st, 0);
+    await stuck([], ch, st, HOUR);
+    await stuck([], ch, st, 2 * HOUR);
+    expect(ch.sent).toEqual([stuckOutboxMessage('e1', 'subscription.changed', 10), stuckOutboxRecovered('e1')]);
+    expect(ch.sent[1]).toMatch(/^Oporavljeno/);
+    expect(st.rows.size).toBe(0);
+  });
+
+  it('a Telegram failure reuses the give-up path: retried with a wait, abandoned after MAX_ATTEMPTS, then quiet', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    ch.fail = new AlertDeliveryError('telegram_http_401');
+    expect(await stuck([ev('e1')], ch, st, 0)).toMatchObject({ sent: 0, failed: 1 });
+    expect(await stuck([ev('e1')], ch, st, FAILED_RETRY_MS - 1)).toMatchObject({ failed: 0 });
+    let now = FAILED_RETRY_MS;
+    let last = await stuck([ev('e1')], ch, st, now);
+    for (let i = 3; i < 5; i++) {
+      now += FAILED_RETRY_MS * i;
+      last = await stuck([ev('e1')], ch, st, now);
+    }
+    now += FAILED_RETRY_MS * 5;
+    last = await stuck([ev('e1')], ch, st, now);
+    expect(last.gaveUp).toBe(1);
+    ch.fail = null;
+    expect(await stuck([ev('e1')], ch, st, now + 1000 * HOUR)).toMatchObject({ sent: 0, failed: 0 });
+    expect(ch.sent).toEqual([]);
+  });
+
+  it('noop is disabled and leaves no state', async () => {
+    const st = new MemoryAlertStore();
+    expect((await stuck([ev('e1')], new NoopAlertChannel(), st, 0)).status).toBe('disabled');
+    expect(st.rows.size).toBe(0);
   });
 });
 

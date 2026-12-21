@@ -162,6 +162,18 @@ describe('installations and activation (e2e)', () => {
       expect(await installations()).toHaveLength(0);
     });
 
+    it('an active subscription whose period has ended gets no installation (409 subscription_not_live); a running period does', async () => {
+      const seed = await seedSub();
+      const token = await login('owner');
+      await db.update(schema.subscription).set({ currentPeriodEnd: new Date(Date.now() - HOUR) }).where(eq(schema.subscription.id, seed.subscriptionId));
+      const res = await createInstallation(token, seed.subscriptionId);
+      expect([res.status, res.body.code]).toEqual([409, 'subscription_not_live']);
+      expect(await installations()).toHaveLength(0);
+
+      await db.update(schema.subscription).set({ currentPeriodEnd: new Date(Date.now() + HOUR) }).where(eq(schema.subscription.id, seed.subscriptionId));
+      await createInstallation(token, seed.subscriptionId).expect(201);
+    });
+
     it('a trial subscription is live', async () => {
       const seed = await seedSub({ status: 'trial' });
       await createInstallation(await login('owner'), seed.subscriptionId).expect(201);
@@ -356,6 +368,23 @@ describe('installations and activation (e2e)', () => {
         await activate({ code, publicKey: newPublicKey() }).expect(200);
       },
     );
+
+    it('an active subscription whose period ended after the code was issued refuses activation: 409, code not spent, installation pending; the SAME code works once the period is extended', async () => {
+      await rotateKeys();
+      const { code, seed } = await pendingInstallation();
+      await db.update(schema.subscription).set({ currentPeriodEnd: new Date(Date.now() - HOUR) }).where(eq(schema.subscription.id, seed.subscriptionId));
+      const auditsBefore = (await audits()).length;
+
+      const res = await activate({ code, publicKey: newPublicKey() });
+      expect([res.status, res.body.code]).toEqual([409, 'subscription_not_live']);
+      expect((await codes())[0].usedAt).toBeNull();
+      expect((await installations())[0]).toMatchObject({ status: 'pending', publicKey: null });
+      expect(await licenses()).toHaveLength(0);
+      expect(await audits()).toHaveLength(auditsBefore);
+
+      await db.update(schema.subscription).set({ currentPeriodEnd: new Date(Date.now() + HOUR) }).where(eq(schema.subscription.id, seed.subscriptionId));
+      await activate({ code, publicKey: newPublicKey() }).expect(200);
+    });
 
     it('a trial subscription activates', async () => {
       await rotateKeys();

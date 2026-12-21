@@ -65,7 +65,7 @@ The product is always the token's own.
   and works on `POST /v1/installations/activate`. The audit row (`installation.create`)
   has actor type `service`, the token's id, and `requestedBy: "servisni token <ime>"`.
   Errors: `404 client_not_found` (no subscription to the product),
-  `409 subscription_not_live` (suspended, past_due or cancelled only),
+  `409 subscription_not_live` (suspended, past_due or cancelled, or a period that has ended),
   `409 installation_limit`, `422 delivery_kind_not_allowed` (as on the operator route),
   `422 validation_error` / `unknown_field`.
 - `GET /v1/products/:productKey/subscriptions/:subscriptionId/owner-invite`: the current
@@ -86,7 +86,7 @@ The product is always the token's own.
   code OR wrong email, one answer for both; counts as a failed attempt; the 5th failed attempt
   voids the invite); `409 invite_locked` (voided by failed attempts, issue a new one);
   `409 invite_used`; `409 invite_expired` (also a superseded invite); `409 subscription_not_live`
-  (the subscription is no longer trial/active); `422 validation_error` / `unknown_field`.
+  (the subscription is no longer trial/active, or its period has ended); `422 validation_error` / `unknown_field`.
 
 ## Owner invites (operator)
 
@@ -99,7 +99,7 @@ contains it. Valid 72 hours, computed by the database. A new invite voids every 
 one of the same subscription (`voided_at`); a unique index allows at most one unused, unvoided
 invite per subscription. Allowed on `trial` and `active` subscriptions only.
 Errors: `401 totp_required`, `403 forbidden`, `404 subscription_not_found`,
-`409 subscription_not_live`, `422 validation_error` / `unknown_field` (missing, malformed or
+`409 subscription_not_live` (also when the period has ended), `422 validation_error` / `unknown_field` (missing, malformed or
 over-long e-mail, extra field).
 
 ## Products: lease and grace
@@ -268,7 +268,7 @@ are described under "Operator read endpoints" and below each write.
 (`422 invalid_kind`), `name` 1 to 200. Response `{ id, subscriptionId, kind, name, status: "pending", createdAt, activationCode,
 activationCodeExpiresAt }`. The activation code is shown only here and works for 72 hours on
 `POST /v1/installations/activate`. A pending or active installation holds a slot of the subscription's installation limit.
-Errors: `404 subscription_not_found`, `409 subscription_not_live` (only trial and active subscriptions), `409 product_archived`,
+Errors: `404 subscription_not_found`, `409 subscription_not_live` (only trial and active subscriptions whose period has not ended), `409 product_archived`,
 `409 installation_limit`, `422 delivery_kind_not_allowed`.
 
 ### Operators (`operator.manage`, TOTP on both writes)
