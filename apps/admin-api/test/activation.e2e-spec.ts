@@ -5,16 +5,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import request from 'supertest';
 import { EMPTY_MEMORY, evaluateLicense, generateSigningKeyPair, type KeySet, type SignedKeySet } from '@platform/licensing';
-import { Db } from '../src/db/database.module';
+import type { Pool } from 'pg';
+import { Db, PG_POOL } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
 import { hashCode } from '../src/installations/activation-code';
-import { KeysService } from '../src/keys/keys.service';
+import { KEY_ROTATION_LOCK, KeysService } from '../src/keys/keys.service';
 import { createTestApp, loginToken, seedOperator } from './app-harness';
 import { resetDb, testDatabaseUrl } from './db-harness';
 import { seedSubscription, type Seed } from './license-fixtures';
 
 const SYSTEM_ACTOR = { id: '00000000-0000-4000-8000-000000000001', ip: '10.0.0.1' };
 const HOUR = 3_600_000;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe('installations and activation (e2e)', () => {
   let app: INestApplication;
@@ -174,8 +176,27 @@ describe('installations and activation (e2e)', () => {
       await createInstallation(token, seed.subscriptionId).expect(201);
     });
 
-    it('a trial subscription is live', async () => {
+    it('a trial whose period has ended gets no installation (409); the check is not limited to status active', async () => {
       const seed = await seedSub({ status: 'trial' });
+      await db.update(schema.subscription).set({ currentPeriodEnd: new Date(Date.now() - HOUR) }).where(eq(schema.subscription.id, seed.subscriptionId));
+      const res = await createInstallation(await login('owner'), seed.subscriptionId);
+      expect([res.status, res.body.code]).toEqual([409, 'subscription_not_live']);
+      expect(await installations()).toHaveLength(0);
+    });
+
+    it('a subscription whose cancel_at has arrived gets no installation even with a running period and status active; a future cancel_at does', async () => {
+      const seed = await seedSub();
+      const token = await login('owner');
+      await db.update(schema.subscription).set({ cancelAt: new Date(Date.now() - HOUR) }).where(eq(schema.subscription.id, seed.subscriptionId));
+      const res = await createInstallation(token, seed.subscriptionId);
+      expect([res.status, res.body.code]).toEqual([409, 'subscription_not_live']);
+      expect(await installations()).toHaveLength(0);
+
+      await db.update(schema.subscription).set({ cancelAt: new Date(Date.now() + HOUR) }).where(eq(schema.subscription.id, seed.subscriptionId));
+      await createInstallation(token, seed.subscriptionId).expect(201);
+    });
+
+    it('a trial subscription is live', async () => {      const seed = await seedSub({ status: 'trial' });
       await createInstallation(await login('owner'), seed.subscriptionId).expect(201);
     });
 
@@ -386,8 +407,56 @@ describe('installations and activation (e2e)', () => {
       await activate({ code, publicKey: newPublicKey() }).expect(200);
     });
 
-    it('a trial subscription activates', async () => {
+    it('a trial whose period ended after the code was issued refuses activation (409, code not spent); the status alone is not what is checked', async () => {
       await rotateKeys();
+      const { code, seed } = await pendingInstallation();
+      await db.update(schema.subscription).set({ status: 'trial', currentPeriodEnd: new Date(Date.now() - HOUR) }).where(eq(schema.subscription.id, seed.subscriptionId));
+
+      const res = await activate({ code, publicKey: newPublicKey() });
+      expect([res.status, res.body.code]).toEqual([409, 'subscription_not_live']);
+      expect((await codes())[0].usedAt).toBeNull();
+      expect((await installations())[0]).toMatchObject({ status: 'pending', publicKey: null });
+    });
+
+    it('a cancel_at that has arrived refuses activation (409, code not spent) with a running period; a future cancel_at activates', async () => {
+      await rotateKeys();
+      const { code, seed } = await pendingInstallation();
+      await db.update(schema.subscription).set({ cancelAt: new Date(Date.now() - HOUR) }).where(eq(schema.subscription.id, seed.subscriptionId));
+      const res = await activate({ code, publicKey: newPublicKey() });
+      expect([res.status, res.body.code]).toEqual([409, 'subscription_not_live']);
+      expect((await codes())[0].usedAt).toBeNull();
+
+      await db.update(schema.subscription).set({ cancelAt: new Date(Date.now() + HOUR) }).where(eq(schema.subscription.id, seed.subscriptionId));
+      await activate({ code, publicKey: newPublicKey() }).expect(200);
+    });
+
+    it('two concurrent activations queued behind the key-rotation lock while the period runs out: both 409, nothing spent (the period is read after the wait)', async () => {
+      await rotateKeys();
+      const seed = await seedSub({ installations: 2 });
+      const a = await pendingInstallation(seed.subscriptionId);
+      const b = await pendingInstallation(seed.subscriptionId);
+      // Period ends 1.5 s from now: still running when both transactions BEGIN (now() is
+      // taken then), over by the time the rotation lock is released.
+      await db.update(schema.subscription).set({ currentPeriodEnd: new Date(Date.now() + 1500) }).where(eq(schema.subscription.id, seed.subscriptionId));
+      const pool = app.get<Pool>(PG_POOL);
+      const rotation = await pool.connect();
+      try {
+        await rotation.query('BEGIN');
+        await rotation.query('SELECT pg_advisory_xact_lock($1)', [KEY_ROTATION_LOCK]);
+        const both = Promise.all([activate({ code: a.code, publicKey: newPublicKey() }), activate({ code: b.code, publicKey: newPublicKey() })]);
+        await sleep(2200);
+        await rotation.query('COMMIT');
+        const results = await both;
+        expect(results.map((r) => [r.status, r.body.code])).toEqual([[409, 'subscription_not_live'], [409, 'subscription_not_live']]);
+      } finally {
+        rotation.release();
+      }
+      expect((await codes()).every((c) => c.usedAt === null)).toBe(true);
+      expect((await installations()).every((i) => i.status === 'pending' && i.publicKey === null)).toBe(true);
+      expect(await licenses()).toHaveLength(0);
+    });
+
+    it('a trial subscription activates', async () => {      await rotateKeys();
       const { code, seed } = await pendingInstallation();
       await db.update(schema.subscription).set({ status: 'trial' }).where(eq(schema.subscription.id, seed.subscriptionId));
       await activate({ code, publicKey: newPublicKey() }).expect(200);

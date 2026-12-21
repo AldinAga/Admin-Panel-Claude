@@ -12,7 +12,7 @@ import { Actor } from '../operators/operators.service';
 import { INSTALLATIONS_LIMIT } from '../plans/entitlements';
 import { enqueueOutbox } from '../licenses/outbox';
 import { storedSubscriptionRights } from '../plans/subscription-rights';
-import { periodEnded } from '../subscriptions/period-ended';
+import { periodEnded, periodEndedLive } from '../subscriptions/period-ended';
 import { CODE_TTL_MS, hashCode, newActivationCode, parsePublicKey } from './activation-code';
 
 export const KINDS = ['on_prem', 'hosted'] as const;
@@ -216,7 +216,9 @@ export class InstallationsService {
       // the claim back, so the code is not burned and works once the
       // subscription is live again.
       const [owner] = await tx
-        .select({ status: schema.subscription.status, lapsed: periodEnded })
+        // clock_timestamp(), not now(): the transaction began before the wait for the
+        // rotation lock above, so now() could still be inside a period that has ended since.
+        .select({ status: schema.subscription.status, lapsed: periodEndedLive })
         .from(schema.installation)
         .innerJoin(schema.subscription, eq(schema.subscription.id, schema.installation.subscriptionId))
         .where(eq(schema.installation.id, installationId))
