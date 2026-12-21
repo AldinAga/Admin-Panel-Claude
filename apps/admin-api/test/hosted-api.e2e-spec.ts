@@ -16,7 +16,7 @@ import { routeHandlers } from '../src/operators/permissions';
 import { hashServiceToken, newServiceToken, PRODUCT_FROM_TOKEN_METADATA, ServiceTokenGuard, ServiceTokenRole } from '../src/service-tokens/service-token.guard';
 import { createTestApp } from './app-harness';
 import { resetDb, testDatabaseUrl } from './db-harness';
-import { seedSubscription, Seed } from './license-fixtures';
+import { seedInstallation, seedSubscription, Seed } from './license-fixtures';
 import { activatedInstallation } from './installation-fixtures';
 
 const SYSTEM_ACTOR = { id: '00000000-0000-4000-8000-000000000001', ip: '10.0.0.1' };
@@ -464,6 +464,48 @@ describe('hosted-service API (e2e)', () => {
         await check(t, { clientId: a.clientId, installationId: 'nope' }).expect(422);
       });
 
+      // seedSubscription makes a new product each call, so the test above is
+      // cross-product. Here the product is the same and only the client differs:
+      // the subscription predicate (installation.subscriptionId = sub.id) must hold.
+      it('an installation of ANOTHER client of the SAME product is none for this client, active for its own', async () => {
+        const a = await seedSubscription(db, { now: new Date() });
+        const [clientB] = await db.insert(schema.client).values({ name: 'Klijent B' }).returning();
+        const [subB] = await db
+          .insert(schema.subscription)
+          .values({ clientId: clientB.id, productId: a.productId, planId: a.planId, status: 'active', currentPeriodStart: new Date(Date.now() - 86_400_000), currentPeriodEnd: new Date(Date.now() + 86_400_000 * 30) })
+          .returning();
+        const instB = await seedInstallation(db, subB.id);
+        const t = await tokenFor(a.productId);
+        const set = await keySet();
+
+        // Control: B's own credentials accept B's installation, so "none" below is not a broken fixture.
+        const own = await check(t, { clientId: clientB.id, installationId: instB }).expect(200);
+        expect(own.body.signed.payload).toMatchObject({ result: 'active', client_id: clientB.id, installation_id: instB });
+
+        const cross = await check(t, { clientId: a.clientId, installationId: instB }).expect(200);
+        expect(unsigned(cross.body)).toEqual({ status: 'none', modules: [], limits: {} });
+        expect(cross.body.signed.payload).toMatchObject({ client_id: a.clientId, installation_id: instB, result: 'none', modules: [], limits: {} });
+        expect(verifiesAgainst(cross.body.signed, set)).toBe(true);
+      });
+
+      it('an expired answer is signed and verifies, with no modules and the dates', async () => {
+        const a = await seedSubscription(db, { now: new Date() });
+        const end = new Date(Date.now() - 8 * 86_400_000);
+        await db.update(schema.subscription).set({ currentPeriodStart: new Date(end.getTime() - 30 * 86_400_000), currentPeriodEnd: end }).where(eq(schema.subscription.id, a.subscriptionId));
+        const res = await check(await tokenFor(a.productId), { clientId: a.clientId }).expect(200);
+        expect(res.body.status).toBe('expired');
+        expect(res.body.signed.payload).toMatchObject({
+          result: 'expired',
+          subscription_status: null,
+          modules: [],
+          limits: {},
+          current_period_end: end.toISOString(),
+          grace_until: new Date(end.getTime() + 7 * 86_400_000).toISOString(),
+          error_code: null,
+        });
+        expect(verifiesAgainst(res.body.signed, await keySet())).toBe(true);
+      });
+
       it('suspended, none and error answers are signed too', async () => {
         const suspended = await seedSubscription(db, { now: new Date(), status: 'suspended' });
         const drifted = await seedSubscription(db, { now: new Date() });
@@ -507,6 +549,17 @@ describe('hosted-service API (e2e)', () => {
         expect(res.body.code).toBe('no_signing_key');
         expect(res.body.status).toBeUndefined();
         expect(res.body.modules).toBeUndefined();
+      });
+
+      it('when the active key file is gone the check fails closed: 503 signing_key_unavailable, never an unsigned answer', async () => {
+        const a = await seedSubscription(db, { now: new Date() });
+        const t = await tokenFor(a.productId);
+        await check(t, { clientId: a.clientId }).expect(200); // control: signs while the key file exists
+        await rm(join(dir, `${activeKey(await keySet()).key_id}.pem`));
+        const res = await check(t, { clientId: a.clientId }).expect(503);
+        expect(res.body.code).toBe('signing_key_unavailable');
+        expect(res.body.status).toBeUndefined();
+        expect(res.body.signed).toBeUndefined();
       });
     });
   });

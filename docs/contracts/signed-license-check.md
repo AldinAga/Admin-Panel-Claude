@@ -1,6 +1,6 @@
 # Signed licence check
 
-Status: implemented on branch `signed-license-check`. Additive: older hotel hubs keep working.
+Status: implemented and merged (PR #45). Additive: older hotel hubs keep working.
 
 ## Problem
 
@@ -34,8 +34,10 @@ optional fields:
 
 - `installationId`: if given, it must be an `active` installation of this client's live
   subscription to the token's product. Otherwise the answer is `none`.
-- `nonce`: echoed into the signed payload. A hub that wants freshness sends a new random nonce per
-  request and checks the echo. Same pattern as `NONCE_PATTERN` in `@platform/licensing`.
+- `nonce`: echoed into the signed payload. The hub MUST send a fresh random nonce with every
+  request and MUST verify that `payload.nonce` equals it. Without a nonce, a captured answer stays
+  valid for 10 minutes plus the 5 minute skew, so it can be replayed to the hub after the
+  subscription was suspended. Same pattern as `NONCE_PATTERN` in `@platform/licensing`.
 - Any other field is `422 unknown_field`. A malformed value is `422 validation_error`.
 
 ## Response (200)
@@ -115,10 +117,14 @@ matching its row). Both are the existing key-store errors. Nothing unsigned is r
    fields; that is the hole this closes).
 3. Require `format === 1`, `payload.type === 'license_check'`.
 4. Find the key with `findKey(keySet, signed.key_id, new Date(payload.issued_at))`, then
-   `verifyPayloadSignature(payload, signed.signature, entry.public_key)`.
+   `verifyPayloadSignature(payload, signed.signature, entry.public_key)`. After a rotation, a hub
+   holding an older key set sees a `key_id` it does not know: it refetches the key set from
+   `GET /v1/keys` (or `?since`), accepts it with `acceptKeySet`, and retries the verification
+   once. If the key is still unknown, the check failed.
 5. Require `payload.product`, `payload.client_id` (and `installation_id` if sent) to equal what it
    asked.
-6. If it sent a `nonce`, require `payload.nonce` to equal it.
+6. Require `payload.nonce` to equal the fresh nonce sent with this request. A hub that sends none
+   accepts replays for up to 15 minutes (10 minute lifetime + 5 minute skew).
 7. Require `issued_at <= now + skew` and `now < expires_at + skew` (skew of 5 minutes matches
    `MAX_CLOCK_SKEW_MS`). With a 10 minute window, a hub that caches the verified payload may
    serve it until `expires_at` only.
