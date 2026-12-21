@@ -75,7 +75,7 @@ export class InstallationApiService {
   // the issued payload copies the status. A stored suspended/cancelled licence of a
   // hard_lock product that still lists modules (signed before F3) is stale too; the
   // re-issue lists none. statusOnly (the heartbeat) skips the lease check.
-  private async refreshDue(exec: Reader, installationId: string, current: { envelope: LicenseEnvelope; issuedAt: Date; validUntil: Date }, now: Date, statusOnly = false): Promise<boolean> {
+  private async refreshDue(exec: Reader, installationId: string, current: { envelope: LicenseEnvelope; issuedAt: Date; validUntil: Date }, now: Date, statusOnly = false): Promise<'status' | 'lease' | null> {
     const [row] = await exec
       .select({
         status: schema.subscription.status,
@@ -86,17 +86,17 @@ export class InstallationApiService {
       .innerJoin(schema.subscription, eq(schema.subscription.id, schema.installation.subscriptionId))
       .innerJoin(schema.product, eq(schema.product.id, schema.subscription.productId))
       .where(eq(schema.installation.id, installationId));
-    if (!row) return false;
+    if (!row) return null;
     const stored = current.envelope.payload;
-    if (row.status !== stored.subscription_status) return true;
-    if (LAPSED_STATUSES.includes(row.status)) return row.expiryMode !== 'safe_mode' && (stored.modules ?? []).length > 0;
-    if (statusOnly || !REFRESHABLE_STATUSES.includes(row.status)) return false;
+    if (row.status !== stored.subscription_status) return 'status';
+    if (LAPSED_STATUSES.includes(row.status)) return row.expiryMode !== 'safe_mode' && (stored.modules ?? []).length > 0 ? 'status' : null;
+    if (statusOnly || !REFRESHABLE_STATUSES.includes(row.status)) return null;
     const { issuedAt, validUntil } = current;
-    if (validUntil.getTime() >= row.periodEnd.getTime()) return false;
+    if (validUntil.getTime() >= row.periodEnd.getTime()) return null;
     // The licence's own span, not the product's lease_days: the issuer shortens
     // a lease to fit the 90-day span, and half of a lease longer than the licence
     // itself would put every call below the threshold, minting a revision per GET.
-    return validUntil.getTime() - now.getTime() < (validUntil.getTime() - issuedAt.getTime()) / 2;
+    return validUntil.getTime() - now.getTime() < (validUntil.getTime() - issuedAt.getTime()) / 2 ? 'lease' : null;
   }
 
   async currentLicense(installation: InstallationRow): Promise<CurrentLicense> {
@@ -112,21 +112,24 @@ export class InstallationApiService {
     first: L,
     statusOnly: boolean,
   ): Promise<{ current: L; refreshError?: string }> {
-    if (!(await this.refreshDue(this.db, installationId, first, new Date(), statusOnly))) return { current: first };
-    // A refresh that just failed is not retried for this installation for a minute: a permanently
-    // failing issue would otherwise open a transaction on every GET and heartbeat.
+    const reason = await this.refreshDue(this.db, installationId, first, new Date(), statusOnly);
+    if (!reason) return { current: first };
+    // A LEASE refresh that just failed is not retried for this installation for a minute: a permanently
+    // failing issue would otherwise open a transaction on every GET and heartbeat. A status change is
+    // never held back (suspend/cancel must reach the installation on its next fetch).
     const failed = this.failedAt.get(installationId);
-    if (failed && Date.now() - failed.at < REFRESH_RETRY_MS) return { current: first, refreshError: failed.code };
+    if (reason === 'lease' && failed && Date.now() - failed.at < REFRESH_RETRY_MS) return { current: first, refreshError: failed.code };
     try {
       const current = (await withTransaction(this.db, (tx) => this.refresh(tx, installationId, first, statusOnly))) as L;
       this.failedAt.delete(installationId);
       return { current };
     } catch (err) {
-      this.markFailed(installationId, err instanceof DomainError ? err.code : 'internal_error');
       // Honest degradation: the installation keeps working on the licence it
       // has and is told why it did not get a new one. Anything that is not a
-      // business-rule failure is a bug and stays a 500.
+      // business-rule failure is a bug and stays a 500 (and is not remembered).
       if (!(err instanceof DomainError)) throw err;
+      // Only a business-rule failure of a lease refresh is remembered; a revision conflict is transient.
+      if (reason === 'lease' && err.code !== 'license_revision_conflict') this.markFailed(installationId, err.code);
       logger.warn(`Licence refresh for installation ${installationId} failed: ${err.code}`);
       return { current: first, refreshError: err.code };
     }
@@ -144,6 +147,7 @@ export class InstallationApiService {
       .for('no key update');
     const latest = (await this.latest(tx, installationId)) ?? seen;
     if (!(await this.refreshDue(tx, installationId, latest, new Date(), statusOnly))) return latest;
+    // (a reason is returned; only its presence matters under the lock)
     const issued = await issueLicense(tx, installationId, this.keys);
     return { revision: issued.revision, envelope: issued.envelope, issuedAt: new Date(issued.envelope.payload.issued_at), validUntil: new Date(issued.envelope.payload.valid_until) };
   }

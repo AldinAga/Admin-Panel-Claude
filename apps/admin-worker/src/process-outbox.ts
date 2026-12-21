@@ -4,6 +4,7 @@ import type { LicenseEnvelope } from '@platform/licensing';
 import { DomainError, safeErrorMessage } from '../../admin-api/src/common/errors';
 import { Db, Tx, withTransaction } from '../../admin-api/src/db/database.module';
 import * as schema from '../../admin-api/src/db/schema';
+import { issueLicense, type SignerSource } from '../../admin-api/src/licenses/license-issuer';
 import { STUCK_AFTER_ATTEMPTS } from '../../admin-api/src/outbox/stuck';
 
 const MAX_ERROR_LENGTH = 1000;
@@ -12,7 +13,10 @@ const logger = new Logger('OutboxWorker');
 
 // Issues one licence inside the event's transaction. The worker binds the signer
 // source; tests substitute failing or counting doubles.
-export type IssueFn = (tx: Tx, installationId: string, unchangedSince?: Date) => Promise<{ revision: number; envelope: LicenseEnvelope }>;
+export type IssueFn = (tx: Tx, installationId: string) => Promise<{ revision: number; envelope: LicenseEnvelope }>;
+
+// The production binding (main.ts): never duplicates a revision that already says what the new one would.
+export const issueForOutbox = (keys: SignerSource): IssueFn => (tx, id) => issueLicense(tx, id, keys, undefined, true);
 
 type EventRow = typeof schema.outboxEvent.$inferSelect;
 
@@ -35,7 +39,7 @@ async function handle(tx: Tx, event: EventRow, issue: IssueFn): Promise<void> {
       .orderBy(asc(schema.installation.id));
     for (const { id } of installations) {
       try {
-        await issue(tx, id, event.createdAt);
+        await issue(tx, id);
       } catch (err) {
         // Revoked between the SELECT above and issueLicense's row lock: it needs
         // no licence, and failing the event would roll back the renewals of the

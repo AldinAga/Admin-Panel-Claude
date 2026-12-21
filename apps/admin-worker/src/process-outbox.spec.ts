@@ -10,7 +10,7 @@ import { enqueueOutbox } from '../../admin-api/src/licenses/outbox';
 import type { KeysService } from '../../admin-api/src/keys/keys.service';
 import { resetDb, setupTestDb } from '../../admin-api/test/db-harness';
 import { makeKeys, publishedKeySet, seedInstallation, seedSubscription } from '../../admin-api/test/license-fixtures';
-import { IssueFn, processOutboxBatch, warnStuckEvents } from './process-outbox';
+import { IssueFn, issueForOutbox, processOutboxBatch, warnStuckEvents } from './process-outbox';
 import { BATCH_SIZE, tick } from './tick';
 
 const actor = { id: '00000000-0000-4000-8000-000000000001', ip: '10.0.0.1' };
@@ -70,24 +70,34 @@ describe('processOutboxBatch', () => {
     expect(ev.lastError).toBeNull();
   });
 
-  // The production binding (main.ts) passes the event's creation time.
-  const sinceIssue: IssueFn = (tx, id, since) => issueLicense(tx, id, keys, undefined, since);
+  // The production binding (main.ts uses the same function).
+  const prodIssue = () => issueForOutbox(keys);
 
-  it('does not duplicate a revision that a GET already issued after the event, but still issues when nothing newer exists', async () => {
+  it('does not duplicate a latest revision that already says what the new one would (two limits, jsonb key order)', async () => {
     const { seed, ids } = await subscriptionWith(['active']);
-    await withTx((tx) => issueLicense(tx, ids[0], keys)); // revision 1, before the change
+    await withTx((tx) => issueLicense(tx, ids[0], keys));
     await changed(seed.subscriptionId);
-    await sleep(5);
-    await withTx((tx) => issueLicense(tx, ids[0], keys)); // revision 2: the GET re-issue after the change
 
-    expect(await processOutboxBatch(db, sinceIssue)).toEqual({ processed: 1, failed: 0 });
+    expect(await processOutboxBatch(db, prodIssue())).toEqual({ processed: 1, failed: 0 });
+    const rows = await licenses();
+    expect(rows).toHaveLength(1);
+    expect(Object.keys((rows[0].payload as { limits: object }).limits).length).toBeGreaterThan(1);
+  });
+
+  // Each of these changes something the latest revision does not carry yet: the worker must issue.
+  it.each([
+    ['status', (s: { subscriptionId: string }) => db.update(schema.subscription).set({ status: 'past_due' }).where(eq(schema.subscription.id, s.subscriptionId))],
+    ['grace days', (s: { productId: string }) => db.update(schema.product).set({ graceDays: 20 }).where(eq(schema.product.id, s.productId))],
+    ['expiry mode', (s: { productId: string }) => db.update(schema.product).set({ defaultExpiryMode: 'safe_mode' }).where(eq(schema.product.id, s.productId))],
+    ['signing key', async () => { await keys.rotate(actor); }],
+  ] as const)('still issues when the %s changed since the latest revision', async (_label, mutate) => {
+    const { seed, ids } = await subscriptionWith(['active']);
+    await withTx((tx) => issueLicense(tx, ids[0], keys));
+    await (mutate as (s: typeof seed) => Promise<unknown>)(seed);
+    await changed(seed.subscriptionId);
+
+    expect(await processOutboxBatch(db, prodIssue())).toEqual({ processed: 1, failed: 0 });
     expect(await licenses()).toHaveLength(2);
-
-    // A new event with no newer revision behind it still renews.
-    await sleep(5);
-    await changed(seed.subscriptionId);
-    expect(await processOutboxBatch(db, sinceIssue)).toEqual({ processed: 1, failed: 0 });
-    expect(await licenses()).toHaveLength(3);
   });
 
   // docs/license-state-matrix.md, outbox row: the worker renews the licence of

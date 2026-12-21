@@ -354,20 +354,23 @@ describe('installation API (e2e)', () => {
         expect((await service.currentLicense(row)).refreshError).toBe('no_signing_key');
         expect(tx).toHaveBeenCalledTimes(1);
 
-        t += 59_000;
+        t += 59_999;
         expect((await service.currentLicense(row)).refreshError).toBe('no_signing_key');
         expect(tx).toHaveBeenCalledTimes(1);
 
-        t += 2_000;
+        t += 1; // exactly 60 s: retried
         expect((await service.currentLicense(row)).refreshError).toBe('no_signing_key');
         expect(tx).toHaveBeenCalledTimes(2);
 
-        await keys.rotate(SYSTEM_ACTOR);
-        t += 61_000;
-        const ok = await service.currentLicense(row);
-        expect(ok.refreshError).toBeUndefined();
-        expect(ok.revision).toBe(2);
-        expect((service as unknown as { failedAt: Map<string, unknown> }).failedAt.size).toBe(0);
+        // A status change is never held back by the lease backoff: the suspension is attempted at once.
+        await db.update(schema.subscription).set({ status: 'suspended' }).where(eq(schema.subscription.id, i.subscriptionId));
+        await keys.rotate(SYSTEM_ACTOR); // itself uses db.transaction
+        const before = tx.mock.calls.length;
+        const suspended = await service.currentLicense(row);
+        expect(suspended.refreshError).toBeUndefined();
+        expect(suspended.envelope.payload.subscription_status).toBe('suspended');
+        expect(tx).toHaveBeenCalledTimes(before + 1);
+        expect((service as unknown as { failedAt: Map<string, unknown> }).failedAt.has(i.installationId)).toBe(false);
       } finally {
         jest.restoreAllMocks();
       }

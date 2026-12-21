@@ -18,6 +18,15 @@ const REVISION_CONSTRAINT = 'license_installation_id_revision_key';
 
 const logger = new Logger('LicenseIssuer');
 
+// JSON with object keys sorted at every depth: jsonb hands keys back by length, the rights are built alphabetically.
+export function stableJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`;
+  if (v && typeof v === 'object') {
+    return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stableJson((v as Record<string, unknown>)[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(v) ?? 'null';
+}
+
 // The only thing the issuer needs from KeysService; keeps it testable and lets
 // the worker build it without the HTTP layer.
 export interface SignerSource {
@@ -37,7 +46,7 @@ export async function issueLicense(
   installationId: string,
   keys: SignerSource,
   now?: Date,
-  unchangedSince?: Date,
+  skipIfCopy = false,
 ): Promise<{ revision: number; envelope: LicenseEnvelope }> {
   await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(${KEY_ROTATION_LOCK})`);
   // NO KEY UPDATE: issuances for one installation queue behind each other (so
@@ -111,23 +120,27 @@ export async function issueLicense(
     }
   }
 
-  // The outbox worker passes the event's creation time: a revision issued since then (a GET or
-  // heartbeat re-issue) that already says what this one would is returned, not duplicated.
-  if (unchangedSince) {
+  // The outbox worker asks not to duplicate: when the latest revision already says everything this one
+  // would (every payload field but id, revision and the issue clock, signed by the current key, with the
+  // same term), it is returned as is. No clock comparison: only content decides.
+  if (skipIfCopy) {
     const [last] = await tx
-      .select({ revision: schema.license.revision, envelope: schema.license.envelope, issuedAt: schema.license.issuedAt, validUntil: schema.license.validUntil })
+      .select({ revision: schema.license.revision, envelope: schema.license.envelope, issuedAt: schema.license.issuedAt, validUntil: schema.license.validUntil, keyId: schema.license.keyId })
       .from(schema.license)
       .where(eq(schema.license.installationId, installationId))
       .orderBy(desc(schema.license.revision))
       .limit(1);
     const p = last?.envelope.payload;
+    const fixed = (x: Pick<LicensePayload, 'type' | 'client_id' | 'product' | 'installation_id' | 'subscription_status' | 'modules' | 'limits' | 'expiry_mode' | 'claims'>) =>
+      stableJson([x.type, x.client_id, x.product, x.installation_id, x.subscription_status, x.modules, x.limits, x.expiry_mode, x.claims]);
+    // A period-bound licence must end where this one would; a lease-bound one must have the same span.
+    const periodBound = validUntil.getTime() === sub.currentPeriodEnd.getTime();
     if (
       last && p &&
-      last.issuedAt.getTime() >= unchangedSince.getTime() &&
-      p.subscription_status === sub.status &&
-      JSON.stringify(p.modules) === JSON.stringify(rights.modules) &&
-      JSON.stringify(p.limits) === JSON.stringify(rights.limits) &&
-      last.validUntil.getTime() >= Math.min(sub.currentPeriodEnd.getTime(), unchangedSince.getTime() + prod.leaseDays * DAY_MS)
+      last.keyId === signer.keyId &&
+      fixed(p) === fixed({ type: 'license', client_id: sub.clientId, product: prod.key, installation_id: installationId, subscription_status: sub.status as LicensePayload['subscription_status'], modules: rights.modules, limits: rights.limits, expiry_mode: prod.defaultExpiryMode as LicensePayload['expiry_mode'], claims: {} }) &&
+      Date.parse(p.grace_until) - last.validUntil.getTime() === graceMs &&
+      (periodBound ? last.validUntil.getTime() === validUntil.getTime() : last.validUntil.getTime() - last.issuedAt.getTime() === validUntil.getTime() - at.getTime())
     ) {
       return { revision: last.revision, envelope: last.envelope };
     }
