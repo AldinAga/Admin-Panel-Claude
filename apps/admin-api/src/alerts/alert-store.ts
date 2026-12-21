@@ -74,7 +74,7 @@ export class PgAlertStore implements AlertStore {
       AND (alert_state.claimed_until_ms IS NULL OR alert_state.claimed_until_ms < ${now})`;
     const res = recovery
       ? await this.db.execute(sql`UPDATE alert_state SET claimed_until_ms = ${now + ttlMs}
-          WHERE key = ${key} AND sent_at_ms = ${recovery.sentAt} AND ${due} RETURNING key`)
+          WHERE key = ${key} AND sent_at_ms IS NOT NULL AND ${due} RETURNING key`)
       : await this.db.execute(sql`
           INSERT INTO alert_state (key, claimed_until_ms) VALUES (${key}, ${now + ttlMs})
           ON CONFLICT (key) DO UPDATE SET claimed_until_ms = EXCLUDED.claimed_until_ms
