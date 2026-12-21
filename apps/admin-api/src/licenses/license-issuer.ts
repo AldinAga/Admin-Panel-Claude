@@ -18,6 +18,11 @@ const REVISION_CONSTRAINT = 'license_installation_id_revision_key';
 
 const logger = new Logger('LicenseIssuer');
 
+// Payload fields whose equality makes a stored revision a copy of a new one (skipIfCopy). The rest are
+// license_id, revision and the term (issued_at, valid_until, grace_until), compared separately.
+// A spec asserts that these and those cover every key an issued payload has.
+export const COPY_FIELDS = ['type', 'client_id', 'product', 'installation_id', 'subscription_status', 'modules', 'limits', 'expiry_mode', 'claims'] as const;
+
 // JSON with object keys sorted at every depth: jsonb hands keys back by length, the rights are built alphabetically.
 export function stableJson(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`;
@@ -131,8 +136,7 @@ export async function issueLicense(
       .orderBy(desc(schema.license.revision))
       .limit(1);
     const p = last?.envelope.payload;
-    const fixed = (x: Pick<LicensePayload, 'type' | 'client_id' | 'product' | 'installation_id' | 'subscription_status' | 'modules' | 'limits' | 'expiry_mode' | 'claims'>) =>
-      stableJson([x.type, x.client_id, x.product, x.installation_id, x.subscription_status, x.modules, x.limits, x.expiry_mode, x.claims]);
+    const fixed = (x: Pick<LicensePayload, (typeof COPY_FIELDS)[number]>) => stableJson(COPY_FIELDS.map((f) => x[f]));
     // A period-bound licence must end where this one would; a lease-bound one must have the same span.
     const periodBound = validUntil.getTime() === sub.currentPeriodEnd.getTime();
     if (
@@ -140,7 +144,12 @@ export async function issueLicense(
       last.keyId === signer.keyId &&
       fixed(p) === fixed({ type: 'license', client_id: sub.clientId, product: prod.key, installation_id: installationId, subscription_status: sub.status as LicensePayload['subscription_status'], modules: rights.modules, limits: rights.limits, expiry_mode: prod.defaultExpiryMode as LicensePayload['expiry_mode'], claims: {} }) &&
       Date.parse(p.grace_until) - last.validUntil.getTime() === graceMs &&
-      (periodBound ? last.validUntil.getTime() === validUntil.getTime() : last.validUntil.getTime() - last.issuedAt.getTime() === validUntil.getTime() - at.getTime())
+      (periodBound
+        ? last.validUntil.getTime() === validUntil.getTime()
+        // Same span, and not already past half of it (the rule refreshDue applies): an expired or nearly
+        // expired lease is renewed even though its content is unchanged.
+        : last.validUntil.getTime() - last.issuedAt.getTime() === validUntil.getTime() - at.getTime() &&
+          last.validUntil.getTime() - at.getTime() >= (last.validUntil.getTime() - last.issuedAt.getTime()) / 2)
     ) {
       return { revision: last.revision, envelope: last.envelope };
     }

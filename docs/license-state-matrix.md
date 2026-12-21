@@ -11,7 +11,7 @@ Consumers:
 - **GET licence**: `GET /v1/license` (an installation, signed request). Returns the licence document; the verifier (`evaluateLicense`) and the access resolver decide what the product may do.
 - **Heartbeat**: `POST /v1/heartbeat`.
 - **Activation**: `POST /v1/products/:key/installations` (hosted request) or `POST /admin/v1/subscriptions/:id/installations` (operator), then `POST /v1/installations/activate`.
-- **Issuance**: `issueLicense`, called by activation, by `GET /v1/license` when a lease is due or the subscription status differs from the stored licence (and by the heartbeat on the status difference), and by the outbox worker on `subscription.changed`.
+- **Issuance**: `issueLicense`, called by activation, by `GET /v1/license` when a lease is due or the subscription status differs from the stored licence (and by the heartbeat on the status difference), and by the outbox worker on `subscription.changed`. The worker does not issue when the latest revision is already a full copy of what it would issue (`skipIfCopy`: same payload apart from id, revision and issue time, same signing key, same grace, a period-bound licence ending at the same period end, a lease with more than half of its span left); in every other case it issues.
 
 "Verifier" columns are what `evaluateLicense` says at the time of the request; "locked" means access is refused: a lapsed `hard_lock` licence lists no modules, so the resolver answers `module_not_licensed` (F3, fixed in PR #61; before that it answered `expired_hard_lock`).
 
@@ -19,7 +19,7 @@ Consumers:
 
 | State (subscription) | Check (HTTP / result / modules+limits / signed) | GET licence (HTTP / document / verifier) | Heartbeat | Activation (create + activate) | Issuance (issuer, outbox) |
 |---|---|---|---|---|---|
-| **active**, period running | 200 / `active`, `subscription_status: active` / modules `kds,pos`, limits `installations:1, sms:100` / signed, verifies. T1 | 200 / revision 1, modules present / VALID, not locked. T2 | 200, `latestRevision` 1. T2 | create 201, activate 200, licence VALID. T3 | issued; outbox renews it. T4, T5 |
+| **active**, period running | 200 / `active`, `subscription_status: active` / modules `kds,pos`, limits `installations:1, sms:100` / signed, verifies. T1 | 200 / revision 1, modules present / VALID, not locked. T2 | 200, `latestRevision` 1. T2 | create 201, activate 200, licence VALID. T3 | issued; outbox renews it unless the latest revision is already a copy (see Issuance above). T4, T5 |
 | **trial**, period running | 200 / `active`, `subscription_status: trial` / modules and limits / signed. T1 | 200 / as active / VALID. T2 | 200. T2 | create 201 and activate 200. T6 | issued, status copied. T7 |
 | **active, period ended, inside grace** | 200 / `active` (dates `current_period_end`, `grace_until` reported) / modules and limits / signed. T1, T8 | 200 / not re-issued (licence already ends at period end), modules present / GRACE, still allowed (`grace`). T2 | 200. T2 | create **409** `subscription_not_live`; activate **409** `subscription_not_live`, code not spent; no grace for new installations (F2, closed). T9 | issued **already lapsed**, warning logged, not refused (an installation that already exists). T2 |
 | **past_due, inside grace** | 200 / `active`, `subscription_status: past_due` / modules and limits / signed. T1, T10 | 200 / modules present / GRACE, allowed. T2 | 200. T2 | create 409 `subscription_not_live`; activate 409 `subscription_not_live`, code not spent. T12, T13 | issued, status copied. T7 |
