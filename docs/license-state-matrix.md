@@ -1,4 +1,4 @@
-# Licence state matrix
+﻿# Licence state matrix
 
 What every consumer of a licence gets for one subscription in each state. Each
 cell names the test that proves it (key below); a cell marked **not covered** has
@@ -13,7 +13,7 @@ Consumers:
 - **Activation**: `POST /v1/products/:key/installations` (hosted request) or `POST /admin/v1/subscriptions/:id/installations` (operator), then `POST /v1/installations/activate`.
 - **Issuance**: `issueLicense`, called by activation, by `GET /v1/license` when a lease is due, and by the outbox worker on `subscription.changed`.
 
-"Verifier" columns are what `evaluateLicense` says at the time of the request; "locked" means access is refused: a lapsed `hard_lock` licence lists no modules, so the resolver answers `module_not_licensed` (F3, fixed in PR #NNN; before that it answered `expired_hard_lock`).
+"Verifier" columns are what `evaluateLicense` says at the time of the request; "locked" means access is refused: a lapsed `hard_lock` licence lists no modules, so the resolver answers `module_not_licensed` (F3, fixed in PR #61; before that it answered `expired_hard_lock`).
 
 ## The matrix
 
@@ -37,7 +37,7 @@ Consumers:
 
 **F2. A lapsed subscription whose status is still `active` gets installations and activations.** Installation creation and activation check the status allow-list (`trial`, `active`) and never `current_period_end`. Until the expiry sweep (`apps/admin-worker/src/jobs/subscription-expiry.ts`) moves the row to `past_due`, a hosted request gives a 201 and an activation code, and the activation returns 200 with a licence that is already GRACE or EXPIRED. The product is not unlocked (the verifier locks it, the issuer logs a warning), but the code is spent and an installation slot is bound. Pinned by T9. Production code is unchanged in this change; whether creation and activation should also look at the period end is an owner decision.
 
-**F3. The licence document of a suspended, cancelled or expired subscription still listed its modules and limits. Fixed in PR #NNN.** `issueLicense` now decides `lapsed` first: subscription status `suspended` or `cancelled`, or the issue time at or after `grace_until`. When lapsed and the product's expiry mode (`product.default_expiry_mode`, the manifest field, per product, no product names in the code) is `hard_lock`, the licence is signed with `modules: []` and `limits: {}`, and the stored rights are not computed (so a drifted catalogue no longer fails the issue with 422 for a suspended subscription). `safe_mode` products keep their modules and limits, because the safe-mode resolver reads them. Limit: a licence that lapses only by the clock after it was issued is already signed and still lists its modules; the verifier (`evaluateLicense`) stays the authority there. Consumers that read `modules` and `limits` with `[]` / `{}` fallbacks are unaffected; a consumer that matches on the resolver reason `expired_hard_lock` now sees `module_not_licensed` for such a licence. T2, T33 and T34 assert it.
+**F3. The licence document of a suspended, cancelled or expired subscription still listed its modules and limits. Fixed in PR #61.** `issueLicense` now decides `lapsed` first: subscription status `suspended` or `cancelled`, or the issue time at or after `grace_until`. When lapsed and the product's expiry mode (`product.default_expiry_mode`, the manifest field, per product, no product names in the code) is `hard_lock`, the licence is signed with `modules: []` and `limits: {}`, and the stored rights are not computed (so a drifted catalogue no longer fails the issue with 422 for a suspended subscription). `safe_mode` products keep their modules and limits, because the safe-mode resolver reads them. Limit: a licence that lapses only by the clock after it was issued is already signed and still lists its modules; the verifier (`evaluateLicense`) stays the authority there. Consumers that read `modules` and `limits` with `[]` / `{}` fallbacks are unaffected; a consumer that matches on the resolver reason `expired_hard_lock` now sees `module_not_licensed` for such a licence. T2, T33 and T34 assert it.
 
 **F4. `GET /v1/license` and the heartbeat never refuse a suspended, cancelled or lapsed installation.** Both answer 200; only a revoked installation gets 403. This is designed (the installation keeps the last licence and the verifier locks it) and is pinned by T2.
 
