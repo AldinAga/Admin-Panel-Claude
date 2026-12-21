@@ -130,7 +130,7 @@ describe('processOutboxBatch', () => {
   // event, the only kind that may be answered with a copy.
   const DAY_MS = 86_400_000;
   type Seeded = Awaited<ReturnType<typeof seedSubscription>>;
-  const rows: Array<[string, { periodEndInDays?: number }, (s: Seeded, installationId: string) => Promise<unknown>]> = [
+  const rows: Array<[string, { periodEndInDays?: number; issuedDaysAgo?: number }, (s: Seeded, installationId: string) => Promise<unknown>]> = [
     ['status', {}, (s) => db.update(schema.subscription).set({ status: 'past_due' }).where(eq(schema.subscription.id, s.subscriptionId))],
     ['grace days', {}, (s) => db.update(schema.product).set({ graceDays: 20 }).where(eq(schema.product.id, s.productId))],
     ['expiry mode', {}, (s) => db.update(schema.product).set({ defaultExpiryMode: 'safe_mode' }).where(eq(schema.product.id, s.productId))],
@@ -141,18 +141,16 @@ describe('processOutboxBatch', () => {
     // A period-bound licence (period 10 days, lease 30): a payment that extends the period needs a new end.
     ['period end of a period-bound licence', { periodEndInDays: 10 }, (s) => db.update(schema.subscription).set({ currentPeriodEnd: new Date(Date.now() + 15 * DAY_MS) }).where(eq(schema.subscription.id, s.subscriptionId))],
     // Same content, same span, but the lease ran out while the installation was offline: renewed, not returned.
-    ['lease that has run out', {}, async (_s, installationId) => {
-      const vu = new Date(Date.now() - 10 * DAY_MS).toISOString();
-      const gu = new Date(Date.now() - 3 * DAY_MS).toISOString();
-      const ia = new Date(Date.now() - 40 * DAY_MS).toISOString();
-      await db.execute(sql`UPDATE license SET issued_at = ${ia}::timestamptz, valid_until = ${vu}::timestamptz,
-        envelope = jsonb_set(jsonb_set(envelope, '{payload,valid_until}', to_jsonb(${vu}::text)), '{payload,grace_until}', to_jsonb(${gu}::text))
-        WHERE installation_id = ${installationId}`);
-    }],
+    // The licence table is append-only, so the first revision is issued 40 days ago (lease 30: it ended 10 days ago).
+    ['lease that has run out', { issuedDaysAgo: 40 }, async () => undefined],
   ];
   it.each(rows)('still issues when the %s changed since the latest revision', async (_label, seedOpts, mutate) => {
-    const { seed, ids } = await subscriptionWith(['active'], seedOpts);
-    await withTx((tx) => issueLicense(tx, ids[0], keys));
+    const { issuedDaysAgo, ...subscriptionOpts } = seedOpts;
+    const { seed, ids } = await subscriptionWith(['active'], subscriptionOpts);
+    const at = issuedDaysAgo ? new Date(Date.now() - issuedDaysAgo * DAY_MS) : undefined;
+    // The issuer never stamps before the signer's active_from, so move that back for the old issue.
+    if (at) await db.update(schema.signingKey).set({ activeFrom: new Date(at.getTime() - DAY_MS) });
+    await withTx((tx) => issueLicense(tx, ids[0], keys, at));
     await mutate(seed, ids[0]);
     await changed(seed.subscriptionId, 'status'); // only the content comparison can tell the revision is stale
 
