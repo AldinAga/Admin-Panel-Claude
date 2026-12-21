@@ -18,6 +18,7 @@ import { Db } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
 import { hashCode, newActivationCode } from '../src/installations/activation-code';
 import { KeysService } from '../src/keys/keys.service';
+import { issueLicense } from '../src/licenses/license-issuer';
 import { hashServiceToken, newServiceToken } from '../src/service-tokens/service-token.guard';
 import { createTestApp } from './app-harness';
 import { resetDb, testDatabaseUrl } from './db-harness';
@@ -213,6 +214,41 @@ describe('licence state matrix (e2e)', () => {
       expect(beat.status).toBe(200);
       expect(beat.body.latestRevision).toBe(1);
     });
+
+    // The order that happens in production: the licence was issued while the
+    // subscription was live, and the status changes afterwards. GET /v1/license
+    // does not refresh a suspended or cancelled subscription, so the installation
+    // keeps getting the licence it already holds (status "active", VALID) until
+    // something issues a new one: the outbox worker on subscription.changed.
+    it.each(['suspended', 'cancelled'] as const)(
+      'a subscription %s AFTER the licence was issued: GET still returns the old VALID licence until the outbox worker issues the next one',
+      async (status) => {
+        const sd = await seed({ status: 'active', endInDays: 30 });
+        const inst = await activatedInstallation(db, keys, { seed: sd });
+        await db.update(schema.subscription).set({ status }).where(eq(schema.subscription.id, sd.subscriptionId));
+
+        // The hosted check already says the subscription is gone ...
+        const hosted = await check(await hostedToken(sd.productId), { clientId: sd.clientId, installationId: inst.installationId }).expect(200);
+        expect(hosted.body.status).toBe(status === 'suspended' ? 'suspended' : 'none');
+
+        // ... while the installation still holds a licence that says active.
+        const stale = await signedCall(inst, { path: '/v1/license' }).expect(200);
+        expect(stale.body.payload).toMatchObject({ revision: 1, subscription_status: 'active', modules: MODULES });
+        const staleVerdict = await rate(stale.body, inst.installationId);
+        expect(staleVerdict.state).toBe('VALID');
+        expect(resolvePos(staleVerdict)).toMatchObject({ allowed: true, reason: 'ok' });
+        expect(await licensesOf(inst.installationId)).toHaveLength(1);
+
+        // What the worker does for the subscription.changed event.
+        await db.transaction((tx) => issueLicense(tx, inst.installationId, keys));
+
+        const fresh = await signedCall(inst, { path: '/v1/license' }).expect(200);
+        expect(fresh.body.payload).toMatchObject({ revision: 2, subscription_status: status });
+        const freshVerdict = await rate(fresh.body, inst.installationId);
+        expect(freshVerdict.state).toBe('EXPIRED');
+        expect(resolvePos(freshVerdict)).toMatchObject({ allowed: false, reason: 'expired_hard_lock' });
+      },
+    );
 
     it('a lapsed subscription that is paid again gets a fresh licence on the next fetch, and is VALID', async () => {
       const sd = await seed({ status: 'past_due', endInDays: -10 });
