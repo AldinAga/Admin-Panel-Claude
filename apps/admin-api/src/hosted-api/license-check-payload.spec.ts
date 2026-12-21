@@ -99,6 +99,16 @@ describe('licence-check payload against the kit\'s signLicenseCheck', () => {
       expect(() => signCheck(answers.none, ctx, { keyId: 'k1', privateKeyPem: 'not a key' })).toThrow();
     });
 
+    // 0.5.2's copyJson refuses a non-finite number with an unprefixed TypeError. We never build
+    // one (evaluate() rejects it first), so it is our bug: it propagates and is not logged.
+    it.each([['NaN', NaN], ['Infinity', Infinity]])('a %s limit is not swallowed: it propagates and nothing is logged', (_n, bad) => {
+      const logged: string[] = [];
+      const call = () => signCheck(asActive({ limits: { seats: bad } }), ctx, signer, (c) => logged.push(c));
+      expect(call).toThrow(TypeError);
+      expect(call).toThrow('non-finite number');
+      expect(logged).toEqual([]);
+    });
+
     // The filter is the "signLicenseCheck: " prefix on a TypeError, nothing wider.
     it.each([
       ['a TypeError without the kit prefix', () => new TypeError('x')],
