@@ -993,7 +993,7 @@ packages:
 
   '@platform/licensing@file:vendor/platform/platform-licensing-0.5.1.tgz':
     resolution: {integrity: sha512-zZyWk9eFWOuInvk5qkX+117uFw6EkXJuQ5u3Brz0ZVBASnVUl/w4axDjcvs15p5S2jvKvFW3p3vnqrc6iMu+eQ==, tarball: file:vendor/platform/platform-licensing-0.5.1.tgz}
-    version: 0.4.0
+    version: 0.5.1
     engines: {node: '>=20'}
 
   '@playwright/test@1.55.1':
