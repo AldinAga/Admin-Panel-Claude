@@ -51,6 +51,21 @@ describe('signing keys (e2e)', () => {
       .set('X-TOTP', await totpFor(who.op.totpSecret));
   }
   const audits = () => db.select().from(schema.auditEvent);
+  // The wire contract the POS gateway reads (literal on purpose, not derived from the DB row):
+  // exact key names at every level, so a rename, a drop or an extra field fails here.
+  const sorted = (o: object) => Object.keys(o).sort();
+  function expectSignedKeySetShape(s: unknown) {
+    const e = s as SignedKeySet;
+    expect(sorted(e)).toEqual(['format', 'key_id', 'payload', 'signature']);
+    expect(e.format).toBe(1);
+    expect(typeof e.key_id).toBe('string');
+    expect(typeof e.signature).toBe('string');
+    expect(sorted(e.payload)).toEqual(['issued_at', 'keys', 'type']);
+    expect(e.payload.type).toBe('keyset');
+    expect(new Date(e.payload.issued_at).toISOString()).toBe(e.payload.issued_at);
+    expect(e.payload.keys.length).toBeGreaterThan(0);
+    for (const k of e.payload.keys) expect(sorted(k)).toEqual(['active_from', 'active_until', 'key_id', 'public_key']);
+  }
 
   it('sales is refused (403) and nothing is written: no key, no set, no file, no audit', async () => {
     const sales = await login(['sales']);
@@ -89,9 +104,11 @@ describe('signing keys (e2e)', () => {
     const sets = (await db.select().from(schema.keySet).orderBy(schema.keySet.issuedAt)).map((r) => r.envelope as SignedKeySet);
     const res = await http().get('/v1/keys').query({ since: sets[0].payload.issued_at }).expect(200);
     expect(res.headers['cache-control']).toBe('public, max-age=300');
+    expect(sorted(res.body)).toEqual(['keySets']); // wrapper, no other top-level field
     expect(res.body.keySets).toEqual([sets[1], sets[2]]);
     let trusted = acceptKeySet(sets[0], { issued_at: '2000-01-01T00:00:00.000Z', keys: sets[0].payload.keys });
     for (const s of res.body.keySets as SignedKeySet[]) {
+      expectSignedKeySetShape(s);
       if (!trusted.ok) throw new Error('chain broke');
       trusted = acceptKeySet(s, trusted.keySet);
     }
@@ -113,6 +130,7 @@ describe('signing keys (e2e)', () => {
     const g1 = await http().get('/v1/keys').expect(200);
     expect(g1.headers['cache-control']).toBe('public, max-age=300');
     const first = g1.body as SignedKeySet;
+    expectSignedKeySetShape(first); // a single set, not wrapped in { keySets }
     expect(first.key_id).toBe(r1.body.newKeyId);
     const t1 = acceptKeySet(first, { issued_at: '2000-01-01T00:00:00.000Z', keys: first.payload.keys });
     expect(t1.ok).toBe(true);
@@ -121,6 +139,7 @@ describe('signing keys (e2e)', () => {
     expect(r2.status).toBe(201);
     const g2 = await http().get('/v1/keys').expect(200);
     const second = g2.body as SignedKeySet;
+    expectSignedKeySetShape(second);
     expect(second.key_id).toBe(r1.body.newKeyId); // old open-ended key signs the successor
     expect(second.payload.keys.map((k) => k.key_id)).toEqual([r1.body.newKeyId, r2.body.newKeyId]);
     if (!t1.ok) throw new Error('unreachable');
