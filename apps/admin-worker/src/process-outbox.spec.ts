@@ -69,6 +69,29 @@ describe('processOutboxBatch', () => {
     expect(ev.lastError).toBeNull();
   });
 
+  // docs/license-state-matrix.md, outbox row: the worker renews the licence of
+  // every ACTIVE installation whatever the subscription's state is. It never
+  // withholds a licence; the status and dates it carries are what lock the product.
+  it.each([
+    ['running period', 'active', 30, 'VALID'],
+    ['inside grace', 'past_due', -3, 'GRACE'],
+    ['past grace', 'past_due', -10, 'EXPIRED'],
+    ['running period', 'suspended', 30, 'EXPIRED'],
+    ['running period', 'cancelled', 30, 'EXPIRED'],
+  ] as const)('a subscription.changed event for a %s / %s subscription (period end %d days) still issues a licence; a verifier rates it %s', async (_label, status, days, verdict) => {
+    const seed = await seedSubscription(db, { now: new Date(), status, periodEndInDays: days });
+    const inst = await seedInstallation(db, seed.subscriptionId);
+    await changed(seed.subscriptionId);
+
+    expect(await processOutboxBatch(db, realIssue)).toEqual({ processed: 1, failed: 0 });
+
+    const [row] = await licenses();
+    expect(row.installationId).toBe(inst);
+    expect((row.payload as { subscription_status: string }).subscription_status).toBe(status);
+    const ev = evaluateLicense({ envelope: row.envelope, installationId: inst, keySet: await publishedKeySet(db), memory: EMPTY_MEMORY, now: new Date() });
+    expect(ev.state).toBe(verdict);
+  });
+
   // An installation can be revoked between the worker's SELECT of active ones
   // and its lock in issueLicense. That is a normal race, not a failure of the
   // event: failing it would roll back the licences of the OTHER installations.
