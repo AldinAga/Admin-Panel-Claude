@@ -318,7 +318,8 @@ describe('installation API (e2e)', () => {
 
       it('after the period ended and the grace ran out nothing is re-signed, so the term cannot move later', async () => {
         const i = await aged(2 * 3_600_000);
-        await db.update(schema.subscription).set({ currentPeriodEnd: new Date(Date.now() - 20 * DAY) }).where(eq(schema.subscription.id, i.subscriptionId));
+        // The period start moves too: subscription_period_check wants start < end.
+        await db.update(schema.subscription).set({ currentPeriodStart: new Date(Date.now() - 50 * DAY), currentPeriodEnd: new Date(Date.now() - 20 * DAY) }).where(eq(schema.subscription.id, i.subscriptionId));
         await getLicense(i).expect(200);
         expect(await licensesOf(i.installationId)).toHaveLength(1);
       });
@@ -326,7 +327,7 @@ describe('installation API (e2e)', () => {
       it('safe_mode past its grace: a re-sign may happen but never with a later term', async () => {
         const i = await aged(2 * 3_600_000, { now: new Date(), expiryMode: 'safe_mode' });
         const [a] = await licensesOf(i.installationId);
-        await db.update(schema.subscription).set({ currentPeriodEnd: new Date(Date.now() - 20 * DAY) }).where(eq(schema.subscription.id, i.subscriptionId));
+        await db.update(schema.subscription).set({ currentPeriodStart: new Date(Date.now() - 50 * DAY), currentPeriodEnd: new Date(Date.now() - 20 * DAY) }).where(eq(schema.subscription.id, i.subscriptionId));
         await getLicense(i).expect(200);
         for (const r of await licensesOf(i.installationId)) {
           expect(r.validUntil.getTime()).toBeLessThanOrEqual(a.validUntil.getTime());
@@ -549,7 +550,9 @@ describe('installation API (e2e)', () => {
     // the minute, the next GET must lock at once. Entry 2: two failures, reactivation (nothing due, memory
     // cleared), a new suspend inside the minute is attempted, not held by the old entry.
     it('a suspend is never held back: not after repeated failures, not after a reactivation in between', async () => {
-      const i = await inst({ remainingDays: 20 });
+      // Freshly issued: an old licence would be due for the hourly re-sign after the reactivation, which is
+      // not what this test is about (the suspend itself is never held back either way: reason 'status', locks).
+      const i = await inst();
       const service = app.get(InstallationApiService);
       const row = { id: i.installationId } as InstallationRow;
       const tx = jest.spyOn(app.get<Db>(DB), 'transaction');
