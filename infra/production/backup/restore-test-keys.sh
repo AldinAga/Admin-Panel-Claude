@@ -3,7 +3,7 @@
 # dekriptuje je U CEV privatnim kljucem za kljuceve (AGE_IDENTITY, daje ga vlasnik privremeno), izlista sadrzaj
 # (tar -t) i proveri da u njoj postoji <key_id>.pem za svaki ocekivani aktivni key_id. Nista se ne raspakuje na
 # disk, privatni kljuc se samo prosledi age-u (-i), a ispisuju se samo imena fajlova, nikad sadrzaj kljuceva.
-# Identity najbolje kroz stdin, da nikad ne postane fajl na NAS-u:
+# Identity ISKLJUCIVO kroz stdin (AGE_IDENTITY=-), da nikad ne postane fajl na NAS-u; putanja se odbija:
 #   ssh <nas> 'AGE_IDENTITY=- EXPECTED_KEY_ID=sig-... BACKUP_ENV=... sh .../restore-test-keys.sh' < kljucevi-identity.txt
 # Ocekivani key_id: aktivni kljuc iz javnog GET /v1/keys (onaj sa "active_until": null u payload.keys).
 #   EXPECTED_KEY_ID_FILE=<fajl sa jednim key_id po redu> je alternativa. Argument: [remote|local].
@@ -32,11 +32,11 @@ trap_signals
 fail() { log "ERROR: $*" >&2; exit 1; }
 
 load_env "${BACKUP_ENV:-/volume1/docker/admin-prod/backup.env}"
-: "${AGE_IDENTITY:?set AGE_IDENTITY to - (stdin) or to a temporary identity file}" "${BACKUP_DIR:?set BACKUP_DIR in backup.env}"
+: "${AGE_IDENTITY:?set AGE_IDENTITY=- and pipe the private key into stdin from the owner computer}" "${BACKUP_DIR:?set BACKUP_DIR in backup.env}"
+[ "$AGE_IDENTITY" = - ] || fail "AGE_IDENTITY must be - (private key through stdin over ssh); a key file on the NAS is not allowed"
 DOCKER=${DOCKER:-docker}; RCLONE=${RCLONE:-rclone}; AGE=${AGE:-age}
 KEYS_REMOTE_SUBDIR=${KEYS_REMOTE_SUBDIR:-keys}
 SOURCE=${1:-remote}
-if [ "$AGE_IDENTITY" != - ]; then [ -r "$AGE_IDENTITY" ] || fail "identity file is not readable (AGE_IDENTITY)"; fi
 if [ -n "${RCLONE_CONFIG:-}" ]; then export RCLONE_CONFIG; fi
 
 EXPECTED=${EXPECTED_KEY_ID:-}

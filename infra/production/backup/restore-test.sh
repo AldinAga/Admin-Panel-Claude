@@ -2,9 +2,9 @@
 # Probni restore baze: uzme poslednju age kopiju (sa Drive-a ili lokalno), proveri sha256, dekriptuje je U CEV
 # i vrati u PRIVREMENU bazu, uporedi sa zivom bazom i sve obrise. Nikad ne dira produkcionu bazu iz backup.env:
 # ciljna baza mora da ima _restoretest u imenu i ne sme biti PG_DB. Zivoj bazi se samo citaju brojevi redova.
-# Privatni kljuc (identity) daje vlasnik samo za ovu proveru. Najbolje kroz stdin, da nikad ne postane fajl na NAS-u:
+# Privatni kljuc (identity) daje vlasnik samo za ovu proveru, ISKLJUCIVO kroz stdin, da nikad ne postane fajl na NAS-u:
 #   ssh <nas> 'AGE_IDENTITY=- BACKUP_ENV=... sh .../restore-test.sh' < baza-identity.txt   (stdin dolazi sa vlasnikovog racunara)
-# AGE_IDENTITY=<putanja> radi isto, ali tada vlasnik odgovara za fajl. Skripta kljuc samo prosledi age-u (-i), ne
+# Putanja do fajla (AGE_IDENTITY=<putanja>) se odbija. Skripta kljuc samo prosledi age-u (-i -), ne
 # kopira ga, ne cita i ne ispisuje; dekriptovani dump ne stoji na disku.
 # Prekinut raniji test ostavlja bazu <PG_DB>_restoretest: na pocetku se uklanja. Dva pokretanja ne mogu istovremeno (lock).
 #   sh infra/production/backup/restore-test.sh [remote|local]
@@ -45,8 +45,8 @@ case $RESTORE_DB in '' | *[!a-z0-9_]*) fail "refusing database name '$RESTORE_DB
 [ "$RESTORE_DB" != "$PG_DB" ] || fail "refusing to restore into the production database $PG_DB"
 case $RESTORE_DB in *_restoretest*) ;; *) fail "refusing database '$RESTORE_DB': the name must contain _restoretest" ;; esac
 
-: "${AGE_IDENTITY:?set AGE_IDENTITY to - (stdin) or to a temporary identity file}" "${BACKUP_DIR:?set BACKUP_DIR in backup.env}"
-if [ "$AGE_IDENTITY" != - ]; then [ -r "$AGE_IDENTITY" ] || fail "identity file is not readable (AGE_IDENTITY)"; fi
+: "${AGE_IDENTITY:?set AGE_IDENTITY=- and pipe the private key into stdin from the owner computer}" "${BACKUP_DIR:?set BACKUP_DIR in backup.env}"
+[ "$AGE_IDENTITY" = - ] || fail "AGE_IDENTITY must be - (private key through stdin over ssh); a key file on the NAS is not allowed"
 SOURCE=${1:-remote}
 if [ -n "${RCLONE_CONFIG:-}" ]; then export RCLONE_CONFIG; fi
 export RCLONE_ASK_PASSWORD=false
@@ -69,8 +69,10 @@ log "restore into temporary database $RESTORE_DB"
 "$DOCKER" exec "$PG_CONTAINER" createdb -U "$PG_USER" "$RESTORE_DB" || fail "cannot create $RESTORE_DB"
 CREATED=1
 ( "$AGE" -d -i "$AGE_IDENTITY" "$TMP/$NAME" || : > "$TMP/decfail" ) |
-  "$DOCKER" exec -i "$PG_CONTAINER" pg_restore -U "$PG_USER" -d "$RESTORE_DB" --no-owner --exit-on-error || fail "pg_restore failed"
+  "$DOCKER" exec -i "$PG_CONTAINER" pg_restore -U "$PG_USER" -d "$RESTORE_DB" --no-owner --exit-on-error || : > "$TMP/restorefail"
+# Pogresan identity: age ne da nista, pa pg_restore dobije prazan ulaz i padne. Pravi uzrok je prvi.
 [ ! -e "$TMP/decfail" ] || fail "decryption failed (wrong identity or damaged file)"
+[ ! -e "$TMP/restorefail" ] || fail "pg_restore failed"
 
 count() { "$DOCKER" exec "$PG_CONTAINER" psql -U "$PG_USER" -d "$1" -At -c "select count(*) from $2"; }
 log "table                restored      live"

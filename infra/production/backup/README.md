@@ -17,7 +17,7 @@ Pravila:
 
 - Dva primaoca, dva para kljuceva. `backup.sh` odbija da radi ako dva recipient fajla dele ijednog primaoca ili su isti fajl.
 - Privatni kljuc (`AGE-SECRET-KEY-...`) nikad nije na NAS-u, na Drive-u, u repou ni u chatu. `backup.sh` odbija recipient fajl u kom nadje privatni kljuc.
-- Backup skripte privatni kljuc ne citaju. Restore testovi ga prime samo kroz stdin (`AGE_IDENTITY=-`) ili kao putanju i prosledjuju age-u; ne kopiraju ga, ne ispisuju, a dekriptovan sadrzaj ide kroz cev, ne na disk. To proverava `test.sh`.
+- Backup skripte privatni kljuc ne citaju. Restore testovi ga prime samo kroz stdin (`AGE_IDENTITY=-`, putanja do fajla se odbija) i prosledjuju age-u; ne kopiraju ga, ne ispisuju, a dekriptovan sadrzaj ide kroz cev, ne na disk. To proverava `test.sh`.
 - Bez privatnog kljuca se kopija ne moze otvoriti, ni od koga. Kopije oba privatna kljuca u menadzeru lozinki su zato isto vazne kao sama baza.
 
 Jedna posledica: backup ne moze da dekriptuje sopstvenu kopiju, pa pre sifrovanja proverava citljivost (`pg_restore -l`, `tar -t`, svaki `key_id` iz baze ima svoj `.pem` sa zaglavljem PRIVATE KEY). Plaintext nikad ne stoji na disku: `pg_dump` i `docker cp` se pokrecu dva puta kroz cev, jednom za proveru, jednom pravo u `age`. Da se kopije zaista otvaraju dokazuje tek restore test.
@@ -81,9 +81,9 @@ To je identity baze. Za kljuceve isto, sa identity-jem za kljuceve:
 ssh <nas> 'AGE_IDENTITY=- EXPECTED_KEY_ID=<aktivni key_id> BACKUP_ENV=... sh .../restore-test-keys.sh' < kljucevi-identity.txt
 ```
 
-Skripte kljuc samo prosledjuju age-u (`-i -`), ne kopiraju ga i ne ispisuju. `AGE_IDENTITY=<putanja>` takodje radi, ali tada vlasnik odgovara da fajl ne ostane na NAS-u.
+Skripte kljuc samo prosledjuju age-u (`-i -`), ne kopiraju ga i ne ispisuju. Prihvata se SAMO `AGE_IDENTITY=-`; putanja do fajla se odbija.
 
-Na DSM-u `docker` obicno traži root: ako komanda kroz ssh javi "permission denied", stavi `sudo` ispred `sh` (ili pokreni kao korisnik u grupi `docker`), a `AGE_IDENTITY=-` i stdin rade isto. Dok traje backup ili drugi restore test, pokretanje se odbija (lock folder `.lock.d` u `BACKUP_DIR`, samo mkdir, bez `flock`; zastareo lock mrtvog procesa se preuzima, proces drugog korisnika se racuna kao ziv). Prekinut raniji test ostavlja radni folder `.restore.*` ili bazu `<PG_DB>_restoretest`: oba se brisu na pocetku sledeceg pokretanja.
+Na DSM-u `docker` obicno traži root. Obican `sudo sh ...` ne radi: `sudo` brise okruzenje (`AGE_IDENTITY`, `BACKUP_ENV`), a kroz ssh bez TTY nema upita za lozinku. Zato `sudo env AGE_IDENTITY=- BACKUP_ENV=/volume1/docker/admin-prod/backup.env sh /putanja/do/repoa/infra/production/backup/restore-test.sh`, uz sudoers pravilo bez lozinke (NOPASSWD) za tu jednu komandu, ili korisnik u grupi `docker` pa bez `sudo`. NEPOTVRDJENO na DSM-u. Stdin sa kljucem prolazi kroz `sudo` nepromenjen. `backup.env` mora da pripada korisniku koji pokrece skriptu (ako je `sudo`, root) i ne sme biti upisiv grupi ni svetu (`chmod 600`). Dok traje backup ili drugi restore test, pokretanje se odbija (lock folder `.lock.d` u `BACKUP_DIR`, samo mkdir, bez `flock`; zastareo lock mrtvog procesa se preuzima, proces drugog korisnika se racuna kao ziv). Prekinut raniji test ostavlja radni folder `.restore.*` ili bazu `<PG_DB>_restoretest`: oba se brisu na pocetku sledeceg pokretanja.
 
 `restore-test.sh` preuzme poslednju kopiju sa Drive-a (`... restore-test.sh local` uzima lokalnu), proveri sha256, dekriptuje u cev, vrati u privremenu bazu `<PG_DB>_restoretest` u istom Postgres kontejneru, ispise broj redova za `schema_migrations`, `installation`, `subscription` i `license` uz broj u zivoj bazi, pa obrise privremenu bazu. Odbija ciljnu bazu koja je `PG_DB` ili nema `_restoretest` u imenu. Zivoj bazi samo cita brojeve. Pada ako `schema_migrations` ima 0 redova ili vise nego zivo, ili su sve tri tabele prazne (pre prve licence `RESTORE_ALLOW_EMPTY=1`). Razlika u redovima prema zivoj bazi je normalna. Opterecuje isti Postgres kratko, pa van radnog vremena.
 
@@ -108,13 +108,19 @@ Skripte to ne rade same, namerno. Treba privatni kljuc iz menadzera lozinki, pri
 sh infra/production/backup/test.sh        # ili iz korena repoa: pnpm run test:backup
 ```
 
-Predlog za CI (workflow fajl menja vlasnik, ovde se ne dira):
+CI trenutno NE pokrece ove testove (`pnpm test` ne zove `test:backup`, a `.github/workflows` ovaj PR ne dira). Tacan korak za vlasnika, kao novi job u workflow fajlu (ubuntu ima `shellcheck`, `sh` je dash; ne treba `pnpm install`):
 
 ```yaml
-      - name: Backup scripts
+  backup-scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Backup scripts (tests and shellcheck)
         run: |
           sh infra/production/backup/test.sh
           shellcheck -s sh infra/production/backup/*.sh
 ```
+
+NEPOTVRDJENO: test.sh je na Linuxu/dash-u pokretan samo kroz Git sh na Windowsu; prvi CI prolaz moze da otkrije razlike.
 
 Radi bez Dockera i bez mreze. Pokrece `shellcheck` ako postoji, inace `sh -n`. Plaintext dump i privatni kljucevi nikad ne stoje na disku (idu kroz cevi), pa ih prekid (KILL, restart, nestanak struje) ne moze ostaviti; test to proverava usred rada i posle HUP-a. Backup i restore testovi dele lock, a zaostali radni folderi se brisu na pocetku. Proverava: da u skriptama nema openssl-a ni simetricnog kljuca; da `backup.sh` ne pominje privatni kljuc; da se privatni kljuc samo prosledjuje age-u (`-i`), nikad rclone-u, cp, mv ni curl-u; odbijanje produkcione baze; odbijanje istog i zajednickog primaoca (i da test pada kad se ta zastita ukloni); retenciju i da se najnovija kopija ne brise; oba restore testa, ukljucujuci da pogresan privatni kljuc ne otvara kopiju. Koristi LAZNI `age` (ROT13 sa zaglavljem i proverom para primalac/identity), lazne `docker`, `rclone` i `curl`, uz pravi `tar` i `sha256sum`. Dokazuje logiku skripti, ne rad pravog age-a, Postgresa ni Drive-a.

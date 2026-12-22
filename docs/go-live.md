@@ -48,7 +48,7 @@ C="docker compose --env-file /volume1/docker/admin-prod/prod.env -f <repo>/infra
 | 7 | Trial activation of one installation | Owner or product, Claude verifies | See [step 7](#step-7-trial-activation) | Installation `active`, licence revision 1 signed by the active key. | Installation page, `/v1/licenses/check` | Revoke the installation, cancel the subscription. |
 | 8 | Telegram test message | Owner (bot), Claude (trigger) | See [step 8](#step-8-telegram-test) | A "worker stale" message, then "Oporavljeno". | Messages in the Telegram chat, API log | `ALERT_PROVIDER=noop`, `$C up -d` |
 | 9 | Hotel hub: pinned key set, service token, activation | Owner (all settings and the activation code), Claude (read-only verification, nothing on production) | See [step 9](#step-9-hotel-hub) | Hub holds the pinned set, the `hosted_service` token and the activation code. Its licence check answers with a verified `signed` block. | `POST /v1/licenses/check` with fresh `nonce` and `installationId`; verify `signed` against `/v1/keys` | Revoke the token, unset the hub variables. See step 9. |
-| 10 | Backup run and restore tests | Owner (two age key pairs, Drive), Claude (runs) | See [step 10](#step-10-backup-and-restore-drill) | `BACKUP OK`, then `RESTORE TEST OK` and `KEYS RESTORE TEST OK`. `.age` and `.sha256` files for the database in `daily/` and for the keys in `keys/daily/` on Drive. | Exit codes, Drive folders, test timing | Nothing live is touched. |
+| 10 | Backup run and restore tests | Owner (two age key pairs, Drive, runs the restore tests), Claude (runs the backup only) | See [step 10](#step-10-backup-and-restore-drill) | `BACKUP OK`, then `RESTORE TEST OK` and `KEYS RESTORE TEST OK`. `.age` and `.sha256` files for the database in `daily/` and for the keys in `keys/daily/` on Drive. | Exit codes, Drive folders, test timing | Nothing live is touched. |
 | 11 | Final checklist | Owner and Claude | [Final checklist](#final-checklist) | Every box ticked and dated. | Each line has its own check | n/a |
 
 ## Step 1: deploy stack, tunnel and Access
@@ -307,14 +307,14 @@ Then `backup.env` from `infra/production/backup/backup.env.example`, with the pr
 project `admin-prod` are `admin-prod-postgres-1` and `admin-prod-admin-api-1` (**unverified**; check `docker ps`). Set `PG_CONTAINER`, `KEYS_CONTAINER`, `RCLONE_REMOTE`
 (with the colon, for example `gdrive:admin-prod-backup`; without it rclone writes to a local folder and nothing reaches Drive, so the scripts refuse it), `AGE_RECIPIENTS_FILE`, `KEYS_AGE_RECIPIENTS_FILE` and the paths. Schedule it in DSM Task Scheduler at 02:30 as in the README.
 
-Claude, first run (`sudo` before `docker` and the scripts may be needed over ssh on DSM). The expected key id for the keys test is the one with `"active_until": null` in `GET /v1/keys`, step 3:
+Claude, first run (on DSM `docker` usually needs root; plain `sudo sh` drops the environment and over ssh has no password prompt, so use `sudo env BACKUP_ENV=<path to backup.env> sh ...` with a NOPASSWD sudoers rule or a user in the `docker` group; unconfirmed on DSM). The expected key id for the keys test is the one with `"active_until": null` in `GET /v1/keys`, step 3:
 
 ```
 BACKUP_ENV=<path to backup.env> sh <repo>/infra/production/backup/backup.sh; echo "exit: $?"
 ```
 
 The restore tests need the owner's private keys. They are never given to Claude, never typed in chat and never stored as a file on the NAS. The owner runs both from the owner's own computer,
-and the key goes over ssh into stdin (`AGE_IDENTITY=-`); the README shows the exact commands:
+and the key goes over ssh into stdin (`AGE_IDENTITY=-`, the only form the scripts accept; a file path is refused). Over `sudo` use `sudo env AGE_IDENTITY=- BACKUP_ENV=... sh ...` (unconfirmed on DSM). The README shows the exact commands:
 
 ```
 ssh <nas> 'AGE_IDENTITY=- BACKUP_ENV=<path to backup.env> sh <repo>/infra/production/backup/restore-test.sh' < database-identity.txt

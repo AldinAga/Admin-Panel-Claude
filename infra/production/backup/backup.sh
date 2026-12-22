@@ -131,8 +131,8 @@ fi
 publish() { # lokalni folder, remote folder, ime
   for t in $tiers; do
     log "upload $3 to $2/$t"
-    "$RCLONE" copy "$1/$t" "$2/$t" --include "$3" --include "$3.sha256" || fail "upload of $3 to $t failed"
-    "$RCLONE" check "$1/$t" "$2/$t" --one-way --include "$3" --include "$3.sha256" || fail "remote copy of $3 in $t differs from local"
+    "$RCLONE" copy "$1/$t" "$2/$t" --include "$3" --include "$3.sha256" < /dev/null || fail "upload of $3 to $t failed"
+    "$RCLONE" check "$1/$t" "$2/$t" --one-way --include "$3" --include "$3.sha256" < /dev/null || fail "remote copy of $3 in $t differs from local"
   done
 }
 publish "$BACKUP_DIR" "$RCLONE_REMOTE" "$NAME"
@@ -150,15 +150,15 @@ prune() { # lokalni folder, remote folder, prefiks, ekstenzija (regex)
       log "prune local $t/$old"
       rm -f "$1/$t/$old" "$1/$t/$old.sha256"
     done
-    listing=$({ "$RCLONE" lsf "$2/$t" --files-only 2> /dev/null || true; })
+    listing=$({ "$RCLONE" lsf "$2/$t" --files-only < /dev/null 2> /dev/null || true; })
     if ! printf '%s\n' "$listing" | grep -Fx "$newest" > /dev/null; then
       log "warning: newest $3 copy of $t is not visible on the remote, remote prune skipped" >&2
       continue
     fi
     printf '%s\n' "$listing" | old_backups "$keep" "$3" "$4" | while read -r old; do
       log "prune remote $t/$old"
-      "$RCLONE" deletefile "$2/$t/$old" || log "warning: could not delete $t/$old" >&2
-      "$RCLONE" deletefile "$2/$t/$old.sha256" || log "warning: could not delete $t/$old.sha256" >&2
+      "$RCLONE" deletefile "$2/$t/$old" < /dev/null || log "warning: could not delete $t/$old" >&2
+      "$RCLONE" deletefile "$2/$t/$old.sha256" < /dev/null || log "warning: could not delete $t/$old.sha256" >&2
     done
   done
 }

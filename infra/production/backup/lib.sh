@@ -6,8 +6,15 @@ log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*"; }
 # Ucitaj env fajl ($1). Fajl je shell sintakse, chmod 600, nije u repou.
 load_env() {
   [ -r "$1" ] || { log "config $1 is not readable" >&2; exit 1; }
+  # Fajl se izvrsava kao shell i drzi token: mora da pripada korisniku koji pokrece skriptu i da nije upisiv grupi ni svetu.
+  [ -O "$1" ] || { log "config $1 must be owned by the user who runs the script" >&2; exit 1; }
+  _m=$(ls -ld "$1" | cut -c1-10)
+  case $_m in ?????w* | ????????w*) log "config $1 must not be writable by group or others (chmod 600)" >&2; exit 1 ;; esac
+  # ALLOW_LOCAL_REMOTE vazi samo iz okruzenja procesa (test.sh), nikad iz backup.env.
+  _al=${ALLOW_LOCAL_REMOTE:-}
   # shellcheck disable=SC1090
   . "$1"
+  ALLOW_LOCAL_REMOTE=$_al
 }
 
 # Telegram alarm, samo ako postoje i token i chat id. Token ide kroz stdin (curl -K -), ne kroz argumente
@@ -55,7 +62,6 @@ proc_token() {
 }
 lock_alive() { # $1 = sadrzaj pid fajla
   _p=${1%% *}; _t=${1#* }
-  [ -n "$_p" ] || return 0   # prazan pid fajl: vlasnik ga tek pise, tretira se kao ziv
   if ! kill -0 "$_p" 2> /dev/null && [ ! -d "/proc/$_p" ]; then return 1; fi
   _n=$(proc_token "$_p")
   if [ "$_t" != ":" ] && [ "$_n" != ":" ] && [ "$_t" != "$_n" ]; then return 1; fi
@@ -65,14 +71,25 @@ acquire_lock() {
   mkdir -p "$1"
   if ! mkdir "$1/.lock.d" 2> /dev/null; then
     _old=$(cat "$1/.lock.d/pid" 2> /dev/null || true)
-    if lock_alive "$_old"; then return 1; fi
-    # Zastareo lock: preimenovanje je atomicno, pa samo jedan od istovremenih pokusaja uspeva; ostali odustaju.
-    # Ako je u medjuvremenu neko vec uzeo novi lock (pid nije onaj koji smo procenili kao mrtav), vracamo ga.
-    _st="$1/.lock.stale.$$"
-    mv "$1/.lock.d" "$_st" 2> /dev/null || return 1
-    if [ "$(cat "$_st/pid" 2> /dev/null || true)" != "$_old" ]; then mv "$_st" "$1/.lock.d" 2> /dev/null || true; return 1; fi
-    rm -rf "$_st"
-    mkdir "$1/.lock.d" 2> /dev/null || return 1
+    if [ -z "$_old" ]; then
+      # Prazan pid: vlasnik ga tek upisuje, ili je ubijen izmedju mkdir i upisa. Starije od ~60 s je zastarelo.
+      [ -n "$(find "$1/.lock.d" -maxdepth 0 -mmin +1 2> /dev/null)" ] || return 1
+    elif lock_alive "$_old"; then
+      return 1
+    fi
+    # Zastareo lock: sme da ga skine samo drzalac mutexa .lock.break (mkdir je atomican). Posle uzimanja mutexa se
+    # pid cita ponovo: ako je u medjuvremenu neko drugi uzeo lock, pid vise nije onaj koji smo procenili kao mrtav.
+    if ! mkdir "$1/.lock.break" 2> /dev/null; then
+      if [ -n "$(find "$1/.lock.break" -maxdepth 0 -mmin +1 2> /dev/null)" ]; then rm -rf "$1/.lock.break"; fi
+      return 1
+    fi
+    if [ "$(cat "$1/.lock.d/pid" 2> /dev/null || true)" != "$_old" ]; then rmdir "$1/.lock.break"; return 1; fi
+    rm -rf "$1/.lock.d"
+    mkdir "$1/.lock.d" 2> /dev/null || { rmdir "$1/.lock.break"; return 1; }
+    LOCKDIR="$1/.lock.d"
+    printf '%s %s\n' "$$" "$(proc_token $$)" > "$LOCKDIR/pid"
+    rmdir "$1/.lock.break"
+    return 0
   fi
   LOCKDIR="$1/.lock.d"
   printf '%s %s\n' "$$" "$(proc_token $$)" > "$LOCKDIR/pid"
@@ -84,7 +101,12 @@ drain_after() { "$@"; _rc=$?; cat > /dev/null; return "$_rc"; }
 
 # rclone remote mora imati ':' (gdrive:folder). Bez njega rclone to tumaci kao LOKALNI folder: copy i check prolaze,
 # a na Drive-u nema nicega. ALLOW_LOCAL_REMOTE=1 postoji samo za test.sh.
-check_remote() { case $1 in *:*) return 0 ;; esac; [ "${ALLOW_LOCAL_REMOTE:-}" = 1 ]; }
+# Ime remote-a (pre prvog ':') mora biti pravo ime ("gdrive"), pa '/putanja:x' i ':local:' ne prolaze.
+check_remote() {
+  _rn=${1%%:*}
+  if [ "$_rn" != "$1" ] && printf '%s' "$_rn" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9_. -]*$'; then return 0; fi
+  [ "${ALLOW_LOCAL_REMOTE:-}" = 1 ]
+}
 REMOTE_MSG="RCLONE_REMOTE must look like <remote>:<folder> (for example gdrive:admin-prod-backup); without the colon rclone treats it as a local folder and nothing reaches Drive"
 
 # PEM privatnog kljuca: prva linija "-----BEGIN [RSA |EC |ENCRYPTED ]PRIVATE KEY-----" (ne CERTIFICATE ni PUBLIC KEY).

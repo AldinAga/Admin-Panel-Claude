@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# STAGING ONLY (age, staging container names). Production uses infra/production/backup/ (openssl, two keys).
+# STAGING ONLY (age, staging container names). Production uses infra/production/backup/ (age with two public recipients, database and signing keys).
 # Nightly encrypted backup of the Admin Panel: the admin_panel database (pg_dump -Fc) and the
 # signing keys directory, always together (docs/staging-runbook.md, "Backup and restore"), plus a
 # manifest with the row count of every key table as the dump holds it. All three are encrypted with

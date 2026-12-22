@@ -260,9 +260,10 @@ Koraci:
 1. VLASNIK: na računaru pokreni `rclone authorize "drive"`, prijavi se Google nalogom, pa rezultat unesi na NAS-u u
    `rclone config` (novo udaljeno mesto tipa `drive`, opseg `drive.file`, ime npr. `gdrive`). Podaci ostaju u
    `rclone.conf` (mod 600). CLAUDE ne dobija token, samo ime udaljenog mesta. Napravi poseban folder `admin-prod-backup`.
-2. VLASNIK: `age-keygen -o admin-backup.key` na svom računaru. Ključ u menadžer lozinki i štampana kopija na sigurnom
-   mestu. U `backup-recipients.txt` ide samo javni red (`age1...`). Bolje je imati dva primaoca. Backup koji niko ne
-   može da dešifruje isto je što i nema backupa.
+2. VLASNIK: `age-keygen` dvaput na svom računaru: jedan par za bazu, drugi, drugačiji, za potpisne ključeve. Oba privatna
+   ključa u menadžer lozinki (i štampana kopija na sigurnom mestu), pod različitim imenima. Na NAS ide samo javni red
+   (`age1...`) u dva recipient fajla (`AGE_RECIPIENTS_FILE`, `KEYS_AGE_RECIPIENTS_FILE`); skripta odbija zajedničkog primaoca.
+   Backup koji niko ne može da dešifruje isto je što i nema backupa.
 3. CLAUDE (R2): `infra/production/backup/backup.sh` (napisano: age, vidi `infra/production/backup/README.md`), cron na NAS-u (DSM Task Scheduler) u 02:30. Skripta radi kao ranije:
    `pg_dump -Fc` kroz `age`, arhiva volume-a `admin-prod_keys` kroz `age`, provera da fajlovi nisu prazni, `rclone copy` u
    `gdrive:admin-prod-backup/daily` (nedeljom i `/weekly`), retencija 14 dnevnih i 8 nedeljnih, lokalno i na Drive-u. Na
@@ -271,16 +272,16 @@ Koraci:
 
 ### Vežba obnove
 
-Jednom pre puštanja na probnim podacima, pa svaka tri meseca i posle svake izmene backupa ili compose-a. Uzmi najnovije
+Jednom pre puštanja na probnim podacima, pa mesečno (restore testovi iz `infra/production/backup/README.md`) i posle svake izmene backupa ili compose-a. Uzmi najnovije
 fajlove sa Drive-a, ne lokalne, da se dokaže i kopija.
 
 1. VLASNIK: na svom računaru povuci i dešifruj:
    ```
    rclone copy gdrive:admin-prod-backup/daily /tmp/restore --include "*<TS>*"
-   age -d -i admin-backup.key /tmp/restore/db-<TS>.dump.age > /tmp/restore/db.dump
-   age -d -i admin-backup.key /tmp/restore/keys-<TS>.tar.age | tar -C /tmp/restore/keys -xf -
+   age -d -i baza-identity.txt /tmp/restore/db-<TS>.dump.age > /tmp/restore/db.dump
+   age -d -i kljucevi-identity.txt /tmp/restore/keys-<TS>.tar.age | tar -C /tmp/restore/keys -xf -
    ```
-   Identitet (`admin-backup.key`) nikad ne ostaje na NAS-u.
+   Identity fajlovi nikad ne ostaju na NAS-u i nikad ne idu Claude-u. Restore testove iz skripti pokreće vlasnik.
 2. CLAUDE: probna baza u produkcijskom Postgresu, živi podaci netaknuti:
    ```
    C="docker compose --env-file /volume1/docker/admin-prod/prod.env"

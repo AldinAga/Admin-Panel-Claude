@@ -56,7 +56,7 @@ Provera: `curl -s https://admin.ald1n.com/v1/keys`, a na kontrolnoj tabli `keys.
 
 ### 6. Backup na Google Drive i probni restore
 
-Vlasnik (dva age para ključeva na svom računaru, Drive), Claude (pokreće). Off-site kopija baze i zasebna kopija ključeva potpisivanja, obe šifrovane age-om pre odlaska sa NAS-a, svaka za svog primaoca. NAS drži samo javne ključeve, privatni su u menadžeru lozinki vlasnika. Probni restore traži privatni ključ privremeno, od vlasnika. Drive je jedina kopija van kuće, backup na istom NAS-u to nije. Posle koraka 5 postoji privatni ključ, a on do prvog backupa živi samo na NAS-u.
+Vlasnik (dva age para ključeva na svom računaru, Drive, pokreće probni restore), Claude (pokreće samo backup). Off-site kopija baze i zasebna kopija ključeva potpisivanja, obe šifrovane age-om pre odlaska sa NAS-a, svaka za svog primaoca. NAS drži samo javne ključeve, privatni su u menadžeru lozinki vlasnika. Probni restore traži privatni ključ privremeno, od vlasnika. Drive je jedina kopija van kuće, backup na istom NAS-u to nije. Posle koraka 5 postoji privatni ključ, a on do prvog backupa živi samo na NAS-u.
 
 Gotovo kad: `BACKUP OK`, par `.age` i `.sha256` fajlova za bazu u `daily/` i za ključeve u `keys/daily/` na Drive-u, pa `RESTORE TEST OK` (sa zapisanim vremenom oporavka) i `KEYS RESTORE TEST OK`.
 

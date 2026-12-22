@@ -32,7 +32,7 @@ ones, until `retire_after`. `revoke` refuses the active key (`409 key_is_current
 Preconditions, checked before the TOTP code is typed:
 
 - Backup per [infra/production/backup/README.md](../../infra/production/backup/README.md) (production; `backup-restore.md` is staging-only): last run printed `BACKUP OK`, newer than 26 hours. The script checks that
-  every `signing_key` row has its `<key_id>.pem` in the key archive. The restore drill has been done this quarter.
+  every `signing_key` row has its `<key_id>.pem` in the key archive. The restore tests have been done this month (monthly, see `infra/production/backup/README.md`).
 - Worker is up and the API and worker share the same keys volume (`SIGNING_KEYS_DIR`), or the worker cannot sign with the new key.
 - Dashboard (`GET /admin/v1/dashboard`) shows `outbox.stuck` of 0. No deploy, restore or migration is running.
 - The owner has the authenticator and can wait for the next 30-second code. A code is single-use.
