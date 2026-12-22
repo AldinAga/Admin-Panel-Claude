@@ -1,4 +1,4 @@
-import { INestApplication } from '@nestjs/common';
+import { INestApplication, Logger } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -236,6 +236,20 @@ describe('final-review fixes (e2e)', () => {
       expect(Object.keys(res.body).sort()).toEqual(['code', 'message']);
       expect(res.body.code).toBe('invalid_json');
       expect(JSON.stringify(res.body)).not.toContain('tajna');
+    });
+
+    it('413 and 400 invalid_json from the body parser are logged as one WARN line without the body or the query', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const lines = () => warn.mock.calls.map((c) => c.map(String).join(' '));
+      try {
+        await login().send(JSON.stringify({ email: 'x@example.com', password: 'y'.repeat(3_000_000), totp: '1' })).expect(413);
+        expect(lines()).toEqual(['POST /admin/v1/auth/login 413 payload_too_large']);
+        warn.mockClear();
+        await http().post('/admin/v1/auth/login?token=SECRETQUERY').set('Content-Type', 'application/json').send('{"email": "tajna@example.com", ').expect(400);
+        expect(lines()).toEqual(['POST /admin/v1/auth/login 400 invalid_json']);
+      } finally {
+        warn.mockRestore();
+      }
     });
 
     it("the application's pool renders timestamps in ISO whatever the database default is", async () => {

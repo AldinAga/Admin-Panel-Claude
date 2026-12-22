@@ -56,9 +56,14 @@ export class AllExceptionsFilter implements ExceptionFilter {
   // the body or the message text (they can carry tokens, activation codes, emails).
   private logRejection(host: ArgumentsHost, status: number, code: string): void {
     const req = host.switchToHttp().getRequest<Request>();
-    this.logger.warn(`${req.method} ${req.originalUrl.split('?')[0]} ${status} ${code}`);
+    this.logger.warn(rejectionLine(req, status, code));
   }
 }
+
+// The path is cut at 200 characters: an anonymous 401/429 can carry a path of up to 16 KB
+// and would push real entries out of the log.
+export const rejectionLine = (req: Pick<Request, 'method' | 'originalUrl'>, status: number, code: string): string =>
+  `${req.method} ${req.originalUrl.split('?')[0].slice(0, 200)} ${status} ${code}`;
 
 // An archived product or client keeps its history and stays readable but takes
 // no new grants: plans, subscriptions, installations and manifests would

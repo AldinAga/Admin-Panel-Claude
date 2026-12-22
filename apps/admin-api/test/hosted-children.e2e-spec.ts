@@ -292,6 +292,12 @@ describe('hosted-service API for children (e2e)', () => {
         warn.mockClear();
         await http().post(path).send(body(a)).expect(401);
         expect(lines()).toEqual([`POST ${path} 401 token_invalid`]);
+        // A path of any length is cut to its first 200 characters, so one anonymous request cannot flood the log.
+        warn.mockClear();
+        const long = `/v1/products/${'a'.repeat(300)}/installations`;
+        await http().post(`${long}?q=1`).send(body(a)).expect(401);
+        expect(lines()).toEqual([`POST ${long.slice(0, 200)} 401 token_invalid`]);
+        expect(lines()[0]).toHaveLength('POST  401 token_invalid'.length + 200);
         // An unknown route is scanner noise and stays quiet.
         warn.mockClear();
         await http().get('/v1/does-not-exist').expect(404);
