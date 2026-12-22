@@ -222,6 +222,8 @@ TELEGRAM_CHAT_ID=<chat id>
 message names the variable, not the value. Pi-hole may block `api.telegram.org`; if the log shows `telegram_network`, compare
 `Resolve-DnsName api.telegram.org -Server 192.168.1.199` with `-Server 1.1.1.1` and send the owner the exact domain for the whitelist.
 
+Bot setup and a one-call test message (`POST /admin/v1/alerts/test`, owner only, once a minute): [runbooks/telegram-alert-bot.md](runbooks/telegram-alert-bot.md). Do that first.
+
 Claude, trigger (the worker heartbeat alert fires when the last heartbeat is older than three minutes; the API checks every minute):
 
 ```
