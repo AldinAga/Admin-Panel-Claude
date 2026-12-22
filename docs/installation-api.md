@@ -211,6 +211,18 @@ It never returns another installation's licence.
   subscription status, or nothing being due any more, ends the pause at once. A revision conflict, a
   database error or any other unexpected failure is not remembered; an unexpected
   failure is still a `500`.
+  A refresh that locks (a suspend or cancel, or a subscription past its grace) is
+  never paused, so while its cause lasts (for example `no_signing_key`) every GET
+  and heartbeat of that installation opens one transaction with the shared
+  key-rotation advisory lock. That is intended: delaying a lock is worse than the
+  load, and the load is bounded by the installation's own request rate. What
+  reports it: each failure is logged as a warning ("Licence refresh for installation
+  ... failed: <code>") and answered with `X-License-Refresh-Error`. The Telegram
+  alerts of `docs/alerts.md` catch it only indirectly: the stuck-outbox alert fires
+  when a `subscription.changed` event for the same subscription cannot be issued
+  either (10 failed attempts by default). A failure that exists only on the
+  installation's own GET or heartbeat, with no outbox event waiting, raises no
+  alert. That is a known limitation.
 - **Caching.** `ETag: "<revision>"` and `Cache-Control: private, no-cache`. Send
   `If-None-Match: "<revision>"` to avoid the download: if it equals the current
   revision (after any renewal above) the answer is `304` with no body. A client
