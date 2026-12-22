@@ -12,7 +12,7 @@ import { Actor } from '../operators/operators.service';
 import { INSTALLATIONS_LIMIT } from '../plans/entitlements';
 import { enqueueOutbox } from '../licenses/outbox';
 import { storedSubscriptionRights } from '../plans/subscription-rights';
-import { periodEnded, periodEndedExpr } from '../subscriptions/period-ended';
+import { activationLapsedExpr, periodEnded } from '../subscriptions/period-ended';
 import { CODE_TTL_MS, hashCode, newActivationCode, parsePublicKey } from './activation-code';
 
 export const KINDS = ['on_prem', 'hosted'] as const;
@@ -224,7 +224,7 @@ export class InstallationsService {
       } = await tx.execute<{ status: string; lapsed: boolean; checked_at_ms: number }>(sql`
         WITH c AS MATERIALIZED (SELECT clock_timestamp() AS t)
         SELECT s.status,
-               ${periodEndedExpr(sql`c.t`, sql`s.current_period_end`, sql`s.cancel_at`)} AS lapsed,
+               ${activationLapsedExpr(sql`c.t`, sql`s.current_period_end`, sql`s.cancel_at`)} AS lapsed,
                (extract(epoch from c.t) * 1000)::float8 AS checked_at_ms
         FROM installation i
         JOIN subscription s ON s.id = i.subscription_id
@@ -258,11 +258,28 @@ export class InstallationsService {
         throw new DomainError('installation_not_pending', 'Instalacija nije u stanju čekanja i ne može se aktivirati.', 409);
       }
 
-      // Issued at the instant the period was checked (the very value the check compared against), not a
-      // later one: otherwise the period could end between the check and the licence, and the licence
-      // would be issued already expired (the issuer only warns). The subscription row is held FOR SHARE,
-      // so its dates cannot change meanwhile; only the clock moves. Date keeps milliseconds, so the
-      // instant is truncated down: issued_at is never later than the checked instant.
+      // The UPDATE above can wait (a row lock on the installation), and the period can end while it
+      // does. The subscription row is held FOR SHARE, so its dates cannot change; only the clock moves.
+      // Check again on a fresh clock: if the period has ended by now, refuse (409) instead of writing a
+      // licence the client would see as expired at once. The throw rolls everything back, the code
+      // included. What remains is the few milliseconds of the licence write itself.
+      const {
+        rows: [again],
+      } = await tx.execute<{ lapsed: boolean }>(sql`
+        SELECT ${activationLapsedExpr(sql`clock_timestamp()`, sql`s.current_period_end`, sql`s.cancel_at`)} AS lapsed
+        FROM installation i JOIN subscription s ON s.id = i.subscription_id
+        WHERE i.id = ${installationId}`);
+      if (!again || again.lapsed) {
+        throw new DomainError(
+          'subscription_not_live',
+          'Period pretplate je istekao i instalacija se ne može aktivirati.',
+          409,
+        );
+      }
+
+      // Issued at the instant the period was first checked (the value that check compared against).
+      // Date keeps milliseconds, so the instant is truncated down: issued_at is never later than it, and
+      // the 1 ms margin in activationLapsedExpr keeps it strictly before valid_until.
       const { revision, envelope } = await issueLicense(tx, installationId, this.keys, new Date(owner.checked_at_ms));
       const keySet = await this.keys.latestKeySet(tx);
       await this.audit.record(tx, {
