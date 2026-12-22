@@ -567,7 +567,7 @@ describe('installation API (e2e)', () => {
         const { i, service, row, tx, setStatus, tick } = await setup(20);
         try {
           await db.update(schema.product).set({ defaultExpiryMode: 'hard_lock' }).where(eq(schema.product.id, i.seed.productId));
-          await db.update(schema.subscription).set({ currentPeriodEnd: new Date(Date.now() - 100 * DAY) }).where(eq(schema.subscription.id, i.subscriptionId));
+          await db.update(schema.subscription).set({ currentPeriodStart: new Date(Date.now() - 130 * DAY), currentPeriodEnd: new Date(Date.now() - 100 * DAY) }).where(eq(schema.subscription.id, i.subscriptionId));
           await setStatus('past_due');
           for (let n = 1; n <= 3; n++) {
             expect((await service.currentLicense(row)).refreshError).toBe('no_signing_key');
