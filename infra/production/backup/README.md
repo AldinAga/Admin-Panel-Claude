@@ -1,0 +1,142 @@
+# Backup Centralnog admina (produkcija, NAS)
+
+Skripte u ovom folderu prave dve odvojene kopije sifrovane age-om, cuvaju ih na NAS-u i salju na Google Drive. Dva probna restora proveravaju da se kopije zaista mogu otvoriti.
+
+NAS drzi samo javne kljuceve (primaoce). Privatni kljucevi (identity) su kod vlasnika, van servera i van Drive-a. Backup skripta ih nikad ne cita.
+
+Nista ovde nije pokretano na pravom serveru. Imena kontejnera, putanje, instalacija `age` i rad na DSM-u su nepotvrdjeni dok vlasnik ne pokrene prvi backup i prva dva restore testa. Skripte u `infra/backup/` (isto age, ali za staging) se na produkciji ne koriste.
+
+## Sta cuvamo i ko drzi kljuc
+
+| Kopija | Sta je | Primalac (na NAS-u, javno) | Privatni kljuc | Ko ga drzi | Gde je kopija |
+| --- | --- | --- | --- | --- | --- |
+| Baza | `pg_dump -Fc` baze Centralnog admina (klijenti, pretplate, licence, javni deo kljuceva) | `AGE_RECIPIENTS_FILE` | prvi par, `baza-identity` | Vlasnik, u menadzeru lozinki | NAS `BACKUP_DIR/{daily,weekly}`, Drive `RCLONE_REMOTE/{daily,weekly}` |
+| Potpisni kljucevi | `keys` volume (SIGNING_KEYS_DIR): privatni `<key_id>.pem` | `KEYS_AGE_RECIPIENTS_FILE` | drugi, drugaciji par, `kljucevi-identity` | Vlasnik, odvojeno od prvog | NAS `BACKUP_DIR/keys/{daily,weekly}`, Drive `RCLONE_REMOTE/keys/{daily,weekly}` |
+
+Pravila:
+
+- Dva primaoca, dva para kljuceva. `backup.sh` odbija da radi ako dva recipient fajla dele ijednog primaoca ili su isti fajl.
+- Privatni kljuc (`AGE-SECRET-KEY-...`) nikad nije na NAS-u, na Drive-u, u repou ni u chatu. `backup.sh` odbija recipient fajl u kom nadje privatni kljuc.
+- Backup skripte privatni kljuc ne citaju. Restore testovi ga prime samo kroz stdin (`AGE_IDENTITY=-`, putanja do fajla se odbija) i prosledjuju age-u; ne kopiraju ga, ne ispisuju, a dekriptovan sadrzaj ide kroz cev, ne na disk. `test.sh` to proverava na lazno okruzenju: posle dekripcije i posle potrosaca toka (`tar`, `pg_restore`) trazi plaintext i privatni age kljuc u `BACKUP_DIR`, `TMPDIR`, radnom folderu i (na kraju) u `/tmp`, `/dev/shm` i `~/.cache`, a svaka od tih provera ima mutaciju koja je mora uhvatiti. To nije dokaz za pravi `age` i `docker`, nego za logiku skripti.
+- Bez privatnog kljuca se kopija ne moze otvoriti, ni od koga. Kopije oba privatna kljuca u menadzeru lozinki su zato isto vazne kao sama baza.
+
+Jedna posledica: backup ne moze da dekriptuje sopstvenu kopiju, pa pre sifrovanja proverava citljivost (`pg_restore -l`, `tar -t`, svaki `key_id` iz baze ima svoj `.pem` sa zaglavljem PRIVATE KEY). Plaintext nikad ne stoji na disku: `pg_dump` i `docker cp` se pokrecu dva puta kroz cev, jednom za proveru, jednom pravo u `age`. Da se kopije zaista otvaraju dokazuje tek restore test.
+
+## Gubitak kljuceva potpisivanja
+
+Sta kod i dokumentacija stvarno kazu (iz `apps/admin-api/src/keys/keys.service.ts`, `keys.service.spec.ts`, `docs/runbooks/signing-key-rotation.md` i `docs/installation-api.md`):
+
+- Kad `<key_id>.pem` aktivnog kljuca nedostaje ili ne odgovara javnom kljucu u bazi, API vraca `503 signing_key_unavailable`: nove licence se ne izdaju.
+- Rotacija tada ne pomaze. Nova rotacija potpisuje novi skup STARIM aktivnim kljucem, pa i ona vraca `503 signing_key_unavailable` i nista ne menja.
+- Zamenski kljuc se ne generise (runbook: "vratiti ga iz poslednje arhive kljuceva, ne praviti zamenu").
+- Javni delovi su u bazi i u skupu koji klijenti vec veruju. Vec izdate licence se i dalje proveravaju, dok ne isteknu, ali se ne mogu obnoviti ni ponovo izdati.
+
+Dakle gubitak kljuceva potpisivanja ne znaci "nova rotacija i ponovna aktivacija klijenata". Znaci da bez ove kopije nema obnove licenci. Potpuno nov koren poverenja (novi pocetni skup, novi pin u POS gateway-u i hotel hub-u, nova aktivacija instalacija) NIJE opisan ni proveren. To je odluka vlasnika i pokrece se samo kad vlasnik zatrazi.
+
+## Sta vlasnik radi jednom
+
+1. Na svom racunaru (ne na NAS-u) napravi dva para kljuceva, jedan za bazu i jedan za potpisne kljuceve:
+   `age-keygen -o baza-identity.txt` i `age-keygen -o kljucevi-identity.txt`. Svaka komanda ispise `Public key: age1...`.
+2. Svaki fajl `*-identity.txt` (sadrzi `AGE-SECRET-KEY-...`) cuva u menadzeru lozinki, pod razlicitim imenima, i brise sa racunara. Nikad na Drive.
+3. Na NAS-u napravi dva recipient fajla (obican tekst, samo javni red): jedan sa `age1...` iz prvog para, drugi iz drugog. Putanje upise u `AGE_RECIPIENTS_FILE` i `KEYS_AGE_RECIPIENTS_FILE`.
+4. Instalira `age` na NAS-u. DSM ga nema u paketima: skine se zvanicni binarni fajl sa https://github.com/FiloSottile/age/releases za procesor NAS-a (linux-amd64 ili linux-arm64), proveri kontrolni zbir, kopira u `/usr/local/bin` i proveri sa `age --version`. NEPOTVRDJENO: tacan paket i putanja za konkretan NAS. Samo `age` treba NAS-u; `age-keygen` se koristi na vlasnikovom racunaru.
+5. Podesi rclone remote za Google Drive (`rclone config`, ime npr. `gdrive`). Token ostaje u rclone konfiguraciji na serveru. Skripte ga ne sadrze i ne citaju.
+6. Kopira `backup.env.example` u `backup.env` na serveru (`chmod 600`) i upise imena iz `docker ps` i `docker-compose.yml`: `PG_CONTAINER`, `PG_USER`, `PG_DB`, `KEYS_CONTAINER`, `RCLONE_REMOTE`, `BACKUP_DIR`. `RCLONE_REMOTE` mora imati dvotacku (`gdrive:admin-prod-backup`); bez nje rclone upisuje u lokalni folder, pa skripte takvu vrednost odbijaju. Podfolder za kljuceve na Drive-u je `KEYS_REMOTE_SUBDIR` (podrazumevano `keys`). Ako zeli Telegram alarm: `TELEGRAM_BOT_TOKEN` i `TELEGRAM_CHAT_ID`. Token je tajna: kad je u `backup.env`, fajl mora da bude `chmod 600` (skripte odbijaju fajl koji grupa ili svet mogu da citaju). Pi-hole na lokalnoj mrezi moze da blokira `api.telegram.org`; isporuka se proverava jednom rucno (vidi dole).
+
+Potrebno na DSM-u: `age`, `sha256sum`, `tar`, `curl`, `docker` i `rclone` (nije u DSM-u, instalira se po rclone uputstvu). Ako nesto fali, backup staje sa greskom na prvom pokretanju.
+
+## Raspored (DSM Task Scheduler)
+
+Control Panel, Task Scheduler, Create, Scheduled Task, User-defined script. Korisnik koji sme da pokrece docker. Svaki dan u 02:30.
+
+```
+BACKUP_ENV=/volume1/docker/admin-prod/backup.env sh /putanja/do/repoa/infra/production/backup/backup.sh >> /volume1/docker/admin-prod/backup.log 2>&1
+```
+
+Isto kao cron: `30 2 * * * BACKUP_ENV=... sh .../backup.sh >> ... 2>&1`.
+
+## Sta se pravi
+
+Po noci nastaju dva para fajlova (kopija i `.sha256`): `admin-central-<UTC>.dump.age` i `admin-central-keys-<UTC>.tar.age`. Vreme u imenu je UTC. Nedeljom isti parovi idu i u `weekly/`.
+
+Retencija je 14 dnevnih i 8 nedeljnih, i lokalno i na Drive-u, posebno za bazu i posebno za kljuceve. Brise se tek posle potvrdjenog uploada obe kopije (`rclone check`). Najnovija kopija svakog nivoa se nikad ne brise (najmanje 1 se cuva uvek), a brisanje na Drive-u se preskace ako najnovija kopija nije vidljiva tamo. Neuspelo brisanje je upozorenje, ne pad. Prazan `signing_key` je greska (`BACKUP_ALLOW_EMPTY_KEYS=1` samo pre prvog kljuca).
+
+## Kako se proverava da backup radi
+
+- Poslednja linija loga je `BACKUP OK <vreme>`, izlazni kod 0.
+- `ls -l <BACKUP_DIR>/daily` i `<BACKUP_DIR>/keys/daily` imaju novi par fajlova sa danasnjim UTC datumom. Isto na Drive-u.
+- Na gresku skripta izlazi sa kodom razlicitim od 0, upise `BACKUP FAILED` u log i, ako su token i chat id postavljeni, posalje Telegram poruku. Bez tokena samo izlazni kod i log.
+- Prva isporuka alarma se proverava rucno, jednom: pokrenuti `backup.sh` sa pogresnim `PG_CONTAINER` u kopiji `backup.env` i videti da poruka stize na Telegram (posle toga obrisati kopiju). Bez toga nije potvrdjeno da `api.telegram.org` prolazi kroz Pi-hole.
+- Poznato ogranicenje: noc u kojoj se backup uopste ne pokrene (NAS ugasen, Task Scheduler iskljucen, skripta se ne ucita) ne daje nikakav alarm, jer alarm salje sama skripta. Preporuka (odluka vlasnika, nije ugradjeno): spoljna provera "mrtvackog prekidaca", npr. healthchecks.io: na kraju uspesnog backupa `curl -fsS -m 10 <ping-url>`, a servis posalje obavestenje ako ping izostane duze od 26 sati. Alternativa je dnevna Telegram poruka "backup OK" sa drugog uredjaja.
+
+## Probni restore (mesecno, i posle svake rotacije kljuca)
+
+Privatni kljuc daje vlasnik privremeno, samo za ovaj test, i on nikad ne postaje fajl na NAS-u. Vlasnik ga sa SVOG racunara salje kroz SSH na stdin (`AGE_IDENTITY=-`); fajl `baza-identity.txt` stoji samo na njegovom racunaru (ili ga iz menadzera lozinki ubaci u cev):
+
+```
+ssh <nas> 'AGE_IDENTITY=- BACKUP_ENV=/volume1/docker/admin-prod/backup.env sh /putanja/do/repoa/infra/production/backup/restore-test.sh' < baza-identity.txt
+```
+
+To je identity baze. Za kljuceve isto, sa identity-jem za kljuceve:
+
+```
+ssh <nas> 'AGE_IDENTITY=- EXPECTED_KEY_ID=<aktivni key_id> BACKUP_ENV=... sh .../restore-test-keys.sh' < kljucevi-identity.txt
+```
+
+Skripte kljuc samo prosledjuju age-u (`-i -`), ne kopiraju ga i ne ispisuju. Prihvata se SAMO `AGE_IDENTITY=-`; putanja do fajla se odbija.
+
+Na DSM-u `docker` obicno traži root. Dve mogucnosti, obe NEPOTVRDJENE na DSM-u, a obe znace da korisnik koji pokrece skriptu ima root-ekvivalentna prava:
+
+- Korisnik u grupi `docker`: grupa `docker` je ekvivalentna rootu (kontejner sa montiranim `/` daje root nad NAS-om). Daje se samo nalogu kome se veruje kao rootu.
+- `sudo` bez lozinke (NOPASSWD). NE `sudo env ... sh`: pravilo za `env` bi znacilo "bilo koja komanda kao root". Pravilo mora da navede tacnu komandu i skriptu, a skripta, folder `infra/production/backup/` i `/bin/sh` moraju da pripadaju rootu i da nisu upisivi korisniku (inace je NOPASSWD na skripti koju korisnik moze da menja isto sto i root). Primer za `visudo -f /etc/sudoers.d/admin-backup` (`backupop` je nalog koji se prijavljuje kroz ssh; putanje su primer):
+
+```
+Defaults:backupop env_keep += "AGE_IDENTITY EXPECTED_KEY_ID EXPECTED_KEY_ID_FILE"
+backupop ALL=(root) NOPASSWD: /bin/sh /volume1/docker/admin-prod/scripts/restore-test.sh, /bin/sh /volume1/docker/admin-prod/scripts/restore-test-keys.sh
+```
+
+  Poziv je onda `ssh <nas> 'AGE_IDENTITY=- sudo /bin/sh /volume1/docker/admin-prod/scripts/restore-test.sh' < baza-identity.txt` (sudo prosledjuje `AGE_IDENTITY` kroz `env_keep`; `BACKUP_ENV` se ne prosledjuje, koristi se podrazumevana putanja `/volume1/docker/admin-prod/backup.env`). Za to se cela cetiri fajla (`backup.sh`, `restore-test.sh`, `restore-test-keys.sh`, `lib.sh`) kopiraju kao root u folder koji pripada rootu, umesto da se pokrecu iz kopije repoa koju korisnik moze da menja.
+
+Kad skripta radi kao root, ona NE uzima `DOCKER`, `AGE` ni `RCLONE` iz okruzenja procesa i postavlja fiksan `PATH` (`/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`), da pozivalac ne bi birao koji program se izvrsava kao root; vrednosti mogu da stoje samo u `backup.env`. Takodje odbija da pokrene `docker`, `age` ili `rclone` koji ne pripada rootu ili je upisiv grupi ili svetu. Za `backup.env` vazi isto: mora da pripada korisniku koji pokrece skriptu (kao `sudo`, root) i ne sme biti upisiv grupi ni svetu; ako sadrzi token, ni citljiv (`chmod 600`). Stdin sa kljucem prolazi kroz `sudo` nepromenjen (NEPOTVRDJENO). Dok traje backup ili drugi restore test, pokretanje se odbija (lock folder `.lock.d` u `BACKUP_DIR`, samo mkdir, bez `flock`; zastareo lock mrtvog procesa se preuzima, proces drugog korisnika se racuna kao ziv). Prekinut raniji test ostavlja radni folder `.restore.*` ili bazu `<PG_DB>_restoretest`: oba se brisu na pocetku sledeceg pokretanja.
+
+`restore-test.sh` preuzme poslednju kopiju sa Drive-a (`... restore-test.sh local` uzima lokalnu), proveri sha256, dekriptuje u cev, vrati u privremenu bazu `<PG_DB>_restoretest` u istom Postgres kontejneru, ispise broj redova za `schema_migrations`, `installation`, `subscription` i `license` uz broj u zivoj bazi, pa obrise privremenu bazu. Odbija ciljnu bazu koja je `PG_DB` ili nema `_restoretest` u imenu. Zivoj bazi samo cita brojeve. Pada ako `schema_migrations` ima 0 redova ili vise nego zivo, ili su sve tri tabele prazne (pre prve licence `RESTORE_ALLOW_EMPTY=1`). Razlika u redovima prema zivoj bazi je normalna. Opterecuje isti Postgres kratko, pa van radnog vremena.
+
+`restore-test-keys.sh`: aktivni `key_id` je kljuc sa `"active_until": null` u javnom `GET https://admin.ald1n.com/v1/keys` (`payload.keys`; oblik potvrdjen iz `docs/runbooks/signing-key-rotation.md` i `keys.service.ts`). Moze i `EXPECTED_KEY_ID_FILE=<fajl, jedan key_id po redu>`. Skripta proveri sha256, dekriptuje u cev, izlista sadrzaj (`tar -t`) i proveri da `<key_id>.pem` postoji. Nista se ne raspakuje na disk i ne ispisuje se nijedan kljuc, samo imena fajlova. Ne proverava da je sadrzaj PEM-a ispravan.
+
+## Kako se vraca produkcija
+
+Skripte to ne rade same, namerno. Treba privatni kljuc iz menadzera lozinki, privremeno.
+
+1. Zaustaviti `admin-api` i `admin-worker`.
+2. Nabaviti kopije (Drive ili `BACKUP_DIR`), proveriti `sha256sum -c <ime>.sha256`.
+3. Napraviti novu bazu: `docker exec <PG_CONTAINER> createdb -U <PG_USER> admin_panel_new`.
+4. Baza, bez plaintext fajla na disku, identity sa vlasnikovog racunara kroz stdin: `ssh <nas> "age -d -i - <ime>.dump.age | docker exec -i <PG_CONTAINER> pg_restore -U <PG_USER> -d admin_panel_new --no-owner --exit-on-error" < baza-identity.txt`.
+5. Proveriti brojeve redova (isto kao restore-test).
+6. Zameniti bazu: stara u `admin_panel_old`, nova u `admin_panel` (`ALTER DATABASE ... RENAME TO ...`, bez aktivnih veza).
+7. Kljucevi, samo ako `keys` volume nedostaje ili je ostecen: `age -d -i - <ime>.tar.age | tar -xf - -C <odrediste>` (identity kljuceva kroz stdin kao gore), pa `<key_id>.pem` u `SIGNING_KEYS_DIR` sa pravima 600. Nikad ne generisati zamenu.
+8. Pokrenuti servise. Staru bazu ostaviti dok se ne potvrdi da sve radi. Na NAS-u ne ostaje nijedan identity ni plaintext fajl.
+
+## Test skripti
+
+```
+sh infra/production/backup/test.sh        # ili iz korena repoa: pnpm run test:backup
+```
+
+CI trenutno NE pokrece ove testove (`pnpm test` ne zove `test:backup`, a `.github/workflows` ovaj PR ne dira). Tacan korak za vlasnika, kao novi job u workflow fajlu (ubuntu ima `shellcheck`, `sh` je dash; ne treba `pnpm install`):
+
+```yaml
+  backup-scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Backup scripts (tests and shellcheck)
+        run: |
+          sh infra/production/backup/test.sh
+          shellcheck -s sh -S warning infra/production/backup/*.sh
+```
+
+Korak radi sa `CI=true` (GitHub Actions to postavlja): tada `shellcheck` mora da postoji, a preskakanje odeljaka testa (nema `tar` ili `sha256sum`, `chmod` ne postavlja bitove) je greska, ne preskok. Lokalno bez `CI` se to samo prijavljuje. Nivo `-S warning` je izabran da stilske primedbe ne obore korak; `shellcheck` nikad nije pokrenut nad ovim skriptama (nije bio dostupan), pa prvi CI prolaz moze da trazi ispravke.
+
+NEPOTVRDJENO: test.sh je na Linuxu/dash-u pokretan samo kroz Git sh na Windowsu; prvi CI prolaz moze da otkrije razlike.
+
+Radi bez Dockera i bez mreze. Pokrece `shellcheck` ako postoji, inace `sh -n`. Plaintext dump i privatni kljucevi ne stoje na disku (idu kroz cevi), pa ih prekid (KILL, restart, nestanak struje) ne moze ostaviti; u radnom folderu ostaju samo sifrovane kopije, prazne oznake i dva popisa imena (`toc.txt` sa imenima tabela i `keys.lst` sa imenima fajlova iz arhive, bez sadrzaja). Test to proverava usred rada i posle HUP-a, za backup i za oba restore testa. Backup i restore testovi dele lock, a zaostali radni folderi se brisu na pocetku. Proverava: da u skriptama nema openssl-a ni simetricnog kljuca; da `backup.sh` ne pominje privatni kljuc; da se privatni kljuc samo prosledjuje age-u (`-i`), nikad rclone-u, cp, mv ni curl-u; odbijanje produkcione baze; odbijanje istog i zajednickog primaoca (i da test pada kad se ta zastita ukloni); retenciju i da se najnovija kopija ne brise; oba restore testa, ukljucujuci da pogresan privatni kljuc ne otvara kopiju, nula migracija, vise migracija nego u zivoj bazi, sve prazne tabele, pad `pg_restore`-a posle uspesne dekripcije i ostecenu kopiju baze (sha256); HUP usred oba restore testa; da skripta kao root ignorise `DOCKER`, `AGE`, `RCLONE` iz okruzenja; token u `backup.env` (stdin curl-a, dozvole fajla). Svaka od tih zastita ima mutaciju koja je uklanja i mora da padne. Koristi LAZNI `age` (ROT13 sa zaglavljem i proverom para primalac/identity), lazne `docker`, `rclone` i `curl`, uz pravi `tar` i `sha256sum`. Dokazuje logiku skripti, ne rad pravog age-a, Postgresa ni Drive-a.

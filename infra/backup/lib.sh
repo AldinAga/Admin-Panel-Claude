@@ -1,3 +1,4 @@
+# STAGING ONLY (see infra/production/backup/ for production).
 # Shared helpers, sourced by backup.sh, restore.sh and restore-drill.sh. Not executable on its own.
 # Portable on purpose (busybox on Synology DSM): no find -printf, no base64 -w, no GNU-only flags.
 

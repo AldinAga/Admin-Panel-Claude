@@ -29,10 +29,11 @@ C="docker compose --env-file /volume1/docker/admin-prod/prod.env -f <repo>/infra
 1. The production `Dockerfile` exists (`infra/production/Dockerfile`, build steps in `infra/production/README.md`) but has never been
    built or run: no Docker was available when it was written. Where it is built is still an open decision (plan, section 5 and open
    decision 2). Step 1 cannot start until the image `admin-panel:<sha>` exists on the NAS and has passed the first smoke run.
-2. `infra/production/` has no `backup.sh`, `monitor.sh`, `notify.sh` or `release.sh` (plan, R2). The backup scripts that exist are in
-   `infra/backup/` and were written for staging container names (step 10).
-3. A Telegram message when a backup fails does not exist (`FAIL_CMD` needs a script nobody has written). Backup alarms come from the
-   dead-man `PING_URL` service, which is mandatory (step 10).
+2. `infra/production/` has no `monitor.sh`, `notify.sh` or `release.sh` (plan, R2). The production backup scripts are in
+   `infra/production/backup/` (step 10). `infra/backup/` is staging-only (age, staging container names); do not use it on production.
+3. The production backup sends a Telegram message on failure only when `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set in `backup.env`,
+   and that delivery has never been tried (Pi-hole may block `api.telegram.org`). A night in which the backup does not run at all raises no
+   alarm yet: that needs an external dead-man check, which is still open (step 10).
 
 ## The table
 
@@ -47,7 +48,7 @@ C="docker compose --env-file /volume1/docker/admin-prod/prod.env -f <repo>/infra
 | 7 | Trial activation of one installation | Owner or product, Claude verifies | See [step 7](#step-7-trial-activation) | Installation `active`, licence revision 1 signed by the active key. | Installation page, `/v1/licenses/check` | Revoke the installation, cancel the subscription. |
 | 8 | Telegram test message | Owner (bot), Claude (trigger) | See [step 8](#step-8-telegram-test) | A "worker stale" message, then "Oporavljeno". | Messages in the Telegram chat, API log | `ALERT_PROVIDER=noop`, `$C up -d` |
 | 9 | Hotel hub: pinned key set, service token, activation | Owner (all settings and the activation code), Claude (read-only verification, nothing on production) | See [step 9](#step-9-hotel-hub) | Hub holds the pinned set, the `hosted_service` token and the activation code. Its licence check answers with a verified `signed` block. | `POST /v1/licenses/check` with fresh `nonce` and `installationId`; verify `signed` against `/v1/keys` | Revoke the token, unset the hub variables. See step 9. |
-| 10 | Backup run and restore drill | Owner (age key, Drive, ping), Claude (runs) | See [step 10](#step-10-backup-and-restore-drill) | `BACKUP OK`, then `DRILL OK`. Three `.age` files on Drive. | Exit codes, Drive folders, drill timing | Nothing live is touched. |
+| 10 | Backup run and restore tests | Owner (two age key pairs, Drive, runs the restore tests), Claude (runs the backup only) | See [step 10](#step-10-backup-and-restore-drill) | `BACKUP OK`, then `RESTORE TEST OK` and `KEYS RESTORE TEST OK`. `.age` and `.sha256` files for the database in `daily/` and for the keys in `keys/daily/` on Drive. | Exit codes, Drive folders, test timing | Nothing live is touched. |
 | 11 | Final checklist | Owner and Claude | [Final checklist](#final-checklist) | Every box ticked and dated. | Each line has its own check | n/a |
 
 ## Step 1: deploy stack, tunnel and Access
@@ -126,9 +127,9 @@ Doc: [runbooks/key-rotation.md](runbooks/key-rotation.md) (owner only). Until th
 Rollback: there is no un-rotate (the controller has only `rotate` and `revoke`). A failed rotation rolls back by itself. `503 signing_key_unavailable`
 means a `.pem` is missing: restore it from the key archive, never generate a replacement (runbook, section 7).
 
-Gap: from now until the first backup (step 10) the private key exists only on the NAS. The backup refuses empty `license` and `key_set` tables, so
-it cannot pass before step 7. Do steps 3 to 10 in one sitting. If that is not possible, the owner may run one backup earlier with
-`BACKUP_ALLOW_EMPTY=1` in `backup.env`. The script documents that flag for a fresh staging only, so using it once on production is an owner decision.
+Gap: from now until the first backup (step 10) the private key exists only on the NAS. The production backup needs at least one `signing_key` row with its
+`.pem` in the keys archive, which exists after this step, so the first backup can run right after step 3 (set up `backup.env`, the two recipient files and `age` first). Before step 7 the
+database restore test refuses a restore in which `installation`, `subscription` and `license` are all empty; the owner may run it once with `RESTORE_ALLOW_EMPTY=1`.
 
 ## Step 4: pin the root key set
 
@@ -295,32 +296,38 @@ installation and cancel its subscription as in step 7 if the activation itself w
 
 ## Step 10: backup and restore drill
 
-Doc: [backup-restore.md](backup-restore.md); plan section 7. Scripts: `infra/backup/backup.sh`, `restore-drill.sh`.
+Doc: [infra/production/backup/README.md](../infra/production/backup/README.md) (what each copy is, who holds which key, schedule, restore). Scripts: `infra/production/backup/backup.sh`,
+`restore-test.sh`, `restore-test-keys.sh`. The age scripts in `infra/backup/` are staging-only; [backup-restore.md](backup-restore.md) describes them.
 
-Owner, once: `age-keygen` on the owner's own computer (private key on paper, only the public `age1...` line goes to the NAS in `backup-recipients.txt`);
-`rclone config` on the NAS with a `gdrive` remote, scope `drive.file`, OAuth screen "In production" (in "Testing" the token expires in 7 days);
-a dead-man check at healthchecks.io or similar (period 1 day, grace 3 hours) whose ping URL goes in `PING_URL`. That service choice is open decision 4.
+Owner, once: on the owner's own computer run `age-keygen` twice (one pair for the database, one for the signing keys). Only the public `age1...` lines go to the NAS, in two recipient
+files; the two private keys go to the password manager and never to the NAS, Drive or the repo. Install the `age` binary on the NAS (DSM has no package for it). `rclone config` on the NAS with a `gdrive` remote, scope `drive.file`, OAuth screen "In production"
+(in "Testing" the token expires in 7 days). A dead-man check (period 1 day, grace 3 hours) is still open decision 4; the production scripts do not call one.
 
-Then `backup.env` from `infra/backup/backup.env.example`, with the production names, not the staging defaults. Expected container names from compose
+Then `backup.env` from `infra/production/backup/backup.env.example`, with the production names. Expected container names from compose
 project `admin-prod` are `admin-prod-postgres-1` and `admin-prod-admin-api-1` (**unverified**; check `docker ps`). Set `PG_CONTAINER`, `KEYS_CONTAINER`, `RCLONE_REMOTE`
-(for example `gdrive:admin-prod-backup`) and the paths. Schedule it in DSM Task Scheduler at 02:30 as in backup-restore.md.
+(with the colon, for example `gdrive:admin-prod-backup`; without it rclone writes to a local folder and nothing reaches Drive, so the scripts refuse it), `AGE_RECIPIENTS_FILE`, `KEYS_AGE_RECIPIENTS_FILE` and the paths. Schedule it in DSM Task Scheduler at 02:30 as in the README.
 
-Claude, first run and drill (needs the licence from step 7, because the backup refuses empty `operator`, `license`, `signing_key`, `key_set`):
+Claude, first run (on DSM `docker` usually needs root. Two ways, both unconfirmed on DSM and both root-equivalent: a user in the `docker` group, which is equivalent to root, or a NOPASSWD sudoers rule that names the exact script, with the scripts copied to a root-owned folder; never `sudo env ... sh`, because a NOPASSWD rule for `env` is a root shell. The README has the exact sudoers lines. When run as root the scripts ignore `DOCKER`, `AGE` and `RCLONE` from the environment and refuse tools that are not root-owned). The expected key id for the keys test is the one with `"active_until": null` in `GET /v1/keys`, step 3:
 
 ```
-BACKUP_ENV=<path to backup.env> <repo>/infra/backup/backup.sh; echo "exit: $?"
-umask 077; read -rs k; printf '%s\n' "$k" > /tmp/id.txt; unset k      # owner pastes the age secret line
-AGE_IDENTITY=/tmp/id.txt BACKUP_ENV=<path to backup.env> <repo>/infra/backup/restore-drill.sh; echo "exit: $?"
-shred -u /tmp/id.txt 2>/dev/null || rm -f /tmp/id.txt
+BACKUP_ENV=<path to backup.env> sh <repo>/infra/production/backup/backup.sh; echo "exit: $?"
 ```
 
-Expected: `BACKUP OK`, exit `0`, a `daily/` folder on Drive with three `.age` files (database, keys, manifest). Then `DRILL OK` and the printed duration, which is the real recovery
-time; write it down. The drill restores into `admin_panel_restorecheck` only and never touches the live database.
+The restore tests need the owner's private keys. They are never given to Claude, never typed in chat and never stored as a file on the NAS. The owner runs both from the owner's own computer,
+and the key goes over ssh into stdin (`AGE_IDENTITY=-`, the only form the scripts accept; a file path is refused). Over `sudo` see the README (pinned sudoers rule, `env_keep` for `AGE_IDENTITY`; unconfirmed on DSM). The README shows the exact commands:
 
-The drill does not prove the API issues licences from restored data. Do plan section 7, "Restore drill", steps 5 and 6 once (a throwaway API on the restored data, `GET /v1/keys` equal to the live one, login with TOTP).
+```
+ssh <nas> 'AGE_IDENTITY=- BACKUP_ENV=<path to backup.env> sh <repo>/infra/production/backup/restore-test.sh' < database-identity.txt
+ssh <nas> 'AGE_IDENTITY=- EXPECTED_KEY_ID=<active key_id> BACKUP_ENV=<path to backup.env> sh <repo>/infra/production/backup/restore-test-keys.sh' < keys-identity.txt
+```
 
-Rollback: nothing live changes. If the backup fails, fix and rerun; the dead-man ping stays silent and the monitor raises the alarm after the grace period. Never leave the age
-identity on the NAS. Run the backup again after every rotation.
+Expected: `BACKUP OK`, exit `0`, `daily/` on Drive with the database `.dump.age` and `.sha256`, and `keys/daily/` with the keys `.tar.age` and `.sha256`. Then `RESTORE TEST OK`
+with a table of row counts, and `KEYS RESTORE TEST OK`. Time the database test; that is the real recovery time. It restores into `<PG_DB>_restoretest` only and never touches the live database.
+
+The tests do not prove the API issues licences from restored data. Do plan section 7, "Restore drill", steps 3 and 4 once (owner only) (a throwaway API on the restored data, `GET /v1/keys` equal to the live one, login with TOTP).
+
+Rollback: nothing live changes. If the backup fails, fix and rerun; a failed run exits non-zero and sends a Telegram message only if the token is set. Never put a private age key on the NAS or on Drive.
+Run the backup again after every rotation.
 
 ## Final checklist
 
@@ -335,7 +342,8 @@ Date and initial each line.
 - [ ] Trial installation activated; signed licence check returns the active `key_id`.
 - [ ] Hotel hub live after PR #45, holds the bare pinned set and its own `hosted_service` token; a signed check verified.
 - [ ] Telegram stale and recovery messages received.
-- [ ] `BACKUP OK` after the latest rotation; `DRILL OK`; recovery time recorded; ping service green.
+- [ ] The backup failure alarm reached Telegram (one deliberate failing run, for example a wrong PG_CONTAINER in a copy of ackup.env; Pi-hole may block pi.telegram.org). A night when the backup does not start at all raises no alarm: see the dead-man check in step 10 (open decision 4).
+- [ ] `BACKUP OK` after the latest rotation; `RESTORE TEST OK` and `KEYS RESTORE TEST OK`; recovery time recorded.
 - [ ] Audit `operator.login` shows the owner's real public address.
 - [ ] HSTS raised from 3600 to 31536000 after seven quiet days.
 - [ ] Release note recorded (date, sha, who) in `/volume1/docker/admin-prod/releases.log` (plan, section 10).
@@ -362,7 +370,7 @@ Date and initial each line.
 
 - Cloudflare dashboard menu names, the regular expression in the tunnel path field, and the Access Bypass form.
 - The production image build (no `Dockerfile`), and that `user: 1000:1000` can write the `keys` volume and that the subnet `172.30.98.0/24` is free.
-- Production container names for the backup scripts, and that the DSM busybox runs them (backup-restore.md says the same).
+- Production container names for the backup scripts, and that the DSM busybox, the `age` binary (not in DSM, must be installed), `rclone` and `curl` run them (the README in `infra/production/backup/` says the same).
 - That Cloudflare appends the visitor address to `X-Forwarded-For` (plan, section 14); step 2 checks it.
 - Whether the POS gateway accepts the signed envelope; the bare form is recommended everywhere.
 - That POS and hotel gateways walk the chain with `?since=` and trust the Cloudflare certificate authority.

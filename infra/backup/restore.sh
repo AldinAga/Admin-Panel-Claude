@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# STAGING ONLY (age, staging container names). Production uses infra/production/backup/ (restore-test.sh).
 # Fetches the newest complete backup set (db + keys + manifest), decrypts it and loads the dump into a
 # NEW scratch database whose name ends in _restorecheck. Any other name is refused before anything is
 # dropped, so this script cannot touch the live database or anyone else's. Restoring over live data

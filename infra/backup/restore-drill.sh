@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# STAGING ONLY (age, staging container names). Production uses infra/production/backup/ (restore-test.sh, restore-test-keys.sh).
 # Restore drill: newest off-site backup -> scratch database -> checks -> clean up.
 # Prints "DRILL OK" and exits 0, or "DRILL FAILED" and exits 1 (every failed check is listed first).
 # The live database is not read at all: the restored copy is compared with the manifest written at
