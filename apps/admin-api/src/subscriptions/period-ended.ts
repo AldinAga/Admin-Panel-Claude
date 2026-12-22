@@ -24,7 +24,11 @@ export const periodEnded = periodEndedExpr(sql`now()`, ...cols);
 // period must end MORE than 1 ms after the clock. The licence issuer works on millisecond Dates and
 // treats `period_end <= issued_at` as already expired, so a period ending within the same millisecond
 // (or a microsecond-level tie that Date truncation turns into one) would yield valid_until == issued_at.
-// With this margin issued_at (the clock, truncated down) is strictly before valid_until, whichever way
-// the driver rounds the period end to a Date. cancel_at keeps the sweep's `<=`. NULL period end counts as ended.
+// With this margin the period end can never be the reason for valid_until == issued_at: the clock
+// (truncated down) is strictly before the period end, whichever way the driver rounds it to a Date.
+// It does not cover the issuer's other ways to get there (license-issuer.ts): `at` raised to the signer's
+// active_from (a key activated after the check instant, application clock against database clock),
+// lease_days = 0 (valid_until = at), and the grace clamp when grace_days reaches the maximum licence span.
+// cancel_at keeps the sweep's `<=`. NULL period end counts as ended.
 export const activationLapsedExpr = (clock: SQL, periodEnd: AnyColumn | SQL, cancelAt: AnyColumn | SQL) =>
   sql<boolean>`(coalesce(${periodEnd} < ${clock} + interval '1 millisecond', true) OR coalesce(${cancelAt} <= ${clock}, false))`;
