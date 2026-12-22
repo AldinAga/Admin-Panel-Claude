@@ -35,6 +35,9 @@ export interface LicenseSummary {
   issuedAt: string;
   validUntil: string;
   keyId: string;
+  // Hourly re-signs (same rights, new issued_at) after this revision, and the newest signature among them.
+  resigned: number;
+  lastSignedAt: string;
   subscriptionStatus: unknown;
   modules: unknown;
   limits: unknown;
@@ -155,13 +158,38 @@ export class InstallationsReadService {
     if (!UUID.test(id)) throw notFound();
     const [row] = await this.select().where(eq(schema.installation.id, id));
     if (!row) throw notFound();
-    const l = schema.license;
-    const licenses = await this.db
-      .select({ revision: l.revision, issuedAt: l.issuedAt, validUntil: l.validUntil, keyId: l.keyId, payload: l.payload })
-      .from(l)
-      .where(eq(l.installationId, id))
-      .orderBy(desc(l.revision))
-      .limit(DETAIL_LICENSES);
+    // Rights changes only: a revision that differs from the previous one in modules, limits, status,
+    // expiry_mode, valid_until, grace_until or signing key (a rotation is a change, not a re-sign; the first
+    // one always counts). Reads all revisions of this one installation (indexed by installation_id); a bound is a
+    // recorded follow-up (retention of old hourly re-signs). Hourly re-signs (same rights, new issued_at)
+    // are folded into the change they follow: `resigned` counts them, `lastSignedAt` is the newest signature.
+    // So 50 entries are 50 real changes, however many hourly rows lie between them.
+    const licenses = (
+      await this.db.execute<{ revision: number; issued_at: string; valid_until: string; key_id: string; payload: unknown; resigned: number; last_signed_at: string }>(sql`
+        WITH x AS (
+          SELECT revision, issued_at, valid_until, key_id, payload, lag(payload) OVER w AS pp, lag(key_id) OVER w AS pk
+          FROM license WHERE installation_id = ${id}
+          WINDOW w AS (ORDER BY revision)
+        ), y AS (
+          SELECT *, (pp IS NULL
+            OR key_id IS DISTINCT FROM pk
+            OR payload->'expiry_mode' IS DISTINCT FROM pp->'expiry_mode'
+            OR payload->'modules' IS DISTINCT FROM pp->'modules'
+            OR payload->'limits' IS DISTINCT FROM pp->'limits'
+            OR payload->'subscription_status' IS DISTINCT FROM pp->'subscription_status'
+            OR payload->'valid_until' IS DISTINCT FROM pp->'valid_until'
+            OR payload->'grace_until' IS DISTINCT FROM pp->'grace_until') AS chg
+          FROM x
+        ), z AS (
+          SELECT *, sum(chg::int) OVER (ORDER BY revision) AS grp FROM y
+        )
+        SELECT h.revision, h.issued_at::text AS issued_at, h.valid_until::text AS valid_until, h.key_id, h.payload,
+               (g.n - 1)::int AS resigned, g.last_issued::text AS last_signed_at
+        FROM z h JOIN (SELECT grp, count(*) AS n, max(issued_at) AS last_issued FROM z GROUP BY grp) g ON g.grp = h.grp
+        WHERE h.chg
+        ORDER BY h.revision DESC
+        LIMIT ${DETAIL_LICENSES}`)
+    ).rows;
     const [{ active }] = (
       await this.db.execute<{ active: boolean }>(
         sql`SELECT EXISTS (SELECT 1 FROM activation_code WHERE installation_id = ${id} AND used_at IS NULL AND expires_at > now()) AS active`,
@@ -174,9 +202,11 @@ export class InstallationsReadService {
         const p = x.payload as Record<string, unknown>;
         return {
           revision: x.revision,
-          issuedAt: x.issuedAt.toISOString(),
-          validUntil: x.validUntil.toISOString(),
-          keyId: x.keyId,
+          issuedAt: new Date(x.issued_at).toISOString(),
+          validUntil: new Date(x.valid_until).toISOString(),
+          keyId: x.key_id,
+          resigned: x.resigned,
+          lastSignedAt: new Date(x.last_signed_at).toISOString(),
           subscriptionStatus: p.subscription_status ?? null,
           modules: p.modules ?? [],
           limits: p.limits ?? {},

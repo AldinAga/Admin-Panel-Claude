@@ -153,7 +153,14 @@ function InstallationBody({ detail }: { detail: InstallationDetail }) {
                 {licenses.map((l) => (
                   <tr key={l.revision}>
                     <td className="font-medium">{l.revision}</td>
-                    <td>{formatDateTime(l.issuedAt)}</td>
+                    <td>
+                      {formatDateTime(l.issuedAt)}
+                      {l.resigned ? (
+                        <span className="block text-xs text-soft">
+                          ponovo potpisano {l.resigned}×, poslednji put {l.lastSignedAt ? formatDateTime(l.lastSignedAt) : '—'}
+                        </span>
+                      ) : null}
+                    </td>
                     <td>{formatDateTime(l.validUntil)}</td>
                     <td>{l.keyId}</td>
                     <td>{asStatus(l.subscriptionStatus)}</td>

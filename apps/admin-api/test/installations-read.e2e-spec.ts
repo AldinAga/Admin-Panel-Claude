@@ -209,6 +209,8 @@ describe('GET /admin/v1/installations (e2e)', () => {
         issuedAt: expect.any(String),
         validUntil: expect.any(String),
         keyId: expect.any(String),
+        resigned: 0,
+        lastSignedAt: expect.any(String),
         subscriptionStatus: 'active',
         modules: expect.arrayContaining(['pos', 'kds']),
         limits: expect.objectContaining({ sms: expect.anything() }),
@@ -229,6 +231,87 @@ describe('GET /admin/v1/installations (e2e)', () => {
       const res = await http().get(`/admin/v1/installations/${a.installationId}`).set(H).expect(200);
       expect(res.body.licenses).toHaveLength(50);
       expect(res.body.licenses[0].revision).toBe(52);
+    });
+
+    // Hourly re-signs (same rights and term, new issued_at) are counted, not listed: 55 of them between two real
+    // changes must not push the older change out of the 50-entry list.
+    it('lists rights changes only; hourly re-signs are folded into a counter', async () => {
+      const a = await activatedInstallation(db, keys); // revision 1
+      const [first] = await db.select().from(schema.license).where(eq(schema.license.installationId, a.installationId));
+      for (let n = 0; n < 55; n++) await db.transaction((tx) => issueLicense(tx, a.installationId, keys, new Date(), false, first.validUntil));
+      await db.transaction((tx) => issueLicense(tx, a.installationId, keys, new Date())); // a real renewal: longer valid_until
+      const res = await http().get(`/admin/v1/installations/${a.installationId}`).set(H).expect(200);
+      expect(res.body.latestRevision).toBe(57);
+      expect(res.body.licenses.map((l: { revision: number }) => l.revision)).toEqual([57, 1]);
+      expect(res.body.licenses.map((l: { resigned: number }) => l.resigned)).toEqual([0, 55]);
+      const rows = await db.select().from(schema.license).where(eq(schema.license.installationId, a.installationId)).orderBy(schema.license.revision);
+      expect(res.body.licenses[1].issuedAt).toBe(rows[0].issuedAt.toISOString());
+      expect(res.body.licenses[1].lastSignedAt).toBe(rows[55].issuedAt.toISOString());
+    });
+
+    it('a changed status or module list is a change even without a new valid_until', async () => {
+      const a = await activatedInstallation(db, keys);
+      const [first] = await db.select().from(schema.license).where(eq(schema.license.installationId, a.installationId));
+      await db.update(schema.subscription).set({ status: 'past_due' }).where(eq(schema.subscription.id, a.subscriptionId));
+      await db.transaction((tx) => issueLicense(tx, a.installationId, keys, new Date(), false, first.validUntil));
+      const res = await http().get(`/admin/v1/installations/${a.installationId}`).set(H).expect(200);
+      expect(res.body.licenses.map((l: { revision: number }) => l.revision)).toEqual([2, 1]);
+    });
+
+    // One case per compared field: revision 2 differs from revision 1 in that field ALONE (it is a copy of
+    // revision 1 with a later issued_at), so each must count as a change by itself. Mutation: dropping the field
+    // from the comparison in installations-read.service.ts folds revision 2 into a re-sign and its case fails.
+    describe('each field alone is a rights change; only issued_at is a re-sign', () => {
+      type P = Record<string, unknown>;
+      const second = async (mutate: (p: P) => void, keyId?: string) => {
+        const a = await activatedInstallation(db, keys);
+        const [first] = await db.select().from(schema.license).where(eq(schema.license.installationId, a.installationId));
+        const payload = JSON.parse(JSON.stringify(first.payload)) as P;
+        const issuedAt = new Date(first.issuedAt.getTime() + 3_600_000);
+        payload.revision = 2;
+        payload.issued_at = issuedAt.toISOString();
+        mutate(payload);
+        await db.insert(schema.license).values({
+          id: randomUUID(), installationId: a.installationId, revision: 2, payload, envelope: first.envelope,
+          keyId: keyId ?? first.keyId, issuedAt, validUntil: new Date(payload.valid_until as string),
+        });
+        const res = await http().get(`/admin/v1/installations/${a.installationId}`).set(H).expect(200);
+        return { res, first, payload };
+      };
+      const revisions = (res: request.Response) => res.body.licenses.map((l: { revision: number }) => l.revision);
+      const day = (iso: unknown, n: number) => new Date(Date.parse(iso as string) + n * 86_400_000).toISOString();
+
+      it.each<[string, (p: P) => void]>([
+        ['modules', (p) => { p.modules = [...(p.modules as string[]), 'extra']; }],
+        ['limits', (p) => { p.limits = { ...(p.limits as object), sms: 999_999 }; }],
+        ['subscription_status', (p) => { p.subscription_status = 'past_due'; }],
+        ['valid_until', (p) => { p.valid_until = day(p.valid_until, 1); }],
+        ['grace_until', (p) => { p.grace_until = day(p.grace_until, 1); }],
+        ['expiry_mode', (p) => { p.expiry_mode = p.expiry_mode === 'safe_mode' ? 'hard_lock' : 'safe_mode'; }],
+      ])('%s', async (_name, mutate) => {
+        const { res, payload } = await second(mutate);
+        expect(revisions(res)).toEqual([2, 1]);
+        expect(res.body.licenses.map((l: { resigned: number }) => l.resigned)).toEqual([0, 0]);
+        expect(res.body.licenses[0].expiryMode).toBe(payload.expiry_mode);
+      });
+
+      it('key_id (a rotation) is a change, and the new key is shown', async () => {
+        const a = await activatedInstallation(db, keys);
+        const [first] = await db.select().from(schema.license).where(eq(schema.license.installationId, a.installationId));
+        await keys.rotate(SYSTEM_ACTOR);
+        await db.transaction((tx) => issueLicense(tx, a.installationId, keys, new Date(), false, first.validUntil));
+        const [, again] = await db.select().from(schema.license).where(eq(schema.license.installationId, a.installationId)).orderBy(schema.license.revision);
+        expect(again.keyId).not.toBe(first.keyId);
+        const res = await http().get(`/admin/v1/installations/${a.installationId}`).set(H).expect(200);
+        expect(revisions(res)).toEqual([2, 1]);
+        expect(res.body.licenses[0].keyId).toBe(again.keyId);
+      });
+
+      it('negative: only issued_at differs, so it is a re-sign (one entry, resigned 1)', async () => {
+        const { res } = await second(() => undefined);
+        expect(revisions(res)).toEqual([1]);
+        expect(res.body.licenses[0].resigned).toBe(1);
+      });
     });
 
     it('activationCodeActive is true only for an unused, unexpired code, and the code itself is never returned', async () => {
