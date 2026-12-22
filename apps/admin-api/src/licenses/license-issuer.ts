@@ -53,6 +53,8 @@ export async function issueLicense(
   keys: SignerSource,
   now?: Date,
   skipIfCopy = false,
+  // valid_until is never later than this (a freshness re-sign keeps the previous term). grace_until follows it.
+  notLaterThan?: Date,
 ): Promise<{ revision: number; envelope: LicenseEnvelope }> {
   await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(${KEY_ROTATION_LOCK})`);
   // NO KEY UPDATE: issuances for one installation queue behind each other (so
@@ -99,6 +101,7 @@ export async function issueLicense(
     );
     validUntil = clamped;
   }
+  if (notLaterThan && notLaterThan.getTime() < validUntil.getTime()) validUntil = notLaterThan;
   const graceUntil = new Date(validUntil.getTime() + graceMs);
 
   // A licence for a subscription that is already over (suspended, cancelled, or

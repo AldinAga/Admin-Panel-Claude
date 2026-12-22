@@ -5,7 +5,7 @@ import { DomainError } from '../common/errors';
 import { DB, Db, Tx, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
 import { KEY_ROTATION_LOCK, KeysService } from '../keys/keys.service';
-import { issueLicense } from '../licenses/license-issuer';
+import { issueLicense, MAX_LICENSE_SPAN_MS } from '../licenses/license-issuer';
 import { parseMetricTypes, type MetricType } from '../products/manifest';
 import { TargetResolver } from '../releases/target-resolver';
 import type { TargetView } from '../releases/releases.service';
@@ -20,6 +20,8 @@ const LAPSED_STATUSES = ['suspended', 'cancelled'];
 // Largest step a heartbeat seq may take above the stored one (poisoning guard, docs/installation-api.md).
 const MAX_SEQ_JUMP = 1_000_000;
 const REFRESH_RETRY_MS = 60_000;
+// A GET /v1/license re-signs a licence older than this (same term, new issued_at). Exported for specs.
+export const LICENSE_FRESHNESS_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 const REPEAT_WINDOW_MS = 5 * 60_000;
 const MAX_FAILED_TRACKED = 10_000;
@@ -70,6 +72,9 @@ export class InstallationApiService {
     return row as { revision: number; envelope: LicenseEnvelope; issuedAt: Date; validUntil: Date } | undefined;
   }
 
+  // Also due (keepTerm): a licence older than LICENSE_FRESHNESS_MS is re-signed with a new issued_at and the
+  // same valid_until (see below); statusOnly (the heartbeat) never does this.
+  //
   // Is a fresh lease due? Yes when the subscription still earns one, the
   // current licence has less than half of ITS OWN span left (or has run out), AND a new
   // licence could actually run longer: a licence already stopping at the end of
@@ -83,12 +88,13 @@ export class InstallationApiService {
   // the issued payload copies the status. A stored suspended/cancelled licence of a
   // hard_lock product that still lists modules (signed before F3) is stale too; the
   // re-issue lists none. statusOnly (the heartbeat) skips the lease check.
-  private async refreshDue(exec: Reader, installationId: string, current: { envelope: LicenseEnvelope; issuedAt: Date; validUntil: Date }, now: Date, statusOnly = false): Promise<{ reason: 'status' | 'lease'; subStatus: string; locks: boolean } | null> {
+  private async refreshDue(exec: Reader, installationId: string, current: { envelope: LicenseEnvelope; issuedAt: Date; validUntil: Date }, now: Date, statusOnly = false): Promise<{ reason: 'status' | 'lease'; subStatus: string; locks: boolean; keepTerm: boolean } | null> {
     const [row] = await exec
       .select({
         status: schema.subscription.status,
         periodEnd: schema.subscription.currentPeriodEnd,
         expiryMode: schema.product.defaultExpiryMode,
+        leaseDays: schema.product.leaseDays,
         graceDays: schema.product.graceDays,
       })
       .from(schema.installation)
@@ -103,16 +109,22 @@ export class InstallationApiService {
     const locks =
       LAPSED_STATUSES.includes(row.status) ||
       (row.expiryMode !== 'safe_mode' && row.periodEnd.getTime() + row.graceDays * DAY_MS < now.getTime());
-    const status = (reason: 'status' | 'lease') => ({ reason, subStatus: row.status, locks });
+    const status = (reason: 'status' | 'lease') => ({ reason, subStatus: row.status, locks, keepTerm: false });
     if (row.status !== stored.subscription_status) return status('status');
     if (LAPSED_STATUSES.includes(row.status)) return row.expiryMode !== 'safe_mode' && (stored.modules ?? []).length > 0 ? status('status') : null;
     if (statusOnly || !REFRESHABLE_STATUSES.includes(row.status)) return null;
     const { issuedAt, validUntil } = current;
-    if (validUntil.getTime() >= row.periodEnd.getTime()) return null;
-    // The licence's own span, not the product's lease_days: the issuer shortens
-    // a lease to fit the 90-day span, and half of a lease longer than the licence
-    // itself would put every call below the threshold, minting a revision per GET.
-    return validUntil.getTime() - now.getTime() < (validUntil.getTime() - issuedAt.getTime()) / 2 ? status('lease') : null;
+    // The longest lease the issuer can grant this product (it shortens a lease to fit the 90-day span), not
+    // the product's raw lease_days: half of a lease longer than the licence itself would put every call
+    // below the threshold, minting a revision per GET. Not the stored licence's own span either: the
+    // hourly re-sign below shrinks it (same valid_until, later issued_at) and would postpone the renewal.
+    const span = Math.min(row.leaseDays * DAY_MS, MAX_LICENSE_SPAN_MS - row.graceDays * DAY_MS);
+    if (validUntil.getTime() < row.periodEnd.getTime() && validUntil.getTime() - now.getTime() < span / 2) return status('lease');
+    // Fresh issued_at: a client whose clock ran ahead can only recover (acceptTrustedTime) from a licence
+    // signed recently. Same rights: the issuer keeps valid_until (and so grace_until) where it was. Not for
+    // a licence that locks: its rights are decided by the clock and the verifier, nothing to re-sign.
+    if (!locks && now.getTime() - issuedAt.getTime() >= LICENSE_FRESHNESS_MS) return { ...status('lease'), keepTerm: true };
+    return null;
   }
 
   async currentLicense(installation: InstallationRow): Promise<CurrentLicense> {
@@ -179,9 +191,10 @@ export class InstallationApiService {
       .where(eq(schema.installation.id, installationId))
       .for('no key update');
     const latest = (await this.latest(tx, installationId)) ?? seen;
-    if (!(await this.refreshDue(tx, installationId, latest, new Date(), statusOnly))) return latest;
-    // (a reason is returned; only its presence matters under the lock)
-    const issued = await issueLicense(tx, installationId, this.keys);
+    const due = await this.refreshDue(tx, installationId, latest, new Date(), statusOnly);
+    if (!due) return latest;
+    // A freshness re-sign never moves the term later than the revision it replaces.
+    const issued = await issueLicense(tx, installationId, this.keys, undefined, false, due.keepTerm ? latest.validUntil : undefined);
     return { revision: issued.revision, envelope: issued.envelope, issuedAt: new Date(issued.envelope.payload.issued_at), validUntil: new Date(issued.envelope.payload.valid_until) };
   }
 
