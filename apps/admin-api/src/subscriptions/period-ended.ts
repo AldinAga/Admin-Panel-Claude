@@ -19,7 +19,6 @@ const cols = [schema.subscription.currentPeriodEnd, schema.subscription.cancelAt
 // now() is the transaction START: right for a check made at the top of a short transaction.
 export const periodEnded = periodEndedExpr(sql`now()`, ...cols);
 
-// clock_timestamp() is the wall clock at evaluation. For a check that runs after a
-// possibly long wait inside the transaction (activate() queues behind the exclusive
-// key-rotation lock), where now() would still show the moment the transaction began.
-export const periodEndedLive = periodEndedExpr(sql`clock_timestamp()`, ...cols);
+// For a check after a possibly long wait inside the transaction (activate() queues behind the
+// exclusive key-rotation lock), where now() would still show the moment the transaction began,
+// call periodEndedExpr with a clock read once at evaluation (see installations.service.ts activate()).

@@ -12,7 +12,7 @@ import { Actor } from '../operators/operators.service';
 import { INSTALLATIONS_LIMIT } from '../plans/entitlements';
 import { enqueueOutbox } from '../licenses/outbox';
 import { storedSubscriptionRights } from '../plans/subscription-rights';
-import { periodEnded, periodEndedLive } from '../subscriptions/period-ended';
+import { periodEnded, periodEndedExpr } from '../subscriptions/period-ended';
 import { CODE_TTL_MS, hashCode, newActivationCode, parsePublicKey } from './activation-code';
 
 export const KINDS = ['on_prem', 'hosted'] as const;
@@ -215,14 +215,22 @@ export class InstallationsService {
       // of slipping between this check and the licence below. The throw rolls
       // the claim back, so the code is not burned and works once the
       // subscription is live again.
-      const [owner] = await tx
-        // clock_timestamp(), not now(): the transaction began before the wait for the
-        // rotation lock above, so now() could still be inside a period that has ended since.
-        .select({ status: schema.subscription.status, lapsed: periodEndedLive, checkedAtMs: sql<number>`(extract(epoch from clock_timestamp()) * 1000)::float8` })
-        .from(schema.installation)
-        .innerJoin(schema.subscription, eq(schema.subscription.id, schema.installation.subscriptionId))
-        .where(eq(schema.installation.id, installationId))
-        .for('share', { of: schema.subscription });
+      // clock_timestamp(), not now(): the transaction began before the wait for the rotation lock
+      // above, so now() could still be inside a period that has ended since. It is read ONCE (a
+      // MATERIALIZED CTE) and both the period check and the licence's issue instant come from that
+      // single value; two separate clock_timestamp() calls would leave a microsecond gap between them.
+      const {
+        rows: [owner],
+      } = await tx.execute<{ status: string; lapsed: boolean; checked_at_ms: number }>(sql`
+        WITH c AS MATERIALIZED (SELECT clock_timestamp() AS t)
+        SELECT s.status,
+               ${periodEndedExpr(sql`c.t`, sql`s.current_period_end`, sql`s.cancel_at`)} AS lapsed,
+               (extract(epoch from c.t) * 1000)::float8 AS checked_at_ms
+        FROM installation i
+        JOIN subscription s ON s.id = i.subscription_id
+        CROSS JOIN c
+        WHERE i.id = ${installationId}
+        FOR SHARE OF s`);
       if (!owner || !LIVE_STATUSES.includes(owner.status)) {
         throw new DomainError(
           'subscription_not_live',
@@ -250,10 +258,12 @@ export class InstallationsService {
         throw new DomainError('installation_not_pending', 'Instalacija nije u stanju čekanja i ne može se aktivirati.', 409);
       }
 
-      // Issued at the instant the period was checked, not a later one: otherwise the period could end
-      // between the check and the licence, and the licence would be issued already expired (the
-      // issuer only warns). The instant is the database clock, the same one the check read.
-      const { revision, envelope } = await issueLicense(tx, installationId, this.keys, new Date(owner.checkedAtMs));
+      // Issued at the instant the period was checked (the very value the check compared against), not a
+      // later one: otherwise the period could end between the check and the licence, and the licence
+      // would be issued already expired (the issuer only warns). The subscription row is held FOR SHARE,
+      // so its dates cannot change meanwhile; only the clock moves. Date keeps milliseconds, so the
+      // instant is truncated down: issued_at is never later than the checked instant.
+      const { revision, envelope } = await issueLicense(tx, installationId, this.keys, new Date(owner.checked_at_ms));
       const keySet = await this.keys.latestKeySet(tx);
       await this.audit.record(tx, {
         actorType: 'system',
