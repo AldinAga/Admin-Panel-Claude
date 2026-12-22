@@ -1,6 +1,6 @@
 # Pitanja za računovođu
 
-Deset pitanja za razgovor sa računovođom (pitanja 9 i 10 dolaze od hotelskog sistema). Pod „Šta sistem radi do odgovora“ stoji današnje ponašanje (iz `docs/billing.md` i `docs/credit-notes.md`). Ništa ovde nije pravni savet, sve su pitanja.
+Jedanaest pitanja za razgovor sa računovođom (pitanja 9 do 11 dolaze od hotelskog sistema). Pod „Šta sistem radi do odgovora“ stoji današnje ponašanje (iz `docs/billing.md` i `docs/credit-notes.md`). Ništa ovde nije pravni savet, sve su pitanja.
 
 ## 1. Gotovinske uplate u evrima
 **Pitanje:** Smemo li da evidentiramo gotovinu primljenu u evrima, i po kom kursu i za koji datum se preračunava u dinare?
@@ -60,4 +60,10 @@ Deset pitanja za razgovor sa računovođom (pitanja 9 i 10 dolaze od hotelskog s
 **Pitanje:** Kako se avans iskazuje i zatvara na konačnom računu (više avansa uz jedan referentni broj, razlika kad je avans veći od računa)? Ide li boravišna taksa kao posebna stavka sa sopstvenom oznakom ili van računa? Koje PDV stope i oznake važe za smeštaj, doručak i pansion?
 **Zašto pitamo:** Od toga zavisi kako se pišu konačni račun i storno.
 **Šta sistem radi do odgovora:** Uplata se evidentira i avansni račun ide u red; konačni račun sa avansima i taksa se ne pišu; stopa bez oznake znači da se fiskalni račun ne izdaje.
+**Odgovor:**
+
+## 11. Hotel: razlika PDV-a u izveštaju i storno neparnog iznosa
+**Pitanje:** Sme li izveštaj PDV-a da se razlikuje do 1 minor (para) po grupi od zbira izdatih dokumenata, i kako se zaokružuje PDV na storno neparnog iznosa (npr. -3 minor pri 20%, tačno -0,5)?
+**Zašto pitamo:** Dokument zaokružuje PDV jednom po stopi na zbiru svojih linija, a izveštaj po grupi (dan, jedinica, vrsta, stopa), pa se zbirovi mogu razlikovati za 1 minor. Storno dodatno zavisi od pravila zaokruživanja negativnog polovinskog iznosa.
+**Šta sistem radi do odgovora:** Izveštaj prikazuje PDV po grupi i dozvoljava razliku do 1 minor prema zbiru izdatih dokumenata; kad hotelski fiskalni dokumenti postanu izvor, PDV se računa po dokumentu. Storno neparnog iznosa deli se kao ogledalo apsolutne vrednosti (zaokruživanje od nule).
 **Odgovor:**
