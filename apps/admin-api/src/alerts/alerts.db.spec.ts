@@ -52,6 +52,21 @@ describe('alerts (real Postgres)', () => {
     expect(rows[0].stale_hours).toBe(50);
   });
 
+  it('without a heartbeat the first licence is the reference, not creation: old install with a fresh licence is fine, stale once the licence is old', async () => {
+    await db.execute(sql`INSERT INTO signing_key (key_id, public_key, active_from) VALUES ('k1', 'x', now()) ON CONFLICT DO NOTHING`);
+    const issue = async (id: string, hoursAgo: number) => {
+      await db.execute(sql`INSERT INTO license (installation_id, revision, payload, envelope, key_id, issued_at, valid_until)
+        VALUES (${id}, 1, '{}'::jsonb, '{}'::jsonb, 'k1', now() - ${hoursAgo} * interval '1 hour', now() + interval '30 days')`);
+    };
+    const fresh = await installation({ beatMinutesAgo: null, createdMinutesAgo: 400 * 60 });
+    await issue(fresh, 47);
+    const old = await installation({ beatMinutesAgo: null, createdMinutesAgo: 400 * 60 });
+    await issue(old, 50);
+    const rows = await findStaleInstallations(db, 48);
+    expect(rows.map((r) => r.id)).toEqual([old]);
+    expect(rows[0].stale_hours).toBe(50);
+  });
+
   it('ignores revoked and hosted installations', async () => {
     await installation({ beatMinutesAgo: 100 * 60, status: 'revoked' });
     await installation({ beatMinutesAgo: 100 * 60, kind: 'hosted' });
