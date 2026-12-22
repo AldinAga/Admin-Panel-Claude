@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger, Module, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { safeErrorText } from '../common/errors';
 import { DB, Db, DatabaseModule } from '../db/database.module';
-import { createAlertChannel, parseAlertConfig } from './alert-config';
+import { alertChannelFromEnv, createAlertChannel, parseAlertConfig } from './alert-config';
 import { PgAlertStore } from './alert-store';
 import type { AlertChannel } from './telegram';
 import { findStaleInstallations, findStuckOutboxEvents, readWorkerAge, sweepStaleLicenseAlerts, sweepStuckOutboxAlerts, sweepWorkerHeartbeatAlert, warnIfDisabled } from './alerts';
@@ -48,7 +48,7 @@ export class WorkerAlertRunner implements OnModuleInit, OnModuleDestroy {
   constructor(@Inject(DB) private readonly db: Db) {}
 
   onModuleInit(): void {
-    const channel = createAlertChannel(parseAlertConfig(process.env));
+    const channel = alertChannelFromEnv(process.env);
     warnIfDisabled(channel);
     if (!channel.enabled) return;
     this.timer = setInterval(() => void this.tick(), WORKER_ALERT_EVERY_MS);

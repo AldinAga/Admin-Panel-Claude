@@ -5,11 +5,10 @@ import { DB, Db, DatabaseModule, withTransaction } from '../db/database.module';
 import { OperatorAuthGuard, OperatorRequest } from '../operators/operator-auth.guard';
 import { OperatorsModule } from '../operators/operators.module';
 import { RequirePermission } from '../operators/permissions';
-import { createAlertChannel, parseAlertConfig } from './alert-config';
+import { alertChannelFromEnv } from './alert-config';
 import { AlertChannel, AlertDeliveryError } from './telegram';
 
 export const ALERT_CHANNEL = 'ALERT_CHANNEL';
-export const alertChannelFromEnv = (env: NodeJS.ProcessEnv): AlertChannel => createAlertChannel(parseAlertConfig(env));
 // Per process, like the other in-memory limits (one API replica only).
 export const TEST_ALERT_COOLDOWN_MS = 60_000;
 
