@@ -168,12 +168,26 @@ Returns the installation's latest licence envelope (`format`, `key_id`, `payload
 It never returns another installation's licence.
 
 - **On-demand renewal.** If the subscription is `trial`, `active` or `past_due`,
-  the licence has less than half of its own span left (`valid_until - now < (valid_until - issued_at) / 2`,
-  or it has already run out) and a new licence would actually run longer (the paid
+  the licence has less than half of a full lease left (`valid_until - now < span / 2`, or it has
+  already run out, where `span` is the longest lease the issuer can grant the product:
+  `min(lease_days, 90 days - grace_days)`) and a new licence would actually run longer (the paid
   period does not end at or before the current `valid_until`), the server first
   issues a new revision and returns that one. Parallel requests produce one new
   revision, not one each. `suspended` and `cancelled` subscriptions never earn a
   renewal by the clock.
+- **Hourly re-sign (fresh `issued_at`).** A licence whose `issued_at` is at least one hour old
+  (`LICENSE_FRESHNESS_MS`, 3 600 000 ms) is re-signed on `GET /v1/license`, so a client whose
+  clock ran ahead can recover through the kit's `acceptTrustedTime` without waiting for a
+  rights change. The new revision has a new `issued_at` and exactly the previous `valid_until`
+  and `grace_until` (the issuer is called with `notLaterThan = previous valid_until`), so it
+  never extends rights; the term only grows through the on-demand renewal above or after the
+  subscription changes. It does not happen for `suspended`/`cancelled` licences that already
+  say so, for a licence that locks (past grace on a product that is not `safe_mode`), or on the
+  heartbeat. It writes no audit event and no outbox event. Parallel requests produce one
+  revision. Each such re-sign is a new row: at most 24 per installation per day (about 8 760 per
+  year, roughly 10 to 20 MB), when the client polls hourly. The admin installation view folds
+  them into a counter on the revision they follow. Retention of old revisions is not
+  implemented yet (proposed: keep the last N).
 - **Status change.** If the subscription's status differs from the one in the stored
   licence (suspended or cancelled after the last issue, or paid again), the server
   issues a new signed revision first, whatever the lease says, and returns it: a
@@ -227,7 +241,9 @@ It never returns another installation's licence.
   `If-None-Match: "<revision>"` to avoid the download: if it equals the current
   revision (after any renewal above) the answer is `304` with no body. A client
   holding revision 3 whose lease is running out therefore receives revision 4
-  rather than `304`. Weak (`W/"3"`) and listed validators are accepted.
+  rather than `304`. Weak (`W/"3"`) and listed validators are accepted. Because of the hourly
+  re-sign, a client that polls more than an hour after the last signature gets a new revision
+  (same rights, new `issued_at`) instead of `304`.
 - `404 license_not_found` if no licence exists yet.
 
 ## POST /v1/heartbeat

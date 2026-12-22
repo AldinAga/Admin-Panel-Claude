@@ -205,6 +205,14 @@ describe('InstallationPage', () => {
     await waitFor(() => expect(patch).toHaveBeenCalledWith('PATCH', JSON.stringify({ channel: 'beta' })));
   });
 
+  it('shows how often a revision was re-signed since it was issued, and nothing for one that was not', async () => {
+    current = detail({ licenses: [{ ...license(5), resigned: 41, lastSignedAt: '2026-10-07T08:00:00.000Z' }, license(3)] });
+    renderWith(<InstallationPage />);
+    const rows = within(await screen.findByRole('table', { name: 'Licence' })).getAllByRole('row').slice(1);
+    expect(within(rows[0]).getByText(/ponovo potpisano 41×/)).toBeInTheDocument();
+    expect(within(rows[1]).queryByText(/ponovo potpisano/)).toBeNull();
+  });
+
   it('says so when an unused activation code exists', async () => {
     current = detail({ status: 'pending', activationCodeActive: true });
     renderWith(<InstallationPage />);

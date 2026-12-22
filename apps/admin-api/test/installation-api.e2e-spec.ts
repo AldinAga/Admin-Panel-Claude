@@ -324,15 +324,43 @@ describe('installation API (e2e)', () => {
         expect(await licensesOf(i.installationId)).toHaveLength(1);
       });
 
-      it('safe_mode past its grace: a re-sign may happen but never with a later term', async () => {
+      // Past the grace the issuer's own value is the period end, which is never later than the stored term,
+      // so the cap cannot matter here; the exact value pins that the re-sign really happened and follows the period.
+      it('safe_mode past its grace: re-signed, and the term follows the period end (earlier, never later)', async () => {
         const i = await aged(2 * 3_600_000, { now: new Date(), expiryMode: 'safe_mode' });
         const [a] = await licensesOf(i.installationId);
-        await db.update(schema.subscription).set({ currentPeriodStart: new Date(Date.now() - 50 * DAY), currentPeriodEnd: new Date(Date.now() - 20 * DAY) }).where(eq(schema.subscription.id, i.subscriptionId));
+        const periodEnd = new Date(Date.now() - 20 * DAY);
+        await db.update(schema.subscription).set({ currentPeriodStart: new Date(Date.now() - 50 * DAY), currentPeriodEnd: periodEnd }).where(eq(schema.subscription.id, i.subscriptionId));
         await getLicense(i).expect(200);
-        for (const r of await licensesOf(i.installationId)) {
-          expect(r.validUntil.getTime()).toBeLessThanOrEqual(a.validUntil.getTime());
-          expect(Date.parse(grace(r))).toBeLessThanOrEqual(Date.parse(grace(a)));
-        }
+        const rows = await licensesOf(i.installationId);
+        expect(rows).toHaveLength(2);
+        expect(rows[1].validUntil.getTime()).toBe(periodEnd.getTime());
+        expect(rows[1].validUntil.getTime()).toBeLessThan(a.validUntil.getTime());
+      });
+
+      // The case where the cap decides: safe_mode, lease-bound, the issuer alone would lease 2 h further.
+      // Mutation: dropping notLaterThan makes valid_until and grace_until 2 h later and this fails.
+      it('safe_mode lease-bound: the re-sign keeps valid_until and grace_until exactly', async () => {
+        const i = await aged(2 * 3_600_000, { now: new Date(), expiryMode: 'safe_mode' });
+        expect((await getLicense(i).expect(200)).body.payload.revision).toBe(2);
+        const [a, b] = await licensesOf(i.installationId);
+        expect(b.validUntil.getTime()).toBe(a.validUntil.getTime());
+        expect(grace(b)).toBe(grace(a));
+      });
+
+      // A re-sign must not freeze the term: when the period is extended afterwards the licence follows it.
+      // Mutation: pinning every re-issue (not only the hourly one) leaves valid_until at the old period end.
+      it('a period extended after a re-sign: the next GET issues valid_until from the new period end', async () => {
+        const i = await aged(2 * 3_600_000, { now: new Date(), periodEndInDays: 5 });
+        await getLicense(i).expect(200); // re-sign, term = old period end (5 d)
+        const [, resigned] = await licensesOf(i.installationId);
+        const newEnd = new Date(Date.now() + 40 * DAY);
+        await db.update(schema.subscription).set({ currentPeriodEnd: newEnd }).where(eq(schema.subscription.id, i.subscriptionId));
+        const res = await getLicense(i).expect(200);
+        expect(res.body.payload.revision).toBe(3);
+        const [, , third] = await licensesOf(i.installationId);
+        expect(third.validUntil.getTime()).toBeGreaterThan(resigned.validUntil.getTime() + 20 * DAY);
+        expect(third.validUntil.getTime()).toBeLessThanOrEqual(newEnd.getTime());
       });
 
       it.each(['suspended', 'cancelled'])('a %s subscription whose licence already says so is not re-signed, however old it is', async (status) => {

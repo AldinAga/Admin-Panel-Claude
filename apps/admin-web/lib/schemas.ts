@@ -261,6 +261,9 @@ export const licenseSummarySchema = z.object({
   issuedAt: z.string(),
   validUntil: z.string(),
   keyId: z.string(),
+  /** Hourly re-signs of this revision (same rights, new issued_at); absent from older API builds. */
+  resigned: z.number().optional(),
+  lastSignedAt: z.string().optional(),
   subscriptionStatus: z.unknown(),
   modules: z.unknown(),
 });

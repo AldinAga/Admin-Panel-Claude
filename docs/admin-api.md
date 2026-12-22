@@ -342,8 +342,11 @@ even with a `subscriptionId` of someone else's (empty list). Errors:
 
 `installation.read`. The list item plus `publicKey`, `activationCodeActive`
 (an unused, unexpired activation code exists; the code itself is never returned)
-and `licenses` (newest 50: `{ revision, issuedAt, validUntil, keyId,
-subscriptionStatus, modules, limits, expiryMode }`). Error: `404 installation_not_found`
+and `licenses` (the newest 50 rights changes, not every revision: a revision that
+differs from the one before in modules, limits, status, `valid_until` or `grace_until`;
+`{ revision, issuedAt, validUntil, keyId, resigned, lastSignedAt,
+subscriptionStatus, modules, limits, expiryMode }`, where `resigned` counts the hourly
+re-signs after that revision and `lastSignedAt` is the newest signature among them). Error: `404 installation_not_found`
 (unknown or malformed id).
 
 ### GET /admin/v1/products/:id/catalogue
