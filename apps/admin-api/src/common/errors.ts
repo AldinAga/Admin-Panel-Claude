@@ -1,5 +1,5 @@
 import { ArgumentsHost, Catch, ExceptionFilter, HttpException, Logger } from '@nestjs/common';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 
 // Business-rule failures carry a machine-readable English `code` and a Serbian
 // `message`; clients branch on the code and show the message.
@@ -30,6 +30,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     res.setHeader('Cache-Control', 'no-store');
 
     if (error instanceof DomainError) {
+      if (error.status < 500) this.logRejection(host, error.status, error.code);
       res.status(error.status).json({ code: error.code, message: error.message });
       return;
     }
@@ -41,11 +42,21 @@ export class AllExceptionsFilter implements ExceptionFilter {
         res.status(status).json({ code: 'internal_error', message: INTERNAL_ERROR_MESSAGE });
         return;
       }
+      // An unknown route is scanner noise; a DomainError 404 (client_not_found) is still logged above.
+      if (status !== 404) this.logRejection(host, status, `http_${status}`);
       res.status(status).json({ code: `http_${status}`, message: error.message });
       return;
     }
     this.logger.error(safeErrorText(error));
     res.status(500).json({ code: 'internal_error', message: INTERNAL_ERROR_MESSAGE });
+  }
+
+  // One WARN line so an operator can see why a caller was refused: method, path
+  // without the query string, status and code. Never the Authorization header,
+  // the body or the message text (they can carry tokens, activation codes, emails).
+  private logRejection(host: ArgumentsHost, status: number, code: string): void {
+    const req = host.switchToHttp().getRequest<Request>();
+    this.logger.warn(`${req.method} ${req.originalUrl.split('?')[0]} ${status} ${code}`);
   }
 }
 

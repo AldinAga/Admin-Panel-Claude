@@ -1,4 +1,4 @@
-import { INestApplication } from '@nestjs/common';
+import { INestApplication, Logger } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -258,6 +258,47 @@ describe('hosted-service API for children (e2e)', () => {
       expect((await requestInstallation(a.productKey, body(a), tb.token).expect(403)).body.code).toBe('forbidden_product');
       await requestInstallation(a.productKey, body(a)).expect(401);
       expect(await db.select().from(schema.installation)).toHaveLength(0);
+    });
+
+    // A refused child used to leave no trace in the log. Each rejection is one WARN line:
+    // method, path without query, status, code - and nothing a caller sent.
+    it('logs each rejection as one WARN line (method, path, status, code) without the token, the body or the query', async () => {
+      const a = await seedSubscription(db, { now: new Date() });
+      const b = await seedSubscription(db, { now: new Date() });
+      const pub = await tokenFor(a.productId, 'product_publisher');
+      const other = await tokenFor(b.productId);
+      const good = await tokenFor(a.productId);
+      const unknown = newServiceToken();
+      const secretEmail = 'tajna.osoba@example.com';
+      const path = `/v1/products/${a.productKey}/installations`;
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const lines = () => warn.mock.calls.map((c) => c.map(String).join(' '));
+      try {
+        const cases: Array<{ token?: string; body: object; query?: string; status: number; code?: string }> = [
+          { token: unknown, body: { ...body(a), email: secretEmail }, query: '?activation=SECRETQUERY', status: 401, code: 'token_invalid' },
+          { token: pub.token, body: body(a), status: 403, code: 'forbidden_role' },
+          { token: other.token, body: body(a), status: 403, code: 'forbidden_product' },
+          { token: good.token, body: body(b, secretEmail), status: 404, code: 'client_not_found' },
+          { token: good.token, body: { clientId: 'x', name: secretEmail }, status: 422 },
+        ];
+        for (const c of cases) {
+          warn.mockClear();
+          const res = await http().post(`${path}${c.query ?? ''}`).set(bearer(c.token!)).send(c.body).expect(c.status);
+          const code = c.code ?? res.body.code;
+          expect(code).toEqual(expect.any(String));
+          expect(lines()).toEqual([`POST ${path} ${c.status} ${code}`]);
+        }
+        // No token at all: still logged, still without anything the caller sent.
+        warn.mockClear();
+        await http().post(path).send(body(a)).expect(401);
+        expect(lines()).toEqual([`POST ${path} 401 token_invalid`]);
+        // An unknown route is scanner noise and stays quiet.
+        warn.mockClear();
+        await http().get('/v1/does-not-exist').expect(404);
+        expect(lines()).toEqual([]);
+      } finally {
+        warn.mockRestore();
+      }
     });
   });
 });
