@@ -488,7 +488,7 @@ describe('installation API (e2e)', () => {
       const memoryOf = (service: InstallationApiService) => (service as unknown as Memory).failedAt;
       // Retires only the signing keys that are active now and gives them back (when no other key became active
       // meanwhile) in `restore`, so the test does not depend on the order of the files or on resetDb.
-      const setup = async (remainingDays: number, opts: { keysFail?: boolean } = {}) => {
+      const setup = async (remainingDays: number) => {
         const i = await inst({ remainingDays });
         const service = app.get(InstallationApiService);
         const row = { id: i.installationId } as InstallationRow;
@@ -496,7 +496,7 @@ describe('installation API (e2e)', () => {
         let t = Date.now();
         jest.spyOn(Date, 'now').mockImplementation(() => t);
         const setStatus = (status: string) => db.update(schema.subscription).set({ status }).where(eq(schema.subscription.id, i.subscriptionId));
-        const retired = opts.keysFail === false ? [] : (await db.select({ id: schema.signingKey.id }).from(schema.signingKey).where(eq(schema.signingKey.status, 'active'))).map((k) => k.id);
+        const retired = (await db.select({ id: schema.signingKey.id }).from(schema.signingKey).where(eq(schema.signingKey.status, 'active'))).map((k) => k.id);
         if (retired.length > 0) await db.update(schema.signingKey).set({ status: 'retired' }).where(inArray(schema.signingKey.id, retired));
         const restore = async () => {
           const active = await db.select({ id: schema.signingKey.id }).from(schema.signingKey).where(eq(schema.signingKey.status, 'active'));
@@ -516,12 +516,19 @@ describe('installation API (e2e)', () => {
       // status change (mutation: no ensureCurrent call would leave revision 1).
       it('POST /v1/heartbeat renews a changed status but never a due lease', async () => {
         const i = await inst({ remainingDays: 10 });
+        await db.update(schema.product).set({ defaultExpiryMode: 'hard_lock' }).where(eq(schema.product.id, i.seed.productId));
         await heartbeat(i, { version: '1.0.0' }).expect(200);
         expect(await licensesOf(i.installationId)).toHaveLength(1);
         await db.update(schema.subscription).set({ status: 'suspended' }).where(eq(schema.subscription.id, i.subscriptionId));
         const res = await heartbeat(i, { version: '1.0.1', seq: 5 }).expect(200);
         expect(res.body.latestRevision).toBe(2);
-        expect(await licensesOf(i.installationId)).toHaveLength(2);
+        const rows = await licensesOf(i.installationId);
+        expect(rows).toHaveLength(2);
+        // The new revision really locks: status copied, no rights.
+        const payload = (rows[1].envelope as { payload: { subscription_status: string; modules: string[]; limits: object } }).payload;
+        expect(payload.subscription_status).toBe('suspended');
+        expect(payload.modules).toEqual([]);
+        expect(payload.limits).toEqual({});
       });
 
       // The heartbeat never sees a due lease, so "nothing due" must not wipe the memory of a failed lease refresh.
@@ -567,6 +574,8 @@ describe('installation API (e2e)', () => {
       // locks: attempted on every call (3 transactions); not locks: paused after the second failure (2).
       it.each([
         ['period ended 5 days ago, grace 10: inside grace', 5, 'hard_lock', 2],
+        // Between the default grace (7) and the configured one (10): only the product's own grace keeps it open.
+        ['period ended 8 days ago, grace 10: inside grace (the default 7 would lock)', 8, 'hard_lock', 2],
         ['period ended 15 days ago, grace 10: past grace', 15, 'hard_lock', 3],
         ['period ended 100 days ago, safe_mode keeps its rights', 100, 'safe_mode', 2],
       ])('past_due, %s', async (_label, endedDaysAgo, mode, attempts) => {
@@ -586,6 +595,46 @@ describe('installation API (e2e)', () => {
           jest.restoreAllMocks();
           await restore();
         }
+      });
+
+      // reason 'lease' AND locks: the licence was issued 60 days ago and ran out 30 days ago, the paid period ended
+      // 20 days ago, grace is 7. The subscription is active like the stored licence, so the reason is the lease.
+      // The renewal takes access away (past grace, not safe_mode), so it is attempted on every call: 3 calls, 3
+      // transactions. Mutation: the old `reason === 'lease' || (!locks && ...)` pauses it after the first failure (1).
+      it('a lease refresh that locks (past grace) is never paused either', async () => {
+        const { i, service, row, tx, tick } = await setup(-30);
+        await db.update(schema.product).set({ defaultExpiryMode: 'hard_lock', graceDays: 7 }).where(eq(schema.product.id, i.seed.productId));
+        await db.update(schema.subscription)
+          .set({ currentPeriodStart: new Date(Date.now() - 50 * DAY), currentPeriodEnd: new Date(Date.now() - 20 * DAY) })
+          .where(eq(schema.subscription.id, i.subscriptionId));
+        for (let n = 1; n <= 3; n++) {
+          expect((await service.currentLicense(row)).refreshError).toBe('no_signing_key');
+          expect(tx).toHaveBeenCalledTimes(n);
+          expect(memoryOf(service).get(i.installationId)?.reason).toBe('lease');
+          tick();
+        }
+      });
+
+      // The epoch is taken BEFORE the attempt. A rotation that lands while the attempt runs belongs to the next
+      // call: the entry carries the old epoch, so the next call is not held and the count starts again. Mutation:
+      // read the epoch when the failure is recorded (after the await): calls 2 and 3 would count as 1 and 2 and
+      // call 3 would be held (2 attempts instead of 3).
+      it('a rotation during a failing attempt does not make the next failures count as repeats', async () => {
+        const { service, row, setStatus, tick } = await setup(20);
+        await setStatus('past_due');
+        let calls = 0;
+        const refresh = jest.spyOn(service as unknown as { refresh: () => Promise<unknown> }, 'refresh').mockImplementation(async () => {
+          calls++;
+          if (calls === 1) await keys.rotate(SYSTEM_ACTOR);
+          throw new DomainError('no_signing_key', 'no key', 503);
+        });
+        for (let n = 1; n <= 3; n++) {
+          expect((await service.currentLicense(row)).refreshError).toBe('no_signing_key');
+          expect(refresh).toHaveBeenCalledTimes(n);
+          tick();
+        }
+        await service.currentLicense(row);
+        expect(refresh).toHaveBeenCalledTimes(3); // and now it is held
       });
 
       // The repeat count belongs to one key epoch: two failures, a rotation, then a failure with the new epoch counts
