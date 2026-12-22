@@ -124,9 +124,19 @@ Skripte to ne rade same, namerno. Treba privatni kljuc iz menadzera lozinki, pri
 Sve komande ispod se pokrecu u root shell-u na NAS-u: `ssh -t <nas>`, pa `sudo -i` (sudo trazi lozinku, pa je potreban terminal, zato `-t`). Kopije su `600` i pripadaju rootu (umask skripti), pa ih obican korisnik ne moze da procita. Privatni kljuc se ne cuva u fajlu: `age -d -i -` ga cita sa terminala, vlasnik ga nalepi iz menadzera lozinki i pritisne Ctrl-D. (Ako sudo za tvog korisnika radi bez lozinke, moze i `ssh <nas> 'sudo -n ...' < identity.txt` kao kod restore testova, ali ovde je jednostavnije nalepiti.) Promenljive `$IMG`, `$d`, `$rc` postavlja i koristi root shell na NAS-u, nista se ne siri na vlasnikov racunar.
 
 1. Zaustaviti `admin-api` i `admin-worker`.
-2. Nabaviti kopije u privremeni folder samo za root, pa proveriti zbir. Lokalne su u `<BACKUP_DIR>/daily/`. Sa Drive-a: `d=$(mktemp -d /volume1/docker/admin-prod/restore.XXXXXX); RCLONE_CONFIG=<putanja iz backup.env> rclone copy <RCLONE_REMOTE>/daily "$d" --include "<ime>*"; cd "$d"`. Zatim `sha256sum -c <ime>.dump.age.sha256`. Posle oporavka `rm -rf "$d"` (u folderu su samo sifrovane kopije).
-3. Napraviti novu bazu: `docker exec <PG_CONTAINER> createdb -U <PG_USER> admin_panel_new`.
-4. Baza, bez plaintext fajla na disku: `age -d -i - <ime>.dump.age | docker exec -i <PG_CONTAINER> pg_restore -U <PG_USER> -d admin_panel_new --no-owner --exit-on-error`. Lepi se identity baze (ne kljuceva), pa Ctrl-D. Posle komande `echo $?` mora da ispise `0` (to je izlazni kod `pg_restore`; ako je `age` odbio identity, `pg_restore` dobija prazan ulaz i javlja gresku).
+2. Nabaviti kopije i proveriti zbir PRE `age -d`. Baza je u `daily/`, kljucevi u `keys/daily/` (`KEYS_REMOTE_SUBDIR`, podrazumevano `keys`), obe sa fajlom `.sha256` pored. Lokalno: `<BACKUP_DIR>/daily/` i `<BACKUP_DIR>/keys/daily/`. Sa Drive-a, u privremeni folder samo za root (`<UTC>` je vreme iz imena kopije; kljucevi samo ako treba korak 7):
+
+   ```
+   d=$(mktemp -d /volume1/docker/admin-prod/restore.XXXXXX); cd "$d"
+   export RCLONE_CONFIG=<putanja iz backup.env>
+   rclone copy <RCLONE_REMOTE>/daily "$d" --include "admin-central-<UTC>.dump.age*"
+   rclone copy <RCLONE_REMOTE>/keys/daily "$d" --include "admin-central-keys-<UTC>.tar.age*"
+   sha256sum -c admin-central-<UTC>.dump.age.sha256
+   sha256sum -c admin-central-keys-<UTC>.tar.age.sha256
+   ```
+
+   Svaka `sha256sum -c` mora da ispise `OK`; ako ne, kopija je ostecena i ne ide dalje. U koracima 4 i 7 `<ime>` je ime fajla iz ovog foldera (`admin-central-<UTC>.dump.age`, odnosno `admin-central-keys-<UTC>.tar.age`). Posle oporavka `cd /; rm -rf "$d"` (u folderu su samo sifrovane kopije).3. Napraviti novu bazu: `docker exec <PG_CONTAINER> createdb -U <PG_USER> admin_panel_new`.
+4. Baza, iz foldera `$d` (korak 2) tek posle `sha256sum -c ... OK`, bez plaintext fajla na disku: `age -d -i - <ime>.dump.age | docker exec -i <PG_CONTAINER> pg_restore -U <PG_USER> -d admin_panel_new --no-owner --exit-on-error`. Lepi se identity baze (ne kljuceva), pa Ctrl-D. Posle komande `echo $?` mora da ispise `0` (to je izlazni kod `pg_restore`; ako je `age` odbio identity, `pg_restore` dobija prazan ulaz i javlja gresku).
 5. Proveriti brojeve redova (isto kao restore-test, tabele `schema_migrations`, `installation`, `subscription`, `license`).
 6. Zameniti bazu, bez aktivnih veza (servisi su zaustavljeni): `docker exec <PG_CONTAINER> psql -U <PG_USER> -d postgres -c 'ALTER DATABASE <PG_DB> RENAME TO admin_panel_old' -c 'ALTER DATABASE admin_panel_new RENAME TO <PG_DB>'`.
 7. Kljucevi, samo ako `keys` volume nedostaje ili je ostecen. Plaintext `.pem` ne sme da postane fajl na hostu (NAS), pa arhiva ide kroz cev pravo u kontejner. Arhiva sadrzi folder `keys/`, pa je odrediste roditelj od `KEYS_PATH` (podrazumevano `/var/lib/admin-panel/keys`, roditelj `/var/lib/admin-panel/`). `docker exec` ovde ne vazi: kontejner je zaustavljen (korak 1), a `chown` ne radi ni u pokrenutom kontejneru sa `cap_drop: ALL`. Pomocne komande rade u privremenom kontejneru nad istim volume-om, kao root, iz iste slike (`--entrypoint sh`, da slika ne pokrene svoj program):
@@ -143,7 +153,7 @@ Sve komande ispod se pokrecu u root shell-u na NAS-u: `ssh -t <nas>`, pa `sudo -
 
    Ocekivano: ispisano `0` (u `keys/` vise nema nijednog `.pem`). Ako je volume prazan, nema sta da se premesti i to je u redu.
 
-   b) Oporavak. Cev nema `pipefail` na DSM-u, a pogresan identity moze da vrati izlazni kod 0 pa stari fajlovi izgledaju kao novi. Zato se izlazni kod `age` cuva u pomocnom fajlu (bez tajni) i proverava se posebno. Lepi se identity kljuceva, pa Ctrl-D:
+   b) Oporavak, iz foldera `$d` iz koraka 2, tek posle `sha256sum -c ... OK` za kljuceve. Cev nema `pipefail` na DSM-u, a pogresan identity moze da vrati izlazni kod 0 pa stari fajlovi izgledaju kao novi. Zato se izlazni kod `age` cuva u pomocnom fajlu (bez tajni) i proverava se posebno. Lepi se identity kljuceva, pa Ctrl-D:
 
    ```
    rc=$(mktemp); ( age -d -i - <ime>.tar.age || echo 1 > "$rc" ) | docker cp - <KEYS_CONTAINER>:/var/lib/admin-panel/; cprc=$?; [ ! -s "$rc" ] && echo "age OK" || echo "age FAILED"; echo "docker cp exit: $cprc"; rm -f "$rc"

@@ -46,6 +46,13 @@ t "the identity is only passed to age -i" "$(cd "$HERE" && grep -h 'IDENTITY' $S
 t "restore scripts have no cat, tee or dd except the expected key id file" "$(cd "$HERE" && grep -hE '(^|[^a-z_])(cat|tee|dd) ' restore-test.sh restore-test-keys.sh | grep -vc 'EXPECTED_KEY_ID_FILE')" 0
 t "errors of find -mmin are not hidden in lib.sh" "$(cd "$HERE" && grep -h 'find' lib.sh | grep 'mmin' | grep -c '2> /dev/null')" 0
 
+# Samoprovera: nijedan red ne sme da ima dva t-poziva (zalepljen "t" iza "$? 0" se tiho ne izvrsava kao provera). Mutant: red sa dva poziva.
+glued_t() { awk '{ n = gsub(/(^|[ \t;])t "/, "&"); if (n > 1) c++ } END { print c + 0 }' "$1"; }
+t "no line of test.sh holds two t calls" "$(glued_t "$HERE/test.sh")" 0
+gl='t "'; printf 'x; %sa" 0  %sb" 0\n' "$gl" "$gl" > "$T/glued.txt"
+t "the glued-t detector sees a glued line (test is live)" "$(glued_t "$T/glued.txt")" 1
+printf 'x; %sa" 0\n%sb" 0\n' "$gl" "$gl" > "$T/glued.txt"
+t "the glued-t detector accepts separate lines" "$(glued_t "$T/glued.txt")" 0
 # 3. Lazni alati
 mkdir -p "$T/bin" "$T/remote" "$T/local" "$T/cwd" "$T/keys/keys" "$T/keys_empty/keys" "$T/keys_bad/keys" "$T/keys_cert/keys"
 # Detektor plaintext-a koji koriste svi lazni alati: dump (x), sadrzaj .pem i privatni age kljuc ne smeju da se nadju
@@ -362,6 +369,8 @@ t "README uses IMG only after defining it on the NAS" "$(grep -c 'IMG=\$(docker 
 t "README restore tests are called through sudo" "$(grep -E 'ssh <nas> .AGE_IDENTITY' "$RD" | grep -vc 'sudo -n /bin/sh')" 0
 t "go-live restore tests are called through sudo" "$(grep -E 'ssh <nas> .AGE_IDENTITY' "$GL" | grep -vc 'sudo -n /bin/sh')" 0
 t "go-live first backup is run through sudo" "$(grep -c 'sudo env BACKUP_ENV=<path to backup.env> sh /opt/admin-backup/backup.sh' "$GL")" 1
+t "README recovery fetches the keys copy from keys/daily with its sha256" "$(grep -cF 'rclone copy <RCLONE_REMOTE>/keys/daily' "$RD")" 1
+t "README recovery checks both sha256 files before age -d" "$(grep -c 'sha256sum -c admin-central-\(keys-\)\{0,1\}<UTC>' "$RD")" 2
 # Starost kopije: upozorenje, ne greska.
 t "an old copy name gets a WARN" "$(lib warn_if_old admin-central-20200101T000000Z.dump.age 2>&1 | grep -c 'WARN: newest copy')" 1
 t "a fresh copy name gets no WARN" "$(lib warn_if_old "admin-central-$(date -u +%Y%m%dT%H%M%SZ).dump.age" 2>&1 | wc -c | tr -d ' ')" 0
@@ -592,11 +601,15 @@ if command -v tar > /dev/null 2>&1 && command -v sha256sum > /dev/null 2>&1; the
   FAKE_KEYS_DIR="$T/keys_empty" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "an empty .pem is refused" "$(grep -c 'empty or is not a private key PEM' "$T/o")" 1
   FAKE_KEYS_DIR="$T/keys_bad" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a .pem without the PEM header is refused" "$(grep -c 'empty or is not a private key PEM' "$T/o")" 1
   FAKE_KEYS_DIR="$T/keys_cert" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a CERTIFICATE (not PRIVATE KEY) PEM is refused" "$(grep -c 'empty or is not a private key PEM' "$T/o")" 1
-  # Samo keys/old-<UTC>/k1.pem (bez keys/k1.pem) nije aktivan kljuc: backup mora da odbije, a stari regex (^|/)k1.pem$ je to propustao.
+  t "no signing key content in the failure log" "$(grep -c 'not a pem\|PRIVATE-KEY-SECRET' "$T/o")" 0
+  # Mutant: poruka o gresci ispise i sadrzaj .pem-a. Isti poziv (keys_cert, druga linija fajla je tajna) mora da ga uhvati.
+  mutant 's#is empty or is not a private key PEM file"#is empty: $(keys_tar | tar -xOf - "$member")"#' backup.sh
+  FAKE_KEYS_DIR="$T/keys_cert" sh "$T/mut/backup.sh" > "$T/o" 2>&1
+  t "mutant that prints the key content in the failure log is caught by the leak check (test is live)" "$(grep -c 'PRIVATE-KEY-SECRET' "$T/o")" 1  # Samo keys/old-<UTC>/k1.pem (bez keys/k1.pem) nije aktivan kljuc: backup mora da odbije, a stari regex (^|/)k1.pem$ je to propustao.
   FAKE_KEYS_DIR="$T/keys_old" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "an archive with only keys/old-<UTC>/k1.pem is refused" "$(grep -c 'the keys archive has no k1.pem' "$T/o")" 1
   mutant 's#grep -E "$(keys_member_re "$k")" "$TMP/keys.lst"#grep -E "(^|/)$k\\.pem$" "$TMP/keys.lst"#' backup.sh
   grep -c '(^|/)$k' "$T/mut/backup.sh" > "$T/o2"; t "the backup mutant with the old unanchored regex was really built" "$(cat "$T/o2")" 1
-  FAKE_KEYS_DIR="$T/keys_old" sh "$T/mut/backup.sh" > "$T/o" 2>&1; t "mutant backup.sh with the old regex accepts only old-<UTC>/k1.pem (test is live)" $? 0  t "no signing key content in the failure log" "$(grep -c 'not a pem\|PRIVATE-KEY-SECRET' "$T/o")" 0
+  FAKE_KEYS_DIR="$T/keys_old" sh "$T/mut/backup.sh" > "$T/o" 2>&1; t "mutant backup.sh with the old regex accepts only old-<UTC>/k1.pem (test is live)" $? 0
   # Drugi poziv pg_dump-a i docker cp-a (sifrovanje) ili prvi (provera) pada: svaka oznaka greske mora da okine.
   resetlogs; FAKE_AGE_FAIL=1 sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a failing age step is reported as such" "$(grep -c 'age failed on the dump' "$T/o")" 1
   # Backup koji preskace sifrovanje (cat umesto age) ne sme da prodje: guard zaglavlja i velicine to hvata.
