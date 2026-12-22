@@ -10,6 +10,7 @@ import { Db, PG_POOL } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
 import { hashCode } from '../src/installations/activation-code';
 import { KEY_ROTATION_LOCK, KeysService } from '../src/keys/keys.service';
+import { activationLapsedExpr } from '../src/subscriptions/period-ended';
 import { createTestApp, loginToken, seedOperator } from './app-harness';
 import { resetDb, testDatabaseUrl } from './db-harness';
 import { seedSubscription, type Seed } from './license-fixtures';
@@ -497,74 +498,120 @@ describe('installations and activation (e2e)', () => {
       expect((await installations())[0]).toMatchObject({ status: 'pending', publicKey: null });
     });
 
-    // Outcome, by the code: the period is checked once (database clock, subscription row held FOR SHARE so
-    // its dates cannot change). If it is still running then, activation SUCCEEDS (200) and the licence is
-    // stamped with that checked instant, so issued_at < current_period_end and valid_until = current_period_end,
-    // even when the end passes before the licence is written. If it had already ended at the check, activation
-    // is refused (409 subscription_not_live, no licence): the three "period ended" tests above and the
-    // rotation-lock test cover that side, with licenses() empty.
-    // Mutation killed: issuing with the clock at write time (omitting the checked instant, `new Date()`, or a
-    // later clock_timestamp()) stamps issued_at after current_period_end here, which fails the first assertion.
-    // Not killed (same value as the checked instant): application time taken at request start.
-    it('the period ends between the check and the licence write: 200, issued_at is the checked instant (before the end), valid_until is the period end', async () => {
-      await rotateKeys();
-      const { code, id, seed } = await pendingInstallation();
-      // Running at the check (it comes within a second), over before the row lock is released.
-      await db.execute(sql`UPDATE subscription SET current_period_end = clock_timestamp() + interval '4 seconds' WHERE id = ${seed.subscriptionId}`);
-      // Through drizzle: raw db.execute returns timestamps as strings, not Dates.
-      const [{ periodEnd }] = await db.select({ periodEnd: schema.subscription.currentPeriodEnd }).from(schema.subscription).where(eq(schema.subscription.id, seed.subscriptionId));
-      // After the period check the only thing left to wait for is the UPDATE of the installation row.
+    // Holds a row lock on the installation. After its period check, activate() has only one thing left to wait
+    // for: the UPDATE of that row. `whileBlocked` runs once the request is queued there (detected by another
+    // backend's not-granted transactionid lock in pg_locks, so the period check has certainly happened).
+    // The row is released afterwards and the request's response returned; it is always awaited, also on a throw.
+    async function behindInstallationRow(id: string, fire: () => Promise<unknown>, whileBlocked: () => Promise<void>) {
       const holder = await app.get<Pool>(PG_POOL).connect();
-      let pending: Promise<{ status: number }> | undefined;
-      let res: { status: number } | undefined;
+      let pending: Promise<unknown> | undefined;
       try {
         await holder.query('BEGIN');
         await holder.query('SELECT 1 FROM installation WHERE id = $1 FOR UPDATE', [id]);
         const { rows: [me] } = await holder.query('SELECT pg_backend_pid() AS pid');
-        pending = Promise.resolve(activate({ code, publicKey: newPublicKey() }));
-        // Another backend is waiting for the holder's transaction: the request is past its period check.
+        pending = Promise.resolve(fire());
         for (let i = 0; ; i++) {
           const { rows } = await holder.query("SELECT 1 FROM pg_locks WHERE locktype = 'transactionid' AND NOT granted AND pid <> $1", [me.pid]);
           if (rows.length > 0) break;
           if (i > 200) throw new Error('the activation never queued behind the installation row');
           await sleep(25);
         }
-        // Hold on until the database clock is past the period end, then let the request write the licence.
-        for (let i = 0; ; i++) {
-          const { rows } = await holder.query('SELECT clock_timestamp() > current_period_end AS over FROM subscription WHERE id = $1', [seed.subscriptionId]);
-          if (rows[0].over) break;
-          if (i > 400) throw new Error('the period never ended');
-          await sleep(25);
-        }
+        await whileBlocked();
         await holder.query('ROLLBACK');
-        res = await pending;
+        return await pending;
       } finally {
-        // Release the row first, then always await the request, also when a wait above threw.
         await holder.query('ROLLBACK').catch(() => undefined);
         holder.release();
         await pending?.catch(() => undefined);
       }
-      expect(res?.status).toBe(200);
-      const [lic] = await licenses();
-      expect(lic.issuedAt.getTime()).toBeLessThan(periodEnd.getTime());
-      expect(lic.validUntil.getTime()).toBe(periodEnd.getTime());
-      expect((lic.envelope as { payload: { issued_at: string; valid_until: string } }).payload).toMatchObject({
-        issued_at: lic.issuedAt.toISOString(),
-        valid_until: periodEnd.toISOString(),
-      });
-      expect((await installations())[0].status).toBe('active');
+    }
+
+    // Outcome, by the code: the period is checked on the database clock, then re-checked on a fresh clock after
+    // the installation UPDATE (the only wait left). If the period has ended by then the activation is refused
+    // (409 subscription_not_live) and the whole transaction rolls back: no licence, code not spent, installation
+    // pending. Without the second check the licence would be written with issued_at = the first check and
+    // valid_until = a period end already in the past, an active installation the client sees as expired.
+    // Mutation killed: removing the re-check turns this 409 into a 200 with a licence.
+    it('the period ends while the activation waits for the installation row: 409, no licence, code not spent, installation pending', async () => {
+      await rotateKeys();
+      const { code, id, seed } = await pendingInstallation();
+      // Running at the check (it comes well within 6 s), over before the row lock is released.
+      await db.execute(sql`UPDATE subscription SET current_period_end = clock_timestamp() + interval '6 seconds' WHERE id = ${seed.subscriptionId}`);
+      const res = (await behindInstallationRow(
+        id,
+        () => activate({ code, publicKey: newPublicKey() }),
+        async () => {
+          for (let i = 0; ; i++) {
+            const { rows } = await db.execute<{ over: boolean }>(sql`SELECT clock_timestamp() > current_period_end AS over FROM subscription WHERE id = ${seed.subscriptionId}`);
+            if (rows[0].over) break;
+            if (i > 600) throw new Error('the period never ended');
+            await sleep(25);
+          }
+        },
+      )) as { status: number; body: { code: string } };
+      expect([res.status, res.body.code]).toEqual([409, 'subscription_not_live']);
+      expect(await licenses()).toHaveLength(0);
+      expect((await codes())[0].usedAt).toBeNull();
+      expect((await installations())[0]).toMatchObject({ status: 'pending', publicKey: null });
     }, 30_000);
 
-    it('a period that had already ended when activation checked it issues no licence at all (409, nothing active), even with a key available', async () => {
+    it('a running period that is waited through still activates: 200, issued_at strictly before valid_until', async () => {
       await rotateKeys();
-      const { code, seed } = await pendingInstallation();
-      await db.execute(sql`UPDATE subscription SET current_period_end = clock_timestamp() - interval '1 millisecond' WHERE id = ${seed.subscriptionId}`);
-      const res = await activate({ code, publicKey: newPublicKey() });
-      expect([res.status, res.body.code]).toEqual([409, 'subscription_not_live']);
-      // Nothing was issued, so no licence (active or already expired) exists for the installation.
-      expect(await licenses()).toHaveLength(0);
-      expect((await installations())[0]).toMatchObject({ status: 'pending', publicKey: null });
-      expect((await codes())[0].usedAt).toBeNull();
+      const { code, id } = await pendingInstallation();
+      const res = (await behindInstallationRow(id, () => activate({ code, publicKey: newPublicKey() }), () => sleep(300))) as { status: number };
+      expect(res.status).toBe(200);
+      const [lic] = await licenses();
+      expect(lic.issuedAt.getTime()).toBeLessThan(lic.validUntil.getTime());
+      expect((await installations())[0].status).toBe('active');
+    });
+
+    // Mutation killed: removing FOR SHARE from the owner query. While the activation is queued, a second session
+    // that wants to change the subscription row must not get it: NOWAIT fails with 55P03 (lock_not_available).
+    // Without the share lock the row is free and the statement succeeds.
+    it('the activation holds the subscription row FOR SHARE while it waits: another session cannot take it FOR UPDATE', async () => {
+      await rotateKeys();
+      const { code, id, seed } = await pendingInstallation();
+      let nowaitCode: string | undefined;
+      const res = (await behindInstallationRow(
+        id,
+        () => activate({ code, publicKey: newPublicKey() }),
+        async () => {
+          const other = await app.get<Pool>(PG_POOL).connect();
+          try {
+            await other.query('SELECT 1 FROM subscription WHERE id = $1 FOR UPDATE NOWAIT', [seed.subscriptionId]);
+          } catch (err) {
+            nowaitCode = (err as { code?: string }).code;
+          } finally {
+            other.release();
+          }
+        },
+      )) as { status: number };
+      expect(nowaitCode).toBe('55P03');
+      expect(res.status).toBe(200);
+    });
+
+    // The activation predicate on a fixed clock T = 00:00:00.000300: the period must end MORE than 1 ms after it
+    // (the issuer works on millisecond Dates and calls period_end <= issued_at expired, so a microsecond tie must
+    // count as ended). Mutations killed: `<` against the bare clock (the T and T+0.9 ms rows), dropping the NULL
+    // fail-closed (the null row), dropping the cancel_at branch (the cancel rows).
+    it('activationLapsedExpr: a period ending within 1 ms of the clock counts as ended, 1 ms or more later does not; NULL is ended; cancel_at keeps <=', async () => {
+      const T = '2026-01-01T00:00:00.000300Z';
+      const lapsed = async (periodEnd: string | null, cancelAt: string | null = null) =>
+        (
+          await db.execute<{ l: boolean }>(
+            sql`SELECT ${activationLapsedExpr(sql`${T}::timestamptz`, sql`${periodEnd}::timestamptz`, sql`${cancelAt}::timestamptz`)} AS l`,
+          )
+        ).rows[0].l;
+      expect(await lapsed('2026-01-01T00:00:00.000299Z')).toBe(true); // before the clock
+      expect(await lapsed(T)).toBe(true); // tie
+      expect(await lapsed('2026-01-01T00:00:00.001200Z')).toBe(true); // 0.9 ms after
+      expect(await lapsed('2026-01-01T00:00:00.001300Z')).toBe(false); // exactly 1 ms after
+      expect(await lapsed('2026-01-01T00:00:00.001301Z')).toBe(false);
+      expect(await lapsed(null)).toBe(true);
+      const far = '2026-06-01T00:00:00Z';
+      expect(await lapsed(far, T)).toBe(true); // cancel_at == clock
+      expect(await lapsed(far, '2026-01-01T00:00:00.000301Z')).toBe(false);
+      expect(await lapsed(far, null)).toBe(false);
     });
 
     it('a trial subscription activates', async () => {

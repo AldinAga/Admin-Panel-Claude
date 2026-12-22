@@ -42,8 +42,9 @@ export interface SignerSource {
 // the CALLER's transaction, so a revision number is never consumed by a
 // licence that did not commit.
 //
-// `now` is read only after the shared rotation lock is held (unless a caller,
-// i.e. a test, pins it): a rotation that committed while we waited must not
+// `now` is read only after the shared rotation lock is held (unless a caller
+// pins it: activate() passes the instant it checked the period, tests pin it
+// too): a rotation that committed while we waited must not
 // leave us stamping issued_at before the new key's active_from, and a rotation
 // cannot start between reading the signer and committing the licence.
 export async function issueLicense(
