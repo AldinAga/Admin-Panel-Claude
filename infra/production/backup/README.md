@@ -20,7 +20,7 @@ Pravila:
 - Backup skripte privatni kljuc ne citaju. Restore testovi ga prime samo kroz stdin (`AGE_IDENTITY=-`) ili kao putanju i prosledjuju age-u; ne kopiraju ga, ne ispisuju, a dekriptovan sadrzaj ide kroz cev, ne na disk. To proverava `test.sh`.
 - Bez privatnog kljuca se kopija ne moze otvoriti, ni od koga. Kopije oba privatna kljuca u menadzeru lozinki su zato isto vazne kao sama baza.
 
-Jedna posledica: backup ne moze da dekriptuje sopstvenu kopiju, pa pre sifrovanja proverava citljivost plaintext-a (`pg_restore -l`, `tar -t`, svaki `key_id` iz baze ima svoj `.pem`), a u radnom folderu (chmod 700) plaintext stoji samo dok se kopije prave, pa se prepise i brise. Da se kopije zaista otvaraju dokazuje tek restore test.
+Jedna posledica: backup ne moze da dekriptuje sopstvenu kopiju, pa pre sifrovanja proverava citljivost (`pg_restore -l`, `tar -t`, svaki `key_id` iz baze ima svoj `.pem` sa zaglavljem PRIVATE KEY). Plaintext nikad ne stoji na disku: `pg_dump` i `docker cp` se pokrecu dva puta kroz cev, jednom za proveru, jednom pravo u `age`. Da se kopije zaista otvaraju dokazuje tek restore test.
 
 ## Gubitak kljuceva potpisivanja
 
@@ -41,7 +41,7 @@ Dakle gubitak kljuceva potpisivanja ne znaci "nova rotacija i ponovna aktivacija
 3. Na NAS-u napravi dva recipient fajla (obican tekst, samo javni red): jedan sa `age1...` iz prvog para, drugi iz drugog. Putanje upise u `AGE_RECIPIENTS_FILE` i `KEYS_AGE_RECIPIENTS_FILE`.
 4. Instalira `age` na NAS-u. DSM ga nema u paketima: skine se zvanicni binarni fajl sa https://github.com/FiloSottile/age/releases za procesor NAS-a (linux-amd64 ili linux-arm64), proveri kontrolni zbir, kopira u `/usr/local/bin` i proveri sa `age --version`. NEPOTVRDJENO: tacan paket i putanja za konkretan NAS. Samo `age` treba NAS-u; `age-keygen` se koristi na vlasnikovom racunaru.
 5. Podesi rclone remote za Google Drive (`rclone config`, ime npr. `gdrive`). Token ostaje u rclone konfiguraciji na serveru. Skripte ga ne sadrze i ne citaju.
-6. Kopira `backup.env.example` u `backup.env` na serveru (`chmod 600`) i upise imena iz `docker ps` i `docker-compose.yml`: `PG_CONTAINER`, `PG_USER`, `PG_DB`, `KEYS_CONTAINER`, `RCLONE_REMOTE`, `BACKUP_DIR`. Podfolder za kljuceve na Drive-u je `KEYS_REMOTE_SUBDIR` (podrazumevano `keys`). Ako zeli Telegram alarm: `TELEGRAM_BOT_TOKEN` i `TELEGRAM_CHAT_ID`.
+6. Kopira `backup.env.example` u `backup.env` na serveru (`chmod 600`) i upise imena iz `docker ps` i `docker-compose.yml`: `PG_CONTAINER`, `PG_USER`, `PG_DB`, `KEYS_CONTAINER`, `RCLONE_REMOTE`, `BACKUP_DIR`. `RCLONE_REMOTE` mora imati dvotacku (`gdrive:admin-prod-backup`); bez nje rclone upisuje u lokalni folder, pa skripte takvu vrednost odbijaju. Podfolder za kljuceve na Drive-u je `KEYS_REMOTE_SUBDIR` (podrazumevano `keys`). Ako zeli Telegram alarm: `TELEGRAM_BOT_TOKEN` i `TELEGRAM_CHAT_ID`.
 
 Potrebno na DSM-u: `age`, `sha256sum`, `tar`, `curl`, `docker` i `rclone` (nije u DSM-u, instalira se po rclone uputstvu). Ako nesto fali, backup staje sa greskom na prvom pokretanju.
 
@@ -83,7 +83,7 @@ ssh <nas> 'AGE_IDENTITY=- EXPECTED_KEY_ID=<aktivni key_id> BACKUP_ENV=... sh ...
 
 Skripte kljuc samo prosledjuju age-u (`-i -`), ne kopiraju ga i ne ispisuju. `AGE_IDENTITY=<putanja>` takodje radi, ali tada vlasnik odgovara da fajl ne ostane na NAS-u.
 
-Dok traje backup ili drugi restore test, pokretanje se odbija (lock u `BACKUP_DIR`). Prekinut raniji test ostavlja radni folder `.restore.*` ili bazu `<PG_DB>_restoretest`: oba se brisu na pocetku sledeceg pokretanja.
+Na DSM-u `docker` obicno traži root: ako komanda kroz ssh javi "permission denied", stavi `sudo` ispred `sh` (ili pokreni kao korisnik u grupi `docker`), a `AGE_IDENTITY=-` i stdin rade isto. Dok traje backup ili drugi restore test, pokretanje se odbija (lock folder `.lock.d` u `BACKUP_DIR`, samo mkdir, bez `flock`; zastareo lock mrtvog procesa se preuzima, proces drugog korisnika se racuna kao ziv). Prekinut raniji test ostavlja radni folder `.restore.*` ili bazu `<PG_DB>_restoretest`: oba se brisu na pocetku sledeceg pokretanja.
 
 `restore-test.sh` preuzme poslednju kopiju sa Drive-a (`... restore-test.sh local` uzima lokalnu), proveri sha256, dekriptuje u cev, vrati u privremenu bazu `<PG_DB>_restoretest` u istom Postgres kontejneru, ispise broj redova za `schema_migrations`, `installation`, `subscription` i `license` uz broj u zivoj bazi, pa obrise privremenu bazu. Odbija ciljnu bazu koja je `PG_DB` ili nema `_restoretest` u imenu. Zivoj bazi samo cita brojeve. Pada ako `schema_migrations` ima 0 redova ili vise nego zivo, ili su sve tri tabele prazne (pre prve licence `RESTORE_ALLOW_EMPTY=1`). Razlika u redovima prema zivoj bazi je normalna. Opterecuje isti Postgres kratko, pa van radnog vremena.
 

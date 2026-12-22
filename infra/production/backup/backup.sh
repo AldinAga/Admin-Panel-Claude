@@ -16,10 +16,12 @@
 set -eu
 umask 077
 HERE=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=lib.sh
 . "$HERE/lib.sh"
 
 TMP=
 LOCKDIR=
+# shellcheck disable=SC2317  # poziva se samo kroz trap
 finish() {
   rc=$?
   trap - EXIT HUP INT QUIT PIPE TERM
@@ -44,11 +46,13 @@ DOCKER=${DOCKER:-docker}; RCLONE=${RCLONE:-rclone}; AGE=${AGE:-age}
 KEYS_PATH=${KEYS_PATH:-/var/lib/admin-panel/keys}; KEYS_REMOTE_SUBDIR=${KEYS_REMOTE_SUBDIR:-keys}
 KEEP_DAILY=${KEEP_DAILY:-14}; KEEP_WEEKLY=${KEEP_WEEKLY:-8}; MIN_BACKUP_BYTES=${MIN_BACKUP_BYTES:-1000}
 if [ -n "${RCLONE_CONFIG:-}" ]; then export RCLONE_CONFIG; fi
+export RCLONE_ASK_PASSWORD=false
+check_remote "$RCLONE_REMOTE" || fail "$REMOTE_MSG"
 command -v "$AGE" > /dev/null 2>&1 || fail "age is not installed on this machine (see README)"
 for v in "$KEEP_DAILY" "$KEEP_WEEKLY" "$MIN_BACKUP_BYTES"; do
   positive_int "$v" || fail "KEEP_DAILY, KEEP_WEEKLY and MIN_BACKUP_BYTES must be whole numbers >= 1 without leading zeros"
 done
-case $KEYS_REMOTE_SUBDIR in '' | . | .. | daily | weekly | */* | *[!A-Za-z0-9_.-]*) fail "KEYS_REMOTE_SUBDIR must be one plain folder name, not daily or weekly" ;; esac
+case $KEYS_REMOTE_SUBDIR in '' | .* | daily | weekly | */* | *[!A-Za-z0-9_.-]*) fail "KEYS_REMOTE_SUBDIR must be one plain folder name, not daily or weekly" ;; esac
 
 acquire_lock "$BACKUP_DIR" || fail "another backup or restore test is running (lock in $BACKUP_DIR)"
 sweep_stale "$BACKUP_DIR"
@@ -80,9 +84,10 @@ keys_tar() { "$DOCKER" cp "$KEYS_CONTAINER:$KEYS_PATH" -; }
 
 # --- 1. baza. Prvo citljivost (pg_restore -l cita dump iz cevi), pa sifrovanje drugog pg_dump-a, opet kroz cev.
 log "dump $PG_DB from $PG_CONTAINER"
-( dump || : > "$TMP/dump_failed" ) | "$DOCKER" exec -i "$PG_CONTAINER" pg_restore -l > "$TMP/toc.txt" || fail "pg_restore cannot read the dump"
+# pg_restore -l cita samo TOC; "&& cat" cita ostatak, inace pg_dump dobija SIGPIPE (cev ~64 KB) i svaki backup vece baze pada.
+( dump || : > "$TMP/dump_failed" ) | "$DOCKER" exec -i "$PG_CONTAINER" sh -c 'pg_restore -l && cat > /dev/null' > "$TMP/toc.txt" || fail "pg_restore cannot read the dump"
 [ ! -e "$TMP/dump_failed" ] || fail "pg_dump failed"
-for t in schema_migrations installation subscription license; do
+for t in schema_migrations installation subscription license signing_key; do
   grep "TABLE DATA public $t " "$TMP/toc.txt" > /dev/null || fail "dump has no TABLE DATA entry for $t"
 done
 ( dump || : > "$TMP/dump_failed2" ) | "$AGE" -R "$TMP/rcpt.db" -o "$TMP/$NAME" || fail "age failed on the dump"
@@ -90,17 +95,18 @@ done
 
 # --- 2. potpisni kljucevi: provera po imenu i zaglavlju, bez ispisa sadrzaja
 log "archive signing keys from $KEYS_CONTAINER:$KEYS_PATH"
-( keys_tar || : > "$TMP/keys_failed" ) | tar -tf - > "$TMP/keys.lst" || fail "the keys archive cannot be listed"
+( keys_tar || : > "$TMP/keys_failed" ) | drain_after tar -tf - > "$TMP/keys.lst" 2> /dev/null || : > "$TMP/list_failed"
 [ ! -e "$TMP/keys_failed" ] || fail "docker cp of the signing keys failed"
+[ ! -e "$TMP/list_failed" ] || fail "the keys archive cannot be listed"
 ids=$("$DOCKER" exec "$PG_CONTAINER" psql -U "$PG_USER" -d "$PG_DB" -At -c 'select key_id from signing_key')
 if [ -z "$ids" ] && [ "${BACKUP_ALLOW_EMPTY_KEYS:-0}" != 1 ]; then fail "signing_key has no rows (BACKUP_ALLOW_EMPTY_KEYS=1 only before the first key)"; fi
 for k in $ids; do
   case $k in *[!A-Za-z0-9_-]*) fail "unexpected characters in a key_id" ;; esac
   member=$(grep -E "(^|/)$k\.pem$" "$TMP/keys.lst" | head -n 1 || true)
   [ -n "$member" ] || fail "the keys archive has no $k.pem"
-  # Prvih 11 bajtova (zaglavlje PEM-a) dokazuje da fajl nije prazan; ostatak se ne cita ni ne ispisuje.
-  hdr=$( ( keys_tar || true ) | tar -xOf - "$member" | head -c 11 || true)
-  [ "$hdr" = "-----BEGIN " ] || fail "$k.pem in the archive is empty or is not a PEM file"
+  # Samo prva linija (zaglavlje PEM-a, bez kljuca) dokazuje da fajl nije prazan i da je PRIVATE KEY, ne CERTIFICATE ni PUBLIC KEY.
+  hdr=$( ( keys_tar || true ) | tar -xOf - "$member" 2> /dev/null | head -n 1 | head -c 80 || true)
+  is_private_pem "$hdr" || fail "$k.pem in the archive is empty or is not a private key PEM file"
 done
 ( keys_tar || : > "$TMP/keys_failed2" ) | "$AGE" -R "$TMP/rcpt.keys" -o "$TMP/$KNAME" || fail "age failed on the keys archive"
 [ ! -e "$TMP/keys_failed2" ] || fail "docker cp of the signing keys failed during encryption"

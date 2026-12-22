@@ -11,9 +11,11 @@
 set -eu
 umask 077
 HERE=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=lib.sh
 . "$HERE/lib.sh"
 
 TMP=; LOCKDIR=
+# shellcheck disable=SC2317  # poziva se samo kroz trap
 finish() {
   rc=$?
   trap - EXIT HUP INT QUIT PIPE TERM
@@ -30,7 +32,7 @@ trap_signals
 fail() { log "ERROR: $*" >&2; exit 1; }
 
 load_env "${BACKUP_ENV:-/volume1/docker/admin-prod/backup.env}"
-: "${AGE_IDENTITY:?set AGE_IDENTITY to - (stdin) or to the owner's temporary identity file}" "${BACKUP_DIR:?set BACKUP_DIR in backup.env}"
+: "${AGE_IDENTITY:?set AGE_IDENTITY to - (stdin) or to a temporary identity file}" "${BACKUP_DIR:?set BACKUP_DIR in backup.env}"
 DOCKER=${DOCKER:-docker}; RCLONE=${RCLONE:-rclone}; AGE=${AGE:-age}
 KEYS_REMOTE_SUBDIR=${KEYS_REMOTE_SUBDIR:-keys}
 SOURCE=${1:-remote}
@@ -41,7 +43,11 @@ EXPECTED=${EXPECTED_KEY_ID:-}
 if [ -n "${EXPECTED_KEY_ID_FILE:-}" ]; then EXPECTED="$EXPECTED $(cat "$EXPECTED_KEY_ID_FILE")"; fi
 [ -n "$(printf '%s' "$EXPECTED" | tr -d ' \n')" ] || fail "set EXPECTED_KEY_ID or EXPECTED_KEY_ID_FILE (the active key_id from GET /v1/keys)"
 
-[ "$SOURCE" != remote ] || : "${RCLONE_REMOTE:?set RCLONE_REMOTE in backup.env}"
+export RCLONE_ASK_PASSWORD=false
+if [ "$SOURCE" = remote ]; then
+  : "${RCLONE_REMOTE:?set RCLONE_REMOTE in backup.env}"
+  check_remote "$RCLONE_REMOTE" || fail "$REMOTE_MSG"
+fi
 acquire_lock "$BACKUP_DIR" || fail "a backup or another restore test is running (lock in $BACKUP_DIR)"
 sweep_stale "$BACKUP_DIR"
 TMP=$(mktemp -d "$BACKUP_DIR/.restore.XXXXXX")
@@ -49,7 +55,7 @@ fetch_latest "$SOURCE" "${RCLONE_REMOTE:-}/$KEYS_REMOTE_SUBDIR/daily" "$BACKUP_D
 log "using $NAME ($SOURCE)"
 
 ( cd "$TMP" && sha256sum -c "$NAME.sha256" ) || fail "sha256 does not match"
-( "$AGE" -d -i "$AGE_IDENTITY" "$TMP/$NAME" || : > "$TMP/decfail" ) | tar -tf - > "$TMP/keys.lst" 2> /dev/null || : > "$TMP/listfail"
+( "$AGE" -d -i "$AGE_IDENTITY" "$TMP/$NAME" || : > "$TMP/decfail" ) | drain_after tar -tf - > "$TMP/keys.lst" 2> /dev/null || : > "$TMP/listfail"
 [ ! -e "$TMP/decfail" ] || fail "decryption failed (wrong identity or damaged file)"
 [ ! -e "$TMP/listfail" ] || fail "the archive cannot be listed"
 log "archive holds $(grep -c '\.pem$' "$TMP/keys.lst" || true) .pem files"

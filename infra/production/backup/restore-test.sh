@@ -12,9 +12,11 @@
 set -eu
 umask 077
 HERE=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=lib.sh
 . "$HERE/lib.sh"
 
 TMP=; CREATED=0; LOCKDIR=
+# shellcheck disable=SC2317  # poziva se samo kroz trap
 finish() {
   rc=$?
   trap - EXIT HUP INT QUIT PIPE TERM
@@ -43,15 +45,19 @@ case $RESTORE_DB in '' | *[!a-z0-9_]*) fail "refusing database name '$RESTORE_DB
 [ "$RESTORE_DB" != "$PG_DB" ] || fail "refusing to restore into the production database $PG_DB"
 case $RESTORE_DB in *_restoretest*) ;; *) fail "refusing database '$RESTORE_DB': the name must contain _restoretest" ;; esac
 
-: "${AGE_IDENTITY:?set AGE_IDENTITY to - (stdin) or to the owner's temporary identity file}" "${BACKUP_DIR:?set BACKUP_DIR in backup.env}"
+: "${AGE_IDENTITY:?set AGE_IDENTITY to - (stdin) or to a temporary identity file}" "${BACKUP_DIR:?set BACKUP_DIR in backup.env}"
 if [ "$AGE_IDENTITY" != - ]; then [ -r "$AGE_IDENTITY" ] || fail "identity file is not readable (AGE_IDENTITY)"; fi
 SOURCE=${1:-remote}
 if [ -n "${RCLONE_CONFIG:-}" ]; then export RCLONE_CONFIG; fi
+export RCLONE_ASK_PASSWORD=false
+if [ "$SOURCE" = remote ]; then
+  : "${RCLONE_REMOTE:?set RCLONE_REMOTE in backup.env}"
+  check_remote "$RCLONE_REMOTE" || fail "$REMOTE_MSG"
+fi
 acquire_lock "$BACKUP_DIR" || fail "a backup or another restore test is running (lock in $BACKUP_DIR)"
 sweep_stale "$BACKUP_DIR"
 TMP=$(mktemp -d "$BACKUP_DIR/.restore.XXXXXX")
 
-[ "$SOURCE" != remote ] || : "${RCLONE_REMOTE:?set RCLONE_REMOTE in backup.env}"
 fetch_latest "$SOURCE" "${RCLONE_REMOTE:-}/daily" "$BACKUP_DIR/daily" admin-central 'dump\.age' "$TMP"
 log "using $NAME ($SOURCE)"
 

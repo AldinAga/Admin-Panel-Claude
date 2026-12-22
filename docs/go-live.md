@@ -305,15 +305,20 @@ files; the two private keys go to the password manager and never to the NAS, Dri
 
 Then `backup.env` from `infra/production/backup/backup.env.example`, with the production names. Expected container names from compose
 project `admin-prod` are `admin-prod-postgres-1` and `admin-prod-admin-api-1` (**unverified**; check `docker ps`). Set `PG_CONTAINER`, `KEYS_CONTAINER`, `RCLONE_REMOTE`
-(for example `gdrive:admin-prod-backup`), `AGE_RECIPIENTS_FILE`, `KEYS_AGE_RECIPIENTS_FILE` and the paths. Schedule it in DSM Task Scheduler at 02:30 as in the README.
+(with the colon, for example `gdrive:admin-prod-backup`; without it rclone writes to a local folder and nothing reaches Drive, so the scripts refuse it), `AGE_RECIPIENTS_FILE`, `KEYS_AGE_RECIPIENTS_FILE` and the paths. Schedule it in DSM Task Scheduler at 02:30 as in the README.
 
-Claude, first run and restore tests (the expected key id is the one with `"active_until": null` in `GET /v1/keys`, step 3). The restore tests need the owner's private keys,
-given one at a time as a temporary file (`AGE_IDENTITY=<file>`, deleted right after; the README shows how). Claude never keeps them:
+Claude, first run (`sudo` before `docker` and the scripts may be needed over ssh on DSM). The expected key id for the keys test is the one with `"active_until": null` in `GET /v1/keys`, step 3:
 
 ```
 BACKUP_ENV=<path to backup.env> sh <repo>/infra/production/backup/backup.sh; echo "exit: $?"
-AGE_IDENTITY=<database identity file> BACKUP_ENV=<path to backup.env> sh <repo>/infra/production/backup/restore-test.sh; echo "exit: $?"
-AGE_IDENTITY=<keys identity file> EXPECTED_KEY_ID=<active key_id> BACKUP_ENV=<path to backup.env> sh <repo>/infra/production/backup/restore-test-keys.sh; echo "exit: $?"
+```
+
+The restore tests need the owner's private keys. They are never given to Claude, never typed in chat and never stored as a file on the NAS. The owner runs both from the owner's own computer,
+and the key goes over ssh into stdin (`AGE_IDENTITY=-`); the README shows the exact commands:
+
+```
+ssh <nas> 'AGE_IDENTITY=- BACKUP_ENV=<path to backup.env> sh <repo>/infra/production/backup/restore-test.sh' < database-identity.txt
+ssh <nas> 'AGE_IDENTITY=- EXPECTED_KEY_ID=<active key_id> BACKUP_ENV=<path to backup.env> sh <repo>/infra/production/backup/restore-test-keys.sh' < keys-identity.txt
 ```
 
 Expected: `BACKUP OK`, exit `0`, `daily/` on Drive with the database `.dump.age` and `.sha256`, and `keys/daily/` with the keys `.tar.age` and `.sha256`. Then `RESTORE TEST OK`
