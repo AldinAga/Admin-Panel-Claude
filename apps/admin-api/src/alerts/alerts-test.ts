@@ -9,6 +9,7 @@ import { createAlertChannel, parseAlertConfig } from './alert-config';
 import { AlertChannel, AlertDeliveryError } from './telegram';
 
 export const ALERT_CHANNEL = 'ALERT_CHANNEL';
+export const alertChannelFromEnv = (env: NodeJS.ProcessEnv): AlertChannel => createAlertChannel(parseAlertConfig(env));
 // Per process, like the other in-memory limits (one API replica only).
 export const TEST_ALERT_COOLDOWN_MS = 60_000;
 
@@ -94,6 +95,6 @@ export class AlertsTestController {
 @Module({
   imports: [DatabaseModule, OperatorsModule],
   controllers: [AlertsTestController],
-  providers: [AlertsTestService, { provide: ALERT_CHANNEL, useFactory: () => createAlertChannel(parseAlertConfig(process.env)) }],
+  providers: [AlertsTestService, { provide: ALERT_CHANNEL, useFactory: () => alertChannelFromEnv(process.env) }],
 })
 export class AlertsTestModule {}

@@ -1,7 +1,7 @@
 import { INestApplication } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
 import request from 'supertest';
-import { AlertsTestService } from '../src/alerts/alerts-test';
+import { ALERT_CHANNEL, AlertsTestService, alertChannelFromEnv } from '../src/alerts/alerts-test';
 import { AlertChannel, AlertDeliveryError } from '../src/alerts/telegram';
 import { Db } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
@@ -32,9 +32,11 @@ describe('POST /admin/v1/alerts/test (e2e)', () => {
     (svc as unknown as { channel: AlertChannel }).channel = channel;
   };
 
+  let wired: AlertChannel;
   beforeAll(async () => {
     ({ app, db } = await createTestApp());
     svc = app.get(AlertsTestService);
+    wired = app.get<AlertChannel>(ALERT_CHANNEL);
   });
   afterAll(async () => {
     await app.close();
@@ -42,6 +44,7 @@ describe('POST /admin/v1/alerts/test (e2e)', () => {
   beforeEach(async () => {
     await resetDb(db);
     svc.clearCooldown();
+    useChannel(wired);
   });
 
   async function as(role: string) {
@@ -106,6 +109,39 @@ describe('POST /admin/v1/alerts/test (e2e)', () => {
     await http().post('/admin/v1/alerts/test').expect(401);
     expect(sent).toHaveLength(0);
     expect(await audits()).toHaveLength(0);
+  });
+
+  it('two simultaneous calls: one is sent (200), the other is 429, and only one message goes out', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { channel, sent } = fakeChannel(true, () => gate);
+    useChannel(channel);
+    const owner = await as('owner');
+    const a = fire(owner.token).then((r) => r);
+    const b = fire(owner.token).then((r) => r);
+    // Let the second request reach the service while the first is still waiting on the (fake) Telegram.
+    await new Promise((r) => setTimeout(r, 300));
+    release();
+    const statuses = [(await a).status, (await b).status].sort();
+    expect(statuses).toEqual([200, 429]);
+    expect(sent).toHaveLength(1);
+    expect(await audits()).toHaveLength(1);
+  });
+
+  it('the channel the module wires from the environment is used (default noop: sent:false, nothing delivered)', async () => {
+    const env = { ...process.env };
+    delete env.ALERT_PROVIDER;
+    expect(wired.enabled).toBe(alertChannelFromEnv(env).enabled);
+    expect(alertChannelFromEnv(env).enabled).toBe(false);
+    // With telegram settings the factory builds an enabled channel that does not print the token.
+    const tg = alertChannelFromEnv({ ALERT_PROVIDER: 'telegram', TELEGRAM_BOT_TOKEN: SECRET, TELEGRAM_CHAT_ID: '1' });
+    expect(tg.enabled).toBe(true);
+    expect(JSON.stringify(tg) + String(tg)).not.toContain('SECRET-TOKEN-VALUE');
+    if (process.env.ALERT_PROVIDER === undefined) {
+      const owner = await as('owner');
+      const res = await fire(owner.token).expect(200);
+      expect(res.body).toMatchObject({ sent: false, provider: 'noop' });
+    }
   });
 
   it('a second call within a minute is 429 rate_limited: no second message, no second audit row', async () => {

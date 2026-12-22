@@ -20,7 +20,18 @@ Privatni čet: otvori svog bota, pritisni Start i pošalji bilo koju poruku. Tvo
 
 Grupa: napravi grupu, dodaj svog bota, pošalji poruku u grupu. Chat id grupe je negativan broj (kod supergrupa počinje sa `-100`).
 
-Ako ne želiš treći bot, chat id se čita i iz tvog bota: pošalji botu poruku, pa u privatnom prozoru pregledača otvori `https://api.telegram.org/bot<TOKEN>/getUpdates` i u odgovoru potraži `"chat":{"id":...`. Pažnja: adresa nosi token, pa ostaje u istoriji pregledača. Obriši istoriju i ne pravi snimak ekrana. Ako si ga ipak ostavio vidljivim, rotiraj token (korak 8).
+Za grupu je najlakše dodati u grupu i `@userinfobot` ili sličnog bota za chat id, pa ga posle izbaciti. Token se ne lepi u adresu pregledača: adresa ostaje u istoriji pregledača i u logovima.
+
+Ako ipak čitaš `getUpdates` iz svog bota, radi to na serveru, u terminalu, bez istorije komandi (token iz `app.env`, ne ukucan):
+
+```
+set +o history
+. ./app.env
+curl -s "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getUpdates" | grep -o '"chat":{"id":-\?[0-9]*'
+set -o history
+```
+
+Prvo pošalji botu (ili u grupu) poruku, pa pokreni. Ako je token ikad ostao vidljiv van `app.env`, rotiraj ga (korak 8).
 
 Chat id nije tajna kao token, ali ga ne objavljuj.
 
@@ -43,10 +54,10 @@ Pogrešan naziv provajdera ili prazan token zaustavlja API i worker pri startu. 
 Prijavi se u admin-web kao vlasnik. Otvori alate za razvoj u pregledaču (F12), karticu Console, pa nalepi:
 
 ```
-fetch('/api/admin/alerts/test', { method: 'POST' }).then((r) => r.json()).then(console.log)
+fetch('/api/admin/alerts/test', { method: 'POST', headers: { 'X-Admin-Web': '1' } }).then((r) => r.json()).then(console.log)
 ```
 
-Poziv ide na `POST /admin/v1/alerts/test` i traži dozvolu `outbox.manage` (samo vlasnik). Najviše jednom u minutu. Svaki poziv se upisuje u audit kao `alerts.test` (ko, kad, da li je poslato; nikad token).
+Poziv ide na `POST /admin/v1/alerts/test` i traži dozvolu `outbox.manage` (samo vlasnik). Admin-web proxy za svaki POST traži zaglavlje `X-Admin-Web: 1` i da se zaglavlje `Origin` poklapa sa adresom (host) na kojoj je stranica otvorena (`rejectCsrf` u `apps/admin-web/lib/bff.ts`). Zato poziv mora da se pokrene iz konzole stranice admin-weba, ne sa druge stranice ni iz alata van pregledača. Najviše jednom u minutu. Svaki poziv se upisuje u audit kao `alerts.test` (ko, kad, da li je poslato; nikad token).
 
 Odgovor:
 
@@ -54,8 +65,11 @@ Odgovor:
 - `{"sent":false,"provider":"noop",...}`: provajder je `noop`. Probni alarm NIJE poslat. Vrati se na korak 3 i proveri da li je API ponovo pokrenut posle izmene `app.env`.
 - `{"sent":false,"provider":"telegram","message":"... (telegram_http_401)"}`: Telegram je odbio poruku. U poruci stoji samo kod greške.
 - `429 rate_limited`: sačekaj minut.
+- `403 csrf_rejected`: proxy je odbio zahtev. Nedostaje zaglavlje `X-Admin-Web: 1` (nalepi komandu iz ovog koraka tačno) ili je konzola otvorena na drugoj stranici od admin-weba.
+- `401 session_invalid`: sesija je istekla, prijavi se ponovo.
+- `403` bez `csrf_rejected` (`forbidden`): nalog nije vlasnik, nema dozvolu `outbox.manage`.
 
-Ako se vidi `session_invalid` ili `403`, prijavi se ponovo ili proveri da je nalog vlasnik.
+Cooldown od jednog minuta broji `Date.now()` u jednom procesu API-ja, pa važi po procesu. Worker i API čitaju `app.env` svaki za sebe: ako se razlikuju, probni alarm može da prođe (API), a worker i dalje ne šalje (drugi `app.env`, `noop`). Proveri da oba procesa imaju iste tri promenljive.
 
 ## 5. Šta treba da vidiš u Telegramu
 
@@ -72,20 +86,28 @@ Kod iz odgovora kaže gde je problem:
 | `telegram_http_403` | Bot je blokiran ili izbačen iz grupe. |
 | `telegram_network` ili `telegram_timeout` | Server ne dopire do Telegrama. Vidi ispod. |
 
-Mrežni kodovi na lokalnoj mreži znače da DNS (Pi-hole na NAS-u, `192.168.1.199`) možda blokira `api.telegram.org`. Provera, bez menjanja ičega:
+Mrežni kodovi na lokalnoj mreži znače da DNS (Pi-hole na NAS-u, `192.168.1.199`) možda blokira `api.telegram.org`. Važno: proveru treba pustiti sa mašine na kojoj radi `admin-api`, ne sa tvog računara. Komande ispod sa Windows računara proveravaju samo njegov DNS.
+
+Na računaru (samo orijentaciono), bez menjanja ičega:
 
 ```
 Resolve-DnsName api.telegram.org -Server 192.168.1.199
 Resolve-DnsName api.telegram.org -Server 1.1.1.1
 ```
 
-Ako prvi vraća `0.0.0.0` ili grešku, a drugi pravu adresu, Pi-hole blokira. Ne menjaj DNS, hosts fajl ni mrežna podešavanja. Javi tačnu domenu `api.telegram.org` da se doda na whitelist, pa ponovi korak 4.
+Na serveru, iz kontejnera koji šalje poruke (ime kontejnera je kod tebe drugačije, `docker ps`):
+
+```
+docker exec <kontejner admin-api> nslookup api.telegram.org
+```
+
+Ako odgovor je `0.0.0.0`, `::` ili greška, a javni DNS (`nslookup api.telegram.org 1.1.1.1`) daje pravu adresu, Pi-hole blokira. Ne menjaj DNS, hosts fajl ni mrežna podešavanja. Javi tačnu domenu `api.telegram.org` da se doda na whitelist, pa ponovi korak 4.
 
 Ako je prvi token bio pogrešan, upozorenja koja su već odustala ne bude se sama. Brisanje stanja je u [alerts.md, Rucno brisanje stanja](../alerts.md#rucno-brisanje-stanja).
 
 ## 7. Šta je nepotvrđeno
 
-Stvarna isporuka na Telegram nikad nije probana iz ovog repoa; ovaj korak je prva živa proba. Isto važi za jednolinijski poziv iz konzole: radi samo ako admin-web propušta POST sa iste adrese (zaštita od CSRF-a), što test u repou ne pokriva.
+Stvarna isporuka na Telegram nikad nije probana iz ovog repoa; ovaj korak je prva živa proba. Isto važi za poziv iz konzole: provera `X-Admin-Web` i `Origin` je pročitana u kodu, ali poziv kroz pravi pregledač i Cloudflare Access nije proban.
 
 ## 8. Rotacija tokena
 
