@@ -1,6 +1,6 @@
 # Pitanja za računovođu
 
-Jedanaest pitanja za razgovor sa računovođom (pitanja 9 do 11 dolaze od hotelskog sistema). Pod „Šta sistem radi do odgovora“ stoji današnje ponašanje (iz `docs/billing.md` i `docs/credit-notes.md`). Ništa ovde nije pravni savet, sve su pitanja.
+Trinaest pitanja za razgovor sa računovođom (pitanja 9 do 11 dolaze od hotelskog sistema, 12 i 13 od POS-a i hotela zajedno). Pod „Šta sistem radi do odgovora“ stoji današnje ponašanje (iz `docs/billing.md` i `docs/credit-notes.md`). Ništa ovde nije pravni savet, sve su pitanja.
 
 ## 1. Gotovinske uplate u evrima
 **Pitanje:** Smemo li da evidentiramo gotovinu primljenu u evrima, i po kom kursu i za koji datum se preračunava u dinare?
@@ -66,4 +66,16 @@ Jedanaest pitanja za razgovor sa računovođom (pitanja 9 do 11 dolaze od hotels
 **Pitanje:** Sme li izveštaj PDV-a da se razlikuje do 1 minor (para) po grupi od zbira izdatih dokumenata, i kako se zaokružuje PDV na storno neparnog iznosa (npr. -3 minor pri 20%, tačno -0,5)?
 **Zašto pitamo:** Dokument zaokružuje PDV jednom po stopi na zbiru svojih linija, a izveštaj po grupi (dan, jedinica, vrsta, stopa), pa se zbirovi mogu razlikovati za 1 minor. Storno dodatno zavisi od pravila zaokruživanja negativnog polovinskog iznosa.
 **Šta sistem radi do odgovora:** Izveštaj prikazuje PDV po grupi i dozvoljava razliku do 1 minor prema zbiru izdatih dokumenata; kad hotelski fiskalni dokumenti postanu izvor, PDV se računa po dokumentu. Storno neparnog iznosa deli se kao ogledalo apsolutne vrednosti (zaokruživanje od nule).
+**Odgovor:**
+
+## 12. Dva PDV modela: POS i hotel
+**Pitanje:** Restoranska kasa (POS) računa PDV kao neto cenu plus porez po stavci porudžbine, a hotel izvlači PDV iz bruto iznosa (20/120). Poklapa li se fiskalni račun sa PFR-om u oba modela, do na paru? Koji se model koristi za storno: onaj iz originalnog računa ili jedan zajednički?
+**Zašto pitamo:** Dva sistema istu stopu zaokružuju različito, pa račun u našem sistemu i račun koji PFR potvrdi mogu da se razlikuju za 1 minor. Kod storna se ta razlika ponavlja.
+**Šta sistem radi do odgovora:** Svaki sistem koristi svoj model i prikazuje iznos koji PFR vrati kao merodavan. Storno se računa istim modelom kao originalni račun.
+**Odgovor:**
+
+## 13. Prodaja bez fiskalnog računa kad kasa ne zna da li je izdat
+**Pitanje:** Kad kasa u režimu "optional" javi "Ne znamo da li je izdat" (PFR nije odgovorio na vreme), sme li prodaja da se završi bez fiskalnog računa i kako se takav promet evidentira? Šta je potrebno da se kasnije utvrdi da li je račun izdat?
+**Zašto pitamo:** Ako PFR zaista izda račun, a kasa ga ne vidi, može doći do duplog računa ili do prometa bez računa.
+**Šta sistem radi do odgovora:** Prodaja ostaje otvorena sa statusom "fiskalni račun nepotvrđen", ručno razrešavanje dobija vlasnik uz obavezan razlog i revizijski zapis. Dok je bar jedan takav račun otvoren, dnevni izveštaj se ne zatvara.
 **Odgovor:**
