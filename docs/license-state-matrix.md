@@ -41,6 +41,10 @@ Consumers:
 
 **F4. `GET /v1/license` and the heartbeat never refuse a suspended, cancelled or lapsed installation.** Both answer 200; only a revoked installation gets 403. Decision (orchestrator, 21.12.2026): this stays. The heartbeat is telemetry and liveness; the subscription status reaches the installation inside its licence, and the verifier locks it from there. Only a revoked installation gets 403. Pinned by T2 (lapsed states: 200) and T23 and T24 (revoked: 403).
 
+Scope of F4 versus F2 and F3: "never refuse" applies to installations that already exist (heartbeat and `GET /v1/license`). A NEW activation or installation is still refused when the subscription is not live or its period has ended (F2: 409 `subscription_not_live`). F3 concerns the content of a licence: for a product whose expiry mode is not `safe_mode`, a licence issued for a suspended, cancelled or past-grace subscription carries no modules or limits, so a client that reads it is locked (`module_not_licensed`) even though the request itself answered 200.
+
+Clocks: the `issued_at` of a licence written by activation comes from the database clock (the instant its period was checked), while `refreshDue`, `expiresAt` and the `issued_at` of every later refresh are computed on the application clock; the two can differ by the skew between the database and application servers.
+
 **F5. `past_due` is treated differently by the consumers.** Inside grace the hosted check says `active` and the licence is GRACE (allowed), but creating an installation or activating a code is refused with 409. Looks intentional (nothing new for a customer who owes money), noted so it stays a decision.
 
 **F6. On the hosted check, `cancelled` and "never subscribed" are the same answer (`none`), and an `expired` answer has `subscription_status: null`** even though the row says `past_due` or `active`. Informational.

@@ -433,17 +433,21 @@ describe('installations and activation (e2e)', () => {
 
     // Holds the key-rotation lock exclusively, so activate() queues behind it with its transaction
     // (and its now()) already started. Proof that the request is waiting comes from pg_locks, not a sleep.
+    // The wait is attributed to the request by pid: only a lock wait of a backend other than the holder
+    // counts (the holder's own session never waits on its lock, but any other backend could).
     async function behindRotationLock(fire: () => Promise<unknown>, whileWaiting: () => Promise<void>) {
       const rotation = await app.get<Pool>(PG_POOL).connect();
+      let pending: Promise<unknown> | undefined;
       try {
         await rotation.query('BEGIN');
         await rotation.query('SELECT pg_advisory_xact_lock($1)', [KEY_ROTATION_LOCK]);
+        const { rows: [me] } = await rotation.query('SELECT pg_backend_pid() AS pid');
         // supertest sends only when awaited; Promise.resolve starts it now.
-        const pending = Promise.resolve(fire());
+        pending = Promise.resolve(fire());
         for (let i = 0; ; i++) {
           const { rows } = await rotation.query(
-            "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND classid = 0 AND objid = $1 AND NOT granted",
-            [KEY_ROTATION_LOCK],
+            "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND classid = 0 AND objid = $1 AND NOT granted AND pid <> $2",
+            [KEY_ROTATION_LOCK, me.pid],
           );
           if (rows.length > 0) break;
           if (i > 200) throw new Error('the activation never queued behind the rotation lock');
@@ -453,8 +457,11 @@ describe('installations and activation (e2e)', () => {
         await rotation.query('ROLLBACK');
         return await pending;
       } finally {
+        // Release the lock first (else the request never ends), then always await the request, also
+        // when the loop or whileWaiting threw: a request left running would deadlock the next test.
         await rotation.query('ROLLBACK').catch(() => undefined);
         rotation.release();
+        await pending?.catch(() => undefined);
       }
     }
 
@@ -490,34 +497,73 @@ describe('installations and activation (e2e)', () => {
       expect((await installations())[0]).toMatchObject({ status: 'pending', publicKey: null });
     });
 
-    it('the licence is issued at the instant the period was checked, not after a later wait', async () => {
+    // Outcome, by the code: the period is checked once (database clock, subscription row held FOR SHARE so
+    // its dates cannot change). If it is still running then, activation SUCCEEDS (200) and the licence is
+    // stamped with that checked instant, so issued_at < current_period_end and valid_until = current_period_end,
+    // even when the end passes before the licence is written. If it had already ended at the check, activation
+    // is refused (409 subscription_not_live, no licence): the three "period ended" tests above and the
+    // rotation-lock test cover that side, with licenses() empty.
+    // Mutation killed: issuing with the clock at write time (omitting the checked instant, `new Date()`, or a
+    // later clock_timestamp()) stamps issued_at after current_period_end here, which fails the first assertion.
+    // Not killed (same value as the checked instant): application time taken at request start.
+    it('the period ends between the check and the licence write: 200, issued_at is the checked instant (before the end), valid_until is the period end', async () => {
       await rotateKeys();
-      const { code, id } = await pendingInstallation();
-      // The only thing left to wait for after the period check is the UPDATE of the installation row.
+      const { code, id, seed } = await pendingInstallation();
+      // Running at the check (it comes within a second), over before the row lock is released.
+      await db.execute(sql`UPDATE subscription SET current_period_end = clock_timestamp() + interval '4 seconds' WHERE id = ${seed.subscriptionId}`);
+      const [{ current_period_end: periodEnd }] = (await db.execute<{ current_period_end: Date }>(sql`SELECT current_period_end FROM subscription WHERE id = ${seed.subscriptionId}`)).rows;
+      // After the period check the only thing left to wait for is the UPDATE of the installation row.
       const holder = await app.get<Pool>(PG_POOL).connect();
-      let releasedAt = 0;
-      let res: { status: number } | undefined;
       let pending: Promise<{ status: number }> | undefined;
+      let res: { status: number } | undefined;
       try {
         await holder.query('BEGIN');
         await holder.query('SELECT 1 FROM installation WHERE id = $1 FOR UPDATE', [id]);
+        const { rows: [me] } = await holder.query('SELECT pg_backend_pid() AS pid');
         pending = Promise.resolve(activate({ code, publicKey: newPublicKey() }));
-        // No pg view involved: a fixed wait, then the request must still be stuck on the row lock.
-        const settled = await Promise.race([pending.then(() => true), sleep(1500).then(() => false)]);
-        expect(settled).toBe(false);
-        releasedAt = Date.now();
+        // Another backend is waiting for the holder's transaction: the request is past its period check.
+        for (let i = 0; ; i++) {
+          const { rows } = await holder.query("SELECT 1 FROM pg_locks WHERE locktype = 'transactionid' AND NOT granted AND pid <> $1", [me.pid]);
+          if (rows.length > 0) break;
+          if (i > 200) throw new Error('the activation never queued behind the installation row');
+          await sleep(25);
+        }
+        // Hold on until the database clock is past the period end, then let the request write the licence.
+        for (let i = 0; ; i++) {
+          const { rows } = await holder.query('SELECT clock_timestamp() > current_period_end AS over FROM subscription WHERE id = $1', [seed.subscriptionId]);
+          if (rows[0].over) break;
+          if (i > 400) throw new Error('the period never ended');
+          await sleep(25);
+        }
         await holder.query('ROLLBACK');
         res = await pending;
       } finally {
+        // Release the row first, then always await the request, also when a wait above threw.
         await holder.query('ROLLBACK').catch(() => undefined);
         holder.release();
-        // Never leave the request running into the next test.
         await pending?.catch(() => undefined);
       }
       expect(res?.status).toBe(200);
       const [lic] = await licenses();
-      // Issued before the 1500 ms wait began, so far before the release (a licence stamped after the wait would not be).
-      expect(lic.issuedAt.getTime()).toBeLessThan(releasedAt - 700);
+      expect(lic.issuedAt.getTime()).toBeLessThan(periodEnd.getTime());
+      expect(lic.validUntil.getTime()).toBe(periodEnd.getTime());
+      expect((lic.envelope as { payload: { issued_at: string; valid_until: string } }).payload).toMatchObject({
+        issued_at: lic.issuedAt.toISOString(),
+        valid_until: periodEnd.toISOString(),
+      });
+      expect((await installations())[0].status).toBe('active');
+    }, 30_000);
+
+    it('a period that had already ended when activation checked it issues no licence at all (409, nothing active), even with a key available', async () => {
+      await rotateKeys();
+      const { code, seed } = await pendingInstallation();
+      await db.execute(sql`UPDATE subscription SET current_period_end = clock_timestamp() - interval '1 millisecond' WHERE id = ${seed.subscriptionId}`);
+      const res = await activate({ code, publicKey: newPublicKey() });
+      expect([res.status, res.body.code]).toEqual([409, 'subscription_not_live']);
+      // Nothing was issued, so no licence (active or already expired) exists for the installation.
+      expect(await licenses()).toHaveLength(0);
+      expect((await installations())[0]).toMatchObject({ status: 'pending', publicKey: null });
+      expect((await codes())[0].usedAt).toBeNull();
     });
 
     it('a trial subscription activates', async () => {
