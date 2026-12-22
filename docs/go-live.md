@@ -303,22 +303,22 @@ Owner, once: on the owner's own computer run `age-keygen` twice (one pair for th
 files; the two private keys go to the password manager and never to the NAS, Drive or the repo. Install the `age` binary on the NAS (DSM has no package for it). `rclone config` on the NAS with a `gdrive` remote, scope `drive.file`, OAuth screen "In production"
 (in "Testing" the token expires in 7 days). A dead-man check (period 1 day, grace 3 hours) is still open decision 4; the production scripts do not call one.
 
-Then `backup.env` from `infra/production/backup/backup.env.example`, with the production names. Expected container names from compose
+First copy the scripts to a root-owned folder. The schedule and both restore tests run only from that copy, never from the repo clone (a clone that a normal user can edit would be root for that user; when run as root the scripts refuse a script, `lib.sh` or folder that is not root-owned and not writable by others). From the clone, once and after every change of the scripts: `sudo install -o root -g root -m 0755 -d /opt/admin-backup`, then `sudo install -o root -g root -m 0755 infra/production/backup/backup.sh infra/production/backup/restore-test.sh infra/production/backup/restore-test-keys.sh infra/production/backup/lib.sh /opt/admin-backup/` (DSM may lack `install`: see the README for the `cp`/`chown`/`chmod` form; unconfirmed). Then `backup.env` from `infra/production/backup/backup.env.example`, with the production names. Expected container names from compose
 project `admin-prod` are `admin-prod-postgres-1` and `admin-prod-admin-api-1` (**unverified**; check `docker ps`). Set `PG_CONTAINER`, `KEYS_CONTAINER`, `RCLONE_REMOTE`
-(with the colon, for example `gdrive:admin-prod-backup`; without it rclone writes to a local folder and nothing reaches Drive, so the scripts refuse it), `AGE_RECIPIENTS_FILE`, `KEYS_AGE_RECIPIENTS_FILE` and the paths. Schedule it in DSM Task Scheduler at 02:30 as in the README.
+(with the colon, for example `gdrive:admin-prod-backup`; without it rclone writes to a local folder and nothing reaches Drive, so the scripts refuse it), `AGE_RECIPIENTS_FILE`, `KEYS_AGE_RECIPIENTS_FILE` and the paths. Schedule `sh /opt/admin-backup/backup.sh` in DSM Task Scheduler at 02:30 as in the README. The restore tests warn (WARN, exit code unchanged) when the newest copy is older than `RESTORE_WARN_AGE_HOURS` (default 48).
 
 Claude, first run (on DSM `docker` usually needs root. Two ways, both unconfirmed on DSM and both root-equivalent: a user in the `docker` group, which is equivalent to root, or a NOPASSWD sudoers rule that names the exact script, with the scripts copied to a root-owned folder; never `sudo env ... sh`, because a NOPASSWD rule for `env` is a root shell. The README has the exact sudoers lines. When run as root the scripts ignore `DOCKER`, `AGE` and `RCLONE` from the environment and refuse tools that are not root-owned). The expected key id for the keys test is the one with `"active_until": null` in `GET /v1/keys`, step 3:
 
 ```
-BACKUP_ENV=<path to backup.env> sh <repo>/infra/production/backup/backup.sh; echo "exit: $?"
+BACKUP_ENV=<path to backup.env> sh /opt/admin-backup/backup.sh; echo "exit: $?"
 ```
 
 The restore tests need the owner's private keys. They are never given to Claude, never typed in chat and never stored as a file on the NAS. The owner runs both from the owner's own computer,
 and the key goes over ssh into stdin (`AGE_IDENTITY=-`, the only form the scripts accept; a file path is refused). Over `sudo` see the README (pinned sudoers rule, `env_keep` for `AGE_IDENTITY`; unconfirmed on DSM). The README shows the exact commands:
 
 ```
-ssh <nas> 'AGE_IDENTITY=- BACKUP_ENV=<path to backup.env> sh <repo>/infra/production/backup/restore-test.sh' < database-identity.txt
-ssh <nas> 'AGE_IDENTITY=- EXPECTED_KEY_ID=<active key_id> BACKUP_ENV=<path to backup.env> sh <repo>/infra/production/backup/restore-test-keys.sh' < keys-identity.txt
+ssh <nas> 'AGE_IDENTITY=- BACKUP_ENV=<path to backup.env> sh /opt/admin-backup/restore-test.sh' < database-identity.txt
+ssh <nas> 'AGE_IDENTITY=- EXPECTED_KEY_ID=<active key_id> BACKUP_ENV=<path to backup.env> sh /opt/admin-backup/restore-test-keys.sh' < keys-identity.txt
 ```
 
 Expected: `BACKUP OK`, exit `0`, `daily/` on Drive with the database `.dump.age` and `.sha256`, and `keys/daily/` with the keys `.tar.age` and `.sha256`. Then `RESTORE TEST OK`

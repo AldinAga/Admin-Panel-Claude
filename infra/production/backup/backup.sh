@@ -12,7 +12,7 @@
 # Obe kopije imaju UTC vreme u imenu i sha256, cuvaju se lokalno (14 dnevnih + 8 nedeljnih) i idu rclone-om
 # na Drive: baza u RCLONE_REMOTE/{daily,weekly}, kljucevi u RCLONE_REMOTE/$KEYS_REMOTE_SUBDIR/{daily,weekly}.
 # Bez privatnog kljuca skripta ne moze da dekriptuje sopstvenu kopiju: da se kopija otvara dokazuje restore test.
-#   BACKUP_ENV=/volume1/docker/admin-prod/backup.env sh infra/production/backup/backup.sh
+#   BACKUP_ENV=/volume1/docker/admin-prod/backup.env sh /opt/admin-backup/backup.sh   (kopija u folderu koji pripada rootu, vidi README)
 # Izlazni kod 0 samo kad je sve uspelo; na bilo koju gresku ili prekid je razlicit od 0, uz poruku i Telegram alarm.
 set -eu
 umask 077
@@ -38,6 +38,7 @@ trap finish EXIT
 trap_signals
 fail() { log "ERROR: $*" >&2; exit 1; }
 
+check_script_files "$HERE" "$0"
 load_env "${BACKUP_ENV:-/volume1/docker/admin-prod/backup.env}"
 : "${PG_CONTAINER:?set PG_CONTAINER in backup.env}" "${PG_DB:?set PG_DB in backup.env}" "${PG_USER:?set PG_USER in backup.env}"
 : "${AGE_RECIPIENTS_FILE:?set AGE_RECIPIENTS_FILE in backup.env}" "${RCLONE_REMOTE:?set RCLONE_REMOTE in backup.env}"

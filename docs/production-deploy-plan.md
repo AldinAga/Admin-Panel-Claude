@@ -279,8 +279,8 @@ fajlove sa Drive-a, ne lokalne, da se dokaže i kopija.
    (`AGE_IDENTITY=-`), dešifrovani sadržaj ide kroz cev, i ništa od toga ne postaje fajl ni na NAS-u ni na računaru vlasnika.
    Identity fajlovi nikad ne ostaju na NAS-u i nikad ne idu Claude-u. Restore testove pokreće samo vlasnik.
    ```
-   ssh <nas> 'AGE_IDENTITY=- BACKUP_ENV=... sh <repo>/infra/production/backup/restore-test.sh' < baza-identity.txt
-   ssh <nas> 'AGE_IDENTITY=- EXPECTED_KEY_ID=<aktivni key_id> BACKUP_ENV=... sh <repo>/infra/production/backup/restore-test-keys.sh' < kljucevi-identity.txt
+   ssh <nas> 'AGE_IDENTITY=- BACKUP_ENV=... sh /opt/admin-backup/restore-test.sh' < baza-identity.txt
+   ssh <nas> 'AGE_IDENTITY=- EXPECTED_KEY_ID=<aktivni key_id> BACKUP_ENV=... sh /opt/admin-backup/restore-test-keys.sh' < kljucevi-identity.txt
    ```
    `restore-test.sh` sam pravi probnu bazu `<PG_DB>_restoretest` u produkcijskom Postgresu (živa baza ostaje netaknuta), vraća
    dump, poredi brojeve redova i briše je. Claude ovaj korak ne radi i ne dobija ključ.

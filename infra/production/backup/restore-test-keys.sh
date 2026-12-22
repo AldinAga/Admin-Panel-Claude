@@ -31,6 +31,7 @@ trap finish EXIT
 trap_signals
 fail() { log "ERROR: $*" >&2; exit 1; }
 
+check_script_files "$HERE" "$0"
 load_env "${BACKUP_ENV:-/volume1/docker/admin-prod/backup.env}"
 : "${AGE_IDENTITY:?set AGE_IDENTITY=- and pipe the private key into stdin from the owner computer}" "${BACKUP_DIR:?set BACKUP_DIR in backup.env}"
 [ "$AGE_IDENTITY" = - ] || fail "AGE_IDENTITY must be - (private key through stdin over ssh); a key file on the NAS is not allowed"
@@ -54,6 +55,7 @@ sweep_stale "$BACKUP_DIR"
 TMP=$(mktemp -d "$BACKUP_DIR/.restore.XXXXXX")
 fetch_latest "$SOURCE" "${RCLONE_REMOTE:-}/$KEYS_REMOTE_SUBDIR/daily" "$BACKUP_DIR/$KEYS_REMOTE_SUBDIR/daily" admin-central-keys 'tar\.age' "$TMP"
 log "using $NAME ($SOURCE)"
+warn_if_old "$NAME"
 
 ( cd "$TMP" && sha256sum -c "$NAME.sha256" ) || fail "sha256 does not match"
 ( "$AGE" -d -i "$AGE_IDENTITY" "$TMP/$NAME" || : > "$TMP/decfail" ) | drain_after tar -tf - > "$TMP/keys.lst" 2> /dev/null || : > "$TMP/listfail"

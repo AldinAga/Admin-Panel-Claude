@@ -7,7 +7,7 @@
 # Putanja do fajla (AGE_IDENTITY=<putanja>) se odbija. Skripta kljuc samo prosledi age-u (-i -), ne
 # kopira ga, ne cita i ne ispisuje; dekriptovani dump ne stoji na disku.
 # Prekinut raniji test ostavlja bazu <PG_DB>_restoretest: na pocetku se uklanja. Dva pokretanja ne mogu istovremeno (lock).
-#   sh infra/production/backup/restore-test.sh [remote|local]
+#   sh /opt/admin-backup/restore-test.sh [remote|local]   (kopija u folderu koji pripada rootu, vidi README)
 # "remote" (podrazumevano) preuzima kopiju sa Drive-a, pa proverava i sam upload. Izlaz 0 samo kad sve prodje.
 set -eu
 umask 077
@@ -35,6 +35,7 @@ trap finish EXIT
 trap_signals
 fail() { log "ERROR: $*" >&2; exit 1; }
 
+check_script_files "$HERE" "$0"
 load_env "${BACKUP_ENV:-/volume1/docker/admin-prod/backup.env}"
 : "${PG_CONTAINER:?set PG_CONTAINER in backup.env}" "${PG_DB:?set PG_DB in backup.env}" "${PG_USER:?set PG_USER in backup.env}"
 DOCKER=${DOCKER:-docker}; RCLONE=${RCLONE:-rclone}; AGE=${AGE:-age}
@@ -61,6 +62,7 @@ TMP=$(mktemp -d "$BACKUP_DIR/.restore.XXXXXX")
 
 fetch_latest "$SOURCE" "${RCLONE_REMOTE:-}/daily" "$BACKUP_DIR/daily" admin-central 'dump\.age' "$TMP"
 log "using $NAME ($SOURCE)"
+warn_if_old "$NAME"
 
 ( cd "$TMP" && sha256sum -c "$NAME.sha256" ) || fail "sha256 does not match"
 
