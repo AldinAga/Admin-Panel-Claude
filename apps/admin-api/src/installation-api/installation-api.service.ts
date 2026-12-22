@@ -20,6 +20,7 @@ const LAPSED_STATUSES = ['suspended', 'cancelled'];
 // Largest step a heartbeat seq may take above the stored one (poisoning guard, docs/installation-api.md).
 const MAX_SEQ_JUMP = 1_000_000;
 const REFRESH_RETRY_MS = 60_000;
+const DAY_MS = 86_400_000;
 const REPEAT_WINDOW_MS = 5 * 60_000;
 const MAX_FAILED_TRACKED = 10_000;
 
@@ -46,8 +47,9 @@ export class InstallationApiService {
   // instance retries once, which is harmless. Bounded: expired entries are swept when it is full.
   // `repeats` counts consecutive failures of the same reason, code and subscription status; a status
   // refresh is held back only from the third call on (see ensureCurrent).
-  private readonly failedAt = new Map<string, { at: number; code: string; reason: 'status' | 'lease'; subStatus: string; repeats: number }>();
-  private markFailed(installationId: string, code: string, reason: 'status' | 'lease', subStatus: string): void {
+  // `epoch` is KeysService.rotationEpoch when the attempt began: a rotation since then ends the pause.
+  private readonly failedAt = new Map<string, { at: number; code: string; reason: 'status' | 'lease'; subStatus: string; repeats: number; epoch: number }>();
+  private markFailed(installationId: string, code: string, reason: 'status' | 'lease', subStatus: string, epoch = this.keys.rotationEpoch): void {
     const prev = this.failedAt.get(installationId);
     // "In a row" also means close in time: a failure hours ago does not count.
     const same = prev !== undefined && prev.reason === reason && prev.code === code && prev.subStatus === subStatus && Date.now() - prev.at < REPEAT_WINDOW_MS;
@@ -55,7 +57,7 @@ export class InstallationApiService {
       for (const [id, f] of this.failedAt) if (Date.now() - f.at >= REFRESH_RETRY_MS) this.failedAt.delete(id);
       if (this.failedAt.size >= MAX_FAILED_TRACKED) this.failedAt.clear();
     }
-    this.failedAt.set(installationId, { at: Date.now(), code, reason, subStatus, repeats: same ? prev.repeats + 1 : 1 });
+    this.failedAt.set(installationId, { at: Date.now(), code, reason, subStatus, repeats: same ? prev.repeats + 1 : 1, epoch });
   }
 
   private async latest(exec: Reader, installationId: string) {
@@ -81,12 +83,13 @@ export class InstallationApiService {
   // the issued payload copies the status. A stored suspended/cancelled licence of a
   // hard_lock product that still lists modules (signed before F3) is stale too; the
   // re-issue lists none. statusOnly (the heartbeat) skips the lease check.
-  private async refreshDue(exec: Reader, installationId: string, current: { envelope: LicenseEnvelope; issuedAt: Date; validUntil: Date }, now: Date, statusOnly = false): Promise<{ reason: 'status' | 'lease'; subStatus: string } | null> {
+  private async refreshDue(exec: Reader, installationId: string, current: { envelope: LicenseEnvelope; issuedAt: Date; validUntil: Date }, now: Date, statusOnly = false): Promise<{ reason: 'status' | 'lease'; subStatus: string; locks: boolean } | null> {
     const [row] = await exec
       .select({
         status: schema.subscription.status,
         periodEnd: schema.subscription.currentPeriodEnd,
         expiryMode: schema.product.defaultExpiryMode,
+        graceDays: schema.product.graceDays,
       })
       .from(schema.installation)
       .innerJoin(schema.subscription, eq(schema.subscription.id, schema.installation.subscriptionId))
@@ -94,7 +97,13 @@ export class InstallationApiService {
       .where(eq(schema.installation.id, installationId));
     if (!row) return null;
     const stored = current.envelope.payload;
-    const status = (reason: 'status' | 'lease') => ({ reason, subStatus: row.status });
+    // Would the licence this refresh issues take access away? suspended/cancelled always do; a trial, active
+    // or past_due subscription does once its grace has ended (issueLicense: past grace and not safe_mode
+    // means no modules). Such a refresh is never paused, like a suspend.
+    const locks =
+      LAPSED_STATUSES.includes(row.status) ||
+      (row.expiryMode !== 'safe_mode' && row.periodEnd.getTime() + row.graceDays * DAY_MS < now.getTime());
+    const status = (reason: 'status' | 'lease') => ({ reason, subStatus: row.status, locks });
     if (row.status !== stored.subscription_status) return status('status');
     if (LAPSED_STATUSES.includes(row.status)) return row.expiryMode !== 'safe_mode' && (stored.modules ?? []).length > 0 ? status('status') : null;
     if (statusOnly || !REFRESHABLE_STATUSES.includes(row.status)) return null;
@@ -120,24 +129,28 @@ export class InstallationApiService {
     statusOnly: boolean,
   ): Promise<{ current: L; refreshError?: string }> {
     const due = await this.refreshDue(this.db, installationId, first, new Date(), statusOnly);
+    const failed = this.failedAt.get(installationId);
     if (!due) {
-      // Nothing is due any more: whatever failed before is history, and must not count towards a later failure.
-      this.failedAt.delete(installationId);
+      // Nothing is due any more: a failed STATUS refresh is history. A heartbeat (statusOnly) never looks at
+      // the lease, so for it "nothing due" says nothing about a failed lease refresh, which stays remembered.
+      if (!statusOnly || failed?.reason === 'status') this.failedAt.delete(installationId);
       return { current: first };
     }
-    const { reason, subStatus } = due;
+    const { reason, subStatus, locks } = due;
+    const epoch = this.keys.rotationEpoch;
     // A refresh that just failed is not retried for this installation for a minute: a permanently
     // failing issue would otherwise open a transaction and a lock on every GET and heartbeat.
     // A lease refresh is held back after one failure. A status refresh that does not lock the installation
     // (the subscription is trial/active/past_due, so it grants or keeps access) is held back only after it
     // failed twice in a row with the same code for the same status. A refresh whose outcome is a lock
-    // (suspended or cancelled) is NEVER held back: it is attempted on every call until it succeeds.
-    const failed = this.failedAt.get(installationId);
+    // (suspended or cancelled, or a subscription past its grace, see refreshDue) is NEVER held back: it is
+    // attempted on every call until it succeeds. A rotation in this process ends any pause.
     const held =
       failed !== undefined &&
+      failed.epoch === epoch &&
       Date.now() - failed.at < REFRESH_RETRY_MS &&
       failed.reason === reason &&
-      (reason === 'lease' || (!LAPSED_STATUSES.includes(subStatus) && failed.repeats >= 2 && failed.subStatus === subStatus));
+      (reason === 'lease' || (!locks && failed.repeats >= 2 && failed.subStatus === subStatus));
     if (held && failed) return { current: first, refreshError: failed.code };
     try {
       const current = (await withTransaction(this.db, (tx) => this.refresh(tx, installationId, first, statusOnly))) as L;
@@ -149,7 +162,7 @@ export class InstallationApiService {
       // business-rule failure is a bug and stays a 500 (and is not remembered).
       if (!(err instanceof DomainError)) throw err;
       // Only a business-rule failure is remembered; a revision conflict is transient.
-      if (err.code !== 'license_revision_conflict') this.markFailed(installationId, err.code, reason, subStatus);
+      if (err.code !== 'license_revision_conflict') this.markFailed(installationId, err.code, reason, subStatus, epoch);
       logger.warn(`Licence refresh for installation ${installationId} failed: ${err.code}`);
       return { current: first, refreshError: err.code };
     }

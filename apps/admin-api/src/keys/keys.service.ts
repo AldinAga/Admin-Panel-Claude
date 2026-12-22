@@ -44,6 +44,11 @@ export class KeysService {
   // clock that stands still or runs backwards.
   clock: () => Date = () => new Date();
 
+  // Counts the rotations committed by THIS process. InstallationApiService keeps a pause only while it is
+  // unchanged: a new signing key is exactly what ends a "no_signing_key" failure. Another process's rotation
+  // is not seen; the pause is 60 s at most.
+  rotationEpoch = 0;
+
   constructor(
     @Inject(DB) private readonly db: Db,
     private readonly audit: AuditService,
@@ -171,7 +176,7 @@ export class KeysService {
   async rotate(actor: Actor): Promise<{ newKeyId: string }> {
     let writtenKeyId: string | null = null;
     try {
-      return await withTransaction(this.db, async (tx) => {
+      const result = await withTransaction(this.db, async (tx) => {
         await tx.execute(sql`SELECT pg_advisory_xact_lock(${KEY_ROTATION_LOCK})`);
 
         const [last] = await tx
@@ -282,6 +287,8 @@ export class KeysService {
         });
         return { newKeyId: keyId };
       });
+      this.rotationEpoch++;
+      return result;
     } catch (err) {
       if (writtenKeyId && (await this.certainlyNotCommitted(writtenKeyId))) await this.store.discard(writtenKeyId);
       throw err;

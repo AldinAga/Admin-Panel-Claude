@@ -57,12 +57,16 @@ describe('subscription.changed: which events carry change "status" (e2e)', () =>
   }
 
   // seedBillable has no catalogue: add one module and one limit type of the product, then give the plan that module / limit.
-  async function editPlan(b: Billable, what: 'modules' | 'limits'): Promise<void> {
+  async function catalogue(b: Billable): Promise<string> {
     const { rows } = await db.execute<{ key: string }>(sql`SELECT key FROM product WHERE id = ${b.productId}`);
     const moduleKey = `${rows[0].key}.reports`;
     await db.execute(sql`INSERT INTO product_module (product_id, key, name, remote_toggle) VALUES (${b.productId}, ${moduleKey}, 'Reports', true)`);
     await db.execute(sql`INSERT INTO product_limit_type (product_id, key, name, unit) VALUES (${b.productId}, 'rooms', 'Rooms', 'rooms')`);
     await db.delete(schema.outboxEvent);
+    return moduleKey;
+  }
+  async function editPlan(b: Billable, what: 'modules' | 'limits'): Promise<void> {
+    const moduleKey = await catalogue(b);
     const body = what === 'modules' ? { modules: [moduleKey] } : { limits: { rooms: 5 } };
     await http().patch(`/admin/v1/products/${b.productId}/plans/${b.planId}`).set('Authorization', `Bearer ${owner}`).send(body).expect(200);
   }
@@ -90,6 +94,8 @@ describe('subscription.changed: which events carry change "status" (e2e)', () =>
       plain,
     ],
     ['product lease/grace edit', {}, async (b) => http().patch(`/admin/v1/products/${b.productId}`).set('Authorization', `Bearer ${owner}`).send({ graceDays: 10 }).expect(200), plain],
+    ['PATCH extraModules alone', {}, async (b) => patch(b, { extraModules: [await catalogue(b)] }).expect(200), plain],
+    ['PATCH limitOverrides alone', {}, async (b) => { await catalogue(b); await patch(b, { limitOverrides: { rooms: 7 } }).expect(200); }, plain],
     ['plan module edit', {}, async (b) => editPlan(b, 'modules'), plain],
     ['plan limit edit', {}, async (b) => editPlan(b, 'limits'), plain],
     [
@@ -121,6 +127,8 @@ describe('subscription.changed: which events carry change "status" (e2e)', () =>
     expect(await events()).toEqual(expected(b));
   });
 
+  // keys.rotate() writes no outbox event (no enqueueOutbox in KeysService.rotate: only revoke() enqueues, for the
+  // licences the dropped key signed), so there is no rotation row; a rotation announces nothing to pin.
   // Revoking a dropped key re-issues every licence it signed; that event must not be skippable as a copy.
   it('key revoke announces the affected subscription without change', async () => {
     const { keys, cleanup } = await makeKeys(db);
