@@ -307,14 +307,14 @@ Then `backup.env` from `infra/production/backup/backup.env.example`, with the pr
 project `admin-prod` are `admin-prod-postgres-1` and `admin-prod-admin-api-1` (**unverified**; check `docker ps`). Set `PG_CONTAINER`, `KEYS_CONTAINER`, `RCLONE_REMOTE`
 (with the colon, for example `gdrive:admin-prod-backup`; without it rclone writes to a local folder and nothing reaches Drive, so the scripts refuse it), `AGE_RECIPIENTS_FILE`, `KEYS_AGE_RECIPIENTS_FILE` and the paths. Schedule it in DSM Task Scheduler at 02:30 as in the README.
 
-Claude, first run (on DSM `docker` usually needs root; plain `sudo sh` drops the environment and over ssh has no password prompt, so use `sudo env BACKUP_ENV=<path to backup.env> sh ...` with a NOPASSWD sudoers rule or a user in the `docker` group; unconfirmed on DSM). The expected key id for the keys test is the one with `"active_until": null` in `GET /v1/keys`, step 3:
+Claude, first run (on DSM `docker` usually needs root. Two ways, both unconfirmed on DSM and both root-equivalent: a user in the `docker` group, which is equivalent to root, or a NOPASSWD sudoers rule that names the exact script, with the scripts copied to a root-owned folder; never `sudo env ... sh`, because a NOPASSWD rule for `env` is a root shell. The README has the exact sudoers lines. When run as root the scripts ignore `DOCKER`, `AGE` and `RCLONE` from the environment and refuse tools that are not root-owned). The expected key id for the keys test is the one with `"active_until": null` in `GET /v1/keys`, step 3:
 
 ```
 BACKUP_ENV=<path to backup.env> sh <repo>/infra/production/backup/backup.sh; echo "exit: $?"
 ```
 
 The restore tests need the owner's private keys. They are never given to Claude, never typed in chat and never stored as a file on the NAS. The owner runs both from the owner's own computer,
-and the key goes over ssh into stdin (`AGE_IDENTITY=-`, the only form the scripts accept; a file path is refused). Over `sudo` use `sudo env AGE_IDENTITY=- BACKUP_ENV=... sh ...` (unconfirmed on DSM). The README shows the exact commands:
+and the key goes over ssh into stdin (`AGE_IDENTITY=-`, the only form the scripts accept; a file path is refused). Over `sudo` see the README (pinned sudoers rule, `env_keep` for `AGE_IDENTITY`; unconfirmed on DSM). The README shows the exact commands:
 
 ```
 ssh <nas> 'AGE_IDENTITY=- BACKUP_ENV=<path to backup.env> sh <repo>/infra/production/backup/restore-test.sh' < database-identity.txt
@@ -324,7 +324,7 @@ ssh <nas> 'AGE_IDENTITY=- EXPECTED_KEY_ID=<active key_id> BACKUP_ENV=<path to ba
 Expected: `BACKUP OK`, exit `0`, `daily/` on Drive with the database `.dump.age` and `.sha256`, and `keys/daily/` with the keys `.tar.age` and `.sha256`. Then `RESTORE TEST OK`
 with a table of row counts, and `KEYS RESTORE TEST OK`. Time the database test; that is the real recovery time. It restores into `<PG_DB>_restoretest` only and never touches the live database.
 
-The tests do not prove the API issues licences from restored data. Do plan section 7, "Restore drill", steps 5 and 6 once (a throwaway API on the restored data, `GET /v1/keys` equal to the live one, login with TOTP).
+The tests do not prove the API issues licences from restored data. Do plan section 7, "Restore drill", steps 3 and 4 once (owner only) (a throwaway API on the restored data, `GET /v1/keys` equal to the live one, login with TOTP).
 
 Rollback: nothing live changes. If the backup fails, fix and rerun; a failed run exits non-zero and sends a Telegram message only if the token is set. Never put a private age key on the NAS or on Drive.
 Run the backup again after every rotation.
@@ -342,6 +342,7 @@ Date and initial each line.
 - [ ] Trial installation activated; signed licence check returns the active `key_id`.
 - [ ] Hotel hub live after PR #45, holds the bare pinned set and its own `hosted_service` token; a signed check verified.
 - [ ] Telegram stale and recovery messages received.
+- [ ] The backup failure alarm reached Telegram (one deliberate failing run, for example a wrong PG_CONTAINER in a copy of ackup.env; Pi-hole may block pi.telegram.org). A night when the backup does not start at all raises no alarm: see the dead-man check in step 10 (open decision 4).
 - [ ] `BACKUP OK` after the latest rotation; `RESTORE TEST OK` and `KEYS RESTORE TEST OK`; recovery time recorded.
 - [ ] Audit `operator.login` shows the owner's real public address.
 - [ ] HSTS raised from 3600 to 31536000 after seven quiet days.

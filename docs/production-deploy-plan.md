@@ -275,32 +275,29 @@ Koraci:
 Jednom pre puštanja na probnim podacima, pa mesečno (restore testovi iz `infra/production/backup/README.md`) i posle svake izmene backupa ili compose-a. Uzmi najnovije
 fajlove sa Drive-a, ne lokalne, da se dokaže i kopija.
 
-1. VLASNIK: na svom računaru povuci i dešifruj:
+1. VLASNIK: oba restore testa iz `infra/production/backup/README.md`, sa svog računara kroz ssh. Privatni ključ ide kroz stdin
+   (`AGE_IDENTITY=-`), dešifrovani sadržaj ide kroz cev, i ništa od toga ne postaje fajl ni na NAS-u ni na računaru vlasnika.
+   Identity fajlovi nikad ne ostaju na NAS-u i nikad ne idu Claude-u. Restore testove pokreće samo vlasnik.
    ```
-   rclone copy gdrive:admin-prod-backup/daily /tmp/restore --include "*<TS>*"
-   age -d -i baza-identity.txt /tmp/restore/db-<TS>.dump.age > /tmp/restore/db.dump
-   age -d -i kljucevi-identity.txt /tmp/restore/keys-<TS>.tar.age | tar -C /tmp/restore/keys -xf -
+   ssh <nas> 'AGE_IDENTITY=- BACKUP_ENV=... sh <repo>/infra/production/backup/restore-test.sh' < baza-identity.txt
+   ssh <nas> 'AGE_IDENTITY=- EXPECTED_KEY_ID=<aktivni key_id> BACKUP_ENV=... sh <repo>/infra/production/backup/restore-test-keys.sh' < kljucevi-identity.txt
    ```
-   Identity fajlovi nikad ne ostaju na NAS-u i nikad ne idu Claude-u. Restore testove iz skripti pokreće vlasnik.
-2. CLAUDE: probna baza u produkcijskom Postgresu, živi podaci netaknuti:
-   ```
-   C="docker compose --env-file /volume1/docker/admin-prod/prod.env"
-   $C exec -T postgres createdb -U admin_panel admin_panel_restorecheck
-   $C exec -T postgres pg_restore -U admin_panel -d admin_panel_restorecheck --no-owner < /tmp/restore/db.dump
-   ```
-3. CLAUDE: provere baze. Broj redova u `schema_migrations` jednak broju fajlova u `apps/admin-api/src/db/migrations`, isto
-   ime poslednje migracije, i brojevi redova za `operator`, `client`, `license`, `signing_key`, `key_set`, `invoice`,
-   `outbox_event` poređeni sa živom bazom (razlika samo u onome što se desilo posle dumpa).
-4. CLAUDE: svaki `key_id` iz `signing_key` sa statusom `active` ili `retiring` ima `<key_id>.pem` u `/tmp/restore/keys`.
-5. CLAUDE: probni API na obnovljenim podacima, samo na lokalnoj adresi, sa kopijom ključeva u posebnom volume-u, na
-   privremenom portu (npr. `127.0.0.1:4199`). `GET /v1/keys` obnovljenog API-ja poređen sa živim
-   (`curl -s https://admin.ald1n.com/v1/keys | jq -S .`) mora biti isti (`SAME`). Dodaj `--env-file app.env` za pun odgovor.
-6. VLASNIK: prijava na obnovljeni API (`POST /admin/v1/auth/login`, mejl, lozinka, svež TOTP kod), očekuje se `token`.
-7. CLAUDE: čišćenje (zaustavi probni kontejner, obriši probni volume i probnu bazu, `shred -u` dump, `rm -rf /tmp/restore`).
-
+   `restore-test.sh` sam pravi probnu bazu `<PG_DB>_restoretest` u produkcijskom Postgresu (živa baza ostaje netaknuta), vraća
+   dump, poredi brojeve redova i briše je. Claude ovaj korak ne radi i ne dobija ključ.
+2. Provere baze i ključeva rade sami testovi: `schema_migrations` nije prazna i nema više redova nego živa baza,
+   `installation`, `subscription` i `license` nisu sve prazne, svaki očekivani `<key_id>.pem` je u arhivi. Provere drugih tabela
+   (`operator`, `client`, `invoice`, `outbox_event`) nisu u skriptama; ako ih vlasnik želi, radi ih sam nad probnom bazom.
+3. IZUZETAK, jednom pre puštanja, samo VLASNIK (nikad Claude): probni API na obnovljenim podacima, samo na lokalnoj adresi, sa
+   kopijom ključeva u posebnom volume-u, na privremenom portu (npr. `127.0.0.1:4199`). Ovo je jedini korak u kome plaintext
+   ključ stoji na disku, pa se radi u šifrovanom folderu na računaru vlasnika, kopija se dobija kroz cev
+   (`age -d -i - <ime>.tar.age | tar -xf - -C <šifrovani folder>`) i briše odmah posle (`shred` nije garancija na SSD-u i
+   snimcima). `GET /v1/keys` obnovljenog API-ja poređen sa živim (`curl -s https://admin.ald1n.com/v1/keys | jq -S .`) mora biti
+   isti (`SAME`). Dodaj `--env-file app.env` za pun odgovor.
+4. VLASNIK: prijava na obnovljeni API (`POST /admin/v1/auth/login`, mejl, lozinka, svež TOTP kod), očekuje se `token`.
+5. Čišćenje (VLASNIK): zaustavi probni kontejner, obriši probni volume i šifrovani folder sa kopijom ključeva.
 Uspeh je kad važe svi uslovi: broj i poslednje ime migracija se poklapaju, brojevi redova se poklapaju u okviru aktivnosti
-posle dumpa, svaki aktivan i povlačen ključ ima `.pem`, `/v1/keys` je isti, prijava sa TOTP radi, i zabeleženo je
-vreme od koraka 1 do 6 (to je stvarno vreme oporavka).
+posle dumpa, svaki očekivani ključ je u arhivi, `/v1/keys` je isti, prijava sa TOTP radi, i zabeleženo je
+vreme od koraka 1 do 4 (to je stvarno vreme oporavka).
 
 Obnova preko žive baze: zaustavi worker, pa web, pa API; `postgres` ostaje; `dropdb`/`createdb`/`pg_restore`; vrati ključeve u
 `keys` volume; pokreni API (migrira stariju bazu), sačekaj zdrav, pa worker i web; proveri `/v1/keys`, prijavu i log workera.

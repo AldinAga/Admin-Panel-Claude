@@ -35,6 +35,7 @@ load_env "${BACKUP_ENV:-/volume1/docker/admin-prod/backup.env}"
 : "${AGE_IDENTITY:?set AGE_IDENTITY=- and pipe the private key into stdin from the owner computer}" "${BACKUP_DIR:?set BACKUP_DIR in backup.env}"
 [ "$AGE_IDENTITY" = - ] || fail "AGE_IDENTITY must be - (private key through stdin over ssh); a key file on the NAS is not allowed"
 DOCKER=${DOCKER:-docker}; RCLONE=${RCLONE:-rclone}; AGE=${AGE:-age}
+check_tools "$DOCKER" "$AGE" "$RCLONE"
 KEYS_REMOTE_SUBDIR=${KEYS_REMOTE_SUBDIR:-keys}
 SOURCE=${1:-remote}
 if [ -n "${RCLONE_CONFIG:-}" ]; then export RCLONE_CONFIG; fi

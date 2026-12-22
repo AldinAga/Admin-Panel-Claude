@@ -6,7 +6,8 @@
 # u recipient fajlu ima bilo cega osim age1... linija. NAS drzi samo JAVNE kljuceve; privatni kljucevi su kod
 # vlasnika i ova skripta ih nikad ne cita, ne trazi i ne pominje.
 # PLAINTEXT NIKAD NE STOJI NA DISKU: dump i tar idu iskljucivo kroz cevi (pg_dump i docker cp se pokrecu dva puta,
-# jednom za proveru citljivosti, jednom za sifrovanje). U radnom folderu su samo sifrovane kopije i prazne oznake.
+# jednom za proveru citljivosti, jednom za sifrovanje). U radnom folderu su samo sifrovane kopije, prazne oznake i
+# popisi imena (toc.txt: imena tabela, keys.lst: imena fajlova, bez sadrzaja).
 # Zato nema sta da procuri posle KILL-a, restarta, nestanka struje, u snimke ni u Hyper Backup.
 # Obe kopije imaju UTC vreme u imenu i sha256, cuvaju se lokalno (14 dnevnih + 8 nedeljnih) i idu rclone-om
 # na Drive: baza u RCLONE_REMOTE/{daily,weekly}, kljucevi u RCLONE_REMOTE/$KEYS_REMOTE_SUBDIR/{daily,weekly}.
@@ -49,9 +50,9 @@ if [ -n "${RCLONE_CONFIG:-}" ]; then export RCLONE_CONFIG; fi
 export RCLONE_ASK_PASSWORD=false
 check_remote "$RCLONE_REMOTE" || fail "$REMOTE_MSG"
 command -v "$AGE" > /dev/null 2>&1 || fail "age is not installed on this machine (see README)"
-for v in "$KEEP_DAILY" "$KEEP_WEEKLY" "$MIN_BACKUP_BYTES"; do
-  positive_int "$v" || fail "KEEP_DAILY, KEEP_WEEKLY and MIN_BACKUP_BYTES must be whole numbers >= 1 without leading zeros"
-done
+check_tools "$DOCKER" "$AGE" "$RCLONE"
+{ positive_int "$KEEP_DAILY" 9999 && positive_int "$KEEP_WEEKLY" 9999 && positive_int "$MIN_BACKUP_BYTES"; } ||
+  fail "KEEP_DAILY and KEEP_WEEKLY must be whole numbers from 1 to 9999 and MIN_BACKUP_BYTES a whole number >= 1, all without leading zeros"
 case $KEYS_REMOTE_SUBDIR in '' | .* | daily | weekly | */* | *[!A-Za-z0-9_.-]*) fail "KEYS_REMOTE_SUBDIR must be one plain folder name, not daily or weekly" ;; esac
 
 acquire_lock "$BACKUP_DIR" || fail "another backup or restore test is running (lock in $BACKUP_DIR)"
@@ -70,9 +71,9 @@ for spec in db:"$AGE_RECIPIENTS_FILE" keys:"$KEYS_AGE_RECIPIENTS_FILE"; do
 done
 # Dva razlicita primaoca: isti fajl ili zajednicki primalac znaci da bi jedan privatni kljuc otvorio i bazu i potpisne kljuceve.
 [ "$AGE_RECIPIENTS_FILE" != "$KEYS_AGE_RECIPIENTS_FILE" ] || fail "AGE_RECIPIENTS_FILE and KEYS_AGE_RECIPIENTS_FILE are the same file; use two different recipients"
-for r in $(cat "$TMP/rcpt.keys"); do
+while read -r r; do
   ! grep -Fx "$r" "$TMP/rcpt.db" > /dev/null || fail "the database and the signing keys share a recipient; use two different recipients"
-done
+done < "$TMP/rcpt.keys"
 
 TS=$(date -u +%Y%m%dT%H%M%SZ)
 NAME="admin-central-$TS.dump.age"

@@ -3,18 +3,52 @@
 
 log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*"; }
 
+# Mod fajla iz "ls -ld" (npr. -rw-r--r--). mode_gw: upisiv grupi ili svetu. mode_private: grupa i svet bez ikakvog prava.
+mode_gw() { case $1 in ?????w* | ????????w*) return 0 ;; esac; return 1; }
+mode_private() { [ "$(printf '%s' "$1" | cut -c5-10)" = ------ ]; }
+
+# Da li skripta radi kao root (sudo, Task Scheduler). Apsolutna putanja, da PATH koji bira pozivalac ne podmetne "id".
+# Bez id-a se pretpostavlja root: strozije pravilo (ignorise DOCKER/AGE/RCLONE iz okruzenja) je sigurnija greska.
+is_root() { [ "$(/usr/bin/id -u 2> /dev/null || /bin/id -u 2> /dev/null || echo 0)" = 0 ]; }
+
+# Kao root alati se ne biraju iz okruzenja procesa: "sudo env DOCKER=/tmp/x sh backup.sh" bi pokrenulo /tmp/x kao root.
+# Iz okruzenja se brisu DOCKER, AGE, RCLONE i PATH se postavlja na fiksan; vrednosti iz backup.env ostaju, a taj fajl
+# mora da pripada rootu i da nije upisiv drugima (proverava load_env).
+pin_tools() {
+  is_root || return 0
+  unset DOCKER AGE RCLONE
+  PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+  export PATH
+}
+
+# Kao root svaki izvrsni fajl koji skripta pokrece (docker, age, rclone) mora da pripada rootu i da nije upisiv grupi ni svetu.
+# Poziva ga skripta posle podrazumevanih vrednosti, sa fail() kao zastitom.
+check_tools() {
+  is_root || return 0
+  for _c in "$@"; do
+    _p=$(command -v "$_c" 2> /dev/null) || continue
+    [ -O "$_p" ] || fail "$_c ($_p) must be owned by root when the script runs as root"
+    if mode_gw "$(ls -ldL "$_p" | cut -c1-10)"; then fail "$_c ($_p) must not be writable by group or others when the script runs as root"; fi
+  done
+}
+
 # Ucitaj env fajl ($1). Fajl je shell sintakse, chmod 600, nije u repou.
 load_env() {
+  pin_tools
   [ -r "$1" ] || { log "config $1 is not readable" >&2; exit 1; }
   # Fajl se izvrsava kao shell i drzi token: mora da pripada korisniku koji pokrece skriptu i da nije upisiv grupi ni svetu.
   [ -O "$1" ] || { log "config $1 must be owned by the user who runs the script" >&2; exit 1; }
   _m=$(ls -ld "$1" | cut -c1-10)
-  case $_m in ?????w* | ????????w*) log "config $1 must not be writable by group or others (chmod 600)" >&2; exit 1 ;; esac
+  if mode_gw "$_m"; then log "config $1 must not be writable by group or others (chmod 600)" >&2; exit 1; fi
   # ALLOW_LOCAL_REMOTE vazi samo iz okruzenja procesa (test.sh), nikad iz backup.env.
   _al=${ALLOW_LOCAL_REMOTE:-}
   # shellcheck disable=SC1090
   . "$1"
   ALLOW_LOCAL_REMOTE=$_al
+  # Token za Telegram je tajna: ostali korisnici NAS-a ne smeju ni da procitaju fajl (chmod 600).
+  if [ -n "${TELEGRAM_BOT_TOKEN:-}" ] && ! mode_private "$_m"; then
+    log "config $1 holds TELEGRAM_BOT_TOKEN and must not be readable by group or others (chmod 600)" >&2; exit 1
+  fi
 }
 
 # Telegram alarm, samo ako postoje i token i chat id. Token ide kroz stdin (curl -K -), ne kroz argumente
@@ -27,8 +61,9 @@ notify() {
   fi
 }
 
-# Obrisi sve pod $1. Plaintext privatnih kljuceva i dump-a nikad ne stoji na disku (ide kroz cevi), pa
-# u radnom folderu ima samo sifrovanih kopija i praznih oznaka; shred se ne smatra garancijom (btrfs, SSD, snimci).
+# Obrisi sve pod $1. Plaintext privatnih kljuceva i dump-a nikad ne stoji na disku (ide kroz cevi), pa u radnom folderu
+# ima samo sifrovanih kopija, praznih oznaka i popisa imena (toc.txt: imena tabela, keys.lst: imena fajlova, bez sadrzaja).
+# shred se ne smatra garancijom (btrfs, SSD, snimci).
 wipe() {
   [ -n "${1:-}" ] && [ -d "$1" ] || return 0
   rm -rf "$1"
@@ -44,7 +79,8 @@ trap_signals() {
 }
 
 # Ceo broj >= 1 bez vodecih nula (08 i 00 su aritmeticka greska ili brisanje svega). Koristi se za sve KEEP_*.
-positive_int() { printf '%s' "$1" | grep -Eq '^[1-9][0-9]*$'; }
+# Najvise 9 cifara i najvise $2 (podrazumevano 999999999): $(($1 + 1)) u old_backups ne sme da preliva u negativan broj.
+positive_int() { printf '%s' "$1" | grep -Eq '^[1-9][0-9]{0,8}$' && [ "$1" -le "${2:-999999999}" ]; }
 
 # Normalizovan spisak primalaca iz recipient fajla $1: bez CR, razmaka, tabova, praznih i komentarskih linija.
 # Tako "age1x", "age1x\r" i "age1x " daju isti red i poredjenje primalaca ne moze da se zaobidje razmakom.
@@ -67,20 +103,29 @@ lock_alive() { # $1 = sadrzaj pid fajla
   if [ "$_t" != ":" ] && [ "$_n" != ":" ] && [ "$_t" != "$_n" ]; then return 1; fi
   return 0
 }
+# Folder $1 stariji od ~60 s. Greska find-a se NE krije: bez -mmin (busybox bez te opcije) prazan pid fajl bi ostao zakljucan
+# zauvek, pa se to glasno javlja; lock se tada ne preuzima (bezbedan smer).
+older_than_min() {
+  _o=$(find "$1" -maxdepth 0 -mmin +1) || {
+    log "warning: find -mmin failed here: a lock with an empty pid file is not taken over, remove it by hand" >&2
+    return 1
+  }
+  [ -n "$_o" ]
+}
 acquire_lock() {
   mkdir -p "$1"
   if ! mkdir "$1/.lock.d" 2> /dev/null; then
     _old=$(cat "$1/.lock.d/pid" 2> /dev/null || true)
     if [ -z "$_old" ]; then
       # Prazan pid: vlasnik ga tek upisuje, ili je ubijen izmedju mkdir i upisa. Starije od ~60 s je zastarelo.
-      [ -n "$(find "$1/.lock.d" -maxdepth 0 -mmin +1 2> /dev/null)" ] || return 1
+      older_than_min "$1/.lock.d" || return 1
     elif lock_alive "$_old"; then
       return 1
     fi
     # Zastareo lock: sme da ga skine samo drzalac mutexa .lock.break (mkdir je atomican). Posle uzimanja mutexa se
     # pid cita ponovo: ako je u medjuvremenu neko drugi uzeo lock, pid vise nije onaj koji smo procenili kao mrtav.
     if ! mkdir "$1/.lock.break" 2> /dev/null; then
-      if [ -n "$(find "$1/.lock.break" -maxdepth 0 -mmin +1 2> /dev/null)" ]; then rm -rf "$1/.lock.break"; fi
+      if older_than_min "$1/.lock.break"; then rm -rf "$1/.lock.break"; fi
       return 1
     fi
     if [ "$(cat "$1/.lock.d/pid" 2> /dev/null || true)" != "$_old" ]; then rmdir "$1/.lock.break"; return 1; fi
@@ -94,7 +139,12 @@ acquire_lock() {
   LOCKDIR="$1/.lock.d"
   printf '%s %s\n' "$$" "$(proc_token $$)" > "$LOCKDIR/pid"
 }
-release_lock() { if [ -n "${LOCKDIR:-}" ]; then rm -rf "$LOCKDIR"; fi; }
+# Skida samo lock koji je njegov (pid u fajlu je nas). Ako je lock u medjuvremenu preuzeo drugi proces, ne dira ga.
+release_lock() {
+  [ -n "${LOCKDIR:-}" ] || return 0
+  _cur=$(cut -d' ' -f1 "$LOCKDIR/pid" 2> /dev/null || true)
+  if [ "$_cur" = "$$" ]; then rm -rf "$LOCKDIR"; fi
+}
 
 # Procitaj ostatak stdin-a posle komande koja ne mora da cita sve (tar -t staje na kraju arhive): pisac nikad ne dobije SIGPIPE.
 drain_after() { "$@"; _rc=$?; cat > /dev/null; return "$_rc"; }
@@ -115,7 +165,7 @@ is_private_pem() { case $1 in "-----BEGIN "*"PRIVATE KEY-----") return 0 ;; esac
 # Radni folderi koje je prekinuto pokretanje (KILL, restart NAS-a, nestanak struje) ostavilo iza sebe. Zove se
 # tek pošto je lock uzet, pa nijedan nije u upotrebi.
 sweep_stale() {
-  for _d in "$1"/.work.* "$1"/.restore.* "$1"/.lock.stale.*; do
+  for _d in "$1"/.work.* "$1"/.restore.*; do
     [ -d "$_d" ] || continue
     log "removing leftover work folder $_d"
     wipe "$_d"

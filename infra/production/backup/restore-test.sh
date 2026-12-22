@@ -38,6 +38,7 @@ fail() { log "ERROR: $*" >&2; exit 1; }
 load_env "${BACKUP_ENV:-/volume1/docker/admin-prod/backup.env}"
 : "${PG_CONTAINER:?set PG_CONTAINER in backup.env}" "${PG_DB:?set PG_DB in backup.env}" "${PG_USER:?set PG_USER in backup.env}"
 DOCKER=${DOCKER:-docker}; RCLONE=${RCLONE:-rclone}; AGE=${AGE:-age}
+check_tools "$DOCKER" "$AGE" "$RCLONE"
 RESTORE_DB=${RESTORE_DB:-${PG_DB}_restoretest}
 
 # Prvo zastita, pre bilo kakvog poziva docker-a.
