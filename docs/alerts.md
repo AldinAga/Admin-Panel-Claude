@@ -65,5 +65,5 @@ Telegram se u testovima nikad ne poziva: laziran `fetch` i lokalni HTTP server n
 
 ## Nije pokriveno
 
-- Prvi izvor "licence" u upitu je `last_heartbeat_at`, pa prva licenca, pa `created_at` (isto kao `silent.ts`); grana sa licencom nije posebno testirana ovde.
+- Redosled izvora u upitu je `last_heartbeat_at`, pa prva licenca, pa `created_at` (isto kao `silent.ts`). Sve tri grane su pokrivene u `alerts.db.spec.ts`.
 - Pravi Telegram nije probavan.
