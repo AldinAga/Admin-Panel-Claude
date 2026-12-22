@@ -485,7 +485,12 @@ describe('installation API (e2e)', () => {
 
     describe('failure memory', () => {
       type Memory = { failedAt: Map<string, { repeats: number }>; markFailed: (id: string, code: string, reason: 'status' | 'lease', subStatus: string) => void };
-      const memory = () => app.get(InstallationApiService) as unknown as Memory;
+      // The app is shared by the whole file: start from an empty map, whatever earlier tests left in it.
+      const memory = () => {
+        const service = app.get(InstallationApiService) as unknown as Memory;
+        service.failedAt.clear();
+        return service;
+      };
 
       it('a failure counts as "in a row" only within five minutes of the previous one', () => {
         const service = memory();
