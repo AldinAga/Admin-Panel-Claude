@@ -317,8 +317,8 @@ The restore tests need the owner's private keys. They are never given to Claude,
 and the key goes over ssh into stdin (`AGE_IDENTITY=-`, the only form the scripts accept; a file path is refused). Over `sudo` see the README (pinned sudoers rule, `env_keep` for `AGE_IDENTITY`; unconfirmed on DSM). The README shows the exact commands:
 
 ```
-ssh <nas> 'AGE_IDENTITY=- sudo /bin/sh /opt/admin-backup/restore-test.sh' < database-identity.txt
-ssh <nas> 'AGE_IDENTITY=- EXPECTED_KEY_ID=<active key_id> sudo /bin/sh /opt/admin-backup/restore-test-keys.sh' < keys-identity.txt
+ssh <nas> 'AGE_IDENTITY=- sudo -n /bin/sh /opt/admin-backup/restore-test.sh' < database-identity.txt
+ssh <nas> 'AGE_IDENTITY=- EXPECTED_KEY_ID=<active key_id> sudo -n /bin/sh /opt/admin-backup/restore-test-keys.sh' < keys-identity.txt
 ```
 
 Expected: `BACKUP OK`, exit `0`, `daily/` on Drive with the database `.dump.age` and `.sha256`, and `keys/daily/` with the keys `.tar.age` and `.sha256`. Then `RESTORE TEST OK`
