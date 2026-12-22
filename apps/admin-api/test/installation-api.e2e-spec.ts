@@ -7,7 +7,8 @@ import request from 'supertest';
 import { EMPTY_MEMORY, evaluateLicense, generateSigningKeyPair, type KeySet, type SignedKeySet } from '@platform/licensing';
 import { DomainError } from '../src/common/errors';
 import { DB, Db } from '../src/db/database.module';
-import { InstallationApiService } from '../src/installation-api/installation-api.service';
+import { InstallationApiService, LICENSE_FRESHNESS_MS } from '../src/installation-api/installation-api.service';
+import { issueLicense } from '../src/licenses/license-issuer';
 import type { InstallationRow } from '../src/installation-api/installation-auth.guard';
 import * as schema from '../src/db/schema';
 import { KeysService } from '../src/keys/keys.service';
@@ -252,12 +253,118 @@ describe('installation API (e2e)', () => {
       expect(res.body.code).toBe('license_not_found');
     });
 
-    it('with 20 of 30 lease days left the licence is returned as is (no new revision)', async () => {
+    it('with 20 of 30 lease days left the lease is not renewed: only the hourly re-sign runs, with the same term', async () => {
       const i = await inst({ remainingDays: 20 });
       const res = await getLicense(i).expect(200);
-      expect(res.body.payload.revision).toBe(1);
       expect(res.headers['x-license-refresh-error']).toBeUndefined();
-      expect(await licensesOf(i.installationId)).toHaveLength(1);
+      const rows = await licensesOf(i.installationId);
+      expect(rows.map((r) => r.revision)).toEqual([1, 2]); // issued 10 days ago, so older than an hour
+      expect(rows[1].validUntil.getTime()).toBe(rows[0].validUntil.getTime());
+    });
+
+    // Freshness: a licence older than LICENSE_FRESHNESS_MS is re-signed on GET with a new issued_at and the
+    // SAME valid_until / grace_until, so a client with a fast clock can recover through acceptTrustedTime.
+    describe('freshness re-sign (1 h)', () => {
+      const { seedSubscription } = require('./license-fixtures') as typeof import('./license-fixtures');
+      const grace = (r: { envelope: unknown }) => (r.envelope as { payload: { grace_until: string; issued_at: string } }).payload.grace_until;
+      // Issues revision 1 `ageMs` in the past (the key is moved back first, as the fixture does for remainingDays).
+      const aged = async (ageMs: number, seedOpts: Parameters<typeof seedSubscription>[1] = { now: new Date() }) => {
+        const seed = await seedSubscription(db, seedOpts);
+        const i = await inst({ seed, withLicense: false });
+        const at = new Date(Date.now() - ageMs);
+        await db.update(schema.signingKey).set({ activeFrom: new Date(at.getTime() - 3_600_000) });
+        await db.transaction((tx) => issueLicense(tx, i.installationId, keys, at));
+        return i;
+      };
+
+      it('a licence just under an hour old is returned as is; just over an hour it is re-signed (boundary)', async () => {
+        const young = await aged(LICENSE_FRESHNESS_MS - 5 * MINUTE);
+        expect((await getLicense(young).expect(200)).body.payload.revision).toBe(1);
+        const old = await aged(LICENSE_FRESHNESS_MS + MINUTE);
+        expect((await getLicense(old).expect(200)).body.payload.revision).toBe(2);
+      });
+
+      it('lease-bound: new issued_at, valid_until and grace_until exactly as before; the next GET issues nothing', async () => {
+        const i = await aged(2 * 3_600_000);
+        const res = await getLicense(i).expect(200);
+        expect(res.body.payload.revision).toBe(2);
+        const [a, b] = await licensesOf(i.installationId);
+        expect(b.issuedAt.getTime()).toBeGreaterThan(a.issuedAt.getTime() + LICENSE_FRESHNESS_MS);
+        expect(Date.now() - b.issuedAt.getTime()).toBeLessThan(MINUTE);
+        // Mutation: letting the hourly path lease from now would move this 2 h later.
+        expect(b.validUntil.getTime()).toBe(a.validUntil.getTime());
+        expect(grace(b)).toBe(grace(a));
+        expect((await getLicense(i).expect(200)).body.payload.revision).toBe(2);
+        expect(await licensesOf(i.installationId)).toHaveLength(2);
+      });
+
+      it('period-bound (licence ends with the paid period): re-signed with the same end', async () => {
+        const i = await aged(2 * 3_600_000, { now: new Date(), periodEndInDays: 5 });
+        expect((await getLicense(i).expect(200)).body.payload.revision).toBe(2);
+        const [a, b] = await licensesOf(i.installationId);
+        expect(b.validUntil.getTime()).toBe(a.validUntil.getTime());
+        expect(grace(b)).toBe(grace(a));
+      });
+
+      it('the lease renewal still comes from the product lease after hourly re-signs (not postponed by a shrunk span)', async () => {
+        const i = await aged(20 * DAY); // rev 1: 10 of 30 days left
+        const [a] = await licensesOf(i.installationId);
+        // What an earlier hourly re-sign leaves: same valid_until, issued_at 2 h ago (a span of 10 d, not 30 d).
+        await db.transaction((tx) => issueLicense(tx, i.installationId, keys, new Date(Date.now() - 2 * 3_600_000), false, a.validUntil));
+        const res = await getLicense(i).expect(200);
+        expect(res.body.payload.revision).toBe(3);
+        expect((await licensesOf(i.installationId))[2].validUntil.getTime()).toBeGreaterThan(a.validUntil.getTime() + 15 * DAY);
+      });
+
+      it('after the period ended and the grace ran out nothing is re-signed, so the term cannot move later', async () => {
+        const i = await aged(2 * 3_600_000);
+        await db.update(schema.subscription).set({ currentPeriodEnd: new Date(Date.now() - 20 * DAY) }).where(eq(schema.subscription.id, i.subscriptionId));
+        await getLicense(i).expect(200);
+        expect(await licensesOf(i.installationId)).toHaveLength(1);
+      });
+
+      it('safe_mode past its grace: a re-sign may happen but never with a later term', async () => {
+        const i = await aged(2 * 3_600_000, { now: new Date(), expiryMode: 'safe_mode' });
+        const [a] = await licensesOf(i.installationId);
+        await db.update(schema.subscription).set({ currentPeriodEnd: new Date(Date.now() - 20 * DAY) }).where(eq(schema.subscription.id, i.subscriptionId));
+        await getLicense(i).expect(200);
+        for (const r of await licensesOf(i.installationId)) {
+          expect(r.validUntil.getTime()).toBeLessThanOrEqual(a.validUntil.getTime());
+          expect(Date.parse(grace(r))).toBeLessThanOrEqual(Date.parse(grace(a)));
+        }
+      });
+
+      it.each(['suspended', 'cancelled'])('a %s subscription whose licence already says so is not re-signed, however old it is', async (status) => {
+        const i = await aged(2 * 3_600_000, { now: new Date(), status });
+        expect((await getLicense(i).expect(200)).body.payload.revision).toBe(1);
+        expect(await licensesOf(i.installationId)).toHaveLength(1);
+      });
+
+      it('writes no audit event and no outbox event', async () => {
+        const i = await aged(2 * 3_600_000);
+        const counts = async () => [(await db.select().from(schema.auditEvent)).length, (await db.select().from(schema.outboxEvent)).length];
+        const before = await counts();
+        await getLicense(i).expect(200);
+        expect(await licensesOf(i.installationId)).toHaveLength(2);
+        expect(await counts()).toEqual(before);
+      });
+
+      it('6 parallel GETs of an old licence produce exactly one new revision and no error', async () => {
+        const i = await aged(2 * 3_600_000);
+        const res = await Promise.all(Array.from({ length: 6 }, () => getLicense(i)));
+        for (const r of res) {
+          expect(r.status).toBe(200);
+          expect(r.body.payload.revision).toBe(2);
+          expect(r.headers['x-license-refresh-error']).toBeUndefined();
+        }
+        expect((await licensesOf(i.installationId)).map((r) => r.revision)).toEqual([1, 2]);
+      });
+
+      it('a heartbeat does not re-sign by age (only a status change moves it)', async () => {
+        const i = await aged(2 * 3_600_000);
+        await heartbeat(i, { version: '1.0.0' }).expect(200);
+        expect(await licensesOf(i.installationId)).toHaveLength(1);
+      });
     });
 
     it('with 10 of 30 lease days left a new revision is issued first and returned (Review Focus 2)', async () => {
