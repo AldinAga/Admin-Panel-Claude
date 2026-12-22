@@ -1,9 +1,11 @@
 # PRIMER, nije pokretan nigde. Produkcija na NAS-u iza Cloudflare Tunnel-a (docs/production-deploy-plan.md).
 # Nema nijednog objavljenog porta: u kontejnere se ulazi samo kroz tunel koji cloudflared otvara ka Cloudflare-u.
 # Nema tajni u ovom fajlu. Tajne su u prod.env i app.env na serveru (vidi *.env.example).
+# Sliku admin-panel:<IMAGE_TAG> pravi infra/production/Dockerfile (korak po korak u README.md).
 #
-# Pokretanje (na NAS-u, iz foldera sa ovim fajlom):
-#   docker compose --env-file /volume1/docker/admin-prod/prod.env up -d --remove-orphans --wait
+# Pokretanje (na NAS-u):
+#   docker compose --env-file /volume1/docker/admin-prod/prod.env -f <repo>/infra/production/docker-compose.yml up -d --remove-orphans
+# APP_ENV_FILE je u prod.env (apsolutna putanja do app.env). Relativna putanja bi se racunala od foldera ovog fajla.
 #
 # Putanje /volume1/docker/admin-prod su pretpostavka za Synology; prilagodi pre prve probe.
 # Podmreza 172.30.98.0/24 mora biti slobodna na NAS-u (proveri: docker network ls, pa inspect).
@@ -25,8 +27,8 @@ x-app: &app
   <<: [*hardening, *logging]
   image: admin-panel:${IMAGE_TAG:?postavi u prod.env}
   restart: unless-stopped
-  user: '1000:1000' # pretpostavka: ovaj korisnik moze da pise u keys volume; proveri u probi
-  env_file: /volume1/docker/admin-prod/app.env
+  user: '1000:1000' # korisnik node iz slike; novi keys volume nasledjuje njegovo vlasnistvo (Dockerfile). Provera: nepotvrdjeno dok slika nije pokrenuta.
+  env_file: ${APP_ENV_FILE:?postavi u prod.env, putanja do app.env na serveru}
   environment: &app-env
     NODE_ENV: production
     # POSTGRES_PASSWORD generisi kao hex (head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'): znakovi @ / : kvare URL.
@@ -103,6 +105,8 @@ services:
     <<: *app
     working_dir: /app/apps/admin-worker
     command: ['node', 'dist/admin-worker/src/main.js']
+    # Slika nosi healthcheck API-ja; worker nema port. Njegovo zdravlje: GET /health/worker na API-ju.
+    healthcheck: { disable: true }
     depends_on: { admin-api: { condition: service_healthy } }
     networks: [data]
 

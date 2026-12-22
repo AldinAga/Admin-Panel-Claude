@@ -15,6 +15,10 @@ Kod je u `apps/admin-api/src/alerts/`. Stanje je u tabeli `alert_state` (migraci
 
 Poruke o gresci u konfiguraciji imenuju varijablu, nikad njenu vrednost. Sa `noop` nista se ne salje, a u logu pri startu stoji jedno upozorenje.
 
+## Probni alarm
+
+`POST /admin/v1/alerts/test` (dozvola `outbox.manage`, samo vlasnik, najvise jednom u minutu) salje poruku `Probni alarm Centralni admin <vreme>` kroz isto podesavanje kanala kao ostala upozorenja (`alertChannelFromEnv`; API ima svoju instancu kanala, worker svoju) i vraca `{sent, provider, message}`. Sa `noop` vraca 200 sa `sent:false` i porukom da probni alarm NIJE poslat. Neuspeh isporuke je takodje 200 sa `sent:false` i samo kodom greske. Svaki poziv ide u audit kao `alerts.test`. Kod: `alerts-test.ts`. Postupak za vlasnika (bot, chat id, rotacija tokena): [runbooks/telegram-alert-bot.md](runbooks/telegram-alert-bot.md).
+
 ## Sta se prijavljuje
 
 - Instalacija bez licence: aktivna on-prem instalacija bez heartbeata ili licence duze od praga (isto pravilo "bez signala" kao oznaka "utihnula" u floti, `fleet/silent.ts`, samo duzi prag). Poziva je worker, posao `stale-license-alerts` na svaki minut.

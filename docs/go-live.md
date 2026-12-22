@@ -26,8 +26,9 @@ C="docker compose --env-file /volume1/docker/admin-prod/prod.env -f <repo>/infra
 
 ## Before step 1: known blockers
 
-1. There is no production `Dockerfile` in the repo and the compose file needs the image `admin-panel:<sha>`. Where it is built is
-   an open decision (plan, section 5 and open decision 2). Step 1 cannot start without that image.
+1. The production `Dockerfile` exists (`infra/production/Dockerfile`, build steps in `infra/production/README.md`) but has never been
+   built or run: no Docker was available when it was written. Where it is built is still an open decision (plan, section 5 and open
+   decision 2). Step 1 cannot start until the image `admin-panel:<sha>` exists on the NAS and has passed the first smoke run.
 2. `infra/production/` has no `monitor.sh`, `notify.sh` or `release.sh` (plan, R2). The production backup scripts are in
    `infra/production/backup/` (step 10). `infra/backup/` is staging-only (age, staging container names); do not use it on production.
 3. The production backup sends a Telegram message on failure only when `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set in `backup.env`,
@@ -80,7 +81,7 @@ Claude, start and check (read `$C config` on screen only, it prints expanded val
 
 ```
 $C config > /dev/null
-$C up -d --remove-orphans --wait
+$C up -d --remove-orphans
 ```
 
 | Check | Command | Expected |
@@ -222,6 +223,8 @@ TELEGRAM_CHAT_ID=<chat id>
 `app.env.example` does not list these lines, so add them by hand. Misspelling the provider or leaving a token empty stops the API and worker at start, and the
 message names the variable, not the value. Pi-hole may block `api.telegram.org`; if the log shows `telegram_network`, compare
 `Resolve-DnsName api.telegram.org -Server 192.168.1.199` with `-Server 1.1.1.1` and send the owner the exact domain for the whitelist.
+
+Bot setup and a one-call test message (`POST /admin/v1/alerts/test`, owner only, once a minute): [runbooks/telegram-alert-bot.md](runbooks/telegram-alert-bot.md). Do that first.
 
 Claude, trigger (the worker heartbeat alert fires when the last heartbeat is older than three minutes; the API checks every minute):
 

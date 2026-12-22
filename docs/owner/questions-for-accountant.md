@@ -1,6 +1,6 @@
 # Pitanja za računovođu
 
-Jedna strana za razgovor sa računovođom. Pod „Šta sistem radi do odgovora“ stoji današnje ponašanje (iz `docs/billing.md` i `docs/credit-notes.md`). Ništa ovde nije pravni savet, sve su pitanja.
+Deset pitanja za razgovor sa računovođom (pitanja 9 i 10 dolaze od hotelskog sistema). Pod „Šta sistem radi do odgovora“ stoji današnje ponašanje (iz `docs/billing.md` i `docs/credit-notes.md`). Ništa ovde nije pravni savet, sve su pitanja.
 
 ## 1. Gotovinske uplate u evrima
 **Pitanje:** Smemo li da evidentiramo gotovinu primljenu u evrima, i po kom kursu i za koji datum se preračunava u dinare?
@@ -48,4 +48,16 @@ Jedna strana za razgovor sa računovođom. Pod „Šta sistem radi do odgovora�
 **Pitanje:** Sme li sistem sam da šalje klijentima podsetnike o dospelim fakturama mejlom, i koliko puta i kojim tekstom?
 **Zašto pitamo:** Opomena može imati pravnu težinu i ne želimo da šaljemo nešto što ne treba.
 **Šta sistem radi do odgovora:** `MAIL_PROVIDER` je `noop`, pa se ništa ne šalje. Kad se uključi, šalju se najviše 3 podsetnika po fakturi, na 7 dana, kratkim tekstom „Podsetnik: faktura <broj>“.
+**Odgovor:**
+
+## 9. Hotel: fiskalni račun pri odjavi gosta
+**Pitanje:** Sme li hotel da odjavi gosta i zatvori folio pre nego što PFR izda fiskalni račun, ako se račun trajno čuva u redu i izda čim uređaj proradi, uz upozorenje recepciji? Šta je zakonski rok za izdavanje posle kvara uređaja?
+**Zašto pitamo:** Fiskalni račun se izdaje u trenutku naplate. Vlasnik je izabrao „meku“ odjavu, ali je to pravno osetljivo i nije provereno.
+**Šta sistem radi do odgovora:** (predlog) Odjava prolazi, folio se zatvara, a konačni račun ostaje u trajnom redu sa statusom „račun čeka“ na recepciji. Zatvaranje poslovnog dana se odbija dok postoji neizdat račun. Izlaz je ručna akcija fiscal.resolve (vlasnik, razlog obavezan, revizija).
+**Odgovor:**
+
+## 10. Hotel: avans, taksa i PDV na računu za boravak
+**Pitanje:** Kako se avans iskazuje i zatvara na konačnom računu (više avansa uz jedan referentni broj, razlika kad je avans veći od računa)? Ide li boravišna taksa kao posebna stavka sa sopstvenom oznakom ili van računa? Koje PDV stope i oznake važe za smeštaj, doručak i pansion?
+**Zašto pitamo:** Od toga zavisi kako se pišu konačni račun i storno.
+**Šta sistem radi do odgovora:** Uplata se evidentira i avansni račun ide u red; konačni račun sa avansima i taksa se ne pišu; stopa bez oznake znači da se fiskalni račun ne izdaje.
 **Odgovor:**

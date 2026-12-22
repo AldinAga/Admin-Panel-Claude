@@ -20,7 +20,7 @@ Vlasnik (NAS), Claude (slika). Napraviti `/volume1/docker/admin-prod`, uključit
 
 Gotovo kad: slika postoji na NAS-u, `docker network ls` ne pokazuje zauzetu podmrežu `172.30.98.0/24`, sat odstupa manje od 1 s.
 
-Provera: `docker images admin-panel`, `docker network ls`. Provera: nepotvrđeno. U repou nema produkcionog `Dockerfile`-a, mesto gradnje je otvorena odluka 2 u planu.
+Provera: `docker images admin-panel`, `docker network ls`. Provera: nepotvrđeno. `infra/production/Dockerfile` postoji (uputstvo: `infra/production/README.md`), ali još nije građen ni pokrenut; mesto gradnje je otvorena odluka 2 u planu.
 
 ### 2. Baza i migracije
 
@@ -76,7 +76,9 @@ Vlasnik (bot, token na serveru), Claude (okida). `ALERT_PROVIDER` je podrazumeva
 
 U `app.env` na serveru: `ALERT_PROVIDER=telegram`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`. Pogrešan naziv provajdera ili prazan token zaustavlja API i worker pri startu (`alert-config.ts`). Prag zaglavljenog događaja je `STUCK_OUTBOX_AFTER_ATTEMPTS` (podrazumevano 10).
 
-Gotovo kad: stigla je poruka da worker ne javlja signal, pa "Oporavljeno" posle ponovnog starta workera.
+Bot, chat id, rotacija tokena i probni alarm jednim pozivom (`POST /admin/v1/alerts/test`, samo vlasnik): [telegram-alert-bot.md](telegram-alert-bot.md). Probni alarm prvo, jer odmah pokazuje da poruka stiže.
+
+Gotovo kad: stigao je probni alarm, zatim poruka da worker ne javlja signal, pa "Oporavljeno" posle ponovnog starta workera.
 
 Provera: zaustaviti `admin-worker` oko 4 minuta, pa ga pokrenuti. U logu `admin-api` stoji `Worker heartbeat alert: 1 sent`. Postupak i brisanje stanja: [alerts.md](../alerts.md) i [go-live.md, korak 8](../go-live.md#step-8-telegram-test). Provera: nepotvrđeno, stvarna isporuka na Telegram nikad nije probana iz ovog repoa. Pi-hole može da blokira `api.telegram.org`. Alarm za neuspeo backup preko Telegrama ne postoji, ostaje samo dead-man ping.
 
