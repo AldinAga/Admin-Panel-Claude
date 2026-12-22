@@ -7,3 +7,6 @@
 .superpowers
 docs/design
 **/test-results
+**/node_modules
+**/dist
+**/.next
