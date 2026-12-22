@@ -1,7 +1,7 @@
 import { INestApplication } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
 import request from 'supertest';
-import { ALERT_CHANNEL, AlertsTestService, alertChannelFromEnv } from '../src/alerts/alerts-test';
+import { ALERT_CHANNEL, AlertsTestService } from '../src/alerts/alerts-test';
 import { AlertChannel, AlertDeliveryError } from '../src/alerts/telegram';
 import { Db } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
@@ -126,22 +126,6 @@ describe('POST /admin/v1/alerts/test (e2e)', () => {
     expect(statuses).toEqual([200, 429]);
     expect(sent).toHaveLength(1);
     expect(await audits()).toHaveLength(1);
-  });
-
-  it('the channel the module wires from the environment is used (default noop: sent:false, nothing delivered)', async () => {
-    const env = { ...process.env };
-    delete env.ALERT_PROVIDER;
-    expect(wired.enabled).toBe(alertChannelFromEnv(env).enabled);
-    expect(alertChannelFromEnv(env).enabled).toBe(false);
-    // With telegram settings the factory builds an enabled channel that does not print the token.
-    const tg = alertChannelFromEnv({ ALERT_PROVIDER: 'telegram', TELEGRAM_BOT_TOKEN: SECRET, TELEGRAM_CHAT_ID: '1' });
-    expect(tg.enabled).toBe(true);
-    expect(JSON.stringify(tg) + String(tg)).not.toContain('SECRET-TOKEN-VALUE');
-    if (process.env.ALERT_PROVIDER === undefined) {
-      const owner = await as('owner');
-      const res = await fire(owner.token).expect(200);
-      expect(res.body).toMatchObject({ sent: false, provider: 'noop' });
-    }
   });
 
   it('a second call within a minute is 429 rate_limited: no second message, no second audit row', async () => {

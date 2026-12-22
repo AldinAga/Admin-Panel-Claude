@@ -58,3 +58,6 @@ export function parseAlertConfig(env: NodeJS.ProcessEnv): Readonly<AlertConfig> 
 export function createAlertChannel(cfg: AlertConfig): AlertChannel {
   return cfg.telegram ? new TelegramAlertChannel(cfg.telegram) : new NoopAlertChannel();
 }
+
+// The one way to build a channel from the environment (API test alert and worker heartbeat runner alike).
+export const alertChannelFromEnv = (env: NodeJS.ProcessEnv): AlertChannel => createAlertChannel(parseAlertConfig(env));

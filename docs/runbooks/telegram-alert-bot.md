@@ -26,10 +26,13 @@ Ako ipak čitaš `getUpdates` iz svog bota, radi to na serveru, u terminalu, bez
 
 ```
 set +o history
-. ./app.env
-curl -s "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getUpdates" | grep -o '"chat":{"id":-\?[0-9]*'
+T=$(grep '^TELEGRAM_BOT_TOKEN=' app.env | cut -d= -f2-)
+printf 'url = "https://api.telegram.org/bot%s/getUpdates"\n' "$T" | curl -s -K - | grep -o '"chat":{"id":-\?[0-9]*'
+unset T
 set -o history
 ```
+
+`app.env` se ovde samo čita (`grep`), ne izvršava, jer vrednosti mogu sadržati znakove koje shell tumači. Adresa sa tokenom ide curl-u kroz stdin (`-K -`), pa token ne stoji u argumentima procesa i ne vidi se u `ps`. Promenljiva se čita iz imena `TELEGRAM_BOT_TOKEN`, kako piše u `alert-config.ts`.
 
 Prvo pošalji botu (ili u grupu) poruku, pa pokreni. Ako je token ikad ostao vidljiv van `app.env`, rotiraj ga (korak 8).
 
@@ -66,8 +69,11 @@ Odgovor:
 - `{"sent":false,"provider":"telegram","message":"... (telegram_http_401)"}`: Telegram je odbio poruku. U poruci stoji samo kod greške.
 - `429 rate_limited`: sačekaj minut.
 - `403 csrf_rejected`: proxy je odbio zahtev. Nedostaje zaglavlje `X-Admin-Web: 1` (nalepi komandu iz ovog koraka tačno) ili je konzola otvorena na drugoj stranici od admin-weba.
+- `401 session_superseded`: sesija je upravo obnovljena u pozadini. Ponovi poziv jednom, obično prođe.
 - `401 session_invalid`: sesija je istekla, prijavi se ponovo.
 - `403` bez `csrf_rejected` (`forbidden`): nalog nije vlasnik, nema dozvolu `outbox.manage`.
+
+Probni alarm ide kroz isto podešavanje (iste tri promenljive, ista funkcija `alertChannelFromEnv`) kao alarmi workera i API-ja, ali kroz sopstvenu instancu kanala u API procesu: worker ima svoju instancu u svom procesu. Isto je podešavanje, nije ista instanca, pa uspeh probnog alarma ne dokazuje da je worker učitao iste vrednosti.
 
 Cooldown od jednog minuta broji `Date.now()` u jednom procesu API-ja, pa važi po procesu. Worker i API čitaju `app.env` svaki za sebe: ako se razlikuju, probni alarm može da prođe (API), a worker i dalje ne šalje (drugi `app.env`, `noop`). Proveri da oba procesa imaju iste tri promenljive.
 
@@ -100,6 +106,8 @@ Na serveru, iz kontejnera koji šalje poruke (ime kontejnera je kod tebe drugač
 ```
 docker exec <kontejner admin-api> nslookup api.telegram.org
 ```
+
+Ako slika nema `nslookup`, probaj `docker exec <kontejner admin-api> getent hosts api.telegram.org` ili `docker exec <kontejner admin-api> wget -q --spider https://api.telegram.org` (greška razrešavanja imena znači DNS, ne Telegram). Ni jedna od komandi nije proverena u produkcionoj slici.
 
 Ako odgovor je `0.0.0.0`, `::` ili greška, a javni DNS (`nslookup api.telegram.org 1.1.1.1`) daje pravu adresu, Pi-hole blokira. Ne menjaj DNS, hosts fajl ni mrežna podešavanja. Javi tačnu domenu `api.telegram.org` da se doda na whitelist, pa ponovi korak 4.
 
