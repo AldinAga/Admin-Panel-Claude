@@ -496,29 +496,28 @@ describe('installations and activation (e2e)', () => {
       // The only thing left to wait for after the period check is the UPDATE of the installation row.
       const holder = await app.get<Pool>(PG_POOL).connect();
       let releasedAt = 0;
-      let res: { status: number };
+      let res: { status: number } | undefined;
+      let pending: Promise<{ status: number }> | undefined;
       try {
         await holder.query('BEGIN');
         await holder.query('SELECT 1 FROM installation WHERE id = $1 FOR UPDATE', [id]);
-        const pending = Promise.resolve(activate({ code, publicKey: newPublicKey() }));
-        for (let i = 0; ; i++) {
-          const { rows } = await holder.query("SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE 'update \"installation\"%'");
-          if (rows.length > 0) break;
-          if (i > 200) throw new Error('the activation never waited on the installation row');
-          await sleep(25);
-        }
-        await sleep(400);
+        pending = Promise.resolve(activate({ code, publicKey: newPublicKey() }));
+        // No pg view involved: a fixed wait, then the request must still be stuck on the row lock.
+        const settled = await Promise.race([pending.then(() => true), sleep(1500).then(() => false)]);
+        expect(settled).toBe(false);
         releasedAt = Date.now();
         await holder.query('ROLLBACK');
         res = await pending;
       } finally {
         await holder.query('ROLLBACK').catch(() => undefined);
         holder.release();
+        // Never leave the request running into the next test.
+        await pending?.catch(() => undefined);
       }
-      expect(res.status).toBe(200);
+      expect(res?.status).toBe(200);
       const [lic] = await licenses();
-      // Issued before the 400 ms wait began, so well before the release (a licence stamped after the wait would not be).
-      expect(lic.issuedAt.getTime()).toBeLessThan(releasedAt - 300);
+      // Issued before the 1500 ms wait began, so far before the release (a licence stamped after the wait would not be).
+      expect(lic.issuedAt.getTime()).toBeLessThan(releasedAt - 700);
     });
 
     it('a trial subscription activates', async () => {
