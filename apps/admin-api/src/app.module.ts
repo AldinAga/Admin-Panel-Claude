@@ -21,9 +21,10 @@ import { ReleasesModule } from './releases/releases.module';
 import { CrashReportsModule } from './crash-reports/crash-reports.module';
 import { BillingModule } from './billing/billing.module';
 import { AlertsModule } from './alerts/alerts-run';
+import { AlertsTestModule } from './alerts/alerts-test';
 
 @Module({
-  imports: [DatabaseModule, OperatorsModule, AuditModule, ClientsModule, ProductsModule, PlansModule, SubscriptionsModule, ServiceTokensModule, KeysModule, InstallationsModule, InstallationApiModule, HostedApiModule, OutboxModule, DashboardModule, FleetModule, ReleasesModule, CrashReportsModule, BillingModule, AlertsModule],
+  imports: [DatabaseModule, OperatorsModule, AuditModule, ClientsModule, ProductsModule, PlansModule, SubscriptionsModule, ServiceTokensModule, KeysModule, InstallationsModule, InstallationApiModule, HostedApiModule, OutboxModule, DashboardModule, FleetModule, ReleasesModule, CrashReportsModule, BillingModule, AlertsModule, AlertsTestModule],
   controllers: [HealthController],
   // Registered via APP_FILTER so every app built from AppModule (main and
   // tests) maps errors the same way without remembering to wire it.
