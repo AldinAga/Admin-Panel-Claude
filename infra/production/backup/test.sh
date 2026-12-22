@@ -1,10 +1,11 @@
 #!/bin/sh
 # Test skripti bez Docker-a i bez mreze: sintaksa (shellcheck ako postoji, inace sh -n), grep provere (nema
-# openssl-a, privatni kljuc nigde u komandama), odbijanje produkcione baze i zajednickog primaoca, tok backup.sh,
-# restore-test.sh i restore-test-keys.sh sa LAZNIM docker, age, rclone i curl (pravi tar i sha256sum).
-# Lazni age je ROT13 sa zaglavljem i proverom para primalac/identity; NE dokazuje da pravi age, rclone i
-# Postgres rade kao lazni. To dokazuju prvi pravi backup i oba restore testa na serveru.
-#   sh infra/production/backup/test.sh
+# openssl-a, privatni kljuc nigde u komandama, plaintext nikad na disku), odbijanje produkcione baze i zajednickog
+# primaoca, tok backup.sh, restore-test.sh i restore-test-keys.sh sa LAZNIM docker, age, rclone i curl (pravi tar
+# i sha256sum). Zastite se dokazuju mutacijama: kad se zastita ukloni iz kopije skripte, odgovarajuci test mora da
+# prestane da odbija. Lazni age je ROT13 sa zaglavljem i proverom para primalac/identity; test NE dokazuje da pravi
+# age, rclone i Postgres rade kao lazni. To dokazuju prvi pravi backup i oba restore testa na serveru.
+#   sh infra/production/backup/test.sh        (ili: pnpm run test:backup iz korena repoa)
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -21,31 +22,35 @@ for f in lib.sh backup.sh restore-test.sh restore-test-keys.sh test.sh; do
   if command -v shellcheck > /dev/null 2>&1; then shellcheck -s sh "$HERE/$f" > "$T/o" 2>&1; rc=$?; else sh -n "$HERE/$f" > "$T/o" 2>&1; rc=$?; fi
   t "syntax $f" "$rc" 0
 done
+t "root package.json has the test:backup script" "$(grep -c '"test:backup"' "$HERE/../../../package.json")" 1
 
-# 2. Privatni kljuc i simetricni kljucevi. Relativne putanje (cd), jer putanja repoa moze da ima razmak.
+# 2. Privatni kljuc, simetricni kljucevi, plaintext. Relativne putanje (cd), jer putanja repoa moze da ima razmak.
 # shellcheck disable=SC2086
 t "the grep checks really read the scripts" "$(cd "$HERE" && grep -h 'IDENTITY' $SCRIPTS | wc -l | tr -d ' ' | awk '{ print ($1 > 5) ? "yes" : "no" }')" yes
 # shellcheck disable=SC2086
 t "no openssl and no symmetric key file anywhere" "$(cd "$HERE" && grep -ci 'openssl\|BACKUP_KEY_FILE' $SCRIPTS | awk -F: '{ n += $NF } END { print n + 0 }')" 0
 t "backup.sh never mentions the private key" "$(cd "$HERE" && grep -ci 'IDENTITY\|age -d\|-d -i' backup.sh)" 0
+t "backup.sh never writes the dump or the keys archive to a file" "$(cd "$HERE" && grep -c 'db\.dump\|keys\.tar\|/plain' backup.sh)" 0
 # shellcheck disable=SC2086
 t "no secret key literal outside the refusal guard" "$(cd "$HERE" && grep -h 'AGE-SECRET-KEY' $SCRIPTS | grep -vc 'grep')" 0
 # shellcheck disable=SC2086
 t "no rclone/cp/mv/curl/scp line mentions the identity" "$(cd "$HERE" && grep -hE 'rclone|(^|[^a-z_])(cp|mv|curl|scp|rsync) ' $SCRIPTS | grep -ci 'IDENTITY')" 0
 # shellcheck disable=SC2086
-t "the identity is only passed to age -i" "$(cd "$HERE" && grep -h 'IDENTITY' $SCRIPTS | grep -v -e '-i "\$AGE_IDENTITY"' -e '^: "' -e '^\[ -r' -e '^# ' | wc -l | tr -d ' ')" 0
+t "the identity is only passed to age -i" "$(cd "$HERE" && grep -h 'IDENTITY' $SCRIPTS | grep -v -e '-i "\$AGE_IDENTITY"' -e '^: "' -e '^if \[ "\$AGE_IDENTITY"' -e '^# ' | wc -l | tr -d ' ')" 0
 
 # 3. Lazni alati
-mkdir -p "$T/bin" "$T/remote" "$T/local" "$T/keys/keys"
-echo PRIVATE-KEY-SECRET > "$T/keys/keys/k1.pem"
+mkdir -p "$T/bin" "$T/remote" "$T/local" "$T/keys/keys" "$T/keys_empty/keys" "$T/keys_bad/keys"
+printf -- '-----BEGIN PRIVATE KEY-----\nPRIVATE-KEY-SECRET\n-----END PRIVATE KEY-----\n' > "$T/keys/keys/k1.pem"
+: > "$T/keys_empty/keys/k1.pem"
+echo 'this is not a pem' > "$T/keys_bad/keys/k1.pem"
 cat > "$T/bin/docker" <<'EOF'
 #!/bin/sh
 echo "$*" >> "$FAKE/docker.log"
 case "$*" in
-  *pg_dump*) [ -z "${FAKE_DUMP_FAIL:-}" ] || exit 1; head -c 5000 /dev/zero | tr '\0' x ;;
-  *"pg_restore -l"*) cat > /dev/null; for t in schema_migrations installation subscription license; do echo "1; 0 0 TABLE DATA public $t postgres"; done ;;
+  *pg_dump*) [ -z "${FAKE_DUMP_FAIL:-}" ] || exit 1; head -c "${FAKE_DUMP_BYTES:-5000}" /dev/zero | tr '\0' x ;;
+  *"pg_restore -l"*) cat > /dev/null; for t in schema_migrations installation subscription license; do [ "$t" = "${FAKE_TOC_MISSING:-}" ] || echo "1; 0 0 TABLE DATA public $t postgres"; done ;;
   *pg_restore*) cat > /dev/null ;;
-  cp*) tar -C "$FAKE/keys" -cf - keys ;;
+  cp*) [ "${FAKE_HANG:-}" != cp ] || sleep 4; tar -C "${FAKE_KEYS_DIR:-$FAKE/keys}" -cf - keys ;;
   *"select key_id"*) echo "${FAKE_IDS-k1}" ;;
   *"count(*)"*) echo 3 ;;
 esac
@@ -59,11 +64,13 @@ while [ $# -gt 0 ]; do
 done
 rot() { tr 'A-Za-z' 'N-ZA-Mn-za-m'; }
 if [ $dec = 1 ]; then
-  want="age1$(sed 's/^AGE-SECRET-KEY-//' "$id")"
+  if [ "$id" = - ]; then sec=$(cat); else sec=$(cat "$id"); fi
+  want="age1$(printf '%s' "$sec" | sed 's/^AGE-SECRET-KEY-//')"
   [ "$(sed -n 2p "$in")" = "-> X25519 $want" ] || { echo "no identity matched" >&2; exit 1; }
   tail -n +3 "$in" | rot
 else
   r=$(grep '^age1' "$rcpt" | head -n 1); [ -n "$r" ] || exit 1
+  if [ -n "${FAKE_AGE_BADHEADER:-}" ]; then { echo garbage; cat; } > "${out:-/dev/stdout}"; exit 0; fi
   { echo age-encryption.org/v1; echo "-> X25519 $r"; if [ -n "$in" ]; then rot < "$in"; else rot; fi; } > "${out:-/dev/stdout}"
 fi
 EOF
@@ -71,7 +78,11 @@ cat > "$T/bin/rclone" <<'EOF'
 #!/bin/sh
 cmd=$1; shift; echo "$cmd $*" >> "$FAKE/rclone.log"
 case $cmd in
-  copy) src=$1; dst=$2; shift 2; mkdir -p "$dst"; while [ $# -gt 0 ]; do cp "$src/$2" "$dst/"; shift 2; done ;;
+  copy) src=$1; dst=$2; shift 2; mkdir -p "$dst"
+        while [ $# -gt 0 ]; do cp "$src/$2" "$dst/"; [ -z "${FAKE_CORRUPT:-}" ] || printf 'X' >> "$dst/$2"; shift 2; done
+        [ -z "${FAKE_COPY_FAIL:-}" ] || exit 1 ;;
+  check) a=$1; b=$2; shift 2
+         while [ $# -gt 0 ]; do if [ "$1" = --include ]; then cmp -s "$a/$2" "$b/$2" || exit 1; fi; shift; done ;;
   lsf) [ -z "${FAKE_LSF_EMPTY:-}" ] && ls "$1" 2> /dev/null ;;
   deletefile) rm -f "$1" ;;
 esac
@@ -82,10 +93,13 @@ cat > "$T/bin/curl" <<'EOF'
 echo "$*" >> "$FAKE/curl.args"; cat >> "$FAKE/curl.stdin"
 EOF
 chmod +x "$T/bin/"*
-echo age1dbrecipient > "$T/rcpt_db"
+printf '# database recipient\r\n\r\nage1dbrecipient\r\n' > "$T/rcpt_db"
 echo age1keysrecipient > "$T/rcpt_keys"
-cp "$T/rcpt_db" "$T/rcpt_dbcopy"
+echo age1dbrecipient > "$T/rcpt_dbcopy"
 printf 'age1keysrecipient\nage1dbrecipient\n' > "$T/rcpt_shared"
+printf 'age1keysrecipient\nage1dbrecipient \n' > "$T/rcpt_shared_space"
+printf 'age1keysrecipient\nage1dbrecipient\r\n' > "$T/rcpt_shared_crlf"
+printf 'age1keysrecipient\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexample me@host\n' > "$T/rcpt_ssh"
 printf 'age1ok\nAGE-SECRET-KEY-oops\n' > "$T/rcpt_private"
 echo AGE-SECRET-KEY-dbrecipient > "$T/id_db"
 echo AGE-SECRET-KEY-keysrecipient > "$T/id_keys"
@@ -101,68 +115,128 @@ RCLONE_REMOTE=$T/remote
 KEEP_DAILY=14
 EOF
 export FAKE="$T" BACKUP_ENV="$T/backup.env" PATH="$TP/bin:$PATH"
-: > "$T/docker.log"; : > "$T/rclone.log"; : > "$T/curl.args"; : > "$T/curl.stdin"; : > "$T/age.log"
+resetlogs() { : > "$T/docker.log"; : > "$T/rclone.log"; : > "$T/curl.args"; : > "$T/curl.stdin"; : > "$T/age.log"; }
+resetlogs
 envwith() { sed "s#^$1=.*#$1=$2#" "$T/backup.env" > "$T/$3"; }
+mutant() { rm -rf "$T/mut"; cp -r "$HERE" "$T/mut"; sed -i "$1" "$T/mut/$2"; }
+# Lazna kopija baze, da zastite restore-test.sh imaju sta da preuzmu: bez zastite skripta stigne do docker poziva.
+seed=admin-central-20200101T000000Z.dump.age
+mkdir -p "$T/local/daily"; echo seed > "$T/local/daily/$seed"
+( cd "$T/local/daily" && sha256sum "$seed" > "$seed.sha256" )
 
 # 4. restore-test odbija produkcionu bazu i imena van pravila, pre svakog docker poziva
 export AGE_IDENTITY="$T/id_db"
-RESTORE_DB=proddb sh "$HERE/restore-test.sh" > "$T/o" 2>&1; t "restore-test refuses the production database" "$(nz $?)" yes
+RESTORE_DB=proddb sh "$HERE/restore-test.sh" local > "$T/o" 2>&1; t "restore-test refuses the production database" "$(nz $?)" yes
 t "refusal names the reason" "$(grep -c 'production database' "$T/o")" 1
 # Samo jednakost sa PG_DB moze da odbije ovaj slucaj (ime ima _restoretest), pa on dokazuje taj guard.
 envwith PG_DB x_restoretest eq.env
-BACKUP_ENV="$T/eq.env" RESTORE_DB=x_restoretest sh "$HERE/restore-test.sh" > "$T/o" 2>&1; t "restore-test refuses when the name equals PG_DB" "$(grep -c 'production database' "$T/o")" 1
-RESTORE_DB=other sh "$HERE/restore-test.sh" > "$T/o" 2>&1; t "restore-test refuses a name without _restoretest" "$(nz $?)" yes
-RESTORE_DB='x_restoretest;drop' sh "$HERE/restore-test.sh" > "$T/o" 2>&1; t "restore-test refuses a name with odd characters" "$(nz $?)" yes
+BACKUP_ENV="$T/eq.env" RESTORE_DB=x_restoretest sh "$HERE/restore-test.sh" local > "$T/o" 2>&1; t "restore-test refuses when the name equals PG_DB" "$(grep -c 'production database' "$T/o")" 1
+RESTORE_DB=other sh "$HERE/restore-test.sh" local > "$T/o" 2>&1; t "restore-test refuses a name without _restoretest" "$(grep -c 'must contain _restoretest' "$T/o")" 1
+RESTORE_DB='x_restoretest;drop' sh "$HERE/restore-test.sh" local > "$T/o" 2>&1; t "restore-test refuses a name with odd characters" "$(grep -c 'only a-z, 0-9 and _' "$T/o")" 1
 t "refusals never reach docker" "$(wc -c < "$T/docker.log" | tr -d ' ')" 0
-env -u AGE_IDENTITY sh "$HERE/restore-test.sh" > "$T/o" 2>&1; t "restore-test without an identity refuses" "$(nz $?)" yes
+# Mutant bez ove tri zastite stize do docker-a sa opasnim imenom (znaci da prazan docker.log gore nesto dokazuje).
+mutant '/^case \$RESTORE_DB in/d; /^\[ "\$RESTORE_DB" != "\$PG_DB" \]/d' restore-test.sh
+RESTORE_DB='x_restoretest;drop' sh "$T/mut/restore-test.sh" local > "$T/o" 2>&1
+t "mutant without the name guards reaches docker (test is live)" "$(grep -c 'x_restoretest;drop' "$T/docker.log" | awk '{ print ($1 > 0) ? "yes" : "no" }')" yes
+resetlogs
+mutant '/^\[ "\$RESTORE_DB" != "\$PG_DB" \]/d' restore-test.sh
+BACKUP_ENV="$T/eq.env" RESTORE_DB=x_restoretest sh "$T/mut/restore-test.sh" local > "$T/o" 2>&1
+t "mutant without the PG_DB equality guard reaches docker (test is live)" "$(grep -c 'createdb -U u x_restoretest' "$T/docker.log")" 1
+resetlogs
+env -u AGE_IDENTITY sh "$HERE/restore-test.sh" local > "$T/o" 2>&1; t "restore-test without an identity refuses" "$(nz $?)" yes
+t "that refusal never reaches docker" "$(wc -c < "$T/docker.log" | tr -d ' ')" 0
 
 # 5. backup.sh kroz lazne alate (potrebni su tar i sha256sum)
 if command -v tar > /dev/null 2>&1 && command -v sha256sum > /dev/null 2>&1; then
-  # Dva primaoca moraju biti razlicita: isti fajl i zajednicki primalac se odbijaju, pre ijednog docker poziva.
+  # KEEP_* strogo ^[1-9][0-9]*$: 00 i 08 su aritmeticka greska ili brisanje svega, ne smeju da prodju.
+  for v in 00 0 08 abc -1; do
+    envwith KEEP_DAILY "$v" keep.env
+    BACKUP_ENV="$T/keep.env" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "KEEP_DAILY='$v' is refused" "$(grep -c 'whole numbers' "$T/o")" 1
+  done
+  envwith KEEP_DAILY 14 keep.env; printf 'KEEP_WEEKLY=00\n' >> "$T/keep.env"
+  BACKUP_ENV="$T/keep.env" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "KEEP_WEEKLY=00 is refused" "$(grep -c 'whole numbers' "$T/o")" 1
+  t "refused KEEP values delete nothing" "$([ -e "$T/local/daily/$seed" ] && echo kept)" kept
+
+  # Dva primaoca moraju biti razlicita: isti fajl, zajednicki primalac (i sa CRLF ili razmakom) i ssh primalac se odbijaju.
   envwith KEYS_AGE_RECIPIENTS_FILE "$T/rcpt_db" same.env
-  BACKUP_ENV="$T/same.env" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "the same recipients file for both is refused" "$(nz $?)" yes
-  t "refusal names the reason" "$(grep -c 'same file' "$T/o")" 1
+  BACKUP_ENV="$T/same.env" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "the same recipients file for both is refused" "$(grep -c 'same file' "$T/o")" 1
   envwith KEYS_AGE_RECIPIENTS_FILE "$T/rcpt_dbcopy" samercpt.env
-  BACKUP_ENV="$T/samercpt.env" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a different file with the same recipient is refused" "$(nz $?)" yes
-  envwith KEYS_AGE_RECIPIENTS_FILE "$T/rcpt_shared" shared.env
-  BACKUP_ENV="$T/shared.env" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a recipients file that also lists the database recipient is refused" "$(nz $?)" yes
-  t "that refusal names the reason" "$(grep -c 'share a recipient' "$T/o")" 1
+  BACKUP_ENV="$T/samercpt.env" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a different file with the same recipient is refused" "$(grep -c 'share a recipient' "$T/o")" 1
+  for v in shared shared_space shared_crlf; do
+    envwith KEYS_AGE_RECIPIENTS_FILE "$T/rcpt_$v" "$v.env"
+    BACKUP_ENV="$T/$v.env" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a shared recipient is refused ($v)" "$(grep -c 'share a recipient' "$T/o")" 1
+  done
+  envwith KEYS_AGE_RECIPIENTS_FILE "$T/rcpt_ssh" ssh.env
+  BACKUP_ENV="$T/ssh.env" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "an ssh-ed25519 recipient is refused" "$(grep -c 'only age1' "$T/o")" 1
   envwith AGE_RECIPIENTS_FILE "$T/rcpt_private" private.env
   BACKUP_ENV="$T/private.env" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a private key in a recipients file is refused" "$(grep -c 'PRIVATE key' "$T/o")" 1
   printf 'not a recipient\n' > "$T/rcpt_empty"; envwith AGE_RECIPIENTS_FILE "$T/rcpt_empty" empty.env
-  BACKUP_ENV="$T/empty.env" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a recipients file without an age1 line is refused" "$(nz $?)" yes
+  BACKUP_ENV="$T/empty.env" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a recipients file without an age1 line is refused" "$(grep -c 'only age1' "$T/o")" 1
   sed "s#^KEEP_DAILY=14#KEEP_DAILY=14\nKEYS_REMOTE_SUBDIR=daily#" "$T/backup.env" > "$T/sub.env"
-  BACKUP_ENV="$T/sub.env" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "keys folder named daily is refused" "$(nz $?)" yes
+  BACKUP_ENV="$T/sub.env" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "keys folder named daily is refused" "$(grep -c 'KEYS_REMOTE_SUBDIR' "$T/o")" 1
   t "refusals never reach docker" "$(wc -c < "$T/docker.log" | tr -d ' ')" 0
-  # Mutant bez zastite od zajednickog primaoca prolazi, pa je test iznad zivi.
-  rm -rf "$T/mut"; cp -r "$HERE" "$T/mut"
-  sed -i 's/^\[ "\$AGE_RECIPIENTS_FILE" != .*$/true/; s/^  ! grep -Fx .*$/  true/' "$T/mut/backup.sh"
-  BACKUP_ENV="$T/same.env" sh "$T/mut/backup.sh" > "$T/o" 2>&1; t "mutant without the shared-recipient guard passes (test is live)" $? 0
-  rm -rf "$T/local" "$T/remote"; : > "$T/rclone.log"; : > "$T/age.log"
+  # Mutant bez zastite od zajednickog primaoca prolazi, pa je prazan docker.log gore dokaz, a ne slucajnost.
+  mutant 's/^\[ "\$AGE_RECIPIENTS_FILE" != .*$/true/; s/^  ! grep -Fx .*$/  true/' backup.sh
+  BACKUP_ENV="$T/shared_crlf.env" sh "$T/mut/backup.sh" > "$T/o" 2>&1; t "mutant without the shared-recipient guard passes (test is live)" $? 0
+  t "the mutant run reached docker" "$(grep -c pg_dump "$T/docker.log" | awk '{ print ($1 > 0) ? "yes" : "no" }')" yes
+  resetlogs
 
-  mkdir -p "$T/local/daily" "$T/local/keys/daily" "$T/remote/keys/daily"
+  # Zakljucavanje (lock folder; flock se ne testira) i brisanje zaostalih radnih foldera.
+  mkdir -p "$T/local/.lock.d"; echo $$ > "$T/local/.lock.d/pid"
+  BACKUP_LOCK_MODE=mkdir sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a live lock refuses a second backup" "$(grep -c 'another backup' "$T/o")" 1
+  BACKUP_LOCK_MODE=mkdir sh "$HERE/restore-test.sh" local > "$T/o" 2>&1; t "a live lock refuses a restore test" "$(grep -c 'is running' "$T/o")" 1
+  BACKUP_LOCK_MODE=mkdir EXPECTED_KEY_ID=k1 sh "$HERE/restore-test-keys.sh" local > "$T/o" 2>&1; t "a live lock refuses a keys restore test" "$(grep -c 'is running' "$T/o")" 1
+  t "a refused run leaves the lock alone" "$([ -d "$T/local/.lock.d" ] && echo kept)" kept
+  t "a refused run never reaches docker" "$(wc -c < "$T/docker.log" | tr -d ' ')" 0
+  echo 999999 > "$T/local/.lock.d/pid"
+  mkdir -p "$T/local/.work.old" "$T/local/.restore.old"; echo secret > "$T/local/.work.old/x"
+  BACKUP_LOCK_MODE=mkdir sh "$HERE/backup.sh" > "$T/o" 2>&1; rc=$?; [ "$rc" -eq 0 ] || cat "$T/o"; t "a stale lock of a dead process is taken over" "$rc" 0
+  t "the lock is released after the run" "$(ls -a "$T/local" | grep -c '^\.lock\.d')" 0
+  t "leftover .work.* and .restore.* folders are swept at start" "$(ls -a "$T/local" | grep -c '^\.\(work\|restore\)\.')" 0
+
+  # Prekid usred rada: plaintext nikad nije na disku, a HUP ostavlja cist folder.
+  resetlogs
+  FAKE_HANG=cp sh "$HERE/backup.sh" > "$T/o" 2>&1 &
+  bp=$!; n=0
+  while ! grep -q '^cp ' "$T/docker.log" && [ $n -lt 60 ]; do sleep 1; n=$((n + 1)); done
+  t "no plaintext dump or key anywhere under the backup folder while the run is in progress" "$(grep -rc 'PRIVATE-KEY-SECRET\|xxxxxxxx' "$T/local" | grep -vc ':0$')" 0
+  kill -HUP $bp 2> /dev/null; wait $bp; rc=$?
+  t "HUP stops the backup with a non-zero exit" "$(nz $rc)" yes
+  t "HUP leaves no work folder" "$(ls -a "$T/local" | grep -c '^\.work')" 0
+  t "HUP leaves no lock" "$(ls -a "$T/local" | grep -c '^\.lock\.d')" 0
+  rm -rf "$T/local" "$T/remote"; resetlogs
+
+  # Seme za retenciju: baza i kljucevi, daily 20 i weekly 12, lokalno i na Drive-u.
+  mkdir -p "$T/local/daily" "$T/local/weekly" "$T/local/keys/daily" "$T/local/keys/weekly" "$T/remote/daily" "$T/remote/weekly" "$T/remote/keys/daily" "$T/remote/keys/weekly"
   i=1
   while [ $i -le 20 ]; do
     d=$(printf '202001%02dT000000Z' $i)
-    for f in "local/daily/admin-central-$d.dump.age" "local/keys/daily/admin-central-keys-$d.tar.age" "remote/keys/daily/admin-central-keys-$d.tar.age"; do
+    for f in "local/daily/admin-central-$d.dump.age" "local/keys/daily/admin-central-keys-$d.tar.age" "remote/daily/admin-central-$d.dump.age" "remote/keys/daily/admin-central-keys-$d.tar.age"; do
       : > "$T/$f"; : > "$T/$f.sha256"
     done
+    if [ $i -le 12 ]; then
+      for f in "local/weekly/admin-central-$d.dump.age" "local/keys/weekly/admin-central-keys-$d.tar.age" "remote/weekly/admin-central-$d.dump.age" "remote/keys/weekly/admin-central-keys-$d.tar.age"; do
+        : > "$T/$f"; : > "$T/$f.sha256"
+      done
+    fi
     i=$((i + 1))
   done
+  cnt() { ls "$1" | grep -c "$2"; }
   # Na Drive-u se ne vidi nova kopija (lsf prazan): lokalno se brise, udaljeno se NE brise ni jedna kopija.
   FAKE_LSF_EMPTY=1 sh "$HERE/backup.sh" > "$T/o" 2>&1; rc=$?; [ "$rc" -eq 0 ] || cat "$T/o"; t "backup exits 0" "$rc" 0
-  t "remote prune is skipped when the newest copy is not visible there" "$(ls "$T/remote/keys/daily" | grep -c '\.tar\.age$')" 21
+  t "remote prune is skipped when the newest copy is not visible there (database)" "$(cnt "$T/remote/daily" '\.dump\.age$')" 21
+  t "remote prune is skipped when the newest copy is not visible there (keys)" "$(cnt "$T/remote/keys/daily" '\.tar\.age$')" 21
   t "the skip is reported" "$([ "$(grep -c 'remote prune skipped' "$T/o")" -ge 2 ] && echo yes)" yes
   sleep 1
   sh "$HERE/backup.sh" > "$T/o" 2>&1; rc=$?; [ "$rc" -eq 0 ] || cat "$T/o"; t "second backup exits 0" "$rc" 0
   t "backup says BACKUP OK" "$(grep -c 'BACKUP OK' "$T/o")" 1
   t "age was never asked to decrypt and never got an identity" "$(grep -cE '(^| )(-d|-i)( |$)' "$T/age.log")" 0
-  t "age got each public recipients file" "$(grep -c -e "-R $T/rcpt_db " -e "-R $T/rcpt_keys " "$T/age.log")" 4
-  t "retention keeps 14 dumps locally" "$(ls "$T/local/daily" | grep -c '\.dump\.age$')" 14
-  t "retention keeps 14 checksums locally" "$(ls "$T/local/daily" | grep -c '\.sha256$')" 14
-  t "retention keeps 14 key archives locally" "$(ls "$T/local/keys/daily" | grep -c '\.tar\.age$')" 14
-  t "retention keeps 14 key archives on the remote" "$(ls "$T/remote/keys/daily" | grep -c '\.tar\.age$')" 14
-  t "retention keeps 14 key checksums on the remote" "$(ls "$T/remote/keys/daily" | grep -c '\.sha256$')" 14
+  t "age got the normalized public recipients files" "$(grep -c -e '-R [^ ]*/rcpt\.db ' -e '-R [^ ]*/rcpt\.keys ' "$T/age.log")" 4
+  for spec in local/daily:14:dump local/weekly:8:dump remote/daily:14:dump remote/weekly:8:dump local/keys/daily:14:tar local/keys/weekly:8:tar remote/keys/daily:14:tar remote/keys/weekly:8:tar; do
+    d=${spec%%:*}; r=${spec#*:}; n=${r%%:*}; k=${r#*:}
+    t "retention keeps $n in $d" "$(cnt "$T/$d" "\.$k\.age$")" "$n"
+    t "retention keeps $n checksums in $d" "$(cnt "$T/$d" '\.sha256$')" "$n"
+  done
   new=$(ls "$T/local/daily" | grep '\.dump\.age$' | sort | tail -n 1)
   knew=$(ls "$T/local/keys/daily" | grep '\.tar\.age$' | sort | tail -n 1)
   t "new dump has a UTC name" "$(printf '%s' "$new" | grep -c '^admin-central-20[2-9][0-9][01][0-9][0-3][0-9]T[0-9]\{6\}Z\.dump\.age$')" 1
@@ -181,30 +255,62 @@ if command -v tar > /dev/null 2>&1 && command -v sha256sum > /dev/null 2>&1; the
   t "no identity file on the remote" "$(ls -R "$T/remote" | grep -c 'id_')" 0
   t "no plaintext work dir is left" "$(ls -a "$T/local" | grep -c '^\.work')" 0
 
-  # Neuspeh: nijedna nova kopija, jasna poruka, bez plaintext ostataka.
+  # Neuspeh: nijedna nova kopija, jasna poruka, bez ostataka. Sve provere izlaza se dokazuju laznim pg_dump-om.
+  # Pokrece se posle restore testova, jer mutacije i neuspesi ostavljaju kopije koje restore testovi ne treba da uzmu.
+  failure_scenarios() {
   before=$(ls "$T/local/daily" "$T/local/keys/daily" | wc -l | tr -d ' ')
-  FAKE_DUMP_FAIL=1 sh "$HERE/backup.sh" > "$T/o" 2>&1; t "failed pg_dump exits non-zero" "$(nz $?)" yes
-  t "failure prints a clear message" "$(grep -c 'pg_dump failed' "$T/o")" 1
-  FAKE_IDS="k1 k2" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a key listed in the database but missing in the archive is refused" "$(nz $?)" yes
-  t "the missing key is named" "$(grep -c 'no k2.pem' "$T/o")" 1
-  FAKE_IDS="" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "no signing_key rows is refused" "$(nz $?)" yes
+  FAKE_DUMP_FAIL=1 sh "$HERE/backup.sh" > "$T/o" 2>&1; t "failed pg_dump exits non-zero" "$(grep -c 'pg_dump failed\|cannot read the dump' "$T/o")" 1
+  for b in 0 10; do
+    FAKE_DUMP_BYTES=$b sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a dump of $b bytes is refused as too small" "$(grep -c 'suspiciously small' "$T/o")" 1
+  done
+  FAKE_TOC_MISSING=license sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a dump without the license table is refused" "$(grep -c 'no TABLE DATA entry for license' "$T/o")" 1
+  FAKE_AGE_BADHEADER=1 sh "$HERE/backup.sh" > "$T/o" 2>&1; t "output that is not an age file is refused" "$(grep -c 'is not an age file' "$T/o")" 1
+  FAKE_IDS="k1 k2" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a key listed in the database but missing in the archive is refused" "$(grep -c 'no k2.pem' "$T/o")" 1
+  FAKE_IDS="" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "no signing_key rows is refused" "$(grep -c 'signing_key has no rows' "$T/o")" 1
+  FAKE_KEYS_DIR="$T/keys_empty" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "an empty .pem is refused" "$(grep -c 'empty or is not a PEM' "$T/o")" 1
+  FAKE_KEYS_DIR="$T/keys_bad" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a .pem without the PEM header is refused" "$(grep -c 'empty or is not a PEM' "$T/o")" 1
+  t "no signing key content in the failure log" "$(grep -c 'not a pem\|PRIVATE-KEY-SECRET' "$T/o")" 0
   t "failures leave no new file" "$(ls "$T/local/daily" "$T/local/keys/daily" | wc -l | tr -d ' ')" "$before"
-  t "failed runs leave no plaintext work dir" "$(ls -a "$T/local" | grep -c '^\.work')" 0
+  t "failed runs leave no work dir" "$(ls -a "$T/local" | grep -c '^\.work')" 0
   t "no Telegram call without a token" "$(wc -c < "$T/curl.args" | tr -d ' ')" 0
+  # Mutacije: bez zastite, isti lazni izlaz prolazi.
+  mutant 's/^  \[ "\$(wc -c < "\$TMP\/\$n")" -gt .*$/  true/' backup.sh
+  sleep 1; FAKE_DUMP_BYTES=10 sh "$T/mut/backup.sh" > "$T/o" 2>&1; t "mutant without the size guard accepts a tiny dump (test is live)" $? 0
+  mutant 's/^  \[ "\$(head -c 21 .*$/  true/' backup.sh
+  sleep 1; FAKE_AGE_BADHEADER=1 sh "$T/mut/backup.sh" > "$T/o" 2>&1; t "mutant without the header guard accepts garbage (test is live)" $? 0
+  mutant 's/^  \[ "\$hdr" = .*$/  true/' backup.sh
+  sleep 1; FAKE_KEYS_DIR="$T/keys_empty" sh "$T/mut/backup.sh" > "$T/o" 2>&1; t "mutant without the PEM guard accepts an empty .pem (test is live)" $? 0
 
-  # 6. restore-test.sh (baza): privremena baza, brisanje, identity samo kao argument age-a
-  : > "$T/docker.log"
+  # Greske uploada i provere: ne prolaze, i nista se ne brise. Mutacije dokazuju da su testovi zivi.
+  sleep 1
+  FAKE_COPY_FAIL=1 sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a failed upload exits non-zero with a clear message" "$(grep -c 'upload of .* failed' "$T/o")" 1
+  t "a failed upload prunes nothing" "$(grep -c 'prune' "$T/o")" 0
+  sleep 1
+  FAKE_CORRUPT=1 sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a remote copy that differs exits non-zero with a clear message" "$(grep -c 'differs from local' "$T/o")" 1
+  t "a failed check prunes nothing" "$(grep -c 'prune' "$T/o")" 0
+  t "a failed upload or check sends no OK" "$(grep -c 'BACKUP OK' "$T/o")" 0
+  mutant 's/ || fail "upload of \$3 to \$t failed"/ || true/' backup.sh
+  sleep 1; FAKE_COPY_FAIL=1 sh "$T/mut/backup.sh" > "$T/o" 2>&1; t "mutant without the upload guard passes (test is live)" $? 0
+  mutant 's/ || fail "remote copy of \$3 in \$t differs from local"/ || true/' backup.sh
+  sleep 1; FAKE_CORRUPT=1 sh "$T/mut/backup.sh" > "$T/o" 2>&1; t "mutant without the check guard passes (test is live)" $? 0
+  }
+
+  # 6. restore-test.sh (baza): privatna baza se pravi i brise, identity samo kao argument age-a (ili stdin)
+  resetlogs
   sh "$HERE/restore-test.sh" local > "$T/o" 2>&1; rc=$?; [ "$rc" -eq 0 ] || cat "$T/o"; t "database restore test from the local copy passes" "$rc" 0
+  t "the first docker call clears a leftover temporary database" "$(sed -n 1p "$T/docker.log" | grep -c 'dropdb -U u --if-exists proddb_restoretest$')" 1
   sh "$HERE/restore-test.sh" > "$T/o" 2>&1; t "database restore test from the remote copy passes" $? 0
   t "it says RESTORE TEST OK" "$(grep -c 'RESTORE TEST OK' "$T/o")" 1
-  t "it creates only the temporary database" "$(grep -c 'createdb -U u proddb_restoretest$' "$T/docker.log")" 2
+  printf 'AGE-SECRET-KEY-dbrecipient\n' | AGE_IDENTITY=- sh "$HERE/restore-test.sh" local > "$T/o" 2>&1; t "the identity can come from stdin" $? 0
+  t "it creates only the temporary database" "$(grep -c 'createdb -U u proddb_restoretest$' "$T/docker.log")" 3
   t "it never creates the production database" "$(grep -c 'createdb -U u proddb$' "$T/docker.log")" 0
-  t "it drops the temporary database every time" "$(grep -c 'dropdb -U u --if-exists proddb_restoretest$' "$T/docker.log")" 2
+  t "it drops the temporary database at start and end of every run" "$(grep -c 'dropdb -U u --if-exists proddb_restoretest$' "$T/docker.log")" 6
   t "it never drops the production database" "$(grep -c 'dropdb.* proddb$' "$T/docker.log")" 0
   t "it prints no key content" "$(grep -c 'PRIVATE-KEY-SECRET\|AGE-SECRET-KEY' "$T/o")" 0
-  AGE_IDENTITY="$T/id_keys" sh "$HERE/restore-test.sh" > "$T/o" 2>&1; t "the keys identity cannot restore the database" "$(nz $?)" yes
-  t "a failed restore still drops the temporary database" "$(grep -c 'dropdb -U u --if-exists proddb_restoretest$' "$T/docker.log")" 3
+  AGE_IDENTITY="$T/id_keys" sh "$HERE/restore-test.sh" > "$T/o" 2>&1; t "the keys identity cannot restore the database" "$(grep -c 'decryption failed' "$T/o")" 1
+  t "a failed restore still drops the temporary database" "$(grep -c 'dropdb -U u --if-exists proddb_restoretest$' "$T/docker.log")" 8
   t "database restore leaves no plaintext or work dir" "$(ls -a "$T/local" | grep -c '^\.restore')" 0
+  t "database restore leaves no lock" "$(ls -a "$T/local" | grep -c '^\.lock\.d')" 0
 
   # 7. restore-test-keys.sh
   AGE_IDENTITY="$T/id_keys"; export AGE_IDENTITY
@@ -212,21 +318,23 @@ if command -v tar > /dev/null 2>&1 && command -v sha256sum > /dev/null 2>&1; the
   EXPECTED_KEY_ID=k1 sh "$HERE/restore-test-keys.sh" > "$T/o" 2>&1; t "keys restore test from the remote copy passes" $? 0
   t "it reports the key it found" "$(grep -c 'found k1.pem' "$T/o")" 1
   t "it prints no key content" "$(grep -c 'PRIVATE-KEY-SECRET\|AGE-SECRET-KEY' "$T/o")" 0
+  printf 'AGE-SECRET-KEY-keysrecipient\n' | AGE_IDENTITY=- EXPECTED_KEY_ID=k1 sh "$HERE/restore-test-keys.sh" local > "$T/o" 2>&1; t "the keys identity can come from stdin" $? 0
   echo k1 > "$T/expected.txt"; EXPECTED_KEY_ID_FILE="$T/expected.txt" sh "$HERE/restore-test-keys.sh" > "$T/o" 2>&1; t "the expected key id can come from a file" $? 0
-  EXPECTED_KEY_ID=k9 sh "$HERE/restore-test-keys.sh" > "$T/o" 2>&1; t "an active key_id missing from the archive fails" "$(nz $?)" yes
-  t "the failure names the key" "$(grep -c 'k9.pem is not in the archive' "$T/o")" 1
-  sh "$HERE/restore-test-keys.sh" > "$T/o" 2>&1; t "no expected key_id fails" "$(nz $?)" yes
-  AGE_IDENTITY="$T/id_db" EXPECTED_KEY_ID=k1 sh "$HERE/restore-test-keys.sh" > "$T/o" 2>&1; t "the database identity cannot open the keys archive" "$(nz $?)" yes
+  EXPECTED_KEY_ID=k9 sh "$HERE/restore-test-keys.sh" > "$T/o" 2>&1; t "an active key_id missing from the archive fails" "$(grep -c 'k9.pem is not in the archive' "$T/o")" 1
+  sh "$HERE/restore-test-keys.sh" > "$T/o" 2>&1; t "no expected key_id fails" "$(grep -c 'set EXPECTED_KEY_ID' "$T/o")" 1
+  AGE_IDENTITY="$T/id_db" EXPECTED_KEY_ID=k1 sh "$HERE/restore-test-keys.sh" > "$T/o" 2>&1; t "the database identity cannot open the keys archive" "$(grep -c 'decryption failed' "$T/o")" 1
   env -u AGE_IDENTITY EXPECTED_KEY_ID=k1 sh "$HERE/restore-test-keys.sh" > "$T/o" 2>&1; t "keys restore test without an identity refuses" "$(nz $?)" yes
   t "the identity path never reaches rclone or docker" "$(cat "$T/rclone.log" "$T/docker.log" | grep -c "$T/id_")" 0
   printf 'X' >> "$T/remote/keys/daily/$knew"
-  EXPECTED_KEY_ID=k1 sh "$HERE/restore-test-keys.sh" > "$T/o" 2>&1; t "a damaged remote copy fails the sha256 check" "$(nz $?)" yes
+  EXPECTED_KEY_ID=k1 sh "$HERE/restore-test-keys.sh" > "$T/o" 2>&1; t "a damaged remote copy fails the sha256 check" "$(grep -c 'sha256 does not match' "$T/o")" 1
   t "keys restore leaves no plaintext work dir" "$(ls -a "$T/local" | grep -c '^\.restore')" 0
   t "no identity copy anywhere under the backup folder" "$(ls -R "$T/local" | grep -c 'id_\|identity')" 0
 
+  failure_scenarios
+
   # 8. Telegram: token ide kroz stdin, nikad u argumente ni u log
   printf 'TELEGRAM_BOT_TOKEN=secrettoken123\nTELEGRAM_CHAT_ID=42\n' >> "$T/backup.env"
-  FAKE_DUMP_FAIL=1 sh "$HERE/backup.sh" > "$T/o" 2>&1; t "failure with a token exits non-zero" "$(nz $?)" yes
+  FAKE_DUMP_FAIL=1 sh "$HERE/backup.sh" > "$T/o" 2>&1; t "failure with a token exits non-zero" "$(grep -c 'BACKUP FAILED' "$T/o")" 1
   t "Telegram alarm is sent once" "$(wc -l < "$T/curl.args" | tr -d ' ')" 1
   t "token is not on the curl command line" "$(grep -c secrettoken123 "$T/curl.args")" 0
   t "token is not in the log" "$(grep -c secrettoken123 "$T/o")" 0

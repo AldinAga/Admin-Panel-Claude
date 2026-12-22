@@ -17,7 +17,7 @@ Pravila:
 
 - Dva primaoca, dva para kljuceva. `backup.sh` odbija da radi ako dva recipient fajla dele ijednog primaoca ili su isti fajl.
 - Privatni kljuc (`AGE-SECRET-KEY-...`) nikad nije na NAS-u, na Drive-u, u repou ni u chatu. `backup.sh` odbija recipient fajl u kom nadje privatni kljuc.
-- Backup skripte privatni kljuc ne citaju. Restore testovi ga prime samo kao putanju (`AGE_IDENTITY`) i prosledjuju age-u; ne kopiraju ga, ne ispisuju, a dekriptovan sadrzaj ide kroz cev, ne na disk. To proverava `test.sh`.
+- Backup skripte privatni kljuc ne citaju. Restore testovi ga prime samo kroz stdin (`AGE_IDENTITY=-`) ili kao putanju i prosledjuju age-u; ne kopiraju ga, ne ispisuju, a dekriptovan sadrzaj ide kroz cev, ne na disk. To proverava `test.sh`.
 - Bez privatnog kljuca se kopija ne moze otvoriti, ni od koga. Kopije oba privatna kljuca u menadzeru lozinki su zato isto vazne kao sama baza.
 
 Jedna posledica: backup ne moze da dekriptuje sopstvenu kopiju, pa pre sifrovanja proverava citljivost plaintext-a (`pg_restore -l`, `tar -t`, svaki `key_id` iz baze ima svoj `.pem`), a u radnom folderu (chmod 700) plaintext stoji samo dok se kopije prave, pa se prepise i brise. Da se kopije zaista otvaraju dokazuje tek restore test.
@@ -69,21 +69,21 @@ Retencija je 14 dnevnih i 8 nedeljnih, i lokalno i na Drive-u, posebno za bazu i
 
 ## Probni restore (mesecno, i posle svake rotacije kljuca)
 
-Privatni kljuc daje vlasnik privremeno, samo za ovaj test. Na NAS-u:
+Privatni kljuc daje vlasnik privremeno, samo za ovaj test, i on nikad ne postaje fajl na NAS-u. Vlasnik ga sa SVOG racunara salje kroz SSH na stdin (`AGE_IDENTITY=-`); fajl `baza-identity.txt` stoji samo na njegovom racunaru (ili ga iz menadzera lozinki ubaci u cev):
 
 ```
-umask 077; read -rs k; printf '%s\n' "$k" > /tmp/id.txt; unset k      # vlasnik nalepi AGE-SECRET-KEY-... red
-AGE_IDENTITY=/tmp/id.txt BACKUP_ENV=/volume1/docker/admin-prod/backup.env sh /putanja/do/repoa/infra/production/backup/restore-test.sh
-shred -u /tmp/id.txt 2>/dev/null || rm -f /tmp/id.txt
+ssh <nas> 'AGE_IDENTITY=- BACKUP_ENV=/volume1/docker/admin-prod/backup.env sh /putanja/do/repoa/infra/production/backup/restore-test.sh' < baza-identity.txt
 ```
 
 To je identity baze. Za kljuceve isto, sa identity-jem za kljuceve:
 
 ```
-AGE_IDENTITY=/tmp/id.txt EXPECTED_KEY_ID=<aktivni key_id> BACKUP_ENV=... sh .../restore-test-keys.sh
+ssh <nas> 'AGE_IDENTITY=- EXPECTED_KEY_ID=<aktivni key_id> BACKUP_ENV=... sh .../restore-test-keys.sh' < kljucevi-identity.txt
 ```
 
-Fajl sa privatnim kljucem se brise odmah posle testa. Skripte ga ne kopiraju i ne ostavljaju.
+Skripte kljuc samo prosledjuju age-u (`-i -`), ne kopiraju ga i ne ispisuju. `AGE_IDENTITY=<putanja>` takodje radi, ali tada vlasnik odgovara da fajl ne ostane na NAS-u.
+
+Dok traje backup ili drugi restore test, pokretanje se odbija (lock u `BACKUP_DIR`). Prekinut raniji test ostavlja radni folder `.restore.*` ili bazu `<PG_DB>_restoretest`: oba se brisu na pocetku sledeceg pokretanja.
 
 `restore-test.sh` preuzme poslednju kopiju sa Drive-a (`... restore-test.sh local` uzima lokalnu), proveri sha256, dekriptuje u cev, vrati u privremenu bazu `<PG_DB>_restoretest` u istom Postgres kontejneru, ispise broj redova za `schema_migrations`, `installation`, `subscription` i `license` uz broj u zivoj bazi, pa obrise privremenu bazu. Odbija ciljnu bazu koja je `PG_DB` ili nema `_restoretest` u imenu. Zivoj bazi samo cita brojeve. Pada ako `schema_migrations` ima 0 redova ili vise nego zivo, ili su sve tri tabele prazne (pre prve licence `RESTORE_ALLOW_EMPTY=1`). Razlika u redovima prema zivoj bazi je normalna. Opterecuje isti Postgres kratko, pa van radnog vremena.
 
@@ -95,17 +95,26 @@ Skripte to ne rade same, namerno. Treba privatni kljuc iz menadzera lozinki, pri
 
 1. Zaustaviti `admin-api` i `admin-worker`.
 2. Nabaviti kopije (Drive ili `BACKUP_DIR`), proveriti `sha256sum -c <ime>.sha256`.
-3. Baza: `age -d -i <baza-identity> -o db.dump <ime>.dump.age`.
-4. Napraviti novu bazu: `docker exec <PG_CONTAINER> createdb -U <PG_USER> admin_panel_new`, pa `docker exec -i <PG_CONTAINER> pg_restore -U <PG_USER> -d admin_panel_new --no-owner --exit-on-error < db.dump`.
+3. Napraviti novu bazu: `docker exec <PG_CONTAINER> createdb -U <PG_USER> admin_panel_new`.
+4. Baza, bez plaintext fajla na disku, identity sa vlasnikovog racunara kroz stdin: `ssh <nas> "age -d -i - <ime>.dump.age | docker exec -i <PG_CONTAINER> pg_restore -U <PG_USER> -d admin_panel_new --no-owner --exit-on-error" < baza-identity.txt`.
 5. Proveriti brojeve redova (isto kao restore-test).
 6. Zameniti bazu: stara u `admin_panel_old`, nova u `admin_panel` (`ALTER DATABASE ... RENAME TO ...`, bez aktivnih veza).
-7. Kljucevi, samo ako `keys` volume nedostaje ili je ostecen: `age -d -i <kljucevi-identity> <ime>.tar.age | tar -xf - -C <odrediste>`, pa `<key_id>.pem` u `SIGNING_KEYS_DIR` sa pravima 600. Nikad ne generisati zamenu.
-8. Pokrenuti servise, obrisati `db.dump` i identity fajlove (`shred -u` gde postoji), staru bazu ostaviti dok se ne potvrdi da sve radi.
+7. Kljucevi, samo ako `keys` volume nedostaje ili je ostecen: `age -d -i - <ime>.tar.age | tar -xf - -C <odrediste>` (identity kljuceva kroz stdin kao gore), pa `<key_id>.pem` u `SIGNING_KEYS_DIR` sa pravima 600. Nikad ne generisati zamenu.
+8. Pokrenuti servise. Staru bazu ostaviti dok se ne potvrdi da sve radi. Na NAS-u ne ostaje nijedan identity ni plaintext fajl.
 
 ## Test skripti
 
 ```
-sh infra/production/backup/test.sh
+sh infra/production/backup/test.sh        # ili iz korena repoa: pnpm run test:backup
 ```
 
-Radi bez Dockera i bez mreze. Pokrece `shellcheck` ako postoji, inace `sh -n`. Proverava: da u skriptama nema openssl-a ni simetricnog kljuca; da `backup.sh` ne pominje privatni kljuc; da se privatni kljuc samo prosledjuje age-u (`-i`), nikad rclone-u, cp, mv ni curl-u; odbijanje produkcione baze; odbijanje istog i zajednickog primaoca (i da test pada kad se ta zastita ukloni); retenciju i da se najnovija kopija ne brise; oba restore testa, ukljucujuci da pogresan privatni kljuc ne otvara kopiju. Koristi LAZNI `age` (ROT13 sa zaglavljem i proverom para primalac/identity), lazne `docker`, `rclone` i `curl`, uz pravi `tar` i `sha256sum`. Dokazuje logiku skripti, ne rad pravog age-a, Postgresa ni Drive-a.
+Predlog za CI (workflow fajl menja vlasnik, ovde se ne dira):
+
+```yaml
+      - name: Backup scripts
+        run: |
+          sh infra/production/backup/test.sh
+          shellcheck -s sh infra/production/backup/*.sh
+```
+
+Radi bez Dockera i bez mreze. Pokrece `shellcheck` ako postoji, inace `sh -n`. Plaintext dump i privatni kljucevi nikad ne stoje na disku (idu kroz cevi), pa ih prekid (KILL, restart, nestanak struje) ne moze ostaviti; test to proverava usred rada i posle HUP-a. Backup i restore testovi dele lock, a zaostali radni folderi se brisu na pocetku. Proverava: da u skriptama nema openssl-a ni simetricnog kljuca; da `backup.sh` ne pominje privatni kljuc; da se privatni kljuc samo prosledjuje age-u (`-i`), nikad rclone-u, cp, mv ni curl-u; odbijanje produkcione baze; odbijanje istog i zajednickog primaoca (i da test pada kad se ta zastita ukloni); retenciju i da se najnovija kopija ne brise; oba restore testa, ukljucujuci da pogresan privatni kljuc ne otvara kopiju. Koristi LAZNI `age` (ROT13 sa zaglavljem i proverom para primalac/identity), lazne `docker`, `rclone` i `curl`, uz pravi `tar` i `sha256sum`. Dokazuje logiku skripti, ne rad pravog age-a, Postgresa ni Drive-a.

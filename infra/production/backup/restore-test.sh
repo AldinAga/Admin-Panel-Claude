@@ -2,23 +2,27 @@
 # Probni restore baze: uzme poslednju age kopiju (sa Drive-a ili lokalno), proveri sha256, dekriptuje je U CEV
 # i vrati u PRIVREMENU bazu, uporedi sa zivom bazom i sve obrise. Nikad ne dira produkcionu bazu iz backup.env:
 # ciljna baza mora da ima _restoretest u imenu i ne sme biti PG_DB. Zivoj bazi se samo citaju brojevi redova.
-# Privatni kljuc (identity) daje vlasnik samo za ovu proveru: putanja u AGE_IDENTITY. Skripta ga samo prosledi
-# age-u (-i), ne kopira ga, ne cita i ne ispisuje; dekriptovani dump ne stoji na disku.
-#   AGE_IDENTITY=<putanja> BACKUP_ENV=... sh infra/production/backup/restore-test.sh [remote|local]
+# Privatni kljuc (identity) daje vlasnik samo za ovu proveru. Najbolje kroz stdin, da nikad ne postane fajl na NAS-u:
+#   ssh <nas> 'AGE_IDENTITY=- BACKUP_ENV=... sh .../restore-test.sh' < baza-identity.txt   (stdin dolazi sa vlasnikovog racunara)
+# AGE_IDENTITY=<putanja> radi isto, ali tada vlasnik odgovara za fajl. Skripta kljuc samo prosledi age-u (-i), ne
+# kopira ga, ne cita i ne ispisuje; dekriptovani dump ne stoji na disku.
+# Prekinut raniji test ostavlja bazu <PG_DB>_restoretest: na pocetku se uklanja. Dva pokretanja ne mogu istovremeno (lock).
+#   sh infra/production/backup/restore-test.sh [remote|local]
 # "remote" (podrazumevano) preuzima kopiju sa Drive-a, pa proverava i sam upload. Izlaz 0 samo kad sve prodje.
 set -eu
 umask 077
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/lib.sh"
 
-TMP=; CREATED=0
+TMP=; CREATED=0; LOCKDIR=
 finish() {
   rc=$?
-  trap - EXIT
+  trap - EXIT HUP INT QUIT PIPE TERM
   if [ "$CREATED" = 1 ]; then
     "$DOCKER" exec "$PG_CONTAINER" dropdb -U "$PG_USER" --if-exists "$RESTORE_DB" > /dev/null 2>&1 || log "warning: could not drop $RESTORE_DB, drop it by hand" >&2
   fi
   wipe "$TMP"
+  release_lock
   if [ "$rc" -ne 0 ]; then
     log "RESTORE TEST FAILED (exit $rc)" >&2
     notify "Admin Central restore test FAILED on $(hostname), exit $rc"
@@ -26,8 +30,7 @@ finish() {
   exit "$rc"
 }
 trap finish EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap_signals
 fail() { log "ERROR: $*" >&2; exit 1; }
 
 load_env "${BACKUP_ENV:-/volume1/docker/admin-prod/backup.env}"
@@ -40,11 +43,12 @@ case $RESTORE_DB in '' | *[!a-z0-9_]*) fail "refusing database name '$RESTORE_DB
 [ "$RESTORE_DB" != "$PG_DB" ] || fail "refusing to restore into the production database $PG_DB"
 case $RESTORE_DB in *_restoretest*) ;; *) fail "refusing database '$RESTORE_DB': the name must contain _restoretest" ;; esac
 
-: "${AGE_IDENTITY:?set AGE_IDENTITY to the owner's temporary identity file}" "${BACKUP_DIR:?set BACKUP_DIR in backup.env}"
-[ -r "$AGE_IDENTITY" ] || fail "identity file is not readable (AGE_IDENTITY)"
+: "${AGE_IDENTITY:?set AGE_IDENTITY to - (stdin) or to the owner's temporary identity file}" "${BACKUP_DIR:?set BACKUP_DIR in backup.env}"
+if [ "$AGE_IDENTITY" != - ]; then [ -r "$AGE_IDENTITY" ] || fail "identity file is not readable (AGE_IDENTITY)"; fi
 SOURCE=${1:-remote}
 if [ -n "${RCLONE_CONFIG:-}" ]; then export RCLONE_CONFIG; fi
-mkdir -p "$BACKUP_DIR"
+acquire_lock "$BACKUP_DIR" || fail "a backup or another restore test is running (lock in $BACKUP_DIR)"
+sweep_stale "$BACKUP_DIR"
 TMP=$(mktemp -d "$BACKUP_DIR/.restore.XXXXXX")
 
 [ "$SOURCE" != remote ] || : "${RCLONE_REMOTE:?set RCLONE_REMOTE in backup.env}"
@@ -53,6 +57,8 @@ log "using $NAME ($SOURCE)"
 
 ( cd "$TMP" && sha256sum -c "$NAME.sha256" ) || fail "sha256 does not match"
 
+# Baza od prekinutog ranijeg testa (ime je vec provereno gore: nije PG_DB i ima _restoretest).
+"$DOCKER" exec "$PG_CONTAINER" dropdb -U "$PG_USER" --if-exists "$RESTORE_DB" > /dev/null 2>&1 || true
 log "restore into temporary database $RESTORE_DB"
 "$DOCKER" exec "$PG_CONTAINER" createdb -U "$PG_USER" "$RESTORE_DB" || fail "cannot create $RESTORE_DB"
 CREATED=1

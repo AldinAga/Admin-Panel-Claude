@@ -2,25 +2,29 @@
 # Nocni backup Centralnog admina, dve odvojene kopije sifrovane age-om, svaka za SVOG primaoca (javni kljuc):
 #   1. baza: pg_dump -Fc kroz docker exec, za primaoca iz AGE_RECIPIENTS_FILE;
 #   2. potpisni kljucevi (keys volume, SIGNING_KEYS_DIR): tar kroz docker cp, za primaoca iz KEYS_AGE_RECIPIENTS_FILE.
-# Skripta odbija da radi ako dva fajla dele ijednog primaoca (ili su isti fajl). NAS drzi samo JAVNE kljuceve;
-# privatni kljucevi su kod vlasnika i ova skripta ih nikad ne cita, ne trazi i ne pominje.
+# Skripta odbija da radi ako dva fajla dele ijednog primaoca (poredi se normalizovano, bez CR i razmaka) ili ako
+# u recipient fajlu ima bilo cega osim age1... linija. NAS drzi samo JAVNE kljuceve; privatni kljucevi su kod
+# vlasnika i ova skripta ih nikad ne cita, ne trazi i ne pominje.
+# PLAINTEXT NIKAD NE STOJI NA DISKU: dump i tar idu iskljucivo kroz cevi (pg_dump i docker cp se pokrecu dva puta,
+# jednom za proveru citljivosti, jednom za sifrovanje). U radnom folderu su samo sifrovane kopije i prazne oznake.
+# Zato nema sta da procuri posle KILL-a, restarta, nestanka struje, u snimke ni u Hyper Backup.
 # Obe kopije imaju UTC vreme u imenu i sha256, cuvaju se lokalno (14 dnevnih + 8 nedeljnih) i idu rclone-om
 # na Drive: baza u RCLONE_REMOTE/{daily,weekly}, kljucevi u RCLONE_REMOTE/$KEYS_REMOTE_SUBDIR/{daily,weekly}.
-# Plaintext postoji samo u radnom folderu (chmod 700) dok se kopije proveravaju i sifruju, pa se prepise i brise.
-# Bez privatnog kljuca skripta ne moze da dekriptuje sopstvenu kopiju: citljivost proverava pre sifrovanja
-# (pg_restore -l, tar -t), a da se kopija stvarno otvara dokazuje restore-test (mesecno).
+# Bez privatnog kljuca skripta ne moze da dekriptuje sopstvenu kopiju: da se kopija otvara dokazuje restore test.
 #   BACKUP_ENV=/volume1/docker/admin-prod/backup.env sh infra/production/backup/backup.sh
-# Izlazni kod 0 samo kad je sve uspelo; na bilo koju gresku je 1 (ili kod signala), uz poruku i Telegram alarm.
+# Izlazni kod 0 samo kad je sve uspelo; na bilo koju gresku ili prekid je razlicit od 0, uz poruku i Telegram alarm.
 set -eu
 umask 077
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/lib.sh"
 
 TMP=
+LOCKDIR=
 finish() {
   rc=$?
-  trap - EXIT
+  trap - EXIT HUP INT QUIT PIPE TERM
   wipe "$TMP"
+  release_lock
   if [ "$rc" -ne 0 ]; then
     log "BACKUP FAILED (exit $rc)" >&2
     notify "Admin Central backup FAILED on $(hostname), exit $rc"
@@ -28,8 +32,7 @@ finish() {
   exit "$rc"
 }
 trap finish EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap_signals
 fail() { log "ERROR: $*" >&2; exit 1; }
 
 load_env "${BACKUP_ENV:-/volume1/docker/admin-prod/backup.env}"
@@ -39,22 +42,32 @@ load_env "${BACKUP_ENV:-/volume1/docker/admin-prod/backup.env}"
 : "${BACKUP_DIR:?set BACKUP_DIR in backup.env}"
 DOCKER=${DOCKER:-docker}; RCLONE=${RCLONE:-rclone}; AGE=${AGE:-age}
 KEYS_PATH=${KEYS_PATH:-/var/lib/admin-panel/keys}; KEYS_REMOTE_SUBDIR=${KEYS_REMOTE_SUBDIR:-keys}
-KEEP_DAILY=${KEEP_DAILY:-14}; KEEP_WEEKLY=${KEEP_WEEKLY:-8}
+KEEP_DAILY=${KEEP_DAILY:-14}; KEEP_WEEKLY=${KEEP_WEEKLY:-8}; MIN_BACKUP_BYTES=${MIN_BACKUP_BYTES:-1000}
 if [ -n "${RCLONE_CONFIG:-}" ]; then export RCLONE_CONFIG; fi
 command -v "$AGE" > /dev/null 2>&1 || fail "age is not installed on this machine (see README)"
-for v in "$KEEP_DAILY" "$KEEP_WEEKLY"; do
-  case $v in '' | *[!0-9]* | 0) fail "KEEP_DAILY and KEEP_WEEKLY must be whole numbers >= 1" ;; esac
+for v in "$KEEP_DAILY" "$KEEP_WEEKLY" "$MIN_BACKUP_BYTES"; do
+  positive_int "$v" || fail "KEEP_DAILY, KEEP_WEEKLY and MIN_BACKUP_BYTES must be whole numbers >= 1 without leading zeros"
 done
 case $KEYS_REMOTE_SUBDIR in '' | . | .. | daily | weekly | */* | *[!A-Za-z0-9_.-]*) fail "KEYS_REMOTE_SUBDIR must be one plain folder name, not daily or weekly" ;; esac
-for f in "$AGE_RECIPIENTS_FILE" "$KEYS_AGE_RECIPIENTS_FILE"; do
+
+acquire_lock "$BACKUP_DIR" || fail "another backup or restore test is running (lock in $BACKUP_DIR)"
+sweep_stale "$BACKUP_DIR"
+TMP=$(mktemp -d "$BACKUP_DIR/.work.XXXXXX")
+
+# Primaoci: samo age1... linije (bez komentara, CR i razmaka); sve ostalo, ukljucujuci ssh-... primaoce i privatne
+# kljuceve, se odbija. Skripta sifruje fajlovima koje je sama normalizovala, pa je proveren upravo onaj koji se koristi.
+for spec in db:"$AGE_RECIPIENTS_FILE" keys:"$KEYS_AGE_RECIPIENTS_FILE"; do
+  n=${spec%%:*}; f=${spec#*:}
   [ -s "$f" ] || fail "recipients file $f is missing or empty"
-  grep '^age1' "$f" > /dev/null || fail "no age1... public recipient in $f"
-  if grep 'AGE-SECRET-KEY' "$f" > /dev/null; then fail "a PRIVATE key is in $f, remove it"; fi
+  if grep -i 'AGE-SECRET-KEY' "$f" > /dev/null; then fail "a PRIVATE key is in $f, remove it"; fi
+  recipients_of "$f" > "$TMP/rcpt.$n"
+  [ -s "$TMP/rcpt.$n" ] || fail "no age1... public recipient in $f"
+  if recipients_of "$f" | grep -v '^age1[a-z0-9]*$' > /dev/null; then fail "$f may contain only age1... recipients (and # comment lines)"; fi
 done
 # Dva razlicita primaoca: isti fajl ili zajednicki primalac znaci da bi jedan privatni kljuc otvorio i bazu i potpisne kljuceve.
 [ "$AGE_RECIPIENTS_FILE" != "$KEYS_AGE_RECIPIENTS_FILE" ] || fail "AGE_RECIPIENTS_FILE and KEYS_AGE_RECIPIENTS_FILE are the same file; use two different recipients"
-for r in $(grep '^age1' "$KEYS_AGE_RECIPIENTS_FILE"); do
-  ! grep -Fx "$r" "$AGE_RECIPIENTS_FILE" > /dev/null || fail "the database and the signing keys share a recipient; use two different recipients"
+for r in $(cat "$TMP/rcpt.keys"); do
+  ! grep -Fx "$r" "$TMP/rcpt.db" > /dev/null || fail "the database and the signing keys share a recipient; use two different recipients"
 done
 
 TS=$(date -u +%Y%m%dT%H%M%SZ)
@@ -62,37 +75,40 @@ NAME="admin-central-$TS.dump.age"
 KNAME="admin-central-keys-$TS.tar.age"
 KDIR="$BACKUP_DIR/$KEYS_REMOTE_SUBDIR"
 mkdir -p "$BACKUP_DIR/daily" "$BACKUP_DIR/weekly" "$KDIR/daily" "$KDIR/weekly"
-TMP=$(mktemp -d "$BACKUP_DIR/.work.XXXXXX")
-mkdir "$TMP/plain"
+dump() { "$DOCKER" exec "$PG_CONTAINER" pg_dump -U "$PG_USER" -Fc "$PG_DB"; }
+keys_tar() { "$DOCKER" cp "$KEYS_CONTAINER:$KEYS_PATH" -; }
 
-# --- 1. baza
+# --- 1. baza. Prvo citljivost (pg_restore -l cita dump iz cevi), pa sifrovanje drugog pg_dump-a, opet kroz cev.
 log "dump $PG_DB from $PG_CONTAINER"
-"$DOCKER" exec "$PG_CONTAINER" pg_dump -U "$PG_USER" -Fc "$PG_DB" > "$TMP/plain/db.dump" || fail "pg_dump failed"
-[ "$(wc -c < "$TMP/plain/db.dump")" -gt 1000 ] || fail "the dump is suspiciously small"
-# pg_restore mora da ga procita, sa tabelama od kojih zavisi licenciranje.
-"$DOCKER" exec -i "$PG_CONTAINER" pg_restore -l < "$TMP/plain/db.dump" > "$TMP/toc.txt" || fail "pg_restore cannot read the dump"
+( dump || : > "$TMP/dump_failed" ) | "$DOCKER" exec -i "$PG_CONTAINER" pg_restore -l > "$TMP/toc.txt" || fail "pg_restore cannot read the dump"
+[ ! -e "$TMP/dump_failed" ] || fail "pg_dump failed"
 for t in schema_migrations installation subscription license; do
   grep "TABLE DATA public $t " "$TMP/toc.txt" > /dev/null || fail "dump has no TABLE DATA entry for $t"
 done
+( dump || : > "$TMP/dump_failed2" ) | "$AGE" -R "$TMP/rcpt.db" -o "$TMP/$NAME" || fail "age failed on the dump"
+[ ! -e "$TMP/dump_failed2" ] || fail "pg_dump failed during encryption"
 
-# --- 2. potpisni kljucevi (samo imena fajlova se citaju i proveravaju, sadrzaj se ne ispisuje)
+# --- 2. potpisni kljucevi: provera po imenu i zaglavlju, bez ispisa sadrzaja
 log "archive signing keys from $KEYS_CONTAINER:$KEYS_PATH"
-"$DOCKER" cp "$KEYS_CONTAINER:$KEYS_PATH" - > "$TMP/plain/keys.tar" || fail "docker cp of the signing keys failed"
-tar -tf - < "$TMP/plain/keys.tar" > "$TMP/keys.lst" || fail "the keys archive cannot be listed"
+( keys_tar || : > "$TMP/keys_failed" ) | tar -tf - > "$TMP/keys.lst" || fail "the keys archive cannot be listed"
+[ ! -e "$TMP/keys_failed" ] || fail "docker cp of the signing keys failed"
 ids=$("$DOCKER" exec "$PG_CONTAINER" psql -U "$PG_USER" -d "$PG_DB" -At -c 'select key_id from signing_key')
 if [ -z "$ids" ] && [ "${BACKUP_ALLOW_EMPTY_KEYS:-0}" != 1 ]; then fail "signing_key has no rows (BACKUP_ALLOW_EMPTY_KEYS=1 only before the first key)"; fi
 for k in $ids; do
   case $k in *[!A-Za-z0-9_-]*) fail "unexpected characters in a key_id" ;; esac
-  grep -E "(^|/)$k\.pem$" "$TMP/keys.lst" > /dev/null || fail "the keys archive has no $k.pem"
+  member=$(grep -E "(^|/)$k\.pem$" "$TMP/keys.lst" | head -n 1 || true)
+  [ -n "$member" ] || fail "the keys archive has no $k.pem"
+  # Prvih 11 bajtova (zaglavlje PEM-a) dokazuje da fajl nije prazan; ostatak se ne cita ni ne ispisuje.
+  hdr=$( ( keys_tar || true ) | tar -xOf - "$member" | head -c 11 || true)
+  [ "$hdr" = "-----BEGIN " ] || fail "$k.pem in the archive is empty or is not a PEM file"
 done
+( keys_tar || : > "$TMP/keys_failed2" ) | "$AGE" -R "$TMP/rcpt.keys" -o "$TMP/$KNAME" || fail "age failed on the keys archive"
+[ ! -e "$TMP/keys_failed2" ] || fail "docker cp of the signing keys failed during encryption"
 
-# --- 3. sifrovanje (samo javni kljucevi), pa plaintext van upotrebe
-"$AGE" -R "$AGE_RECIPIENTS_FILE" -o "$TMP/$NAME" "$TMP/plain/db.dump" || fail "age failed on the dump"
-"$AGE" -R "$KEYS_AGE_RECIPIENTS_FILE" -o "$TMP/$KNAME" "$TMP/plain/keys.tar" || fail "age failed on the keys archive"
-wipe "$TMP/plain"
+# --- 3. provera sifrovanih kopija (zaglavlje age i velicina; prazan ili skracen izlaz ne prolazi)
 for n in "$NAME" "$KNAME"; do
   [ "$(head -c 21 "$TMP/$n")" = "age-encryption.org/v1" ] || fail "$n is not an age file"
-  [ "$(wc -c < "$TMP/$n")" -gt 100 ] || fail "$n is suspiciously small"
+  [ "$(wc -c < "$TMP/$n")" -gt "$MIN_BACKUP_BYTES" ] || fail "$n is suspiciously small (<= $MIN_BACKUP_BYTES bytes)"
 done
 
 # --- 4. cuvanje

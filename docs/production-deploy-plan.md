@@ -264,8 +264,8 @@ Koraci:
    može da dešifruje isto je što i nema backupa.
 3. CLAUDE (R2): `infra/production/backup/backup.sh` (napisano: age, vidi `infra/production/backup/README.md`), cron na NAS-u (DSM Task Scheduler) u 02:30. Skripta radi kao ranije:
    `pg_dump -Fc` kroz `age`, arhiva volume-a `admin-prod_keys` kroz `age`, provera da fajlovi nisu prazni, `rclone copy` u
-   `gdrive:admin-prod-backup/daily` (nedeljom i `/weekly`, prvog `/monthly`), brisanje lokalnih starijih od 14 dana. Na kraju
-   Telegram poruka "backup ok <TS>"; na grešku Telegram poruka "backup NIJE uspeo". Ime volume-a pretpostavlja projekat `admin-prod`.
+   `gdrive:admin-prod-backup/daily` (nedeljom i `/weekly`), retencija 14 dnevnih i 8 nedeljnih, lokalno i na Drive-u. Na
+   grešku Telegram poruka (samo ako postoje token i chat id), na uspeh samo log `BACKUP OK <TS>` i izlazni kod 0. Ime volume-a pretpostavlja projekat `admin-prod`.
 4. Backup kopija na istom NAS-u nije off-site; Drive jeste. Dok prvi prenos ne uspe, nema off-site kopije.
 
 ### Vežba obnove

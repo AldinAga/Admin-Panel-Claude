@@ -3,20 +3,22 @@
 # dekriptuje je U CEV privatnim kljucem za kljuceve (AGE_IDENTITY, daje ga vlasnik privremeno), izlista sadrzaj
 # (tar -t) i proveri da u njoj postoji <key_id>.pem za svaki ocekivani aktivni key_id. Nista se ne raspakuje na
 # disk, privatni kljuc se samo prosledi age-u (-i), a ispisuju se samo imena fajlova, nikad sadrzaj kljuceva.
+# Identity najbolje kroz stdin, da nikad ne postane fajl na NAS-u:
+#   ssh <nas> 'AGE_IDENTITY=- EXPECTED_KEY_ID=sig-... BACKUP_ENV=... sh .../restore-test-keys.sh' < kljucevi-identity.txt
 # Ocekivani key_id: aktivni kljuc iz javnog GET /v1/keys (onaj sa "active_until": null u payload.keys).
-#   AGE_IDENTITY=<putanja> EXPECTED_KEY_ID="sig-..." BACKUP_ENV=... sh restore-test-keys.sh [remote|local]
-#   EXPECTED_KEY_ID_FILE=<fajl sa jednim key_id po redu> ...
-# Izlaz 0 samo kad su svi ocekivani key_id u arhivi.
+#   EXPECTED_KEY_ID_FILE=<fajl sa jednim key_id po redu> je alternativa. Argument: [remote|local].
+# Izlaz 0 samo kad su svi ocekivani key_id u arhivi. Dva pokretanja ne mogu istovremeno (lock).
 set -eu
 umask 077
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/lib.sh"
 
-TMP=
+TMP=; LOCKDIR=
 finish() {
   rc=$?
-  trap - EXIT
+  trap - EXIT HUP INT QUIT PIPE TERM
   wipe "$TMP"
+  release_lock
   if [ "$rc" -ne 0 ]; then
     log "KEYS RESTORE TEST FAILED (exit $rc)" >&2
     notify "Admin Central keys restore test FAILED on $(hostname), exit $rc"
@@ -24,16 +26,15 @@ finish() {
   exit "$rc"
 }
 trap finish EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap_signals
 fail() { log "ERROR: $*" >&2; exit 1; }
 
 load_env "${BACKUP_ENV:-/volume1/docker/admin-prod/backup.env}"
-: "${AGE_IDENTITY:?set AGE_IDENTITY to the owner's temporary identity file}" "${BACKUP_DIR:?set BACKUP_DIR in backup.env}"
+: "${AGE_IDENTITY:?set AGE_IDENTITY to - (stdin) or to the owner's temporary identity file}" "${BACKUP_DIR:?set BACKUP_DIR in backup.env}"
 DOCKER=${DOCKER:-docker}; RCLONE=${RCLONE:-rclone}; AGE=${AGE:-age}
 KEYS_REMOTE_SUBDIR=${KEYS_REMOTE_SUBDIR:-keys}
 SOURCE=${1:-remote}
-[ -r "$AGE_IDENTITY" ] || fail "identity file is not readable (AGE_IDENTITY)"
+if [ "$AGE_IDENTITY" != - ]; then [ -r "$AGE_IDENTITY" ] || fail "identity file is not readable (AGE_IDENTITY)"; fi
 if [ -n "${RCLONE_CONFIG:-}" ]; then export RCLONE_CONFIG; fi
 
 EXPECTED=${EXPECTED_KEY_ID:-}
@@ -41,14 +42,16 @@ if [ -n "${EXPECTED_KEY_ID_FILE:-}" ]; then EXPECTED="$EXPECTED $(cat "$EXPECTED
 [ -n "$(printf '%s' "$EXPECTED" | tr -d ' \n')" ] || fail "set EXPECTED_KEY_ID or EXPECTED_KEY_ID_FILE (the active key_id from GET /v1/keys)"
 
 [ "$SOURCE" != remote ] || : "${RCLONE_REMOTE:?set RCLONE_REMOTE in backup.env}"
-mkdir -p "$BACKUP_DIR"
+acquire_lock "$BACKUP_DIR" || fail "a backup or another restore test is running (lock in $BACKUP_DIR)"
+sweep_stale "$BACKUP_DIR"
 TMP=$(mktemp -d "$BACKUP_DIR/.restore.XXXXXX")
 fetch_latest "$SOURCE" "${RCLONE_REMOTE:-}/$KEYS_REMOTE_SUBDIR/daily" "$BACKUP_DIR/$KEYS_REMOTE_SUBDIR/daily" admin-central-keys 'tar\.age' "$TMP"
 log "using $NAME ($SOURCE)"
 
 ( cd "$TMP" && sha256sum -c "$NAME.sha256" ) || fail "sha256 does not match"
-( "$AGE" -d -i "$AGE_IDENTITY" "$TMP/$NAME" || : > "$TMP/decfail" ) | tar -tf - > "$TMP/keys.lst" || fail "the archive cannot be listed"
+( "$AGE" -d -i "$AGE_IDENTITY" "$TMP/$NAME" || : > "$TMP/decfail" ) | tar -tf - > "$TMP/keys.lst" 2> /dev/null || : > "$TMP/listfail"
 [ ! -e "$TMP/decfail" ] || fail "decryption failed (wrong identity or damaged file)"
+[ ! -e "$TMP/listfail" ] || fail "the archive cannot be listed"
 log "archive holds $(grep -c '\.pem$' "$TMP/keys.lst" || true) .pem files"
 
 for k in $EXPECTED; do
