@@ -26,8 +26,9 @@ C="docker compose --env-file /volume1/docker/admin-prod/prod.env -f <repo>/infra
 
 ## Before step 1: known blockers
 
-1. There is no production `Dockerfile` in the repo and the compose file needs the image `admin-panel:<sha>`. Where it is built is
-   an open decision (plan, section 5 and open decision 2). Step 1 cannot start without that image.
+1. The production `Dockerfile` exists (`infra/production/Dockerfile`, build steps in `infra/production/README.md`) but has never been
+   built or run: no Docker was available when it was written. Where it is built is still an open decision (plan, section 5 and open
+   decision 2). Step 1 cannot start until the image `admin-panel:<sha>` exists on the NAS and has passed the first smoke run.
 2. `infra/production/` has no `backup.sh`, `monitor.sh`, `notify.sh` or `release.sh` (plan, R2). The backup scripts that exist are in
    `infra/backup/` and were written for staging container names (step 10).
 3. A Telegram message when a backup fails does not exist (`FAIL_CMD` needs a script nobody has written). Backup alarms come from the

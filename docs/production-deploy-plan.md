@@ -198,8 +198,9 @@ ograničenje logova (10 MB, 5 fajlova). `POSTGRES_PASSWORD` mora biti hex, jer z
 - `admin-worker` čeka zdrav API; nikad ga ne pravi ponovo sa `--no-deps` (staging-runbook, 2026-12-17).
 - Slika `cloudflared` je pinovana na verziju i digest pročitane 2026-12-20 (`2026.12.2`). **Proveriti pri deployu** da su aktuelni i da healthcheck radi.
 
-Slika: stagingov `Dockerfile` kopira stablo koje je napravio CI runner na NAS-u, pa se ne može preuzeti. Treba višestepeni
-`Dockerfile` (R2): `node:20-bookworm-slim`, `corepack prepare pnpm@9.6.0`, `pnpm install --frozen-lockfile`, build tri
+Slika: stagingov `Dockerfile` kopira stablo koje je napravio CI runner na NAS-u, pa se ne može preuzeti. Višestepeni
+`Dockerfile` je napisan: [infra/production/Dockerfile](../infra/production/Dockerfile), uputstvo u
+[infra/production/README.md](../infra/production/README.md); nije još građen ni pokrenut. Plan (R2): `node:20-bookworm-slim`, `corepack prepare pnpm@9.6.0`, `pnpm install --frozen-lockfile`, build tri
 aplikacije, rad kao korisnik `node`. `@platform/licensing` je u `vendor/platform/`, pa nema tokena ni registra.
 **Otvoreno:** gde se gradi (NAS nema buildx, build na računaru pa `docker save | ssh ... docker load`, ili staro `docker build` na NAS-u).
 Tag je `admin-panel:<sha>`.

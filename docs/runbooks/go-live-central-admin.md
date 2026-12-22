@@ -20,7 +20,7 @@ Vlasnik (NAS), Claude (slika). Napraviti `/volume1/docker/admin-prod`, uključit
 
 Gotovo kad: slika postoji na NAS-u, `docker network ls` ne pokazuje zauzetu podmrežu `172.30.98.0/24`, sat odstupa manje od 1 s.
 
-Provera: `docker images admin-panel`, `docker network ls`. Provera: nepotvrđeno. U repou nema produkcionog `Dockerfile`-a, mesto gradnje je otvorena odluka 2 u planu.
+Provera: `docker images admin-panel`, `docker network ls`. Provera: nepotvrđeno. `infra/production/Dockerfile` postoji (uputstvo: `infra/production/README.md`), ali još nije građen ni pokrenut; mesto gradnje je otvorena odluka 2 u planu.
 
 ### 2. Baza i migracije
 
