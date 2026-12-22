@@ -565,10 +565,13 @@ describe('installations and activation (e2e)', () => {
       expect((await installations())[0].status).toBe('active');
     });
 
-    // Mutation killed: removing FOR SHARE from the owner query. While the activation is queued, a second session
-    // that wants to change the subscription row must not get it: NOWAIT fails with 55P03 (lock_not_available).
-    // Without the share lock the row is free and the statement succeeds.
-    it('the activation holds the subscription row FOR SHARE while it waits: another session cannot take it FOR UPDATE', async () => {
+    // Mutation killed: removing FOR SHARE from the owner query, or weakening it to FOR KEY SHARE. While the
+    // activation is queued, a second session that wants to change the subscription row must not get it. FOR NO
+    // KEY UPDATE is the lock a plain UPDATE that leaves the key alone (such as writing current_period_end) takes;
+    // it conflicts with FOR SHARE but not with FOR KEY SHARE (FOR UPDATE would conflict with both, so it could
+    // not tell them apart). NOWAIT turns the conflict into 55P03 (lock_not_available); without the share lock the
+    // row is free and the statement succeeds.
+    it('the activation holds the subscription row FOR SHARE while it waits: a period write (FOR NO KEY UPDATE) is refused', async () => {
       await rotateKeys();
       const { code, id, seed } = await pendingInstallation();
       let nowaitCode: string | undefined;
@@ -578,7 +581,7 @@ describe('installations and activation (e2e)', () => {
         async () => {
           const other = await app.get<Pool>(PG_POOL).connect();
           try {
-            await other.query('SELECT 1 FROM subscription WHERE id = $1 FOR UPDATE NOWAIT', [seed.subscriptionId]);
+            await other.query('SELECT 1 FROM subscription WHERE id = $1 FOR NO KEY UPDATE NOWAIT', [seed.subscriptionId]);
           } catch (err) {
             nowaitCode = (err as { code?: string }).code;
           } finally {
