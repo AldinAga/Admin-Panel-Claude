@@ -310,15 +310,15 @@ project `admin-prod` are `admin-prod-postgres-1` and `admin-prod-admin-api-1` (*
 Claude, first run (on DSM `docker` usually needs root. Two ways, both unconfirmed on DSM and both root-equivalent: a user in the `docker` group, which is equivalent to root, or a NOPASSWD sudoers rule that names the exact script, with the scripts copied to a root-owned folder; never `sudo env ... sh`, because a NOPASSWD rule for `env` is a root shell. The README has the exact sudoers lines. When run as root the scripts ignore `DOCKER`, `AGE` and `RCLONE` from the environment and refuse tools that are not root-owned). The expected key id for the keys test is the one with `"active_until": null` in `GET /v1/keys`, step 3:
 
 ```
-BACKUP_ENV=<path to backup.env> sh /opt/admin-backup/backup.sh; echo "exit: $?"
+sudo env BACKUP_ENV=<path to backup.env> sh /opt/admin-backup/backup.sh; echo "exit: $?"
 ```
 
 The restore tests need the owner's private keys. They are never given to Claude, never typed in chat and never stored as a file on the NAS. The owner runs both from the owner's own computer,
 and the key goes over ssh into stdin (`AGE_IDENTITY=-`, the only form the scripts accept; a file path is refused). Over `sudo` see the README (pinned sudoers rule, `env_keep` for `AGE_IDENTITY`; unconfirmed on DSM). The README shows the exact commands:
 
 ```
-ssh <nas> 'AGE_IDENTITY=- BACKUP_ENV=<path to backup.env> sh /opt/admin-backup/restore-test.sh' < database-identity.txt
-ssh <nas> 'AGE_IDENTITY=- EXPECTED_KEY_ID=<active key_id> BACKUP_ENV=<path to backup.env> sh /opt/admin-backup/restore-test-keys.sh' < keys-identity.txt
+ssh <nas> 'AGE_IDENTITY=- sudo /bin/sh /opt/admin-backup/restore-test.sh' < database-identity.txt
+ssh <nas> 'AGE_IDENTITY=- EXPECTED_KEY_ID=<active key_id> sudo /bin/sh /opt/admin-backup/restore-test-keys.sh' < keys-identity.txt
 ```
 
 Expected: `BACKUP OK`, exit `0`, `daily/` on Drive with the database `.dump.age` and `.sha256`, and `keys/daily/` with the keys `.tar.age` and `.sha256`. Then `RESTORE TEST OK`

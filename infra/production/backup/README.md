@@ -88,18 +88,18 @@ Retencija je 14 dnevnih i 8 nedeljnih, i lokalno i na Drive-u, posebno za bazu i
 Privatni kljuc daje vlasnik privremeno, samo za ovaj test, i on nikad ne postaje fajl na NAS-u. Vlasnik ga sa SVOG racunara salje kroz SSH na stdin (`AGE_IDENTITY=-`); fajl `baza-identity.txt` stoji samo na njegovom racunaru (ili ga iz menadzera lozinki ubaci u cev):
 
 ```
-ssh <nas> 'AGE_IDENTITY=- BACKUP_ENV=/volume1/docker/admin-prod/backup.env sh /opt/admin-backup/restore-test.sh' < baza-identity.txt
+ssh <nas> 'AGE_IDENTITY=- sudo /bin/sh /opt/admin-backup/restore-test.sh' < baza-identity.txt
 ```
 
 To je identity baze. Za kljuceve isto, sa identity-jem za kljuceve:
 
 ```
-ssh <nas> 'AGE_IDENTITY=- EXPECTED_KEY_ID=<aktivni key_id> BACKUP_ENV=... sh /opt/admin-backup/restore-test-keys.sh' < kljucevi-identity.txt
+ssh <nas> 'AGE_IDENTITY=- EXPECTED_KEY_ID=<aktivni key_id> sudo /bin/sh /opt/admin-backup/restore-test-keys.sh' < kljucevi-identity.txt
 ```
 
 Skripte kljuc samo prosledjuju age-u (`-i -`), ne kopiraju ga i ne ispisuju. Prihvata se SAMO `AGE_IDENTITY=-`; putanja do fajla se odbija.
 
-Na DSM-u `docker` obicno traži root. Dve mogucnosti, obe NEPOTVRDJENE na DSM-u, a obe znace da korisnik koji pokrece skriptu ima root-ekvivalentna prava:
+Obe komande iznad koriste `sudo` iz drugog dela ovog odeljka (`env_keep` za `AGE_IDENTITY` i `EXPECTED_KEY_ID`, `BACKUP_ENV` se ne prosledjuje, koristi se podrazumevana putanja). Na DSM-u `docker` obicno traži root. Dve mogucnosti, obe NEPOTVRDJENE na DSM-u, a obe znace da korisnik koji pokrece skriptu ima root-ekvivalentna prava:
 
 - Korisnik u grupi `docker`: grupa `docker` je ekvivalentna rootu (kontejner sa montiranim `/` daje root nad NAS-om). Daje se samo nalogu kome se veruje kao rootu.
 - `sudo` bez lozinke (NOPASSWD). NE `sudo env ... sh`: pravilo za `env` bi znacilo "bilo koja komanda kao root". Pravilo mora da navede tacnu komandu i skriptu, a skripta, folder `/opt/admin-backup/` i `/bin/sh` moraju da pripadaju rootu i da nisu upisivi korisniku (inace je NOPASSWD na skripti koju korisnik moze da menja isto sto i root). Primer za `visudo -f /etc/sudoers.d/admin-backup` (`backupop` je nalog koji se prijavljuje kroz ssh; putanje su primer):
@@ -111,7 +111,7 @@ backupop ALL=(root) NOPASSWD: /bin/sh /opt/admin-backup/restore-test.sh, /bin/sh
 
   Poziv je onda `ssh <nas> 'AGE_IDENTITY=- sudo /bin/sh /opt/admin-backup/restore-test.sh' < baza-identity.txt` (sudo prosledjuje `AGE_IDENTITY` kroz `env_keep`; `BACKUP_ENV` se ne prosledjuje, koristi se podrazumevana putanja `/volume1/docker/admin-prod/backup.env`). Skripte se pokrecu samo iz kopije u `/opt/admin-backup` (vidi gore), nikad iz klona repoa.
 
-Kad skripta radi kao root, ona NE uzima `DOCKER`, `AGE` ni `RCLONE` iz okruzenja procesa i postavlja fiksan `PATH` (`/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`), da pozivalac ne bi birao koji program se izvrsava kao root; vrednosti mogu da stoje samo u `backup.env`. Takodje odbija da pokrene `docker`, `age` ili `rclone` koji ne pripada rootu ili je upisiv grupi ili svetu, i da radi ako folder skripte, `lib.sh` ili sama skripta ne pripadaju rootu ili su upisivi grupi ili svetu. Za `backup.env` vazi isto: mora da pripada korisniku koji pokrece skriptu (kao `sudo`, root) i ne sme biti upisiv grupi ni svetu; ako sadrzi token, ni citljiv (`chmod 600`). Stdin sa kljucem prolazi kroz `sudo` nepromenjen (NEPOTVRDJENO). Dok traje backup ili drugi restore test, pokretanje se odbija (lock folder `.lock.d` u `BACKUP_DIR`, samo mkdir, bez `flock`; zastareo lock mrtvog procesa se preuzima, proces drugog korisnika se racuna kao ziv). Prekinut raniji test ostavlja radni folder `.restore.*` ili bazu `<PG_DB>_restoretest`: oba se brisu na pocetku sledeceg pokretanja.
+Kad skripta radi kao root, prvi izvrsni red svake skripte fiksira `PATH` i proverava (pre ucitavanja `lib.sh`, bez ijednog spoljnog programa osim `/usr/bin/id`, `ls` i `cut` sa fiksnog PATH-a) da folder skripte, `lib.sh` i sama skripta pripadaju rootu i nisu upisivi grupi ni svetu. Dalje ona NE uzima `DOCKER`, `AGE` iz okruzenja procesa (`PATH` je `/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`); vrednosti mogu da stoje samo u `backup.env`. Takodje odbija da pokrene `docker`, `age` ili `rclone` koji ne pripada rootu ili je upisiv grupi ili svetu. Za `backup.env` vazi isto: mora da pripada korisniku koji pokrece skriptu (kao `sudo`, root) i ne sme biti upisiv grupi ni svetu; ako sadrzi token, ni citljiv (`chmod 600`). Stdin sa kljucem prolazi kroz `sudo` nepromenjen (NEPOTVRDJENO). Dok traje backup ili drugi restore test, pokretanje se odbija (lock folder `.lock.d` u `BACKUP_DIR`, samo mkdir, bez `flock`; zastareo lock mrtvog procesa se preuzima, proces drugog korisnika se racuna kao ziv). Prekinut raniji test ostavlja radni folder `.restore.*` ili bazu `<PG_DB>_restoretest`: oba se brisu na pocetku sledeceg pokretanja.
 
 `restore-test.sh` preuzme poslednju kopiju sa Drive-a (`... restore-test.sh local` uzima lokalnu), proveri sha256, dekriptuje u cev, vrati u privremenu bazu `<PG_DB>_restoretest` u istom Postgres kontejneru, ispise broj redova za `schema_migrations`, `installation`, `subscription` i `license` uz broj u zivoj bazi, pa obrise privremenu bazu. Odbija ciljnu bazu koja je `PG_DB` ili nema `_restoretest` u imenu. Zivoj bazi samo cita brojeve. Pada ako `schema_migrations` ima 0 redova ili vise nego zivo, ili su sve tri tabele prazne (pre prve licence `RESTORE_ALLOW_EMPTY=1`). Razlika u redovima prema zivoj bazi je normalna. Oba restore testa upozore (`WARN: newest copy ... is N hours old`, izlazni kod se ne menja) kad je najnovija kopija starija od `RESTORE_WARN_AGE_HOURS` (podrazumevano 48): znak da nocni backup ne radi, a test ipak prolazi nad starom kopijom. Opterecuje isti Postgres kratko, pa van radnog vremena.
 
@@ -123,18 +123,35 @@ Skripte to ne rade same, namerno. Treba privatni kljuc iz menadzera lozinki, pri
 
 1. Zaustaviti `admin-api` i `admin-worker`.
 2. Nabaviti kopije (Drive ili `BACKUP_DIR`), proveriti `sha256sum -c <ime>.sha256`.
-3. Napraviti novu bazu: `docker exec <PG_CONTAINER> createdb -U <PG_USER> admin_panel_new`.
-4. Baza, bez plaintext fajla na disku, identity sa vlasnikovog racunara kroz stdin: `ssh <nas> "age -d -i - <ime>.dump.age | docker exec -i <PG_CONTAINER> pg_restore -U <PG_USER> -d admin_panel_new --no-owner --exit-on-error" < baza-identity.txt`.
+3. Napraviti novu bazu: `sudo docker exec <PG_CONTAINER> createdb -U <PG_USER> admin_panel_new`.
+4. Baza, bez plaintext fajla na disku, identity sa vlasnikovog racunara kroz stdin: `ssh <nas> "age -d -i - <ime>.dump.age | sudo docker exec -i <PG_CONTAINER> pg_restore -U <PG_USER> -d admin_panel_new --no-owner --exit-on-error" < baza-identity.txt`.
 5. Proveriti brojeve redova (isto kao restore-test).
 6. Zameniti bazu: stara u `admin_panel_old`, nova u `admin_panel` (`ALTER DATABASE ... RENAME TO ...`, bez aktivnih veza).
-7. Kljucevi, samo ako `keys` volume nedostaje ili je ostecen. Plaintext `.pem` ne sme da postane fajl na hostu (NAS), pa arhiva ide kroz cev pravo u kontejner, sa identity-jem kljuceva kroz stdin (kao gore). Arhiva sadrzi folder `keys/`, pa je odrediste roditelj od `KEYS_PATH` (podrazumevano `/var/lib/admin-panel/keys`, roditelj `/var/lib/admin-panel/`):
+7. Kljucevi, samo ako `keys` volume nedostaje ili je ostecen. Plaintext `.pem` ne sme da postane fajl na hostu (NAS), pa arhiva ide kroz cev pravo u kontejner, sa identity-jem kljuceva kroz stdin (kao gore). Arhiva sadrzi folder `keys/`, pa je odrediste roditelj od `KEYS_PATH` (podrazumevano `/var/lib/admin-panel/keys`, roditelj `/var/lib/admin-panel/`). `docker exec` ovde ne vazi: kontejner je zaustavljen (korak 1), a `chown` ne radi ni u pokrenutom kontejneru sa `cap_drop: ALL`. Za pomocne komande se koristi privremeni kontejner nad istim volume-om, kao root, iz iste slike: `IMG=$(sudo docker inspect -f '{{.Config.Image}}' <KEYS_CONTAINER>)`.
+
+   a) Stare `.pem` fajlove ne brisati nego sklonuti, da se vidi sta je novo (folder se pravi u volume-u, nikad na NAS-u):
 
    ```
-   ssh <nas> "age -d -i - <ime>.tar.age | docker cp - <KEYS_CONTAINER>:/var/lib/admin-panel/" < kljucevi-identity.txt
+   ssh <nas> "sudo docker run --rm -u 0 --volumes-from <KEYS_CONTAINER> $IMG sh -c 'd=/var/lib/admin-panel/keys/old-\$(date -u +%Y%m%dT%H%M%SZ); mkdir -p \$d && mv /var/lib/admin-panel/keys/*.pem \$d/ 2>/dev/null; ls /var/lib/admin-panel/keys/*.pem 2>/dev/null | wc -l'"
    ```
 
-   `docker cp -` cita tar sa stdin-a i radi i za zaustavljen kontejner. Provera bez plaintext fajla na hostu, samo imena, vlasnik i prava (ne sadrzaj): `docker exec <KEYS_CONTAINER> ls -l /var/lib/admin-panel/keys` (ili `docker exec <KEYS_CONTAINER> stat -c '%U %a %n' /var/lib/admin-panel/keys/<key_id>.pem`). Ocekivano: za svaki `key_id` iz `signing_key` postoji `<key_id>.pem`, vlasnik je korisnik pod kojim radi `admin-api`, prava `600`. Ako nisu: `docker exec -u root <KEYS_CONTAINER> chown <korisnik> /var/lib/admin-panel/keys/<key_id>.pem` i `chmod 600` na istom fajlu. Pa `restore-test-keys.sh` nad novom kopijom i `GET /v1/keys`. NEPOTVRDJENO: da `docker cp -` cuva vlasnika i prava iz arhive i da `stat -c` postoji u slici. Nikad ne generisati zamenu.
-8. Pokrenuti servise. Staru bazu ostaviti dok se ne potvrdi da sve radi. Na NAS-u ne ostaje nijedan identity ni plaintext fajl.
+   Ocekivano: ispisano `0` (u `keys/` vise nema nijednog `.pem`). Ako je volume prazan, `mv` nema sta da premesti i to je u redu.
+
+   b) Oporavak. Cev nema `pipefail` na DSM-u, a pogresan identity moze da vrati izlazni kod 0 pa stari fajlovi izgledaju kao novi. Zato se izlazni kod `age` cuva u pomocnom fajlu (bez tajni) i proverava se posebno:
+
+   ```
+   ssh <nas> 'rc=$(mktemp); ( age -d -i - <ime>.tar.age || echo 1 > $rc ) | sudo docker cp - <KEYS_CONTAINER>:/var/lib/admin-panel/; cprc=$?; test ! -s $rc && echo "age OK" || echo "age FAILED"; echo "docker cp exit: $cprc"; rm -f $rc' < kljucevi-identity.txt
+   ```
+
+   Ocekivano: `age OK` i `docker cp exit: 0`. Bilo sta drugo znaci da oporavak nije uspeo (ostaje korak a: stari fajlovi su sacuvani u `old-<UTC>`).
+
+   c) Provera da su fajlovi stvarno novi i ispravni, bez plaintext fajla na hostu (samo imena, vlasnik, prava, ne sadrzaj):
+
+   ```
+   ssh <nas> "sudo docker run --rm -u 0 --volumes-from <KEYS_CONTAINER> $IMG sh -c 'ls -l /var/lib/admin-panel/keys; stat -c \"%U %a %n\" /var/lib/admin-panel/keys/*.pem'"
+   ```
+
+   Ocekivano: za svaki `key_id` iz `signing_key` postoji `<key_id>.pem` (pored foldera `old-<UTC>`, koji je prazan ako nije bilo starih), vlasnik je korisnik pod kojim radi `admin-api`, prava `600`. Broj `.pem` fajlova mora da bude jednak broju `.pem` imena u arhivi (`age -d -i - <ime>.tar.age | tar -tf - | grep -c '\.pem$'`, isti stdin trik). Ako vlasnik ili prava nisu ispravni: `sudo docker run --rm -u 0 --volumes-from <KEYS_CONTAINER> $IMG sh -c 'chown <korisnik> /var/lib/admin-panel/keys/*.pem; chmod 600 /var/lib/admin-panel/keys/*.pem'`. Pa `restore-test-keys.sh` nad novom kopijom i `GET /v1/keys`. NEPOTVRDJENO: da `docker run --volumes-from` nad zaustavljenim kontejnerom vidi isti volume, da je `keys/` poseban volume ili podfolder volume-a (od toga zavisi gde `old-<UTC>` ostaje), da `docker cp -` cuva vlasnika i prava iz arhive, i da `stat -c` postoji u slici. Nikad ne generisati zamenu.8. Pokrenuti servise. Staru bazu ostaviti dok se ne potvrdi da sve radi. Na NAS-u ne ostaje nijedan identity ni plaintext fajl.
 
 ## Test skripti
 

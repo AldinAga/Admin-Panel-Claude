@@ -35,17 +35,6 @@ check_tools() {
   done
 }
 
-# Kao root i sama skripta, njen folder i lib.sh moraju da pripadaju rootu i da nisu upisivi grupi ni svetu: inace korisnik koji
-# moze da menja skriptu dobija root (NOPASSWD sudo, Task Scheduler kao root). $1 = folder skripte, $2 = putanja skripte.
-# Roditeljski folderi se ne proveravaju (README: /opt/admin-backup, a /opt pripada rootu).
-check_script_files() {
-  is_root || return 0
-  for _sf in "$1" "$1/lib.sh" "$2"; do
-    is_mine "$_sf" || fail "script file $_sf must be owned by root when the script runs as root (copy the scripts to a root-owned folder, see README)"
-    if mode_gw "$(ls -ldL "$_sf" | cut -c1-10)"; then fail "script file $_sf must not be writable by group or others when the script runs as root"; fi
-  done
-}
-
 # Upozorenje (ne greska) kad je kopija $1 starija od RESTORE_WARN_AGE_HOURS (podrazumevano 48). Starost se cita iz UTC vremena u
 # imenu (admin-central-<YYYYMMDDTHHMMSSZ>...). Ako se vreme ne moze izracunati (date bez -d), to je takodje samo upozorenje.
 warn_if_old() {
