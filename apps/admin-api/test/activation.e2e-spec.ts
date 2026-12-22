@@ -558,7 +558,7 @@ describe('installations and activation (e2e)', () => {
     it('a running period that is waited through still activates: 200, issued_at strictly before valid_until', async () => {
       await rotateKeys();
       const { code, id } = await pendingInstallation();
-      const res = (await behindInstallationRow(id, () => activate({ code, publicKey: newPublicKey() }), () => sleep(300))) as { status: number };
+      const res = (await behindInstallationRow(id, () => activate({ code, publicKey: newPublicKey() }), async () => { await sleep(300); })) as { status: number };
       expect(res.status).toBe(200);
       const [lic] = await licenses();
       expect(lic.issuedAt.getTime()).toBeLessThan(lic.validUntil.getTime());
