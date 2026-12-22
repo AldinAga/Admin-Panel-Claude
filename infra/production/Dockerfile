@@ -32,6 +32,10 @@ RUN pnpm --filter admin-api build \
 # Posebna instalacija bez devDependencies (prune): u sliku ne ulaze jest, tsc, tailwind, playwright.
 FROM base AS deps
 RUN pnpm install --frozen-lockfile --prod
+# @playwright/test je devDependency, ali lockfile ga drzi i kao razreseni opcioni peer od `next`, pa ga --prod ipak instalira.
+# Produkcioni kod ga ne koristi (samo e2e); brise se zajedno sa pokvarenim linkovima koje posle sebe ostavi.
+RUN rm -rf node_modules/.pnpm/@playwright+test@* node_modules/.pnpm/playwright@* node_modules/.pnpm/playwright-core@* \
+ && find node_modules apps/*/node_modules -xtype l -delete
 
 FROM ${NODE_IMAGE} AS runtime
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1

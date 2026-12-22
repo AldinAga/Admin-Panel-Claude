@@ -80,7 +80,7 @@ Claude, start and check (read `$C config` on screen only, it prints expanded val
 
 ```
 $C config > /dev/null
-$C up -d --remove-orphans --wait
+$C up -d --remove-orphans
 ```
 
 | Check | Command | Expected |

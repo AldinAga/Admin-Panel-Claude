@@ -60,16 +60,30 @@ Na serveru (`/volume1/docker/admin-prod`, putanja je pretpostavka za Synology):
 ```
 C="docker compose --env-file /volume1/docker/admin-prod/prod.env -f <repo>/infra/production/docker-compose.yml"
 $C config -q                          # sintaksa i obavezne promenljive; ne ispisuje tajne
-$C up -d --remove-orphans --wait
+$C up -d --remove-orphans
 $C ps
 ```
+
+Bez `--wait`: compose v2.20.1 na NAS-u vraća exit 1 za `admin-worker` ("has no healthcheck configured") iako je u compose-u
+`healthcheck: {disable: true}`. `up -d` ipak čeka zdrav API pre starta workera (`depends_on`), pa neuspela migracija ovde
+izlazi kao greška zavisnosti. Zdravlje se zato proverava posebno:
+
+```
+$C ps                                                                     # svi "Up", admin-api i admin-web (healthy)
+docker inspect --format '{{.Name}} {{.State.Health.Status}}' admin-prod-admin-api-1 admin-prod-admin-web-1 admin-prod-postgres-1   # healthy (imena kontejnera: proveri sa $C ps)
+docker exec admin-prod-admin-api-1 node -e "fetch('http://127.0.0.1:4100/health/worker').then(async r=>console.log(r.status,await r.text()))"
+```
+
+`/health/worker` vraća 200 `{"status":"ok",...}` tek kad je worker poslao otkucaj (jednom u minuti); odmah posle starta je 503
+`stale`, što je normalno. Proveriti ga posle oko 3 minuta (`WORKER_STALE_AFTER_S` je 180 s); i dalje 503 posle toga znači da worker
+ne radi: `docker logs --since 5m admin-prod-admin-worker-1`. Provera: nepotvrđeno do prvog pokretanja na NAS-u posle ove izmene.
 
 Ne koristiti `--no-deps` na workeru: čeka zdrav API samo kroz `depends_on` (staging-runbook, 2026-12-17). Nikad `down -v`.
 
 ## Migracije
 
 API pri startu pokreće `node dist/db/migrate-cli.js`, pa tek onda server. Migracija ide pod advisory lock-om, već primenjeni
-fajlovi se preskaču, a neuspela migracija drži API nezdravim, pa `--wait` pada i worker ne startuje. Nema down migracija.
+fajlovi se preskaču, a neuspela migracija drži API nezdravim, pa `up -d` javlja da zavisnost nije pokrenuta i worker ne startuje. Nema down migracija.
 
 Pošto se migracija izvršava sama pri `up`, kontrola je ovde, pre `up`:
 
@@ -93,7 +107,7 @@ docker tag admin-panel:$OLD admin-panel:rollback-$(date +%Y%m%d)
 
 Povratak:
 
-1. Samo dodatne migracije ili nijedna: vratiti `IMAGE_TAG=$OLD` u `prod.env`, pa isti `up -d --wait`. Stari kod radi nad novijom šemom.
+1. Samo dodatne migracije ili nijedna: vratiti `IMAGE_TAG=$OLD` u `prod.env`, pa isti `up -d`. Stari kod radi nad novijom šemom.
 2. Migracija nije bila dodatna ili su podaci oštećeni: zaustaviti web, worker i API, vratiti dump pre izdanja
    ([docs/backup-restore.md](../../docs/backup-restore.md)), staru vrednost `IMAGE_TAG`, pa pokrenuti. Sve upisano posle backupa
    se gubi (revizije licenci, fakture, uplate). Reći to vlasniku pre toga.
@@ -147,7 +161,7 @@ Chat 13 (rad sa servera, bez tajni u chatu):
 
 1. Gradi sliku iz `git archive` stabla i javlja `<sha>` i rezultat provera iz odeljka "Gradnja".
 2. Pre svakog izdanja čita migracije između dva sha-a i traži backup kad ih ima.
-3. Piše `IMAGE_TAG` u `prod.env`, pokreće `up -d --wait`, proverava `/v1/keys`, `GET /health/worker` i logove workera.
+3. Piše `IMAGE_TAG` u `prod.env`, pokreće `up -d`, proverava `/v1/keys`, `GET /health/worker` i logove workera.
 4. Beleži izdanje u `releases.log`, drži rollback tagove i briše stare slike po imenu.
 
 Ko god radi na serveru: ne dirati `.github/workflows`, kod licenci, ni postojeće NAS projekte (`claude-staging`, `claude-ci`).

@@ -4,7 +4,7 @@
 # Sliku admin-panel:<IMAGE_TAG> pravi infra/production/Dockerfile (korak po korak u README.md).
 #
 # Pokretanje (na NAS-u):
-#   docker compose --env-file /volume1/docker/admin-prod/prod.env -f <repo>/infra/production/docker-compose.yml up -d --remove-orphans --wait
+#   docker compose --env-file /volume1/docker/admin-prod/prod.env -f <repo>/infra/production/docker-compose.yml up -d --remove-orphans
 # APP_ENV_FILE je u prod.env (apsolutna putanja do app.env). Relativna putanja bi se racunala od foldera ovog fajla.
 #
 # Putanje /volume1/docker/admin-prod su pretpostavka za Synology; prilagodi pre prve probe.

@@ -462,15 +462,15 @@ pa izdanje znači nekoliko sekundi greške 502 dok `admin-api` migrira i restart
    postoje na Drive-u.
 4. CLAUDE: napravi sliku `admin-panel:<sha>` (mesto gradnje je otvoreno, sekcija 5).
 5. CLAUDE: upiši `IMAGE_TAG=<sha>` u `prod.env` (staru vrednost zapiši), pa
-   `docker compose --env-file /volume1/docker/admin-prod/prod.env -f infra/production/docker-compose.yml up -d --remove-orphans --wait`.
-   Nikad `--no-deps` na workeru. Neuspela migracija drži API nezdravim, pa `--wait` pada i worker ne startuje.
+   `docker compose --env-file /volume1/docker/admin-prod/prod.env -f infra/production/docker-compose.yml up -d --remove-orphans`.
+   Nikad `--no-deps` na workeru. Neuspela migracija drži API nezdravim, pa `up -d` javlja da zavisnost nije pokrenuta i worker ne startuje.
 6. CLAUDE: proveri `/v1/keys` 200, UI se učitava, svi kontejneri gore i `admin-api` zdrav, `docker logs --since 5m admin-worker`
    bez `Job ... failed`, outbox bez zaglavljenih. **Poruka u Telegramu**: izdanje završeno ili neuspelo.
 7. CLAUDE: čuvaj tri najnovije slike; starije briši po imenu (`docker rmi <tag>`), nikad `docker image prune -a`.
 
 Povratak:
 
-1. Bez migracije (ili samo dodatne): vrati `IMAGE_TAG` na prethodni sha i isti `up -d --wait`. Stari kod radi nad novijom šemom.
+1. Bez migracije (ili samo dodatne): vrati `IMAGE_TAG` na prethodni sha i isti `up -d`. Stari kod radi nad novijom šemom.
 2. Migracija nije dodatna ili su podaci oštećeni: zaustavi worker, web i API; vrati dump pre izdanja (sekcija 7, obnova preko
    žive baze); stari `IMAGE_TAG`; pokreni. Sve upisano posle backupa se gubi (revizije licenci, fakture, uplate): reci to VLASNIKU pre.
 3. Nema down migracija. Migracija ide samo unapred.
@@ -504,7 +504,7 @@ Redosled je važan. Upiši datum i ko je uradio.
 1. VLASNIK: tunel `admin-prod` napravljen, hostname pravila postavljena (sekcija 2), `TUNNEL_TOKEN` u `prod.env` na NAS-u.
 2. CLAUDE: R1b i R2 spojeni; proba prošla, uključujući vežbu obnove sa kriterijumima uspeha.
 3. VLASNIK: `prod.env` i `app.env` na NAS-u, mod 600; `docker compose config` bez grešaka (čitaj izlaz samo na ekranu).
-4. CLAUDE: prvi start (`up -d --wait`); `curl -sI https://admin.ald1n.com/v1/keys` daje 503 `no_key_set` preko ispravnog TLS-a.
+4. CLAUDE: prvi start (`up -d`); `curl -sI https://admin.ald1n.com/v1/keys` daje 503 `no_key_set` preko ispravnog TLS-a.
 5. VLASNIK: prave vrednosti za fakturisanje (`BILLING_SELLER_*`, `BILLING_SELLER_VAT_STATUS`, za neobveznika `BILLING_VAT_NOTE`
    tačnim tekstom od računovođe). Dok nisu konačne, svih pet izostavi (ručno izdavanje tada vraća `422 seller_not_configured`).
 6. VLASNIK sa računovođom: `BILLING_EUR_CASH` ostaje nepostavljen (isključeno) dok računovođa ne odgovori na pitanja iz
