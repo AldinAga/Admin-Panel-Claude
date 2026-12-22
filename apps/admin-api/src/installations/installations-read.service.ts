@@ -159,17 +159,21 @@ export class InstallationsReadService {
     const [row] = await this.select().where(eq(schema.installation.id, id));
     if (!row) throw notFound();
     // Rights changes only: a revision that differs from the previous one in modules, limits, status,
-    // valid_until or grace_until (the first one always counts). Hourly re-signs (same rights, new issued_at)
+    // expiry_mode, valid_until, grace_until or signing key (a rotation is a change, not a re-sign; the first
+    // one always counts). Reads all revisions of this one installation (indexed by installation_id); a bound is a
+    // recorded follow-up (retention of old hourly re-signs). Hourly re-signs (same rights, new issued_at)
     // are folded into the change they follow: `resigned` counts them, `lastSignedAt` is the newest signature.
     // So 50 entries are 50 real changes, however many hourly rows lie between them.
     const licenses = (
       await this.db.execute<{ revision: number; issued_at: string; valid_until: string; key_id: string; payload: unknown; resigned: number; last_signed_at: string }>(sql`
         WITH x AS (
-          SELECT revision, issued_at, valid_until, key_id, payload, lag(payload) OVER w AS pp
+          SELECT revision, issued_at, valid_until, key_id, payload, lag(payload) OVER w AS pp, lag(key_id) OVER w AS pk
           FROM license WHERE installation_id = ${id}
           WINDOW w AS (ORDER BY revision)
         ), y AS (
           SELECT *, (pp IS NULL
+            OR key_id IS DISTINCT FROM pk
+            OR payload->'expiry_mode' IS DISTINCT FROM pp->'expiry_mode'
             OR payload->'modules' IS DISTINCT FROM pp->'modules'
             OR payload->'limits' IS DISTINCT FROM pp->'limits'
             OR payload->'subscription_status' IS DISTINCT FROM pp->'subscription_status'
