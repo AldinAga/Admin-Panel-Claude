@@ -114,6 +114,10 @@ propagates as a 500 and is never signed. `license-check-payload.spec.ts` pins th
 `parseKeySetsResponse` (the hub-side client) and a `detail` on a rejected `unknown_key`; the signing and verifying
 of the check are as in 0.5.2. `keys.e2e-spec.ts` feeds `GET /v1/keys` to the kit's `parseKeySetsResponse`.
 
+0.7.1 changes nothing here either. Its news is the new entry point `@platform/licensing/adapter`
+(`createLicenceChecker`, the kit's `KeyStore` interface, `safeCause`) for products that call the check; the Admin
+Panel is the issuing side and does not import it. The main entry and `/contract`, which we use, are unchanged.
+
 Signing is done under the shared key-rotation lock that licence issuance uses, so a rotation
 cannot commit between reading the key and stamping `issued_at`.
 
