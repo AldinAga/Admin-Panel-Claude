@@ -52,7 +52,7 @@ export class InstallationApiService {
   private markFailed(installationId: string, code: string, reason: 'status' | 'lease', subStatus: string, epoch = this.keys.rotationEpoch): void {
     const prev = this.failedAt.get(installationId);
     // "In a row" also means close in time: a failure hours ago does not count.
-    const same = prev !== undefined && prev.reason === reason && prev.code === code && prev.subStatus === subStatus && Date.now() - prev.at < REPEAT_WINDOW_MS;
+    const same = prev !== undefined && prev.reason === reason && prev.code === code && prev.subStatus === subStatus && prev.epoch === epoch && Date.now() - prev.at < REPEAT_WINDOW_MS;
     if (this.failedAt.size >= MAX_FAILED_TRACKED) {
       for (const [id, f] of this.failedAt) if (Date.now() - f.at >= REFRESH_RETRY_MS) this.failedAt.delete(id);
       if (this.failedAt.size >= MAX_FAILED_TRACKED) this.failedAt.clear();
@@ -140,17 +140,17 @@ export class InstallationApiService {
     const epoch = this.keys.rotationEpoch;
     // A refresh that just failed is not retried for this installation for a minute: a permanently
     // failing issue would otherwise open a transaction and a lock on every GET and heartbeat.
-    // A lease refresh is held back after one failure. A status refresh that does not lock the installation
-    // (the subscription is trial/active/past_due, so it grants or keeps access) is held back only after it
-    // failed twice in a row with the same code for the same status. A refresh whose outcome is a lock
-    // (suspended or cancelled, or a subscription past its grace, see refreshDue) is NEVER held back: it is
-    // attempted on every call until it succeeds. A rotation in this process ends any pause.
+    // A refresh whose outcome is a lock (suspended or cancelled, or a subscription past its grace, see
+    // refreshDue) is NEVER held back, whatever its reason: it is attempted on every call until it succeeds.
+    // Any other refresh may be paused: a lease refresh after one failure, a status refresh only after it
+    // failed twice in a row with the same code for the same status. A rotation in this process ends any pause.
     const held =
+      !locks &&
       failed !== undefined &&
       failed.epoch === epoch &&
       Date.now() - failed.at < REFRESH_RETRY_MS &&
       failed.reason === reason &&
-      (reason === 'lease' || (!locks && failed.repeats >= 2 && failed.subStatus === subStatus));
+      (reason === 'lease' || (failed.repeats >= 2 && failed.subStatus === subStatus));
     if (held && failed) return { current: first, refreshError: failed.code };
     try {
       const current = (await withTransaction(this.db, (tx) => this.refresh(tx, installationId, first, statusOnly))) as L;

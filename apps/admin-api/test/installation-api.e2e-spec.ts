@@ -1,5 +1,5 @@
 import { INestApplication } from '@nestjs/common';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -484,8 +484,11 @@ describe('installation API (e2e)', () => {
     });
 
     describe('pause rules (review r2)', () => {
-      type Internals = { ensureCurrent: (id: string, first: unknown, statusOnly: boolean) => Promise<unknown>; latest: (db: Db, id: string) => Promise<unknown> };
-      const setup = async (remainingDays: number) => {
+      type Memory = { failedAt: Map<string, { reason: string; repeats: number }> };
+      const memoryOf = (service: InstallationApiService) => (service as unknown as Memory).failedAt;
+      // Retires only the signing keys that are active now and gives them back (when no other key became active
+      // meanwhile) in `restore`, so the test does not depend on the order of the files or on resetDb.
+      const setup = async (remainingDays: number, opts: { keysFail?: boolean } = {}) => {
         const i = await inst({ remainingDays });
         const service = app.get(InstallationApiService);
         const row = { id: i.installationId } as InstallationRow;
@@ -493,26 +496,108 @@ describe('installation API (e2e)', () => {
         let t = Date.now();
         jest.spyOn(Date, 'now').mockImplementation(() => t);
         const setStatus = (status: string) => db.update(schema.subscription).set({ status }).where(eq(schema.subscription.id, i.subscriptionId));
-        await db.update(schema.signingKey).set({ status: 'retired' });
-        return { i, service, row, tx, setStatus, tick: (ms = 1) => { t += ms; } };
+        const retired = opts.keysFail === false ? [] : (await db.select({ id: schema.signingKey.id }).from(schema.signingKey).where(eq(schema.signingKey.status, 'active'))).map((k) => k.id);
+        if (retired.length > 0) await db.update(schema.signingKey).set({ status: 'retired' }).where(inArray(schema.signingKey.id, retired));
+        const restore = async () => {
+          const active = await db.select({ id: schema.signingKey.id }).from(schema.signingKey).where(eq(schema.signingKey.status, 'active'));
+          if (active.length === 0 && retired.length > 0) await db.update(schema.signingKey).set({ status: 'active' }).where(inArray(schema.signingKey.id, retired));
+        };
+        restores.push(restore);
+        return { i, service, row, tx, setStatus, restore, tick: (ms = 1) => { t += ms; } };
       };
+      const restores: Array<() => Promise<void>> = [];
+      afterEach(async () => {
+        for (const r of restores.splice(0)) await r();
+      });
 
-      // The heartbeat asks for statusOnly: it never sees a due lease, so "nothing due" must not wipe the memory of a
-      // failed lease refresh. Mutation: delete the entry whenever nothing is due (the 2nd GET would open a transaction).
-      it('a heartbeat between two GETs does not cancel the pause of a failed lease refresh', async () => {
-        const { i, service, row, tx, tick } = await setup(10);
+      // These two go through the real route (POST /v1/heartbeat), so they fail if heartbeat() stops passing
+      // statusOnly or stops calling ensureCurrent. Lease due (10 of 30 days left) and the keys healthy: the
+      // heartbeat must NOT renew the lease (mutation: statusOnly false would mint revision 2) but MUST renew a
+      // status change (mutation: no ensureCurrent call would leave revision 1).
+      it('POST /v1/heartbeat renews a changed status but never a due lease', async () => {
+        const i = await inst({ remainingDays: 10 });
+        await heartbeat(i, { version: '1.0.0' }).expect(200);
+        expect(await licensesOf(i.installationId)).toHaveLength(1);
+        await db.update(schema.subscription).set({ status: 'suspended' }).where(eq(schema.subscription.id, i.subscriptionId));
+        const res = await heartbeat(i, { version: '1.0.1', seq: 5 }).expect(200);
+        expect(res.body.latestRevision).toBe(2);
+        expect(await licensesOf(i.installationId)).toHaveLength(2);
+      });
+
+      // The heartbeat never sees a due lease, so "nothing due" must not wipe the memory of a failed lease refresh.
+      // Mutation: delete the entry whenever nothing is due: the entry would be gone after the beat.
+      it('a heartbeat does not cancel the pause of a failed lease refresh', async () => {
+        const { i, service, row, tx, tick, restore } = await setup(10);
         try {
           expect((await service.currentLicense(row)).refreshError).toBe('no_signing_key');
-          expect(tx).toHaveBeenCalledTimes(1);
+          expect(memoryOf(service).get(i.installationId)?.reason).toBe('lease');
           tick();
-          const internals = service as unknown as Internals;
-          await internals.ensureCurrent(i.installationId, await internals.latest(db, i.installationId), true);
+          await heartbeat(i, { version: '1.0.0' }).expect(200);
+          expect(memoryOf(service).get(i.installationId)?.reason).toBe('lease');
+          const before = tx.mock.calls.length;
           tick();
           expect((await service.currentLicense(row)).refreshError).toBe('no_signing_key');
-          expect(tx).toHaveBeenCalledTimes(1); // still held
+          expect(tx.mock.calls.length).toBe(before); // still held
         } finally {
           jest.restoreAllMocks();
+          await restore();
         }
+      });
+
+      // `!statusOnly || failed?.reason === 'status'`: the second half is what lets a heartbeat clear a failed STATUS
+      // entry once nothing is due. Mutation: replace it with `!statusOnly` and the entry survives the heartbeat.
+      it('a heartbeat clears a failed status refresh once nothing is due any more', async () => {
+        const { i, service, row, setStatus, tick, restore } = await setup(20);
+        try {
+          await setStatus('past_due');
+          expect((await service.currentLicense(row)).refreshError).toBe('no_signing_key');
+          expect(memoryOf(service).get(i.installationId)?.reason).toBe('status');
+          await setStatus('active'); // the stored licence says active again: nothing due
+          tick();
+          await heartbeat(i, { version: '1.0.0' }).expect(200);
+          expect(memoryOf(service).has(i.installationId)).toBe(false);
+        } finally {
+          jest.restoreAllMocks();
+          await restore();
+        }
+      });
+
+      // Grace boundary of `locks` (default grace 7 d, here 10 d). Mutations: deleting `graceDays * DAY_MS` makes
+      // the in-grace row lock (3 attempts); deleting the safe_mode exception makes the safe_mode row lock.
+      // locks: attempted on every call (3 transactions); not locks: paused after the second failure (2).
+      it.each([
+        ['period ended 5 days ago, grace 10: inside grace', 5, 'hard_lock', 2],
+        ['period ended 15 days ago, grace 10: past grace', 15, 'hard_lock', 3],
+        ['period ended 100 days ago, safe_mode keeps its rights', 100, 'safe_mode', 2],
+      ])('past_due, %s', async (_label, endedDaysAgo, mode, attempts) => {
+        const { i, service, row, tx, setStatus, tick, restore } = await setup(20);
+        try {
+          await db.update(schema.product).set({ defaultExpiryMode: mode, graceDays: 10 }).where(eq(schema.product.id, i.seed.productId));
+          await db.update(schema.subscription)
+            .set({ currentPeriodStart: new Date(Date.now() - (endedDaysAgo + 30) * DAY), currentPeriodEnd: new Date(Date.now() - endedDaysAgo * DAY) })
+            .where(eq(schema.subscription.id, i.subscriptionId));
+          await setStatus('past_due');
+          for (let n = 0; n < 3; n++) {
+            expect((await service.currentLicense(row)).refreshError).toBe('no_signing_key');
+            tick();
+          }
+          expect(tx).toHaveBeenCalledTimes(attempts);
+        } finally {
+          jest.restoreAllMocks();
+          await restore();
+        }
+      });
+
+      // The repeat count belongs to one key epoch: two failures, a rotation, then a failure with the new epoch counts
+      // as the FIRST one (retried next call), not the third. Mutation: drop `prev.epoch === epoch` from markFailed.
+      it('the repeat count restarts after a rotation', () => {
+        const service = app.get(InstallationApiService) as unknown as { markFailed: (id: string, code: string, reason: 'status' | 'lease', subStatus: string, epoch?: number) => void; failedAt: Map<string, { repeats: number }> };
+        service.failedAt.clear();
+        service.markFailed('e', 'no_signing_key', 'status', 'past_due', 1);
+        service.markFailed('e', 'no_signing_key', 'status', 'past_due', 1);
+        expect(service.failedAt.get('e')?.repeats).toBe(2);
+        service.markFailed('e', 'no_signing_key', 'status', 'past_due', 2);
+        expect(service.failedAt.get('e')?.repeats).toBe(1);
       });
 
       // Mutations: dropping `failed.subStatus === subStatus` from the hold, or `prev.subStatus` from markFailed,

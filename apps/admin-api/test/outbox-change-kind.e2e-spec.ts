@@ -124,7 +124,9 @@ describe('subscription.changed: which events carry change "status" (e2e)', () =>
     const b = await seedBillable(db, seedOpts);
     await db.delete(schema.outboxEvent); // fixtures may not write one; the act under test must write exactly the rows below
     await act(b);
-    expect(await events()).toEqual(expected(b));
+    const got = await events();
+    expect(got).toHaveLength(1); // not vacuous: the act wrote exactly one event, and it is compared in full below
+    expect(got).toEqual(expected(b));
   });
 
   // keys.rotate() writes no outbox event (no enqueueOutbox in KeysService.rotate: only revoke() enqueues, for the
@@ -141,7 +143,9 @@ describe('subscription.changed: which events carry change "status" (e2e)', () =>
       await keys.rotate(actor);
       await db.delete(schema.outboxEvent);
       await keys.revoke(actor, a.newKeyId);
-      expect(await events()).toEqual(plain(b));
+      const got = await events();
+      expect(got).toHaveLength(1); // the loop over affected subscriptions must not be empty
+      expect(got).toEqual(plain(b));
     } finally {
       await cleanup();
     }
