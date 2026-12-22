@@ -202,10 +202,13 @@ It never returns another installation's licence.
   lease renewal (the clock, not a status change) the server does not try again for
   that installation for 60 seconds (per process, in memory): within that minute the
   same licence and the same error code come back at once. A failed status renewal
-  (for example `no_signing_key` while suspending) is always retried once; only after
-  it failed twice in a row with the same code for the same subscription status are
-  further calls held back for 60 seconds. A new subscription status, or any success,
-  ends the pause at once, so an actual suspend or cancel is never delayed. A revision conflict, a
+  that does not lock the installation (the subscription is `trial`, `active` or
+  `past_due`) is retried once; only after it failed twice within five minutes with
+  the same code for the same subscription status are further calls held back for 60
+  seconds. A renewal whose result is a lock (`suspended` or `cancelled`) is never
+  held back: it is attempted on every call until it succeeds, so a lock is never
+  delayed, at the price of one transaction per call while the cause persists. A new
+  subscription status, or nothing being due any more, ends the pause at once. A revision conflict, a
   database error or any other unexpected failure is not remembered; an unexpected
   failure is still a `500`.
 - **Caching.** `ETag: "<revision>"` and `Cache-Control: private, no-cache`. Send

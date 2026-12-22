@@ -20,6 +20,7 @@ const LAPSED_STATUSES = ['suspended', 'cancelled'];
 // Largest step a heartbeat seq may take above the stored one (poisoning guard, docs/installation-api.md).
 const MAX_SEQ_JUMP = 1_000_000;
 const REFRESH_RETRY_MS = 60_000;
+const REPEAT_WINDOW_MS = 5 * 60_000;
 const MAX_FAILED_TRACKED = 10_000;
 
 export interface CurrentLicense {
@@ -48,7 +49,8 @@ export class InstallationApiService {
   private readonly failedAt = new Map<string, { at: number; code: string; reason: 'status' | 'lease'; subStatus: string; repeats: number }>();
   private markFailed(installationId: string, code: string, reason: 'status' | 'lease', subStatus: string): void {
     const prev = this.failedAt.get(installationId);
-    const same = prev !== undefined && prev.reason === reason && prev.code === code && prev.subStatus === subStatus;
+    // "In a row" also means close in time: a failure hours ago does not count.
+    const same = prev !== undefined && prev.reason === reason && prev.code === code && prev.subStatus === subStatus && Date.now() - prev.at < REPEAT_WINDOW_MS;
     if (this.failedAt.size >= MAX_FAILED_TRACKED) {
       for (const [id, f] of this.failedAt) if (Date.now() - f.at >= REFRESH_RETRY_MS) this.failedAt.delete(id);
       if (this.failedAt.size >= MAX_FAILED_TRACKED) this.failedAt.clear();
@@ -118,20 +120,24 @@ export class InstallationApiService {
     statusOnly: boolean,
   ): Promise<{ current: L; refreshError?: string }> {
     const due = await this.refreshDue(this.db, installationId, first, new Date(), statusOnly);
-    if (!due) return { current: first };
+    if (!due) {
+      // Nothing is due any more: whatever failed before is history, and must not count towards a later failure.
+      this.failedAt.delete(installationId);
+      return { current: first };
+    }
     const { reason, subStatus } = due;
     // A refresh that just failed is not retried for this installation for a minute: a permanently
     // failing issue would otherwise open a transaction and a lock on every GET and heartbeat.
-    // A lease refresh is held back after one failure. A status refresh (suspend/cancel must reach the
-    // installation on its next fetch) is held back only after it failed twice in a row with the same
-    // code for the same subscription status: the first failure is always retried, and a changed status
-    // is a new situation that is attempted at once.
+    // A lease refresh is held back after one failure. A status refresh that does not lock the installation
+    // (the subscription is trial/active/past_due, so it grants or keeps access) is held back only after it
+    // failed twice in a row with the same code for the same status. A refresh whose outcome is a lock
+    // (suspended or cancelled) is NEVER held back: it is attempted on every call until it succeeds.
     const failed = this.failedAt.get(installationId);
     const held =
       failed !== undefined &&
       Date.now() - failed.at < REFRESH_RETRY_MS &&
       failed.reason === reason &&
-      (reason === 'lease' || (failed.repeats >= 2 && failed.subStatus === subStatus));
+      (reason === 'lease' || (!LAPSED_STATUSES.includes(subStatus) && failed.repeats >= 2 && failed.subStatus === subStatus));
     if (held && failed) return { current: first, refreshError: failed.code };
     try {
       const current = (await withTransaction(this.db, (tx) => this.refresh(tx, installationId, first, statusOnly))) as L;

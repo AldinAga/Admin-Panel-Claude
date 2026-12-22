@@ -5,7 +5,9 @@ import request from 'supertest';
 import { Db, Tx } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
 import { createTestApp, loginToken, seedOperator } from './app-harness';
+import { issueLicense } from '../src/licenses/license-issuer';
 import { Billable, seedBillable, seedIssuedInvoice } from './billing-fixtures';
+import { makeKeys, seedInstallation } from './license-fixtures';
 
 // The worker is another package whose tsconfig root is wider than this one (TS6059), so a computed require
 // loads the real sweep, as payments.e2e-spec does for the outbox worker.
@@ -18,8 +20,8 @@ const DAY = 86_400_000;
 // process-outbox.spec.ts proves the worker side (only change 'status' may be answered with a copy) and, by reading
 // the source text, that every `change:` literal is in COPY_SKIPPABLE_CHANGES. It cannot see WHERE a literal is
 // sent. This spec calls the real services and reads outbox_event.payload from the database, so a 'status' on a
-// payment, extension, plan, product or multi-field PATCH is caught: that licence (lease-bound, a copy, more than
-// half unspent) would not get its new revision.
+// payment, extension, plan, product or multi-field PATCH is caught: that licence (lease-bound, a copy, at least
+// half of its span left) would not get its new revision.
 //
 // Mutation this spec must fail on (not run locally, CI is the proof): in subscriptions.service.ts patch(),
 // set `const statusOnly = true;` (always). Then "status + planId", "status + currentPeriodEnd" and "planId alone"
@@ -54,6 +56,17 @@ describe('subscription.changed: which events carry change "status" (e2e)', () =>
     return rows[0].id;
   }
 
+  // seedBillable has no catalogue: add one module and one limit type of the product, then give the plan that module / limit.
+  async function editPlan(b: Billable, what: 'modules' | 'limits'): Promise<void> {
+    const { rows } = await db.execute<{ key: string }>(sql`SELECT key FROM product WHERE id = ${b.productId}`);
+    const moduleKey = `${rows[0].key}.reports`;
+    await db.execute(sql`INSERT INTO product_module (product_id, key, name, remote_toggle) VALUES (${b.productId}, ${moduleKey}, 'Reports', true)`);
+    await db.execute(sql`INSERT INTO product_limit_type (product_id, key, name, unit) VALUES (${b.productId}, 'rooms', 'Rooms', 'rooms')`);
+    await db.delete(schema.outboxEvent);
+    const body = what === 'modules' ? { modules: [moduleKey] } : { limits: { rooms: 5 } };
+    await http().patch(`/admin/v1/products/${b.productId}/plans/${b.planId}`).set('Authorization', `Bearer ${owner}`).send(body).expect(200);
+  }
+
   const plain = (b: Billable) => [['subscription.changed', { subscriptionId: b.subscriptionId }]];
   const status = (b: Billable) => [['subscription.changed', { subscriptionId: b.subscriptionId, change: 'status' }]];
 
@@ -77,6 +90,8 @@ describe('subscription.changed: which events carry change "status" (e2e)', () =>
       plain,
     ],
     ['product lease/grace edit', {}, async (b) => http().patch(`/admin/v1/products/${b.productId}`).set('Authorization', `Bearer ${owner}`).send({ graceDays: 10 }).expect(200), plain],
+    ['plan module edit', {}, async (b) => editPlan(b, 'modules'), plain],
+    ['plan limit edit', {}, async (b) => editPlan(b, 'limits'), plain],
     [
       'payment that extends the period',
       { status: 'past_due', periodEnd: new Date(Date.now() - 3 * DAY) },
@@ -104,5 +119,23 @@ describe('subscription.changed: which events carry change "status" (e2e)', () =>
     await db.delete(schema.outboxEvent); // fixtures may not write one; the act under test must write exactly the rows below
     await act(b);
     expect(await events()).toEqual(expected(b));
+  });
+
+  // Revoking a dropped key re-issues every licence it signed; that event must not be skippable as a copy.
+  it('key revoke announces the affected subscription without change', async () => {
+    const { keys, cleanup } = await makeKeys(db);
+    try {
+      const actor = { id: '00000000-0000-4000-8000-000000000001', ip: '10.0.0.1' };
+      const b = await seedBillable(db);
+      const a = await keys.rotate(actor);
+      const installationId = await seedInstallation(db, b.subscriptionId);
+      await db.transaction((tx) => issueLicense(tx, installationId, keys)); // signed by key a
+      await keys.rotate(actor);
+      await db.delete(schema.outboxEvent);
+      await keys.revoke(actor, a.newKeyId);
+      expect(await events()).toEqual(plain(b));
+    } finally {
+      await cleanup();
+    }
   });
 });
