@@ -8,7 +8,7 @@
   },
   "pnpm": {
     "overrides": {
-      "@platform/licensing": "file:vendor/platform/platform-licensing-0.6.1.tgz"
+      "@platform/licensing": "file:vendor/platform/platform-licensing-0.7.1.tgz"
     }
   },
   "scripts": {
