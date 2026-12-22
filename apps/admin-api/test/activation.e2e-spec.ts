@@ -511,7 +511,8 @@ describe('installations and activation (e2e)', () => {
       const { code, id, seed } = await pendingInstallation();
       // Running at the check (it comes within a second), over before the row lock is released.
       await db.execute(sql`UPDATE subscription SET current_period_end = clock_timestamp() + interval '4 seconds' WHERE id = ${seed.subscriptionId}`);
-      const [{ current_period_end: periodEnd }] = (await db.execute<{ current_period_end: Date }>(sql`SELECT current_period_end FROM subscription WHERE id = ${seed.subscriptionId}`)).rows;
+      // Through drizzle: raw db.execute returns timestamps as strings, not Dates.
+      const [{ periodEnd }] = await db.select({ periodEnd: schema.subscription.currentPeriodEnd }).from(schema.subscription).where(eq(schema.subscription.id, seed.subscriptionId));
       // After the period check the only thing left to wait for is the UPDATE of the installation row.
       const holder = await app.get<Pool>(PG_POOL).connect();
       let pending: Promise<{ status: number }> | undefined;
