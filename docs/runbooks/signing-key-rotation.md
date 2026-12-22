@@ -66,6 +66,8 @@ Provera: nepotvrđeno u ovom repou da POS gateway i hotel hub zaista šetaju lan
 4. Probna aktivacija na test pretplati još izdaje licencu. Ne pravimo prave podatke klijenta za ovu proveru.
 5. Odmah ponovo `infra/production/backup/backup.sh`, pa `restore-test-keys.sh` sa novim aktivnim `key_id`. Dok se backup ne završi, novi privatni ključ postoji samo na NAS-u.
 
+Ako `.pem` aktivnog ključa nestane, rotacija ne pomaže: ona potpisuje novi skup starim aktivnim ključem, pa i ona vraća `503 signing_key_unavailable`. Jedini opisan put je vraćanje `.pem` iz poslednje arhive ključeva ([README backupa](../../infra/production/backup/README.md)). Potpuno nov koren poverenja NIJE opisan. To je odluka vlasnika i pokreće se samo kad vlasnik to zatraži.
+
 Kako se zna da su klijenti preuzeli novi skup: server to ne beleži. Nijedan zahtev ne prijavljuje koji skup instalacija drži, pa ne postoji tabela ili ekran koji to pokazuje (provera: nepotvrđeno, nije nađeno u `apps/admin-api/src`). Posredni dokaz je `key_id` u licenci instalacije posle sledećeg obnavljanja ili ponovnog izdavanja, i nedostatak `unknown_key` grešaka u logu gateway-a. Za svaku produkcionu instalaciju vlasnik proveri licencu na stranici instalacije posle prvog ciklusa obnove.
 
 ## Opoziv

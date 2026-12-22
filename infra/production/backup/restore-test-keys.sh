@@ -1,10 +1,10 @@
 #!/bin/sh
-# Probni restore potpisnih kljuceva: uzme poslednju sifrovanu arhivu (sa Drive-a ili lokalno), proveri sha256,
-# desifruje je KLJUCEM ZA KLJUCEVE (KEYS_BACKUP_KEY_FILE) u cev, izlista sadrzaj (tar -t) i proveri da u njoj
-# postoji <key_id>.pem za svaki ocekivani aktivni key_id. Nista se ne raspakuje na disk i ne ispisuje se
-# sadrzaj ni jednog kljuca, samo imena fajlova.
+# Probni restore potpisnih kljuceva: uzme poslednju age arhivu (sa Drive-a ili lokalno), proveri sha256,
+# dekriptuje je U CEV privatnim kljucem za kljuceve (AGE_IDENTITY, daje ga vlasnik privremeno), izlista sadrzaj
+# (tar -t) i proveri da u njoj postoji <key_id>.pem za svaki ocekivani aktivni key_id. Nista se ne raspakuje na
+# disk, privatni kljuc se samo prosledi age-u (-i), a ispisuju se samo imena fajlova, nikad sadrzaj kljuceva.
 # Ocekivani key_id: aktivni kljuc iz javnog GET /v1/keys (onaj sa "active_until": null u payload.keys).
-#   EXPECTED_KEY_ID="sig-..." BACKUP_ENV=... sh restore-test-keys.sh [remote|local]
+#   AGE_IDENTITY=<putanja> EXPECTED_KEY_ID="sig-..." BACKUP_ENV=... sh restore-test-keys.sh [remote|local]
 #   EXPECTED_KEY_ID_FILE=<fajl sa jednim key_id po redu> ...
 # Izlaz 0 samo kad su svi ocekivani key_id u arhivi.
 set -eu
@@ -29,11 +29,11 @@ trap 'exit 143' TERM
 fail() { log "ERROR: $*" >&2; exit 1; }
 
 load_env "${BACKUP_ENV:-/volume1/docker/admin-prod/backup.env}"
-: "${KEYS_BACKUP_KEY_FILE:?set KEYS_BACKUP_KEY_FILE in backup.env}" "${BACKUP_DIR:?set BACKUP_DIR in backup.env}"
-DOCKER=${DOCKER:-docker}; RCLONE=${RCLONE:-rclone}
+: "${AGE_IDENTITY:?set AGE_IDENTITY to the owner's temporary identity file}" "${BACKUP_DIR:?set BACKUP_DIR in backup.env}"
+DOCKER=${DOCKER:-docker}; RCLONE=${RCLONE:-rclone}; AGE=${AGE:-age}
 KEYS_REMOTE_SUBDIR=${KEYS_REMOTE_SUBDIR:-keys}
 SOURCE=${1:-remote}
-[ -s "$KEYS_BACKUP_KEY_FILE" ] || fail "keys encryption key file is missing or empty (KEYS_BACKUP_KEY_FILE)"
+[ -r "$AGE_IDENTITY" ] || fail "identity file is not readable (AGE_IDENTITY)"
 if [ -n "${RCLONE_CONFIG:-}" ]; then export RCLONE_CONFIG; fi
 
 EXPECTED=${EXPECTED_KEY_ID:-}
@@ -43,12 +43,12 @@ if [ -n "${EXPECTED_KEY_ID_FILE:-}" ]; then EXPECTED="$EXPECTED $(cat "$EXPECTED
 [ "$SOURCE" != remote ] || : "${RCLONE_REMOTE:?set RCLONE_REMOTE in backup.env}"
 mkdir -p "$BACKUP_DIR"
 TMP=$(mktemp -d "$BACKUP_DIR/.restore.XXXXXX")
-fetch_latest "$SOURCE" "${RCLONE_REMOTE:-}/$KEYS_REMOTE_SUBDIR/daily" "$BACKUP_DIR/$KEYS_REMOTE_SUBDIR/daily" admin-central-keys 'tar\.enc' "$TMP"
+fetch_latest "$SOURCE" "${RCLONE_REMOTE:-}/$KEYS_REMOTE_SUBDIR/daily" "$BACKUP_DIR/$KEYS_REMOTE_SUBDIR/daily" admin-central-keys 'tar\.age' "$TMP"
 log "using $NAME ($SOURCE)"
 
 ( cd "$TMP" && sha256sum -c "$NAME.sha256" ) || fail "sha256 does not match"
-( openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass "file:$KEYS_BACKUP_KEY_FILE" -in "$TMP/$NAME" || : > "$TMP/decfail" ) | tar -tf - > "$TMP/keys.lst" || fail "the archive cannot be listed"
-[ ! -e "$TMP/decfail" ] || fail "decryption failed (wrong key or damaged file)"
+( "$AGE" -d -i "$AGE_IDENTITY" "$TMP/$NAME" || : > "$TMP/decfail" ) | tar -tf - > "$TMP/keys.lst" || fail "the archive cannot be listed"
+[ ! -e "$TMP/decfail" ] || fail "decryption failed (wrong identity or damaged file)"
 log "archive holds $(grep -c '\.pem$' "$TMP/keys.lst" || true) .pem files"
 
 for k in $EXPECTED; do

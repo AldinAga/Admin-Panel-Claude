@@ -47,7 +47,7 @@ C="docker compose --env-file /volume1/docker/admin-prod/prod.env -f <repo>/infra
 | 7 | Trial activation of one installation | Owner or product, Claude verifies | See [step 7](#step-7-trial-activation) | Installation `active`, licence revision 1 signed by the active key. | Installation page, `/v1/licenses/check` | Revoke the installation, cancel the subscription. |
 | 8 | Telegram test message | Owner (bot), Claude (trigger) | See [step 8](#step-8-telegram-test) | A "worker stale" message, then "Oporavljeno". | Messages in the Telegram chat, API log | `ALERT_PROVIDER=noop`, `$C up -d` |
 | 9 | Hotel hub: pinned key set, service token, activation | Owner (all settings and the activation code), Claude (read-only verification, nothing on production) | See [step 9](#step-9-hotel-hub) | Hub holds the pinned set, the `hosted_service` token and the activation code. Its licence check answers with a verified `signed` block. | `POST /v1/licenses/check` with fresh `nonce` and `installationId`; verify `signed` against `/v1/keys` | Revoke the token, unset the hub variables. See step 9. |
-| 10 | Backup run and restore tests | Owner (two key files, Drive), Claude (runs) | See [step 10](#step-10-backup-and-restore-drill) | `BACKUP OK`, then `RESTORE TEST OK` and `KEYS RESTORE TEST OK`. `.enc` and `.sha256` files for the database in `daily/` and for the keys in `keys/daily/` on Drive. | Exit codes, Drive folders, test timing | Nothing live is touched. |
+| 10 | Backup run and restore tests | Owner (two age key pairs, Drive), Claude (runs) | See [step 10](#step-10-backup-and-restore-drill) | `BACKUP OK`, then `RESTORE TEST OK` and `KEYS RESTORE TEST OK`. `.age` and `.sha256` files for the database in `daily/` and for the keys in `keys/daily/` on Drive. | Exit codes, Drive folders, test timing | Nothing live is touched. |
 | 11 | Final checklist | Owner and Claude | [Final checklist](#final-checklist) | Every box ticked and dated. | Each line has its own check | n/a |
 
 ## Step 1: deploy stack, tunnel and Access
@@ -127,7 +127,7 @@ Rollback: there is no un-rotate (the controller has only `rotate` and `revoke`).
 means a `.pem` is missing: restore it from the key archive, never generate a replacement (runbook, section 7).
 
 Gap: from now until the first backup (step 10) the private key exists only on the NAS. The production backup needs at least one `signing_key` row with its
-`.pem` in the keys archive, which exists after this step, so the first backup can run right after step 3 (set up `backup.env` and the two key files first). Before step 7 the
+`.pem` in the keys archive, which exists after this step, so the first backup can run right after step 3 (set up `backup.env`, the two recipient files and `age` first). Before step 7 the
 database restore test refuses a restore in which `installation`, `subscription` and `license` are all empty; the owner may run it once with `RESTORE_ALLOW_EMPTY=1`.
 
 ## Step 4: pin the root key set
@@ -296,28 +296,29 @@ installation and cancel its subscription as in step 7 if the activation itself w
 Doc: [infra/production/backup/README.md](../infra/production/backup/README.md) (what each copy is, who holds which key, schedule, restore). Scripts: `infra/production/backup/backup.sh`,
 `restore-test.sh`, `restore-test-keys.sh`. The age scripts in `infra/backup/` are staging-only; [backup-restore.md](backup-restore.md) describes them.
 
-Owner, once: create two different key files on the NAS (`openssl rand -base64 48`, `chmod 600`), one for the database and one for the signing keys, and put a copy of each in
-the password manager. Neither goes to Drive or into the repo. `rclone config` on the NAS with a `gdrive` remote, scope `drive.file`, OAuth screen "In production"
+Owner, once: on the owner's own computer run `age-keygen` twice (one pair for the database, one for the signing keys). Only the public `age1...` lines go to the NAS, in two recipient
+files; the two private keys go to the password manager and never to the NAS, Drive or the repo. Install the `age` binary on the NAS (DSM has no package for it). `rclone config` on the NAS with a `gdrive` remote, scope `drive.file`, OAuth screen "In production"
 (in "Testing" the token expires in 7 days). A dead-man check (period 1 day, grace 3 hours) is still open decision 4; the production scripts do not call one.
 
 Then `backup.env` from `infra/production/backup/backup.env.example`, with the production names. Expected container names from compose
 project `admin-prod` are `admin-prod-postgres-1` and `admin-prod-admin-api-1` (**unverified**; check `docker ps`). Set `PG_CONTAINER`, `KEYS_CONTAINER`, `RCLONE_REMOTE`
-(for example `gdrive:admin-prod-backup`), `BACKUP_KEY_FILE`, `KEYS_BACKUP_KEY_FILE` and the paths. Schedule it in DSM Task Scheduler at 02:30 as in the README.
+(for example `gdrive:admin-prod-backup`), `AGE_RECIPIENTS_FILE`, `KEYS_AGE_RECIPIENTS_FILE` and the paths. Schedule it in DSM Task Scheduler at 02:30 as in the README.
 
-Claude, first run and restore tests (the expected key id is the one with `"active_until": null` in `GET /v1/keys`, step 3):
+Claude, first run and restore tests (the expected key id is the one with `"active_until": null` in `GET /v1/keys`, step 3). The restore tests need the owner's private keys,
+given one at a time as a temporary file (`AGE_IDENTITY=<file>`, deleted right after; the README shows how). Claude never keeps them:
 
 ```
 BACKUP_ENV=<path to backup.env> sh <repo>/infra/production/backup/backup.sh; echo "exit: $?"
-BACKUP_ENV=<path to backup.env> sh <repo>/infra/production/backup/restore-test.sh; echo "exit: $?"
-EXPECTED_KEY_ID=<active key_id> BACKUP_ENV=<path to backup.env> sh <repo>/infra/production/backup/restore-test-keys.sh; echo "exit: $?"
+AGE_IDENTITY=<database identity file> BACKUP_ENV=<path to backup.env> sh <repo>/infra/production/backup/restore-test.sh; echo "exit: $?"
+AGE_IDENTITY=<keys identity file> EXPECTED_KEY_ID=<active key_id> BACKUP_ENV=<path to backup.env> sh <repo>/infra/production/backup/restore-test-keys.sh; echo "exit: $?"
 ```
 
-Expected: `BACKUP OK`, exit `0`, `daily/` on Drive with the database `.dump.enc` and `.sha256`, and `keys/daily/` with the keys `.tar.enc` and `.sha256`. Then `RESTORE TEST OK`
+Expected: `BACKUP OK`, exit `0`, `daily/` on Drive with the database `.dump.age` and `.sha256`, and `keys/daily/` with the keys `.tar.age` and `.sha256`. Then `RESTORE TEST OK`
 with a table of row counts, and `KEYS RESTORE TEST OK`. Time the database test; that is the real recovery time. It restores into `<PG_DB>_restoretest` only and never touches the live database.
 
 The tests do not prove the API issues licences from restored data. Do plan section 7, "Restore drill", steps 5 and 6 once (a throwaway API on the restored data, `GET /v1/keys` equal to the live one, login with TOTP).
 
-Rollback: nothing live changes. If the backup fails, fix and rerun; a failed run exits non-zero and sends a Telegram message only if the token is set. Never copy a key file to Drive.
+Rollback: nothing live changes. If the backup fails, fix and rerun; a failed run exits non-zero and sends a Telegram message only if the token is set. Never put a private age key on the NAS or on Drive.
 Run the backup again after every rotation.
 
 ## Final checklist
@@ -360,7 +361,7 @@ Date and initial each line.
 
 - Cloudflare dashboard menu names, the regular expression in the tunnel path field, and the Access Bypass form.
 - The production image build (no `Dockerfile`), and that `user: 1000:1000` can write the `keys` volume and that the subnet `172.30.98.0/24` is free.
-- Production container names for the backup scripts, and that the DSM busybox, `openssl` (with `-pbkdf2`), `rclone` and `curl` run them (the README in `infra/production/backup/` says the same).
+- Production container names for the backup scripts, and that the DSM busybox, the `age` binary (not in DSM, must be installed), `rclone` and `curl` run them (the README in `infra/production/backup/` says the same).
 - That Cloudflare appends the visitor address to `X-Forwarded-For` (plan, section 14); step 2 checks it.
 - Whether the POS gateway accepts the signed envelope; the bare form is recommended everywhere.
 - That POS and hotel gateways walk the chain with `?since=` and trust the Cloudflare certificate authority.

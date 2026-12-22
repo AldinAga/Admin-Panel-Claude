@@ -1,7 +1,7 @@
 # Šifrovana rezervna kopija i vežba oporavka
 
 > **Samo staging.** Ovaj dokument i skripte u `infra/backup/` (age) opisuju staging. Za produkciju važi
-> [infra/production/backup/README.md](../infra/production/backup/README.md): `openssl`, dva odvojena ključa (baza i potpisni ključevi)
+> [infra/production/backup/README.md](../infra/production/backup/README.md): `age` sa dva odvojena primaoca (baza i potpisni ključevi; privatni ključevi samo kod vlasnika)
 > i `restore-test.sh` / `restore-test-keys.sh`.
 
 Noću se u 02:30 prave tri šifrovana fajla i šalju na Google Drive: baza `admin_panel` (`pg_dump -Fc`), folder sa privatnim
