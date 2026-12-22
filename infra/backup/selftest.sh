@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# STAGING ONLY: tests the staging scripts in this folder. Production tests: infra/production/backup/test.sh.
 # Control-flow test of backup.sh, restore.sh and restore-drill.sh with stand-ins for docker, age, rclone
 # and curl (no network, no Docker, no real age). It proves the scripts' logic: exit codes, failure
 # notifications, refusals, retention by sets, manifest comparison, key checks, clean-up, and with three

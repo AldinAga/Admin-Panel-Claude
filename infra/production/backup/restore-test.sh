@@ -46,20 +46,8 @@ if [ -n "${RCLONE_CONFIG:-}" ]; then export RCLONE_CONFIG; fi
 mkdir -p "$BACKUP_DIR"
 TMP=$(mktemp -d "$BACKUP_DIR/.restore.XXXXXX")
 
-case $SOURCE in
-  remote)
-    : "${RCLONE_REMOTE:?set RCLONE_REMOTE in backup.env}"
-    NAME=$({ "$RCLONE" lsf "$RCLONE_REMOTE/daily" --files-only || true; } | grep '^admin-central-[0-9]\{8\}T[0-9]\{6\}Z\.dump\.enc$' | sort | tail -n 1)
-    [ -n "$NAME" ] || fail "no backup found in $RCLONE_REMOTE/daily"
-    "$RCLONE" copy "$RCLONE_REMOTE/daily" "$TMP" --include "$NAME" --include "$NAME.sha256" || fail "download failed"
-    ;;
-  local)
-    NAME=$(ls -1 "$BACKUP_DIR/daily" | grep '^admin-central-[0-9]\{8\}T[0-9]\{6\}Z\.dump\.enc$' | sort | tail -n 1 || true)
-    [ -n "$NAME" ] || fail "no backup found in $BACKUP_DIR/daily"
-    cp "$BACKUP_DIR/daily/$NAME" "$BACKUP_DIR/daily/$NAME.sha256" "$TMP/"
-    ;;
-  *) fail "usage: restore-test.sh [remote|local]" ;;
-esac
+[ "$SOURCE" != remote ] || : "${RCLONE_REMOTE:?set RCLONE_REMOTE in backup.env}"
+fetch_latest "$SOURCE" "${RCLONE_REMOTE:-}/daily" "$BACKUP_DIR/daily" admin-central 'dump\.enc' "$TMP"
 log "using $NAME ($SOURCE)"
 
 ( cd "$TMP" && sha256sum -c "$NAME.sha256" ) || fail "sha256 does not match"

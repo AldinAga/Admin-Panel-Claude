@@ -27,8 +27,28 @@ wipe() {
   rm -rf "$1"
 }
 
-# Prvi argument je broj sacuvanih kopija; na stdin imena fajlova; ispisuje imena .dump.enc fajlova
-# koja nisu medju najnovijih N (ime nosi UTC vreme, pa je sortiranje po imenu sortiranje po vremenu).
-old_dumps() {
-  grep '^admin-central-[0-9]\{8\}T[0-9]\{6\}Z\.dump\.enc$' | sort -r | tail -n +"$(($1 + 1))"
+# old_backups KEEP PREFIX EXT: na stdin imena fajlova; ispisuje imena oblika PREFIX-<UTC>.EXT koja nisu
+# medju najnovijih KEEP (ime nosi UTC vreme, pa je sortiranje po imenu sortiranje po vremenu). EXT je regex,
+# npr. 'dump\.enc'. KEEP je uvek >= 1, pa najnovija kopija nikad nije na spisku za brisanje.
+old_backups() {
+  grep "^$2-[0-9]\{8\}T[0-9]\{6\}Z\.$3"'$' | sort -r | tail -n +"$(($1 + 1))"
+}
+
+# fetch_latest SOURCE REMOTE_DIR LOCAL_DIR PREFIX EXT TMP: nadje najnoviju kopiju (remote ili local), upise
+# njeno ime u NAME i kopira nju i njen .sha256 u TMP. Zove fail() skripte koja ga koristi.
+fetch_latest() {
+  _pat="^$4-[0-9]\{8\}T[0-9]\{6\}Z\.$5"'$'
+  case $1 in
+    remote)
+      NAME=$({ "$RCLONE" lsf "$2" --files-only || true; } | grep "$_pat" | sort | tail -n 1)
+      [ -n "$NAME" ] || fail "no backup found in $2"
+      "$RCLONE" copy "$2" "$6" --include "$NAME" --include "$NAME.sha256" || fail "download failed"
+      ;;
+    local)
+      NAME=$(ls -1 "$3" 2> /dev/null | grep "$_pat" | sort | tail -n 1)
+      [ -n "$NAME" ] || fail "no backup found in $3"
+      cp "$3/$NAME" "$3/$NAME.sha256" "$6/"
+      ;;
+    *) fail "source must be remote or local" ;;
+  esac
 }

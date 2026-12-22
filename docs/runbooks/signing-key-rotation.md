@@ -16,7 +16,7 @@ Sama rotacija ne štiti od curenja. Procureli ključ u statusu `retiring` i dalj
 
 ## Pre rotacije
 
-1. Poslednji backup je ispisao `BACKUP OK` i mlađi je od 26 sati ([backup-restore.md](../backup-restore.md)). Skripta proverava da svaki red u `signing_key` ima svoj `<key_id>.pem` u arhivi.
+1. Poslednji backup je ispisao `BACKUP OK` i mlađi je od 26 sati ([infra/production/backup/README.md](../../infra/production/backup/README.md)). Skripta proverava da svaki red u `signing_key` ima svoj `<key_id>.pem` u arhivi ključeva.
 2. Worker radi i deli isti `SIGNING_KEYS_DIR` sa API-jem. Inače worker ne može da potpiše novim ključem.
 3. `GET /admin/v1/dashboard` pokazuje `outbox.stuck` jednako 0. Nema deploy-a, restore-a ni migracije u toku.
 4. Vlasnik ima aparat sa Google Authenticator-om i čeka sledeći kod. Kod je jednokratan, a za rotaciju mora biti drugi nego onaj za prijavu.
@@ -64,7 +64,7 @@ Provera: nepotvrđeno u ovom repou da POS gateway i hotel hub zaista šetaju lan
 2. `GET /admin/v1/keys`: stari `retiring` sa `retireAfter`, novi `active`. `latestKeySetIssuedAt` je isti kao `payload.issued_at` iz tačke 1, a `keys.activeKeyId` na kontrolnoj tabli jednak `newKeyId`.
 3. Poziv `POST /v1/licenses/check` sa tokenom `hosted_service`: `signed.key_id` jednak novom ključu.
 4. Probna aktivacija na test pretplati još izdaje licencu. Ne pravimo prave podatke klijenta za ovu proveru.
-5. Odmah ponovo `backup.sh`. Dok se ne završi, novi privatni ključ postoji samo na NAS-u.
+5. Odmah ponovo `infra/production/backup/backup.sh`, pa `restore-test-keys.sh` sa novim aktivnim `key_id`. Dok se backup ne završi, novi privatni ključ postoji samo na NAS-u.
 
 Kako se zna da su klijenti preuzeli novi skup: server to ne beleži. Nijedan zahtev ne prijavljuje koji skup instalacija drži, pa ne postoji tabela ili ekran koji to pokazuje (provera: nepotvrđeno, nije nađeno u `apps/admin-api/src`). Posredni dokaz je `key_id` u licenci instalacije posle sledećeg obnavljanja ili ponovnog izdavanja, i nedostatak `unknown_key` grešaka u logu gateway-a. Za svaku produkcionu instalaciju vlasnik proveri licencu na stranici instalacije posle prvog ciklusa obnove.
 

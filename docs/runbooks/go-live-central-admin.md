@@ -56,11 +56,11 @@ Provera: `curl -s https://admin.ald1n.com/v1/keys`, a na kontrolnoj tabli `keys.
 
 ### 6. Backup na Google Drive i probni restore
 
-Vlasnik (age ključ, Drive), Claude (pokreće). Off-site kopija baze i ključeva zajedno, šifrovana pre odlaska sa NAS-a. Drive je jedina kopija van kuće, backup na istom NAS-u to nije. Posle koraka 5 postoji privatni ključ, a on do prvog backupa živi samo na NAS-u.
+Vlasnik (dva fajla ključa, Drive), Claude (pokreće). Off-site kopija baze i zasebna kopija ključeva potpisivanja, obe šifrovane pre odlaska sa NAS-a, svaka svojim ključem. Drive je jedina kopija van kuće, backup na istom NAS-u to nije. Posle koraka 5 postoji privatni ključ, a on do prvog backupa živi samo na NAS-u.
 
-Gotovo kad: `BACKUP OK`, tri `.age` fajla u `daily/` na Drive-u i `DRILL OK` sa zapisanim vremenom oporavka.
+Gotovo kad: `BACKUP OK`, par `.enc` i `.sha256` fajlova za bazu u `daily/` i za ključeve u `keys/daily/` na Drive-u, pa `RESTORE TEST OK` (sa zapisanim vremenom oporavka) i `KEYS RESTORE TEST OK`.
 
-Provera: [backup-restore.md](../backup-restore.md) i [go-live.md, korak 10](../go-live.md#step-10-backup-and-restore-drill). Backup odbija praznu tabelu `license`, pa prolazi tek posle probne aktivacije (korak 9); do tada samo uz `BACKUP_ALLOW_EMPTY=1`, što je odluka vlasnika. Provera: nepotvrđeno za imena produkcionih kontejnera u `backup.env` i za rad skripti na DSM busybox-u. Skripte u `infra/production/` ne postoje, a one u `infra/backup/` su pisane za staging.
+Provera: [infra/production/backup/README.md](../../infra/production/backup/README.md) i [go-live.md, korak 10](../go-live.md#step-10-backup-and-restore-drill). Backup traži bar jedan red u `signing_key` sa njegovim `.pem`, pa može odmah posle koraka 3; probni restore baze traži podatke u `installation`, `subscription` ili `license`, pa pre probne aktivacije (korak 9) samo uz `RESTORE_ALLOW_EMPTY=1`, što je odluka vlasnika. Provera: nepotvrđeno za imena produkcionih kontejnera u `backup.env` i za rad skripti na DSM busybox-u. Skripte u `infra/backup/` su samo za staging.
 
 ### 7. Proizvod, tokeni i plan
 
