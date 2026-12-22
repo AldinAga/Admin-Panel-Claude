@@ -166,6 +166,9 @@ export class InstallationApiService {
     return parseMetricTypes(raw, [], true);
   }
 
+  // Decision F4 (21.12.2026): the heartbeat answers 200 for a suspended, cancelled or expired
+  // subscription, and so does GET /v1/license. A beat is telemetry and liveness; the status
+  // reaches the installation in its licence. Only a revoked installation is refused (403).
   async heartbeat(installation: InstallationRow, body: unknown): Promise<{ serverTime: string; latestRevision: number | null; releaseChannel: string; target: TargetView | null; metricsDropped: number }> {
     const { fields, metrics, dropped } = parseHeartbeat(body, await this.metricTypes(installation));
 
@@ -214,6 +217,7 @@ export class InstallationApiService {
         } : { lastHeartbeatAt: sql`clock_timestamp()` })
         .where(and(eq(schema.installation.id, installation.id), eq(schema.installation.status, 'active')))
         .returning({ id: schema.installation.id });
+      // The only 403 of the heartbeat (decision F4): installation status, never subscription status.
       if (updated.length === 0) throw new DomainError('installation_revoked', 'Instalacija je opozvana.', 403);
 
       if (fresh) await tx.insert(schema.heartbeat).values({

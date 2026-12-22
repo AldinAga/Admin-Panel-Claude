@@ -189,12 +189,12 @@ export class InstallationsService {
       // commit and gets no row.
       const claimed = await tx
         .update(schema.activationCode)
-        .set({ usedAt: sql`now()` })
+        .set({ usedAt: sql`clock_timestamp()` })
         .where(
           and(
             eq(schema.activationCode.codeHash, hash),
             isNull(schema.activationCode.usedAt),
-            gt(schema.activationCode.expiresAt, sql`now()`),
+            gt(schema.activationCode.expiresAt, sql`clock_timestamp()`),
           ),
         )
         .returning({ installationId: schema.activationCode.installationId });
@@ -218,7 +218,7 @@ export class InstallationsService {
       const [owner] = await tx
         // clock_timestamp(), not now(): the transaction began before the wait for the
         // rotation lock above, so now() could still be inside a period that has ended since.
-        .select({ status: schema.subscription.status, lapsed: periodEndedLive })
+        .select({ status: schema.subscription.status, lapsed: periodEndedLive, checkedAtMs: sql<number>`(extract(epoch from clock_timestamp()) * 1000)::float8` })
         .from(schema.installation)
         .innerJoin(schema.subscription, eq(schema.subscription.id, schema.installation.subscriptionId))
         .where(eq(schema.installation.id, installationId))
@@ -250,7 +250,10 @@ export class InstallationsService {
         throw new DomainError('installation_not_pending', 'Instalacija nije u stanju čekanja i ne može se aktivirati.', 409);
       }
 
-      const { revision, envelope } = await issueLicense(tx, installationId, this.keys);
+      // Issued at the instant the period was checked, not a later one: otherwise the period could end
+      // between the check and the licence, and the licence would be issued already expired (the
+      // issuer only warns). The instant is the database clock, the same one the check read.
+      const { revision, envelope } = await issueLicense(tx, installationId, this.keys, new Date(owner.checkedAtMs));
       const keySet = await this.keys.latestKeySet(tx);
       await this.audit.record(tx, {
         actorType: 'system',
