@@ -386,6 +386,150 @@ describe('installation API (e2e)', () => {
       }
     });
 
+    // Boundaries 0/1 for a status refresh that does NOT lock (past_due: the licence still says active): the
+    // first failure is always retried, the second in a row opens the 60 s pause, a new status ends it.
+    // Mutations this kills: pausing after one failure (call 2 would be held), never pausing (call 3 would
+    // open a transaction), ignoring the status in the key (the suspend would be held).
+    it('a non-locking status refresh that keeps failing is paused for a minute only after its second failure, and a new status ends the pause', async () => {
+      const i = await inst({ remainingDays: 20 });
+      const service = app.get(InstallationApiService);
+      const row = { id: i.installationId } as InstallationRow;
+      const tx = jest.spyOn(app.get<Db>(DB), 'transaction');
+      let t = Date.now();
+      jest.spyOn(Date, 'now').mockImplementation(() => t);
+      const setStatus = (status: string) => db.update(schema.subscription).set({ status }).where(eq(schema.subscription.id, i.subscriptionId));
+      try {
+        await db.update(schema.signingKey).set({ status: 'retired' });
+        await setStatus('past_due');
+        expect((await service.currentLicense(row)).refreshError).toBe('no_signing_key');
+        expect(tx).toHaveBeenCalledTimes(1);
+
+        t += 1; // the first failure is always retried
+        expect((await service.currentLicense(row)).refreshError).toBe('no_signing_key');
+        expect(tx).toHaveBeenCalledTimes(2);
+
+        t += 1; // second failure in a row: held, same licence and code come back at once
+        const held = await service.currentLicense(row);
+        expect(held.refreshError).toBe('no_signing_key');
+        expect(held.revision).toBe(1);
+        expect(tx).toHaveBeenCalledTimes(2);
+        t += 59_998; // 59 999 ms after the last attempt
+        await service.currentLicense(row);
+        expect(tx).toHaveBeenCalledTimes(2);
+
+        t += 1; // exactly 60 s: retried
+        await service.currentLicense(row);
+        expect(tx).toHaveBeenCalledTimes(3);
+
+        // A different subscription status is a new situation: attempted at once, inside the pause.
+        await setStatus('cancelled');
+        await service.currentLicense(row);
+        expect(tx).toHaveBeenCalledTimes(4);
+
+        // A success clears everything: with a key again, the lapsed licence is issued.
+        await keys.rotate(SYSTEM_ACTOR);
+        t += 1;
+        const issued = await service.currentLicense(row);
+        expect(issued.refreshError).toBeUndefined();
+        expect(issued.envelope.payload.subscription_status).toBe('cancelled');
+        expect((service as unknown as { failedAt: Map<string, unknown> }).failedAt.has(i.installationId)).toBe(false);
+      } finally {
+        jest.restoreAllMocks();
+      }
+    });
+
+    // A refresh whose outcome is a lock is never paused. Entry 1: two failures, the key comes back inside
+    // the minute, the next GET must lock at once. Entry 2: two failures, reactivation (nothing due, memory
+    // cleared), a new suspend inside the minute is attempted, not held by the old entry.
+    it('a suspend is never held back: not after repeated failures, not after a reactivation in between', async () => {
+      const i = await inst({ remainingDays: 20 });
+      const service = app.get(InstallationApiService);
+      const row = { id: i.installationId } as InstallationRow;
+      const tx = jest.spyOn(app.get<Db>(DB), 'transaction');
+      let t = Date.now();
+      jest.spyOn(Date, 'now').mockImplementation(() => t);
+      const setStatus = (status: string) => db.update(schema.subscription).set({ status }).where(eq(schema.subscription.id, i.subscriptionId));
+      try {
+        await db.update(schema.signingKey).set({ status: 'retired' });
+        await setStatus('suspended');
+        for (let n = 1; n <= 3; n++) {
+          t += 1;
+          expect((await service.currentLicense(row)).refreshError).toBe('no_signing_key');
+          expect(tx).toHaveBeenCalledTimes(n); // every call attempts, none is held
+        }
+
+        // Entry 2 first: reactivated while the old licence still says active, so nothing is due.
+        await setStatus('active');
+        t += 1;
+        expect((await service.currentLicense(row)).refreshError).toBeUndefined();
+        expect(tx).toHaveBeenCalledTimes(3);
+        expect((service as unknown as { failedAt: Map<string, unknown> }).failedAt.has(i.installationId)).toBe(false);
+        await setStatus('suspended');
+        t += 1;
+        expect((await service.currentLicense(row)).refreshError).toBe('no_signing_key');
+        expect(tx).toHaveBeenCalledTimes(4); // attempted inside the minute
+        t += 1;
+        await service.currentLicense(row);
+        expect(tx).toHaveBeenCalledTimes(5);
+
+        // Entry 1: the cause goes away inside the minute; the very next call locks.
+        await keys.rotate(SYSTEM_ACTOR);
+        t += 1;
+        const locked = await service.currentLicense(row);
+        expect(locked.refreshError).toBeUndefined();
+        expect(locked.envelope.payload.subscription_status).toBe('suspended');
+      } finally {
+        jest.restoreAllMocks();
+      }
+    });
+
+    describe('failure memory', () => {
+      type Memory = { failedAt: Map<string, { repeats: number }>; markFailed: (id: string, code: string, reason: 'status' | 'lease', subStatus: string) => void };
+      // The app is shared by the whole file: start from an empty map, whatever earlier tests left in it.
+      const memory = () => {
+        const service = app.get(InstallationApiService) as unknown as Memory;
+        service.failedAt.clear();
+        return service;
+      };
+
+      it('a failure counts as "in a row" only within five minutes of the previous one', () => {
+        const service = memory();
+        let t = 1_000_000;
+        jest.spyOn(Date, 'now').mockImplementation(() => t);
+        try {
+          service.markFailed('a', 'no_signing_key', 'status', 'past_due');
+          t += 299_999;
+          service.markFailed('a', 'no_signing_key', 'status', 'past_due');
+          expect(service.failedAt.get('a')?.repeats).toBe(2);
+          t += 300_000;
+          service.markFailed('a', 'no_signing_key', 'status', 'past_due');
+          expect(service.failedAt.get('a')?.repeats).toBe(1);
+        } finally {
+          jest.restoreAllMocks();
+        }
+      });
+
+      // Kills removing the sweep of expired entries: without it a full map is cleared whole and the 5 000
+      // fresh entries below would be lost with the old ones.
+      it('stays bounded, and a full map drops only the expired entries', () => {
+        const service = memory();
+        let t = 1_000_000;
+        jest.spyOn(Date, 'now').mockImplementation(() => t);
+        try {
+          for (let n = 0; n < 5_000; n++) service.markFailed(`old-${n}`, 'no_signing_key', 'lease', 'active');
+          t += 60_000;
+          for (let n = 0; n < 5_000; n++) service.markFailed(`new-${n}`, 'no_signing_key', 'lease', 'active');
+          expect(service.failedAt.size).toBe(10_000);
+          service.markFailed('one-more', 'no_signing_key', 'lease', 'active');
+          expect(service.failedAt.size).toBe(5_001);
+          expect(service.failedAt.has('old-0')).toBe(false);
+          expect(service.failedAt.has('new-0')).toBe(true);
+        } finally {
+          jest.restoreAllMocks();
+        }
+      });
+    });
+
     it.each([
       ['a revision conflict', new DomainError('license_revision_conflict', 'conflict', 409), 'license_revision_conflict'],
       ['an unexpected error', new Error('db down'), undefined],

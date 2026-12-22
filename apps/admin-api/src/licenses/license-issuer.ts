@@ -130,7 +130,9 @@ export async function issueLicense(
 
   // The outbox worker asks not to duplicate: when the latest revision already says everything this one
   // would (every payload field but id, revision and the issue clock, signed by the current key, with the
-  // same term), it is returned as is. No clock is compared; the caller decides whether skipping is allowed
+  // same term), it is returned as is. A period-bound licence is compared by its end date only; a lease-bound one
+  // also needs at least half of its span left now (>=, the exact complement of refreshDue's "less than half"
+  // trigger), so that part depends on the clock. The caller decides whether skipping is allowed
   // (the worker only does for events whose change a GET or heartbeat already catches, see COPY_SKIPPABLE_CHANGES).
   if (skipIfCopy) {
     const [last] = await tx
