@@ -69,7 +69,7 @@ describe('outbox: installation.revoked and a later subscription change (e2e)', (
     const sales = await operator('sales');
     const worker = () => processOutboxBatch(db, issueForOutbox(keys));
     const patchStatus = (status: string) =>
-      http().patch(`/admin/v1/clients/${sd.clientId}/subscriptions/${sd.subscriptionId}`).set('Authorization', `Bearer ${sales.token}`).send({ status });
+      http().patch(`/admin/v1/clients/${sd.clientId}/subscriptions/${sd.subscriptionId}`).set('Authorization', `Bearer ${sales.token}`).send({ status, reason: 'test' });
 
     // 1. The endpoint writes exactly one installation.revoked event, still pending.
     await http()

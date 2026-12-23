@@ -98,7 +98,7 @@ describe('licence life: client to revoked installation (e2e)', () => {
         })
         .expect(201)
     ).body;
-    const patchStatus = (status: string) => http().patch(`/admin/v1/clients/${client.id}/subscriptions/${sub.id}`).set(bearer).send({ status });
+    const patchStatus = (status: string) => http().patch(`/admin/v1/clients/${client.id}/subscriptions/${sub.id}`).set(bearer).send({ status, reason: 'PRIVATE-REASON jmbg 0101990' });
     const seed = { clientId: client.id as string, productId: product.id, productKey: 'kasa', planId: plan.id as string, subscriptionId: sub.id as string };
 
     // --- 2. installation requested, then activated with the installation's own key ---
@@ -208,6 +208,8 @@ describe('licence life: client to revoked installation (e2e)', () => {
     const suspended = await getLicense(inst, { 'If-None-Match': '"1"' }).expect(200); // old tag: a new licence, not a 304
     expect(suspended.headers.etag).toBe('"2"');
     expect(suspended.body.payload).toMatchObject({ ...identity, revision: 2, subscription_status: 'suspended', modules: [], limits: {} });
+    // The operator's reason may hold personal data: it is audit-only and never travels in a signed licence.
+    expect(JSON.stringify(suspended.body)).not.toContain('PRIVATE-REASON');
     await rate(suspended.body, inst.installationId, 'EXPIRED');
     remember(suspended.body.payload);
 
@@ -225,6 +227,7 @@ describe('licence life: client to revoked installation (e2e)', () => {
     await patchStatus('cancelled').expect(200);
     const cancelled = await getLicense(inst).expect(200);
     expect(cancelled.body.payload).toMatchObject({ ...identity, revision: 4, subscription_status: 'cancelled', modules: [], limits: {} });
+    expect(JSON.stringify(cancelled.body)).not.toContain('PRIVATE-REASON');
     await rate(cancelled.body, inst.installationId, 'EXPIRED');
     remember(cancelled.body.payload);
     const refused = await patchStatus('active').expect(409);

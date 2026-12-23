@@ -33,6 +33,19 @@ export function optionalText(label: string, v: unknown, max: number): string | n
   return v.trim() === '' ? null : v.trim();
 }
 
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
+
+// Optional free-text reason for an operator action. Absent, null or blank all mean "none" (the caller decides
+// whether that is allowed); a non-string, a control character or more than `max` trimmed characters is 422
+// invalid_reason. The text is never echoed back in the message: it can hold personal data.
+export function reasonOf(v: unknown, max = 500): string | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== 'string' || CONTROL_CHARS.test(v) || v.trim().length > max) {
+    throw unprocessable(`Razlog mora biti tekst bez kontrolnih znakova, najviše ${max} karaktera.`, 'invalid_reason');
+  }
+  return v.trim() === '' ? null : v.trim();
+}
+
 export function listStatusFilter(query: Record<string, unknown>): 'active' | 'archived' | undefined {
   const s = query.status;
   if (s === undefined) return undefined;

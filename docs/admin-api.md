@@ -253,8 +253,15 @@ are described under "Operator read endpoints" and below each write.
   Response: the subscription, as in `GET /admin/v1/subscriptions/:id` without `effective`. A client has one live (not cancelled)
   subscription per product: `409 subscription_exists`.
 - `PATCH /admin/v1/clients/:clientId/subscriptions/:id`: any of `planId`, `extraModules`, `removedModules`, `limitOverrides`,
-  `status`, `currentPeriodStart`, `currentPeriodEnd`. Setting `status` to `cancelled` is final: a cancelled subscription is
+  `status`, `currentPeriodStart`, `currentPeriodEnd`, plus an optional `reason`. Setting `status` to `cancelled` is final: a cancelled subscription is
   `409 subscription_cancelled` for every later change, and the audit action is `subscription.cancel`.
+  `reason` is trimmed text of at most 500 characters without control characters (also no line break); anything else is
+  `422 invalid_reason`. It is required when a PATCH moves the status to `suspended` or `cancelled` from another status
+  (`422 reason_required`; absent, `null` and blank all count as missing) and optional for every other change, reactivation
+  included. A PATCH that changes nothing, such as suspending an already suspended subscription, needs none and writes nothing.
+  The reason is stored only in the audit event (`after.reason`, returned by `GET /admin/v1/audit`; the audit page shows it as
+  text). It is not a subscription field and is never put in the outbox payload, the change feed, the signed licence or a log
+  line, because it can contain personal data. `POST` does not accept it (`422 unknown_field`).
   The rights are recomputed and a `subscription.changed` event is queued, so the worker re-issues the licences. Status-only or period-only edits do not
   recompute rights, so a catalogue drift cannot block a suspend or cancel.
 - `GET /admin/v1/clients/:clientId/subscriptions` (`status`, `limit`, `cursor`) and `.../:id`: `404 subscription_not_found`.

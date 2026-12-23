@@ -309,7 +309,7 @@ describe('subscriptions list and rights preview (e2e)', () => {
 
       const real =
         mode === 'patch'
-          ? await http().patch(`/admin/v1/clients/${c.id}/subscriptions/${sub!.id}`).set(H).send(b)
+          ? await http().patch(`/admin/v1/clients/${c.id}/subscriptions/${sub!.id}`).set(H).send({ ...b, reason: 'test' })
           : await http()
               .post(`/admin/v1/clients/${c.id}/subscriptions`)
               .set(H)

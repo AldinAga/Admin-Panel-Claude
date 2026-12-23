@@ -395,7 +395,7 @@ describe('plans and subscriptions (e2e)', () => {
       const otherPlan = await seedPlan(other.id, { modules: [] });
       const first = await http().post(subsUrl(c.id)).set(auth(token)).send(subBody(plan.id)).expect(201);
       await http().post(subsUrl(c.id)).set(auth(token)).send(subBody(otherPlan.id)).expect(201);
-      await http().patch(`${subsUrl(c.id)}/${first.body.id}`).set(auth(token)).send({ status: 'cancelled' }).expect(200);
+      await http().patch(`${subsUrl(c.id)}/${first.body.id}`).set(auth(token)).send({ status: 'cancelled', reason: 'test' }).expect(200);
       await http().post(subsUrl(c.id)).set(auth(token)).send(subBody(plan.id)).expect(201);
     });
 
@@ -457,9 +457,9 @@ describe('plans and subscriptions (e2e)', () => {
       const created = await http().post(subsUrl(c.id)).set(auth(token)).send(subBody(plan.id, { status: 'trial' })).expect(201);
       const url = `${subsUrl(c.id)}/${created.body.id}`;
       for (const status of ['suspended', 'active', 'past_due', 'trial', 'active']) {
-        await http().patch(url).set(auth(token)).send({ status }).expect(200);
+        await http().patch(url).set(auth(token)).send({ status, reason: 'test' }).expect(200);
       }
-      await http().patch(url).set(auth(token)).send({ status: 'cancelled' }).expect(200);
+      await http().patch(url).set(auth(token)).send({ status: 'cancelled', reason: 'test' }).expect(200);
       expect((await changes()).slice(-1)[0].kind).toBe('cancelled');
       expect((await audits()).slice(-1)[0].action).toBe('subscription.cancel');
 
@@ -488,7 +488,7 @@ describe('plans and subscriptions (e2e)', () => {
       expect((await http().patch(url).set(auth(token)).send({ planId: '00000000-0000-4000-8000-000000000000' }).expect(422)).body.code).toBe('plan_not_found');
       // Deactivating the plan later does not lock out edits to the subscription on it.
       await db.update(schema.plan).set({ active: false }).where(eq(schema.plan.id, plan.id));
-      await http().patch(url).set(auth(token)).send({ status: 'suspended' }).expect(200);
+      await http().patch(url).set(auth(token)).send({ status: 'suspended', reason: 'test' }).expect(200);
     });
 
     it('extra modules are validated like plan modules (unknown, deprecated, dependency); a deprecated one already there stays', async () => {
@@ -661,7 +661,7 @@ describe('plans and subscriptions (e2e)', () => {
           const token = await login('sales');
           const { c, sub } = await drifted();
           const before = await counts();
-          await http().patch(`${subsUrl(c.id)}/${sub.id}`).set(auth(token)).send({ status }).expect(200);
+          await http().patch(`${subsUrl(c.id)}/${sub.id}`).set(auth(token)).send({ status, reason: 'test' }).expect(200);
           const after = await counts();
           expect([after.audit, after.outbox, after.changes]).toEqual([before.audit + 1, before.outbox + 1, before.changes + 1]);
           expect((await changes()).slice(-1)[0].kind).toBe(status === 'cancelled' ? 'cancelled' : 'updated');
@@ -685,6 +685,94 @@ describe('plans and subscriptions (e2e)', () => {
         await http().patch(url).set(auth(token)).send({ priceMinor: 7 }).expect(200);
         expect((await http().patch(url).set(auth(token)).send({ limits: { seats: 1 } }).expect(422)).body.code).toBe('unknown_limit');
         expect((await http().patch(url).set(auth(token)).send({ modules: ['hotel.booking_engine'] }).expect(422)).body.code).toBe('module_dependency');
+      });
+    });
+
+    describe('reason for a status change (audit only)', () => {
+      async function live(status = 'active') {
+        const token = await login('sales');
+        const p = await seedProduct();
+        const c = await seedClient();
+        const plan = await seedPlan(p.id);
+        const created = await http().post(subsUrl(c.id)).set(auth(token)).send(subBody(plan.id, { status })).expect(201);
+        return { token, url: `${subsUrl(c.id)}/${created.body.id}` };
+      }
+
+      it('suspend and cancel store the trimmed reason in the audit event "after"; the audit list returns it', async () => {
+        const { token, url } = await live();
+        await http().patch(url).set(auth(token)).send({ status: 'suspended', reason: '  Neplaćena faktura 12  ' }).expect(200);
+        expect((await audits()).slice(-1)[0]).toMatchObject({ action: 'subscription.update', after: { status: 'suspended', reason: 'Neplaćena faktura 12' } });
+        await http().patch(url).set(auth(token)).send({ status: 'cancelled', reason: 'Klijent zatvorio firmu' }).expect(200);
+        expect((await audits()).slice(-1)[0]).toMatchObject({ action: 'subscription.cancel', after: { status: 'cancelled', reason: 'Klijent zatvorio firmu' } });
+
+        const owner = await login('owner');
+        const list = await http().get('/admin/v1/audit').query({ entityType: 'subscription' }).set(auth(owner)).expect(200);
+        expect(list.body.items[0].after.reason).toBe('Klijent zatvorio firmu');
+      });
+
+      it('suspend and cancel without a reason (absent, null, blank) are 422 reason_required and change nothing', async () => {
+        const { token, url } = await live();
+        const before = await counts();
+        for (const status of ['suspended', 'cancelled']) {
+          for (const extra of [{}, { reason: null }, { reason: '   ' }]) {
+            const res = await http().patch(url).set(auth(token)).send({ status, ...extra }).expect(422);
+            expect(res.body.code).toBe('reason_required');
+          }
+        }
+        expect(await counts()).toEqual(before);
+      });
+
+      it('reactivating is allowed without a reason, and records one when given', async () => {
+        const { token, url } = await live('suspended');
+        await http().patch(url).set(auth(token)).send({ status: 'active' }).expect(200);
+        const [last] = (await audits()).slice(-1);
+        expect(last.after).not.toHaveProperty('reason');
+        await http().patch(url).set(auth(token)).send({ status: 'suspended', reason: 'x' }).expect(200);
+        await http().patch(url).set(auth(token)).send({ status: 'active', reason: 'Uplata stigla' }).expect(200);
+        expect((await audits()).slice(-1)[0].after).toMatchObject({ status: 'active', reason: 'Uplata stigla' });
+      });
+
+      it('a status that is already set needs no reason (no transition)', async () => {
+        const { token, url } = await live('suspended');
+        const before = await counts();
+        await http().patch(url).set(auth(token)).send({ status: 'suspended' }).expect(200);
+        expect(await counts()).toEqual(before);
+      });
+
+      it.each([
+        ['a number', 5],
+        ['an object', { text: 'x' }],
+        ['a control character', 'a\u0000b'],
+        ['a line break', 'a\nb'],
+        ['501 characters', 'x'.repeat(501)],
+      ])('%s as the reason is 422 invalid_reason; 500 characters are accepted', async (_name, reason) => {
+        const { token, url } = await live();
+        const before = await counts();
+        const res = await http().patch(url).set(auth(token)).send({ status: 'suspended', reason }).expect(422);
+        expect(res.body.code).toBe('invalid_reason');
+        expect(JSON.stringify(res.body)).not.toContain('xxxxx');
+        expect(await counts()).toEqual(before);
+        await http().patch(url).set(auth(token)).send({ status: 'suspended', reason: 'x'.repeat(500) }).expect(200);
+      });
+
+      it('the reason is audit-only: not in the outbox payload, the change feed or the subscription view', async () => {
+        const { token, url } = await live();
+        const secret = 'PRIVATE-REASON ime i prezime';
+        const res = await http().patch(url).set(auth(token)).send({ status: 'suspended', reason: secret }).expect(200);
+        expect(JSON.stringify(res.body)).not.toContain('PRIVATE-REASON');
+        expect(JSON.stringify(await outbox())).not.toContain('PRIVATE-REASON');
+        expect(JSON.stringify(await changes())).not.toContain('PRIVATE-REASON');
+        expect(JSON.stringify(await db.select().from(schema.subscription))).not.toContain('PRIVATE-REASON');
+        expect((await outbox()).slice(-1)[0].payload).toEqual({ subscriptionId: expect.any(String), change: 'status' });
+      });
+
+      it('a reason on a create is an unknown field', async () => {
+        const token = await login('sales');
+        const p = await seedProduct();
+        const c = await seedClient();
+        const plan = await seedPlan(p.id);
+        const res = await http().post(subsUrl(c.id)).set(auth(token)).send(subBody(plan.id, { reason: 'x' })).expect(422);
+        expect(res.body.code).toBe('unknown_field');
       });
     });
 
@@ -715,7 +803,7 @@ describe('plans and subscriptions (e2e)', () => {
         const created = await http().post(subsUrl(c.id)).set(auth(token)).send(subBody(plan.id)).expect(201);
         await trigger(true);
         const before = await counts();
-        await http().patch(`${subsUrl(c.id)}/${created.body.id}`).set(auth(token)).send({ status: 'suspended' }).expect(500);
+        await http().patch(`${subsUrl(c.id)}/${created.body.id}`).set(auth(token)).send({ status: 'suspended', reason: 'test' }).expect(500);
         expect(await counts()).toEqual(before);
       });
     });

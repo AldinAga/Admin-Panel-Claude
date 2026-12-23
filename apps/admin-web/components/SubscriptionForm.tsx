@@ -7,6 +7,7 @@ import { ModuleSwitches } from '@/components/ModuleSwitches';
 import { RightsPreview, formatLimit, type PreviewRequest, type PreviewState } from '@/components/RightsPreview';
 import { ApiError } from '@/lib/api';
 import { formatDate } from '@/lib/format';
+import { StatusReasonField, reasonIssue, reasonRequired } from '@/components/StatusReasonField';
 import { statusLabel } from '@/lib/status-labels';
 import type { SubscriptionInput } from '@/hooks/useSubscriptions';
 import type { Catalogue, LimitValue, Plan, SubscriptionDetail } from '@/lib/schemas';
@@ -17,6 +18,8 @@ import { inputClass } from '@/components/ModalShell';
 const ERROR_CODE_FIELD: Record<string, string> = {
   invalid_period: 'end',
   invalid_status: 'status',
+  reason_required: 'reason',
+  invalid_reason: 'reason',
   plan_not_found: 'plan',
   plan_inactive: 'plan',
   plan_product_mismatch: 'plan',
@@ -99,6 +102,9 @@ export function SubscriptionForm({
   const today = localDate(new Date());
   const [planId, setPlanId] = useState(subscription?.planId ?? '');
   const [status, setStatus] = useState(subscription?.status ?? 'active');
+  const [reason, setReason] = useState('');
+  // Only a saved subscription whose status the operator is changing is asked why.
+  const askReason = !!subscription && status !== subscription.status;
   const [start, setStart] = useState(subscription ? dateOf(subscription.currentPeriodStart) : today);
   const [end, setEnd] = useState(subscription ? dateOf(subscription.currentPeriodEnd) : '');
   // Until the operator types an end date themselves, a new subscription's end follows the plan period.
@@ -229,6 +235,11 @@ export function SubscriptionForm({
       return setFieldError({ field: `limit:${draftOverrides.badKey}`, message: LIMIT_MESSAGE });
     }
 
+    if (askReason) {
+      const issue = reasonIssue(reason) ?? (reasonRequired(status, subscription?.status) && !reason.trim() ? 'Unesite razlog.' : null);
+      if (issue) return setFieldError({ field: 'reason', message: issue });
+    }
+
     const values: SubscriptionInput = {
       planId,
       extraModules,
@@ -240,6 +251,7 @@ export function SubscriptionForm({
         subscription && start === dateOf(subscription.currentPeriodStart) ? subscription.currentPeriodStart : toIso(start),
       currentPeriodEnd: subscription && end === dateOf(subscription.currentPeriodEnd) ? subscription.currentPeriodEnd : toIso(end),
     };
+    if (askReason && reason.trim()) values.reason = reason.trim();
     // Cancelling is terminal (the API refuses every later change), so it is confirmed first.
     if (status === 'cancelled' && subscription?.status !== 'cancelled') {
       setConfirmCancel(values);
@@ -338,6 +350,8 @@ export function SubscriptionForm({
             )}
           </FormField>
         </div>
+
+        {askReason && <StatusReasonField value={reason} onChange={(v) => { setReason(v); clear('reason'); }} required={reasonRequired(status, subscription?.status)} error={errorFor('reason')} />}
 
         <ModuleSwitches
           catalogue={catalogue}

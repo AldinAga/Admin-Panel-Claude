@@ -66,6 +66,17 @@ describe('AuditPage', () => {
     expect(screen.getByText('c-2')).toBeTruthy();
   });
 
+  it('shows the reason of a status change as text next to the event', async () => {
+    fetchMock.mockImplementation(async () =>
+      new Response(
+        JSON.stringify({ items: [{ ...event(5), action: 'subscription.cancel', after: { status: 'cancelled', reason: 'Klijent zatvorio firmu' } }], nextCursor: null }),
+        { status: 200 },
+      ),
+    );
+    renderPage();
+    expect(await screen.findByText('Razlog: Klijent zatvorio firmu')).toBeTruthy();
+  });
+
   it('sends the cursor it received as nextCursor, and can go back', async () => {
     renderPage();
     await screen.findByText('client.update.2');

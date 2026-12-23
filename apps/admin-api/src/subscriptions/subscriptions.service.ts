@@ -6,6 +6,7 @@ import { afterCursor, parseCursor, parseLimit, toPage } from '../common/paginati
 import {
   asRecord,
   isUniqueViolationOn,
+  reasonOf,
   rejectUnknownFields,
   rethrowConstraintViolation,
   unprocessable,
@@ -420,7 +421,9 @@ export class SubscriptionsService {
 
   async patch(clientId: string, id: string, body: unknown, actor: Actor): Promise<SubscriptionView> {
     const b = asRecord(body);
-    rejectUnknownFields(b, FIELDS);
+    rejectUnknownFields(b, [...FIELDS, 'reason']);
+    // Audit only: never part of the stored row, the outbox payload or the signed licence (it can hold personal data).
+    const reason = reasonOf(b.reason);
     const changes: Partial<Fields> = {};
     if (b.planId !== undefined) changes.planId = planIdOf(b.planId);
     if (b.extraModules !== undefined) changes.extraModules = moduleListOf('extraModules', b.extraModules);
@@ -447,6 +450,10 @@ export class SubscriptionsService {
         if (decision.kind !== 'patch') throw new Error('unreachable');
         if (decision.noop) return view(current);
         const after = decision.after;
+        // Taking a subscription away is explained; bringing it back (or any other change) may be.
+        if ((after.status === 'suspended' || after.status === 'cancelled') && after.status !== current.status && reason === null) {
+          throw new DomainError('reason_required', 'Razlog je obavezan za suspenziju i otkazivanje pretplate.', 422);
+        }
 
         const cancelling = after.status === 'cancelled';
         const [row] = await tx
@@ -461,7 +468,7 @@ export class SubscriptionsService {
           entityType: 'subscription',
           entityId: id,
           before: auditView(current),
-          after: auditView(row),
+          after: reason === null ? auditView(row) : { ...auditView(row), reason },
           ip: actor.ip,
         });
         await recordSubscriptionChange(tx, {

@@ -63,7 +63,7 @@ describe('licence cause per consumer, through the operator endpoints (e2e)', () 
   }
   const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
   const patchStatus = (who: { token: string }, clientId: string, subscriptionId: string, status: string) =>
-    http().patch(`/admin/v1/clients/${clientId}/subscriptions/${subscriptionId}`).set(bearer(who.token)).send({ status });
+    http().patch(`/admin/v1/clients/${clientId}/subscriptions/${subscriptionId}`).set(bearer(who.token)).send({ status, reason: 'test' });
   async function revoke(who: Awaited<ReturnType<typeof operator>>, installationId: string) {
     return http()
       .post(`/admin/v1/installations/${installationId}/revoke`)
