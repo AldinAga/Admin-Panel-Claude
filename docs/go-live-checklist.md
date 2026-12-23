@@ -78,6 +78,18 @@ Postavljena a prazna promenljiva zaustavlja start. Neiskorišćenu promenljivu i
 | `THROTTLE_MULTIPLIER`, `ADMIN_WEB_INSECURE_COOKIES` | nikad | Samo za testove i staging. Prvi olabavljuje sva ograničenja, drugi skida `Secure` sa kolačića. |
 | `ADMIN_DEPLOY_ENV` | `production`, iz `docker-compose.yml` | Produkciona kapija: sa `NODE_ENV=production` `admin-api`, `admin-worker`, korak migracije i `admin-web` odbijaju start (sa svim problemima odjednom, poruka navodi samo ime promenljive) kad nađu razvojnu ili test vrednost: `DATABASE_URL` (podrazumevana ili kratka lozinka, korisnik `postgres`, `localhost`, baza `*_test`), `SIGNING_KEYS_DIR` (putanja diska ili `keys-test`), `THROTTLE_MULTIPLIER`, `ADMIN_WEB_INSECURE_COOKIES`, `BILLING_EUR_CASH=true`, `TRUST_PROXY` i `TRUSTED_PROXY_ADDRESSES` (broj skokova ili mreža), `TRUST_CF_CONNECTING_IP` bez `TRUST_PROXY`, prazan `TELEGRAM_BOT_TOKEN` ili `TELEGRAM_CHAT_ID` uz `telegram`, `ADMIN_API_URL` (nedostaje ili `localhost`), `DEMO_ADMIN_TOKEN` kraći od 32 znaka. Compose ga postavlja iznad `app.env`; samo vrednost `staging` (staging compose) preskače proveru. Kod: `apps/admin-api/src/production-gate.ts`, `apps/admin-web/server.js`. |
 
+Uslovi produkcione kapije (`apps/admin-api/src/production-gate.ts`, `apps/admin-web/server.js`). Sa `NODE_ENV=production` start se odbija, uz sve probleme odjednom i samo imena promenljivih u poruci, ako:
+
+- `POSTGRES_PASSWORD` (lozinka u `DATABASE_URL`) ima manje od 16 znakova; kod traži najmanje 16, a uputstvo generiše 48 heksadecimalnih znakova;
+- `DATABASE_URL` ima korisnika `postgres`, adresu `localhost`, `127.0.0.1` ili `[::1]`, ime baze koje se završava na `_test`, ili nije ispravan URL;
+- `SIGNING_KEYS_DIR` je putanja sa oznakom diska (razvojna, kao `D:/...`) ili sadrži `keys-test`;
+- `THROTTLE_MULTIPLIER` ili `ADMIN_WEB_INSECURE_COOKIES` su postavljeni (prvi samo uz vrednost različitu od `1`), ili je `BILLING_EUR_CASH` jednak `true`;
+- `TRUST_PROXY` ili `TRUSTED_PROXY_ADDRESSES` nisu lista tačnih adresa (broj skokova ili mreža šira od `/32` odnosno `/128`), ili je `TRUST_CF_CONNECTING_IP` jednak `true` bez `TRUST_PROXY`;
+- `ALERT_PROVIDER` je `telegram`, a `TELEGRAM_BOT_TOKEN` ili `TELEGRAM_CHAT_ID` je prazan;
+- `ADMIN_API_URL` nije postavljen ili pokazuje na `localhost`; `DEMO_ADMIN_TOKEN`, ako je postavljen, ima manje od 32 znaka.
+
+`ADMIN_DEPLOY_ENV` mora biti postavljen u compose-u: `production` u `infra/production/docker-compose.yml` (iznad `app.env`, za `admin-api`, `admin-worker` i `admin-web`), `staging` u `infra/staging/docker-compose.yml`. Samo `staging` preskače proveru, pa se u `app.env` ne postavlja. Test `production-gate-wiring.spec.ts` obara izmenu ako se poziv kapije ili ovaj pin obriše.
+
 Stanje: primeri `app.env.example` i `prod.env.example` GOTOVO (PR #83). Popunjavanje na serveru ČEKA VLASNIKA.
 
 ## 6. Telegram alarmi
