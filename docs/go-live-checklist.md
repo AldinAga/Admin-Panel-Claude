@@ -1,6 +1,6 @@
 # Go-live lista za licenciranje
 
-Stanje na dan 2026-12-23, `master` na `d2f21eb` (uključuje PR #93 i #94).
+Stanje prema `master`-u na dan 2026-12-23 (kratki SHA `7fd795f`). Stanje PR-a se proverava sa `git log origin/master --oneline`, pa red koji kaže GOTOVO sa brojem PR-a važi i kad se SHA pomeri.
 
 Ova lista odgovara na jedno pitanje: šta mora da se uradi pre nego što prvi restoran (POS dete) dobije licencu od produkcionog Centralnog admina, i ko to radi. Ništa u njoj nije pokrenuto na produkciji. Redosled komandi i povratak po koraku su u [go-live.md](go-live.md) (engleski) i [runbooks/go-live-central-admin.md](runbooks/go-live-central-admin.md). Ovde su samo stavke, vlasnici i stvarno stanje.
 
@@ -105,6 +105,7 @@ Stanje: primeri `app.env.example` i `prod.env.example` GOTOVO (PR #83). Popunjav
 | Alarm za neuspeo backup: `backup.sh` šalje poruku ako su token i chat id u `backup.env` | TIM | GOTOVO u skripti, PR #84. Nikad probano. Prvi put se proba jednim pokretanjem sa pogrešnim `PG_CONTAINER`. |
 | Alarm kad se backup uopšte ne pokrene, i spoljna provera kad NAS padne | VLASNIK | NE POSTOJI, otvorena odluka 4. |
 | Dnevnik odbijenih zahteva: 4xx odgovori ulaze u log kao jedan WARN red | TIM | GOTOVO, PR #93 i #94. |
+| Produkciona kapija odbija `ALERT_PROVIDER=noop` i nedostajuće `TELEGRAM_BOT_TOKEN` i `TELEGRAM_CHAT_ID` (danas podrazumevani `noop` prolazi, pa zaboravljen red u `app.env` znači produkciju bez alarma) | TIM | U TOKU, grana `gate-refuses-noop-alerts` (nije u `master`-u). Dok se ne spoji, opis kapije u odeljku 5 važi kakav jeste. |
 
 ## 7. Backup
 
@@ -118,9 +119,13 @@ Dve šifrovane kopije (age), svaka za svog primaoca: baza i `keys` volume. Vidi 
 | `backup.env` (mod 600): imena kontejnera iz `docker ps`, `RCLONE_REMOTE` sa dvotačkom, putanje do dva recipient fajla | VLASNIK | ČEKA VLASNIKA. Imena kontejnera nepotvrđena. |
 | Skripte kopirane kao root u `/opt/admin-backup`, sudoers linija koja imenuje tačne skripte (nikad pravilo za `env`), cron ili DSM Task Scheduler u 02:30 sa `sh /opt/admin-backup/backup.sh` | VLASNIK | ČEKA VLASNIKA. Postupak (kopija u `/opt/admin-backup`, sudoers, raspored) je u README backupa u `master`-u (PR #84, #92 i #96 su spojeni). Na NAS-u nije izveden. |
 | Prvi `BACKUP OK`, pa `daily/` i `keys/daily/` na Drive-u sa `.age` i `.sha256` | TIM | NE POSTOJI. Radi se odmah posle prvog ključa. |
-| Dokaz u CI-ju da licenca potpisana pre backupa i skup ključeva važe i posle restora (`apps/admin-api/test/backup-restore-proof.e2e-spec.ts`): ključevi kroz tar tok u prazan folder, baza u praznu bazu, stara licenca i lanac skupa se proveravaju, vraćeni ključevi potpisuju novu licencu i novu rotaciju, a restore bez ključa, sa praznim folderom, sa tuđim ključem ili bez `key_set` pada | TIM | U TOKU, PR #105 (nije spojen). Radi u postojećem jobu `Typecheck and tests`. Ne pokriva age, Drive ni NAS. |
-| `backup.sh` odbija dump bez podataka tabele `key_set` (bez nje povraćaj nema lanac ključeva), uz test i mutant u `test.sh` | TIM | U TOKU, PR `backup-keyset-check` nad #105. |
-| Probni restore baze i ključeva, jednom, sa merenjem vremena. Vlasnik pokreće sa SVOG računara, privatni ključ kroz ssh na stdin (`AGE_IDENTITY=-`), nikad kao fajl na NAS-u, u repou ni u četu. Posebno za bazu (`restore-test.sh`, identity baze) i za ključeve (`restore-test-keys.sh`, identity ključeva, `EXPECTED_KEY_ID` iz `GET /v1/keys`). `restore-test-keys.sh` proverava samo da `<key_id>.pem` postoji u arhivi, ne i sadržaj | VLASNIK | ČEKA VLASNIKA. TIM ne dobija privatne ključeve. Zapisati vreme oporavka. |
+| Dokaz u CI-ju da licenca potpisana pre backupa i skup ključeva važe i posle restora (`apps/admin-api/test/backup-restore-proof.e2e-spec.ts`): ključevi kroz tar tok u prazan folder, baza u praznu bazu, stara licenca i lanac skupa se proveravaju, vraćeni ključevi potpisuju novu licencu i novu rotaciju, a restore bez ključa, sa praznim folderom, sa tuđim ključem ili bez `key_set` pada | TIM | GOTOVO, PR #105. Radi u postojećem jobu `Typecheck and tests`. Varijanta sa `pg_dump` i `pg_restore` se glasno preskače kad nema klijenta iste glavne verzije; `REQUIRE_PG_DUMP=1` je pretvara u grešku, a `ci.yml` ga ne postavlja (nepotvrđeno: da li CI mašina ima klijent verzije 16). Ne pokriva age, Drive ni NAS. |
+| `backup.sh` odbija dump bez podataka tabele `key_set` (bez nje povraćaj nema lanac ključeva), uz test i mutant u `test.sh` | TIM | GOTOVO, PR #106. |
+| Mrtvački prekidač za backup: opcioni `PING_URL` u `backup.sh`, ping na kraju `BACKUP OK`, grace oko 26 h, alarm na Telegram i mejl servisa. Nalog na servisu i URL su vlasnikovi | TIM piše, VLASNIK nalog | U TOKU, grana `backup-deadman-ping` (nije u `master`-u). Zamenjuje red "Alarm kad se backup uopšte ne pokrene" iz odeljka 6 kad se spoji. |
+| Probni restore baze i ključeva, jednom, sa merenjem vremena. Vlasnik pokreće sa SVOG računara, privatni ključ kroz ssh na stdin (`AGE_IDENTITY=-`), nikad kao fajl na NAS-u, u repou ni u četu. Posebno za bazu (`restore-test.sh`, identity baze) i za ključeve (`restore-test-keys.sh`, identity ključeva, `EXPECTED_KEY_ID` iz `GET /v1/keys`). `restore-test-keys.sh` proverava samo da `<key_id>.pem` postoji u arhivi, ne i sadržaj | VLASNIK | ČEKA VLASNIKA. TIM ne dobija privatne ključeve. Zapisati vreme oporavka. Gotove komande i očekivani ispis: [owner/go-live-komande-vlasnika.md](owner/go-live-komande-vlasnika.md), odeljak 1. |
+| Stvarni prolazi vlasnika: provera `age` i `rclone` na NAS-u, prvi `BACKUP OK`, oba restore testa sa merenjem vremena, probna Telegram poruka, Pi-hole provera i test zaustavljenog workera (odeljci 4, 6 i 7 ove liste) | VLASNIK | ČEKA VLASNIKA. Komande i očekivani ispis: [owner/go-live-komande-vlasnika.md](owner/go-live-komande-vlasnika.md), odeljak 1. |
+| Proba rotacije i opoziva na stagingu sa potrošačem (POS gateway) i merenjem vremena od opoziva do nove licence | VLASNIK | ČEKA VLASNIKA. Koraci: [owner/go-live-komande-vlasnika.md](owner/go-live-komande-vlasnika.md), odeljak 2. |
+| Backup odmah posle prvog ključa i posle svake rotacije, pa `restore-test-keys.sh` sa novim `key_id`; podsetnik za godišnju rotaciju | VLASNIK | ČEKA VLASNIKA. Komande i očekivani ispis: [owner/go-live-komande-vlasnika.md](owner/go-live-komande-vlasnika.md), odeljak 3. |
 | Restore na živim podacima: privremeni API nad vraćenim podacima, `GET /v1/keys` jednak živom, prijava sa TOTP-om (plan, sekcija 7) | VLASNIK | ČEKA VLASNIKA. Testovi skripti ovo ne dokazuju. CI dokaz iznad pokriva potpisivanje i proveru, ne HTTP sloj ni prijavu. |
 | CI job `backup-scripts` | VLASNIK | NE POSTOJI. TIM ne sme da menja `.github/workflows`, tekst joba je u README backupa. |
 
@@ -169,6 +174,8 @@ Ekran po ekran za ove korake (klijent, pretplata, aktivacioni kod, produženje, 
 | `GET /health` (baza) i `GET /health/worker` (otkucaj ne stariji od 180 s). Oba su interna, tunel ih ne izlaže | TIM | GOTOVO. Posle starta `/health/worker` je oko tri minuta 503, to je normalno. |
 | Pregled posle izdanja: `/v1/keys` 200, pet kontejnera gore, `docker logs admin-worker` bez `Job ... failed` i `signing_key_unavailable`, outbox bez zaglavljenih | TIM | GOTOVO kao postupak. |
 | Spoljna provera dostupnosti | VLASNIK | NE POSTOJI, otvorena odluka 4. |
+| Otkucaj workera ka spoljnom servisu i spoljna provera javnog `GET /v1/keys` (200 dok je API živ). Pokriva pad API-ja, workera i NAS-a zajedno, što interni alarmi ne mogu | TIM piše, VLASNIK nalog i URL | U TOKU, grana `alerts-heartbeat-external` (nije u `master`-u). |
+| Alarmi koji odustaju posle 5 neuspešnih slanja ponovo se bude kad slanje opet radi | TIM | NE POSTOJI, grana `alerts-giveup-retry` je planirana, nije počela. Do tada ručno brisanje stanja iz [alerts.md](alerts.md). |
 
 ## Bez čega prvi restoran ne sme
 
