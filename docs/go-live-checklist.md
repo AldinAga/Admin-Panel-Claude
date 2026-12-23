@@ -106,7 +106,7 @@ Stanje: primeri `app.env.example` i `prod.env.example` GOTOVO (PR #83). Popunjav
 | Alarm za neuspeo backup: `backup.sh` šalje poruku ako su token i chat id u `backup.env` | TIM | GOTOVO u skripti, PR #84. Nikad probano. Prvi put se proba jednim pokretanjem sa pogrešnim `PG_CONTAINER`. |
 | Alarm kad se backup uopšte ne pokrene, i spoljna provera kad NAS padne | VLASNIK | NE POSTOJI, otvorena odluka 4. |
 | Dnevnik odbijenih zahteva: 4xx odgovori ulaze u log kao jedan WARN red | TIM | GOTOVO, PR #93 i #94. |
-| Produkciona kapija odbija `ALERT_PROVIDER=noop` i nedostajuće `TELEGRAM_BOT_TOKEN` i `TELEGRAM_CHAT_ID` (danas podrazumevani `noop` prolazi, pa zaboravljen red u `app.env` znači produkciju bez alarma) | TIM | U TOKU, grana `gate-refuses-noop-alerts` (nije u `master`-u). Dok se ne spoji, opis kapije u odeljku 5 važi kakav jeste. |
+| Produkciona kapija odbija `ALERT_PROVIDER=noop` (kao i prazan, nepostavljen ili drugi provajder) i prazan ili pogrešno oblikovan `TELEGRAM_BOT_TOKEN` i `TELEGRAM_CHAT_ID`, pa zaboravljen red u `app.env` ne može da znači produkciju bez alarma. Povratak nikad nije `noop` | TIM | U TOKU, PR #117. Opis kapije u odeljku 5 već važi za ovu granu; u `master`-u kapija još propušta podrazumevani `noop`. |
 
 ## 7. Backup
 
