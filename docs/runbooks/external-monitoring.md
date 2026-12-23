@@ -34,7 +34,7 @@ Javna adresa na kojoj klijenti preuzimaju skup ključeva: `https://admin.ald1n.c
 - posle prvog skupa ključeva sve osim 200 je alarm (pa i 503). Kad se prvi ključ objavi, promeni pravilo u usluzi na "samo 200"
 - alarm posle 2 uzastopna neuspeha, ne posle jednog
 
-Cloudflare Access: putanje `/v1/*` su izuzete iz Access zaštite (bypass), jer ih zovu instalacije bez prijave. Zato spoljna usluga prolazi bez tokena. Ako probe vrati stranicu za prijavu ili 302/403 sa Cloudflare-a, bypass pravilo je izgubljeno: to je problem, ne lažna uzbuna. Proveru uradi kad se ovo prvi put podesi; ovaj dokument nije proveren na živom serveru.
+Cloudflare Access ne postoji ispred admina (odluka vlasnika 2026-12-23), pa nema ni Bypass pravila: `/v1/*` stiže do API-ja kroz tunel po pravilu `^/v1/`, bez prijave, i spoljna usluga prolazi bez tokena. Ako probe vrati HTML stranicu, 302 ili 403 sa Cloudflare-a, ili 404 sa Next-a, pravilo tunela `^/v1/` je izgubljeno ili pogrešno: to je problem, ne lažna uzbuna. Proveru uradi kad se ovo prvi put podesi; ovaj dokument nije proveren na živom serveru.
 
 ## Mreža: kojim putem worker izlazi napolje
 

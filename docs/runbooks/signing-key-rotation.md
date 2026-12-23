@@ -56,7 +56,7 @@ Klijenti ne dobijaju ništa nasilno. Svaka licenca i svaki odgovor na `POST /v1/
 - Pin za novu instalaciju je goli oblik `{issued_at, keys}` iz tekućeg skupa, nikad potpisana omotnica ([production-deploy-plan.md](../production-deploy-plan.md), "Pinovanje gateway-a posle rotacije").
 - Gateway mora da izađe na `admin.ald1n.com:443`. Bez toga šetnja lanca ne uspeva.
 
-Provera: nepotvrđeno u ovom repou da POS gateway i hotel hub zaista šetaju lanac sa `?since=`. Kod koji to radi nije u ovom repou.
+Provera: POTVRĐENO čitanjem koda 2026-12-23 (nije pokrenuto): POS gateway šeta lanac sa `?since=<issued_at pina>` do 10 strana i svaki skup prima kroz `acceptKeySet` (`apps/site-gateway/src/licensing/licence-manager.ts:528-556`, klijent `licence-client.ts:145-152` čita `{keySets}`); isto radi hotel hub (`apps/hotel-hub/src/licensing/central-admin.client.ts:290-301`). Skup iz `keySet` pri aktivaciji gateway prima samo kao potpisanu omotnicu (`licence-manager.ts:393`).
 
 ## Provera posle rotacije
 
@@ -80,7 +80,7 @@ Samo kad ključ možda jeste procureo. Posle rotacije, sa drugim svežim kodom (
 4. Posledica: dok instalacija ne dobije novu licencu, njena licenca sa opozvanim `key_id` ne prolazi proveru (`unknown_key`). To je cena opoziva i vlasnik je mora prihvatiti.
 5. `.pem` opozvanog ključa ostaje na disku kao dokaz. Briše se ručno tek kad se incident zatvori i backup bez njega bude prihvaćen.
 
-Provera: nepotvrđeno da instalacija pinovana na koren koji navodi opozvani ključ može da šeta lanac (proveravač je u `@platform/licensing`, kojeg ovde nema).
+Provera: instalacija pinovana na koren koji navodi opozvani ključ može da šeta lanac, prema pravilima 4 do 6 u `acceptKeySet` (Platform Kit, `packages/licensing/src/keyset.ts:114-126`): svaki skup mora da potpiše ključ koji je u prethodno prihvaćenom skupu otvoren, pa opoziv starog ključa ne prekida lanac, jer skup bez njega potpisuje tekući ključ. Pročitano, nije pokrenuto; gateway pinuje `@platform/licensing` 0.3.0, a čitan je `master` Platform Kit-a.
 
 ## Povratak (rollback)
 

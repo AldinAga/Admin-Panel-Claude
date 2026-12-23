@@ -215,15 +215,15 @@ Opoziv starog ključa, sa drugim svežim kodom (sačekaj sledeći kod od 30 seku
 
 Šta se meri:
 
-- Vreme od `T0` do trenutka kad gateway drži novu licencu sa `key_id` jednakim `KEY_B`. Gde se to vidi: stranica instalacije u admin-webu (licenca nosi `key_id`) i log gateway-a. Nepotvrđeno: da POS gateway i hotel hub šetaju lanac sa `?since=` i primaju skup posle rotacije; to je u njihovim repoima.
+- Vreme od `T0` do trenutka kad gateway drži novu licencu sa `key_id` jednakim `KEY_B`. Gde se to vidi: stranica instalacije u admin-webu (licenca nosi `key_id`) i log gateway-a. Da POS gateway i hotel hub šetaju lanac sa `?since=` je pročitano u njihovom kodu (`licence-manager.ts:528-556`, `central-admin.client.ts:290-301`), ali nije pokrenuto: to meri ova proba.
 - Da li je potrošač u međuvremenu dobio `unknown_key` i koliko dugo. To je cena opoziva: licence sa opozvanim `key_id` ne prolaze dok worker ne izda novu (runbook rotacije, odeljak "Opoziv").
 - Da li je outbox prazan: `GET /admin/v1/dashboard`, `outbox.stuck` jednako 0.
 
 `GET /v1/keys` pre i posle, ukratko: pre rotacije jedan ključ (`KEY_A`, `active_until: null`). Posle rotacije dva (`KEY_A` sa datumom, `KEY_B` aktivan). Posle opoziva jedan (`KEY_B`). Server ne beleži koji potrošač je primio koji skup (nije nađeno u `apps/admin-api/src`), pa se prijem potvrđuje samo `key_id` u novoj licenci.
 
-Pin korena (`CENTRAL_ADMIN_ROOT_KEYSET`) gateway prihvata i kao goli `{issued_at, keys}` i kao potpisanu omotnicu, ali ono što od centra PRIMA (`/v1/keys` sa `{keySets:[...]}` i `keySet` u odgovoru pri aktivaciji) mora biti potpisana omotnica; goli oblik se odbija.
+Pin korena (`CENTRAL_ADMIN_ROOT_KEYSET`) gateway prima kao goli `{issued_at, keys}` i kao potpisanu omotnicu (`licence-manager.ts:116-143`), ali omotnicu posle rotacije odbija, pa pinuj goli oblik. Ono što od centra PRIMA (`/v1/keys` sa `{keySets:[...]}` i `keySet` u odgovoru pri aktivaciji) mora biti potpisana omotnica; goli oblik se odbija (`keyset.ts:105`). Pročitano u kodu, nije pokrenuto.
 
-Prijava operatera i TOTP kod su samo tvoji. Nepotvrđeno: tačan oblik poziva `POST /admin/v1/auth/login` za token (vidi [go-live.md](../go-live.md), korak 3). Opoziv na produkciji radi se samo kad postoji sumnja na curenje.
+Prijava operatera i TOTP kod su samo tvoji. Tačan oblik poziva za token: `POST /admin/v1/auth/login` sa telom `{"email","password","totp"}` (`apps/admin-api/src/operators/auth.controller.ts:17-23`); odgovor nosi `token`. Ruta je iza admin-weba, pa se u pregledaču koristi samo prijava kroz stranicu. Opoziv na produkciji radi se samo kad postoji sumnja na curenje.
 
 ## 3. Backup posle prvog ključa i posle svake rotacije (stavka 7)
 

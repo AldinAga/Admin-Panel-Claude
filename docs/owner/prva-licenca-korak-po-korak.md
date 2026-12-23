@@ -91,9 +91,9 @@ Aktivaciju radi osoba koja podešava lokal, ne Centralni admin. Admin ekran samo
 
 Šta se dešava iza kulisa: gateway pravi par ključeva i čuva privatni ključ kod sebe. Kod za aktivaciju i javni ključ šalje na `POST /v1/installations/activate`. Admin troši kod, vezuje javni ključ za instalaciju i vraća prvu potpisanu licencu i skup ključeva kojim se licenca proverava. Posle toga svaki poziv gateway-a nosi potpis njegovog privatnog ključa. Detalji su u [installation-api.md](../installation-api.md).
 
-POS restoran: prema planu faze 2 uparivanje gateway-a ide kroz cloud-api. On traži kod od Centralnog admina servisnim tokenom, a gateway se sam aktivira. Vlasnik tada ne mora da kuca kod. U tom slučaju „Nova instalacija“ na ekranu nije potrebna. Koji put koristi prvi restoran, odlučuje tim (go-live lista, odeljak 10); to je nepotvrđeno jer POS repo nije čitan. Gateway mora da ima pinovan koreni skup ključeva u obliku `{issued_at, keys}` i produkcionu adresu Centralnog admina (go-live.md, korak 4).
+POS restoran: prema planu faze 2 uparivanje gateway-a ide kroz cloud-api. On traži kod od Centralnog admina servisnim tokenom, a gateway se sam aktivira. Vlasnik tada ne mora da kuca kod. U tom slučaju „Nova instalacija“ na ekranu nije potrebna. Koji put koristi prvi restoran, odlučuje tim (go-live lista, odeljak 10); to ostaje odluka tima. Cloud-api čita `CENTRAL_ADMIN_URL` i `CENTRAL_ADMIN_SERVICE_TOKEN`, gateway `CENTRAL_ADMIN_URL` i `CENTRAL_ADMIN_ROOT_KEYSET` (pročitano u POS kodu 2026-12-23, nije pokrenuto). Gateway mora da ima pinovan koreni skup ključeva u obliku `{issued_at, keys}` i produkcionu adresu Centralnog admina (go-live.md, korak 4).
 
-Hotelski hub: vlasnik na serveru hub-a postavlja pinovan skup ključeva (`HUB_ROOT_KEYSET`, isto goli oblik `{issued_at, keys}`), servisni token uloge `hosted_service` za proizvod `hotel` i adresu Centralnog admina, pa u hub unosi kod za aktivaciju. Token se pravi na stranici proizvoda `hotel`, kartica „Servisni tokeni“, dugme „Novi token“, uz svež TOTP kod, i prikazuje se samo jednom. Tačne nazive promenljivih daje hotelski repo; u go-live.md, korak 9, označeni su kao nepotvrđeni. Kako hub prima kod, ne zna se iz ovog repoa.
+Hotelski hub: vlasnik na serveru hub-a postavlja pinovan skup ključeva (`HUB_ROOT_KEYSET`, isto goli oblik `{issued_at, keys}`), servisni token uloge `hosted_service` za proizvod `hotel` i adresu Centralnog admina, pa u hub unosi kod za aktivaciju. Token se pravi na stranici proizvoda `hotel`, kartica „Servisni tokeni“, dugme „Novi token“, uz svež TOTP kod, i prikazuje se samo jednom. Nazivi su pročitani u hotelskom kodu (`HUB_CENTRAL_ADMIN_URL`, `HUB_CENTRAL_ADMIN_TOKEN`, `HUB_ROOT_KEYSET`; go-live.md, korak 9), nije pokrenuto. Kako hub prima kod, ne zna se iz ovog repoa.
 
 Hub pita po klijentu: poziva `POST /v1/licenses/check` sa `clientId` i dobija potpisan odgovor `active`, `suspended`, `expired` ili `none`. Sva četiri su legitimni odgovori i hub ih primenjuje.
 
@@ -251,7 +251,7 @@ Predlozi za nalaze 1, 6 i 9, sa pretnjama, opcijama i tabelom odluka: [proposals
 
 Ekrani nisu pokretani, a snimci nisu pravljeni, jer je disk zakrčen i CI na GitHub-u je dokaz da kod radi. Nazivi dugmadi i polja su čitani iz izvornog koda.
 
-Nije proveren ni POS gateway ni hotelski hub: ritam od pet minuta i jednog sata, poruka zaključavanja na kasi, način na koji se kod unosi u hub, nazivi promenljivih okruženja. Sve to dolazi iz plana faze 2, ugovora API-ja i go-live.md, gde je isto označeno kao nepotvrđeno.
+Nije proveren ni POS gateway ni hotelski hub: ritam od pet minuta i jednog sata, poruka zaključavanja na kasi, način na koji se kod unosi u hub, (nazivi promenljivih su sada pročitani u kodu, vidi go-live.md). Ostalo dolazi iz plana faze 2, ugovora API-ja i go-live.md, gde je isto označeno kao nepotvrđeno.
 
 Nije proveravano ni ponašanje workera i servera na živom okruženju: „nekoliko sekundi“ za novu reviziju je iz owner-daily-flow.md, a petominutni ciklus provere isteka iz `apps/admin-worker/src/jobs.ts:34`.
 

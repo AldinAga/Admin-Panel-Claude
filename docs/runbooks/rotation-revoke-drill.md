@@ -82,7 +82,7 @@ Izlazni kodovi: 0 PASS, 1 FAIL (neka provera nije prošla ili je istekao rok), 2
 
 ## B2: ponovno pinovanje pre opoziva starog ključa
 
-Opoziv `KEY_A` izbacuje ga iz objavljenog skupa. Potrošač koji još drži pin na stari koren (skup samo sa `KEY_A`) mora da prođe lanac `GET /v1/keys?since=<njegov issued_at>` da bi prihvatio skup bez `KEY_A`. Da to zaista radi, u ovom repou nije potvrđeno (signing-key-rotation.md, odeljak "Opoziv"). Zato ide ovim redom:
+Opoziv `KEY_A` izbacuje ga iz objavljenog skupa. Potrošač koji još drži pin na stari koren (skup samo sa `KEY_A`) mora da prođe lanac `GET /v1/keys?since=<njegov issued_at>` da bi prihvatio skup bez `KEY_A`. Da to radi, pročitano je u kodu POS gateway-a i hotel huba (signing-key-rotation.md, odeljak "Opoziv"), ali nije pokrenuto, zato se meri ovde. Zato ide ovim redom:
 
 B2 se NIKAD ne pokreće kao posebno pokretanje posle B. Novo pokretanje bi ponovo rotiralo (nepovratno) i opozvalo ključ koji je tada aktivan na baseline-u, a to nije ključ koji je prva rotacija izbacila. Zato je B2 deo ISTOG pokretanja kao B: pokrećeš jednom, sa `--revoke-old-key`, a skripta posle rotacije sama stane i čeka. `KEY_A` je ključ koji je aktivan u koraku A tog istog pokretanja.
 
