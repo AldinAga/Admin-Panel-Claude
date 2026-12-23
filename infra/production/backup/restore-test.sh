@@ -7,11 +7,36 @@
 # Putanja do fajla (AGE_IDENTITY=<putanja>) se odbija. Skripta kljuc samo prosledi age-u (-i -), ne
 # kopira ga, ne cita i ne ispisuje; dekriptovani dump ne stoji na disku.
 # Prekinut raniji test ostavlja bazu <PG_DB>_restoretest: na pocetku se uklanja. Dva pokretanja ne mogu istovremeno (lock).
-#   sh infra/production/backup/restore-test.sh [remote|local]
+#   sh /opt/admin-backup/restore-test.sh [remote|local]   (kopija u folderu koji pripada rootu, vidi README)
 # "remote" (podrazumevano) preuzima kopiju sa Drive-a, pa proverava i sam upload. Izlaz 0 samo kad sve prodje.
 set -eu
 umask 077
+# preflight begin (isti blok u sva tri skripta, test.sh to proverava). Radi PRE svakog spoljnog programa i PRE ucitavanja lib.sh:
+# kao root PATH je fiksan (dirname, ls ne dolaze sa PATH-a koji bira pozivalac), a skripta, njen folder i lib.sh moraju da
+# pripadaju rootu (uid 0) i da nisu upisivi grupi ni svetu (inace korisnik koji ih menja dobija root kroz NOPASSWD sudo ili Task Scheduler).
+# _pf_id i _pf_ls su promenljive u samoj skripti (ne cita ih iz okruzenja); test.sh ih menja u kopiji skripte da bi pokrenuo celu skriptu kao "root".
+_pf_id=/usr/bin/id
+_pf_ls=ls
+_pf_root() { [ "$("$_pf_id" -u 2> /dev/null || /bin/id -u 2> /dev/null || echo 0)" = 0 ]; }
+_pf_pin() {
+  if _pf_root; then PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin; export PATH; fi
+}
+_pf_check() { # $1 = folder skripte, $2 = putanja skripte
+  _pf_root || return 0
+  _pf_d=$1; _pf_s=$2
+  for _f in "$_pf_d" "$_pf_d/lib.sh" "$_pf_s"; do
+    _pf_l=$("$_pf_ls" -ldLn "$_f" 2> /dev/null) || { echo "ERROR: cannot read the owner of $_f" >&2; exit 1; }
+    set -- $_pf_l
+    case ${3:-x} in 0) ;; *) echo "ERROR: $_f must be owned by root when the script runs as root (run the copy in /opt/admin-backup, see README)" >&2; exit 1 ;; esac
+    case ${1:-x} in
+      ?????w* | ????????w*) echo "ERROR: $_f must not be writable by group or others when the script runs as root" >&2; exit 1 ;;
+    esac
+  done
+}
+# preflight end
+_pf_pin
 HERE=$(cd "$(dirname "$0")" && pwd)
+_pf_check "$HERE" "$0"
 # shellcheck source=lib.sh
 . "$HERE/lib.sh"
 
@@ -61,6 +86,7 @@ TMP=$(mktemp -d "$BACKUP_DIR/.restore.XXXXXX")
 
 fetch_latest "$SOURCE" "${RCLONE_REMOTE:-}/daily" "$BACKUP_DIR/daily" admin-central 'dump\.age' "$TMP"
 log "using $NAME ($SOURCE)"
+warn_if_old "$NAME"
 
 ( cd "$TMP" && sha256sum -c "$NAME.sha256" ) || fail "sha256 does not match"
 

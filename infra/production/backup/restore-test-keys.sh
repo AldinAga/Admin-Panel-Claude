@@ -10,7 +10,32 @@
 # Izlaz 0 samo kad su svi ocekivani key_id u arhivi. Dva pokretanja ne mogu istovremeno (lock).
 set -eu
 umask 077
+# preflight begin (isti blok u sva tri skripta, test.sh to proverava). Radi PRE svakog spoljnog programa i PRE ucitavanja lib.sh:
+# kao root PATH je fiksan (dirname, ls ne dolaze sa PATH-a koji bira pozivalac), a skripta, njen folder i lib.sh moraju da
+# pripadaju rootu (uid 0) i da nisu upisivi grupi ni svetu (inace korisnik koji ih menja dobija root kroz NOPASSWD sudo ili Task Scheduler).
+# _pf_id i _pf_ls su promenljive u samoj skripti (ne cita ih iz okruzenja); test.sh ih menja u kopiji skripte da bi pokrenuo celu skriptu kao "root".
+_pf_id=/usr/bin/id
+_pf_ls=ls
+_pf_root() { [ "$("$_pf_id" -u 2> /dev/null || /bin/id -u 2> /dev/null || echo 0)" = 0 ]; }
+_pf_pin() {
+  if _pf_root; then PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin; export PATH; fi
+}
+_pf_check() { # $1 = folder skripte, $2 = putanja skripte
+  _pf_root || return 0
+  _pf_d=$1; _pf_s=$2
+  for _f in "$_pf_d" "$_pf_d/lib.sh" "$_pf_s"; do
+    _pf_l=$("$_pf_ls" -ldLn "$_f" 2> /dev/null) || { echo "ERROR: cannot read the owner of $_f" >&2; exit 1; }
+    set -- $_pf_l
+    case ${3:-x} in 0) ;; *) echo "ERROR: $_f must be owned by root when the script runs as root (run the copy in /opt/admin-backup, see README)" >&2; exit 1 ;; esac
+    case ${1:-x} in
+      ?????w* | ????????w*) echo "ERROR: $_f must not be writable by group or others when the script runs as root" >&2; exit 1 ;;
+    esac
+  done
+}
+# preflight end
+_pf_pin
 HERE=$(cd "$(dirname "$0")" && pwd)
+_pf_check "$HERE" "$0"
 # shellcheck source=lib.sh
 . "$HERE/lib.sh"
 
@@ -54,6 +79,7 @@ sweep_stale "$BACKUP_DIR"
 TMP=$(mktemp -d "$BACKUP_DIR/.restore.XXXXXX")
 fetch_latest "$SOURCE" "${RCLONE_REMOTE:-}/$KEYS_REMOTE_SUBDIR/daily" "$BACKUP_DIR/$KEYS_REMOTE_SUBDIR/daily" admin-central-keys 'tar\.age' "$TMP"
 log "using $NAME ($SOURCE)"
+warn_if_old "$NAME"
 
 ( cd "$TMP" && sha256sum -c "$NAME.sha256" ) || fail "sha256 does not match"
 ( "$AGE" -d -i "$AGE_IDENTITY" "$TMP/$NAME" || : > "$TMP/decfail" ) | drain_after tar -tf - > "$TMP/keys.lst" 2> /dev/null || : > "$TMP/listfail"
@@ -63,7 +89,7 @@ log "archive holds $(grep -c '\.pem$' "$TMP/keys.lst" || true) .pem files"
 
 for k in $EXPECTED; do
   case $k in *[!A-Za-z0-9_-]*) fail "unexpected characters in an expected key_id" ;; esac
-  grep -E "(^|/)$k\.pem$" "$TMP/keys.lst" > /dev/null || fail "key $k.pem is not in the archive"
+  grep -E "$(keys_member_re "$k")" "$TMP/keys.lst" > /dev/null || fail "key $k.pem is not in the archive"
   log "found $k.pem"
 done
 log "KEYS RESTORE TEST OK ($NAME)"

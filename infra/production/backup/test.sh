@@ -10,7 +10,7 @@ set -u
 # backup.env se pravi iz ovog testa: sa umask 002 bi bio upisiv grupi i load_env bi ga odbio.
 umask 077
 HERE=$(cd "$(dirname "$0")" && pwd)
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+T=$(mktemp -d); [ -n "$T" ] && [ -d "$T" ] || { echo "mktemp failed"; exit 1; }; trap 'rm -rf "$T"' EXIT
 # Git for Windows: izvrsni fajlovi ne vole /tmp putanje, pa se u fajlovima koristi Windows oblik (na NAS-u cygpath ne postoji).
 TP=$T
 if command -v cygpath > /dev/null 2>&1; then T=$(cygpath -m "$T"); fi
@@ -46,6 +46,13 @@ t "the identity is only passed to age -i" "$(cd "$HERE" && grep -h 'IDENTITY' $S
 t "restore scripts have no cat, tee or dd except the expected key id file" "$(cd "$HERE" && grep -hE '(^|[^a-z_])(cat|tee|dd) ' restore-test.sh restore-test-keys.sh | grep -vc 'EXPECTED_KEY_ID_FILE')" 0
 t "errors of find -mmin are not hidden in lib.sh" "$(cd "$HERE" && grep -h 'find' lib.sh | grep 'mmin' | grep -c '2> /dev/null')" 0
 
+# Samoprovera: nijedan red ne sme da ima dva t-poziva (zalepljen "t" iza "$? 0" se tiho ne izvrsava kao provera). Mutant: red sa dva poziva.
+glued_t() { awk '{ n = gsub(/(^|[ \t;])t "/, "&"); if (n > 1) c++ } END { print c + 0 }' "$1"; }
+t "no line of test.sh holds two t calls" "$(glued_t "$HERE/test.sh")" 0
+gl='t "'; printf 'x; %sa" 0  %sb" 0\n' "$gl" "$gl" > "$T/glued.txt"
+t "the glued-t detector sees a glued line (test is live)" "$(glued_t "$T/glued.txt")" 1
+printf 'x; %sa" 0\n%sb" 0\n' "$gl" "$gl" > "$T/glued.txt"
+t "the glued-t detector accepts separate lines" "$(glued_t "$T/glued.txt")" 0
 # 3. Lazni alati
 mkdir -p "$T/bin" "$T/remote" "$T/local" "$T/cwd" "$T/keys/keys" "$T/keys_empty/keys" "$T/keys_bad/keys" "$T/keys_cert/keys"
 # Detektor plaintext-a koji koriste svi lazni alati: dump (x), sadrzaj .pem i privatni age kljuc ne smeju da se nadju
@@ -177,7 +184,9 @@ outside_scan() {
 resetlogs() { : > "$T/docker.log"; : > "$T/rclone.log"; : > "$T/curl.args"; : > "$T/curl.stdin"; : > "$T/age.log"; rm -f "$T"/cnt.*; }
 resetlogs
 envwith() { sed "s#^$1=.*#$1=$2#" "$T/backup.env" > "$T/$3"; }
-mutant() { rm -rf "$T/mut"; cp -r "$HERE" "$T/mut"; sed -i "$1" "$T/mut/$2"; }
+# rmtree: rm -rf samo za neprazan, citiran folder ISPOD $T (nikad prazna putanja, nikad koren ni ceo $T).
+rmtree() { case $1 in "$T"/?*) rm -rf "$1" ;; *) bad=$((bad + 1)); echo "FAIL rmtree refuses '$1'" ;; esac; }
+mutant() { rmtree "$T/mut"; cp -r "$HERE" "$T/mut"; sed -i "$1" "$T/mut/$2"; }
 # Lazna kopija baze, da zastite restore-test.sh imaju sta da preuzmu: bez zastite skripta stigne do docker poziva.
 seed=admin-central-20200101T000000Z.dump.age
 mkdir -p "$T/local/daily"; echo seed > "$T/local/daily/$seed"
@@ -235,7 +244,7 @@ t "mutant that keeps the environment tools as root is caught (test is live)" "$(
 cp "$T/bin/age" "$T/tool_gw"; chmod 755 "$T/tool_gw"; chmod o+w "$T/tool_gw"
 if [ "$(ls -ld "$T/tool_gw" | cut -c9)" = w ]; then
   t "as root a tool writable by others is refused" "$( ( . "$HERE/lib.sh"; is_root() { return 0; }; fail() { echo "refused: $*"; exit 1; }; check_tools "$T/tool_gw" ) | grep -c 'must not be writable' )" 1
-  mutant 's/^    if mode_gw .*$/    :/' lib.sh
+  mutant 's/^    if mode_gw .*_p.*$/    :/' lib.sh
   t "mutant check_tools accepts a tool writable by others (test is live)" "$( ( . "$T/mut/lib.sh"; is_root() { return 0; }; fail() { echo "refused: $*"; exit 1; }; check_tools "$T/tool_gw" ) | grep -c refused )" 0
 else
   [ -z "${CI:-}" ] || { bad=$((bad + 1)); echo "FAIL chmod has no effect and CI is set: the check_tools test cannot run"; }
@@ -243,14 +252,141 @@ else
 fi
 t "as root a normal tool passes check_tools" "$( ( . "$HERE/lib.sh"; is_root() { return 0; }; fail() { echo "refused: $*"; exit 1; }; check_tools "$T/bin/docker" "tool-that-does-not-exist" ) 2>&1 )" ""
 t "a normal user is not checked by check_tools" "$( ( . "$HERE/lib.sh"; is_root() { return 1; }; fail() { echo "refused: $*"; exit 1; }; check_tools "$T/tool_gw" ) 2>&1 )" ""
+# Preflight blok: stoji na pocetku svake skripte, pre svakog spoljnog programa i pre ucitavanja lib.sh. Test pokrece CELE skripte kao
+# "root": u kopiji skripte se _pf_id (id) i _pf_ls (ls) menjaju lazjacima (to su promenljive u samoj skripti, ne cita ih iz okruzenja).
+# Nijedna funkcija provere se ne zamenjuje, pa mutant koji izbaci poziv provere obara test.
+cat > "$T/fakeid" <<'EOF'
+#!/bin/sh
+echo "${FAKE_UID:-0}"
+EOF
+cat > "$T/fakels" <<'EOF'
+#!/bin/sh
+for a; do p=$a; done
+case $p in */lib.sh) echo "$FLS_LIB $p" ;; *.sh) echo "$FLS_SCRIPT $p" ;; *) echo "$FLS_DIR $p" ;; esac
+EOF
+chmod +x "$T/fakeid" "$T/fakels"
+OKM='-rwxr-xr-x 1 0 0 0 Jan 1 00:00'
+pfs_prepare() { # $1 = folder sa skriptama (pravi ili mutant)
+  rmtree "$T/pfs"; mkdir -p "$T/pfs"
+  for f in lib.sh backup.sh restore-test.sh restore-test-keys.sh; do sed -e "s#^_pf_id=.*#_pf_id=$T/fakeid#" -e "s#^_pf_ls=.*#_pf_ls=$T/fakels#" "$1/$f" > "$T/pfs/$f"; done
+}
+pfs_run() { # $1 = skripta, $2 = ls red foldera, $3 = lib.sh, $4 = skripte, $5 = uid (0 = root)
+  FLS_DIR=$2 FLS_LIB=$3 FLS_SCRIPT=$4 FAKE_UID=$5 BACKUP_ENV="$T/no-such.env" sh "$T/pfs/$1" 2>&1
+}
+order_ok() { # PATH se fiksira pre dirname, provera pre ucitavanja lib.sh
+  oa=$(grep -n '^_pf_pin$' "$1" | cut -d: -f1 | head -n 1); ob=$(grep -n '^HERE=' "$1" | cut -d: -f1 | head -n 1)
+  oc=$(grep -n '^_pf_check "\$HERE" "\$0"$' "$1" | cut -d: -f1 | head -n 1); od=$(grep -n '^\. "\$HERE/lib.sh"$' "$1" | cut -d: -f1 | head -n 1)
+  [ -n "$oa" ] && [ -n "$ob" ] && [ -n "$oc" ] && [ -n "$od" ] && [ "$oa" -lt "$ob" ] && [ "$ob" -lt "$oc" ] && [ "$oc" -lt "$od" ]
+}
+for s in restore-test.sh restore-test-keys.sh; do
+  t "the preflight block of $s is identical to the one in backup.sh" "$(sed -n '/^# preflight begin/,/^# preflight end/p' "$HERE/$s" | cksum)" "$(sed -n '/^# preflight begin/,/^# preflight end/p' "$HERE/backup.sh" | cksum)"
+done
+pfs_prepare "$HERE"
+for s in backup.sh restore-test.sh restore-test-keys.sh; do
+  t "$s pins PATH, then finds its folder, then checks it, then sources lib.sh" "$(order_ok "$HERE/$s" && echo yes)" yes
+  t "$s as root over root-owned, non-writable files passes the preflight and reaches load_env" "$(pfs_run "$s" "$OKM" "$OKM" "$OKM" 0 | grep -c 'is not readable')" 1
+  t "$s as root over root-owned, non-writable files prints no ERROR" "$(pfs_run "$s" "$OKM" "$OKM" "$OKM" 0 | grep -c 'ERROR')" 0
+  t "$s as root refuses a script owned by someone else" "$(pfs_run "$s" "$OKM" "$OKM" '-rwxr-xr-x 1 1000 0 0 Jan 1 00:00' 0 | grep -c 'must be owned by root')" 1
+  t "$s as root refuses a folder owned by someone else" "$(pfs_run "$s" '-rwxr-xr-x 1 1000 0 0 Jan 1 00:00' "$OKM" "$OKM" 0 | grep -c 'must be owned by root')" 1
+  t "$s as root refuses a lib.sh owned by someone else" "$(pfs_run "$s" "$OKM" '-rwxr-xr-x 1 1000 0 0 Jan 1 00:00' "$OKM" 0 | grep -c 'must be owned by root')" 1
+  t "$s as root refuses a script writable by the group" "$(pfs_run "$s" "$OKM" "$OKM" '-rwxrwxr-x 1 0 0 0 Jan 1 00:00' 0 | grep -c 'must not be writable')" 1
+  t "$s as root refuses a folder writable by others" "$(pfs_run "$s" '-rwxr-xrwx 1 0 0 0 Jan 1 00:00' "$OKM" "$OKM" 0 | grep -c 'must not be writable')" 1
+  t "$s as root refuses a lib.sh writable by others" "$(pfs_run "$s" "$OKM" '-rw-rw-rw- 1 0 0 0 Jan 1 00:00' "$OKM" 0 | grep -c 'must not be writable')" 1
+  t "$s as a normal user is not checked by the preflight" "$(pfs_run "$s" '-rwxrwxrwx 1 1000 0 0 Jan 1 00:00' "$OKM" "$OKM" 1000 | grep -c 'is not readable')" 1
+  t "$s stops with a failure exit when the preflight refuses" "$(FLS_DIR=$OKM FLS_LIB=$OKM FLS_SCRIPT='-rwxrwxrwx 1 0 0 0 Jan 1 00:00' FAKE_UID=0 BACKUP_ENV="$T/no-such.env" sh "$T/pfs/$s" > /dev/null 2>&1; nz $?)" yes
+done
+pinpath() { ( . "$T/pf.sh"; _pf_id="$T/fakeid"; FAKE_UID=0; export FAKE_UID; PATH="/evil:$PATH"; _pf_pin; case $PATH in /usr/local/bin:*) echo fixed ;; *) echo evil ;; esac ); }
+sed -n '/^# preflight begin/,/^# preflight end/p' "$HERE/backup.sh" > "$T/pf.sh"
+t "as root the preflight fixes PATH" "$(pinpath)" fixed
+# Mutanti: svaki mora da obori test iznad (isti pozivi, ista ocekivanja, ali ocekivanje "greske nema").
+for s in backup.sh restore-test.sh restore-test-keys.sh; do
+  mutant 's/^_pf_check "\$HERE" "\$0"$/:/' "$s"; pfs_prepare "$T/mut"
+  t "mutant $s without the preflight call accepts a writable script (test is live)" "$(pfs_run "$s" "$OKM" "$OKM" '-rwxrwxrwx 1 1000 0 0 Jan 1 00:00' 0 | grep -c 'ERROR')" 0
+done
+mutant 's/^    case \${3:-x} in 0) ;; .*$/    :/' backup.sh; pfs_prepare "$T/mut"
+t "mutant preflight without the owner check accepts a foreign script (test is live)" "$(pfs_run backup.sh "$OKM" "$OKM" '-rwxr-xr-x 1 1000 0 0 Jan 1 00:00' 0 | grep -c 'ERROR')" 0
+mutant 's/^      ?????w\* | ????????w\*) echo .*$/      ?????w* | ????????w*) : ;;/' backup.sh; pfs_prepare "$T/mut"
+t "mutant preflight without the permission check accepts a writable script (test is live)" "$(pfs_run backup.sh "$OKM" "$OKM" '-rwxrwxrwx 1 0 0 0 Jan 1 00:00' 0 | grep -c 'ERROR')" 0
+mutant 's#PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin; export PATH#:#' backup.sh
+sed -n '/^# preflight begin/,/^# preflight end/p' "$T/mut/backup.sh" > "$T/pf.sh"
+t "mutant preflight that does not fix PATH is caught (test is live)" "$(pinpath)" evil
+mutant 's/^_pf_pin$/# _pf_pin/' backup.sh
+t "mutant with the pin call commented out is caught by the order test (test is live)" "$(order_ok "$T/mut/backup.sh" && echo yes)" ""
+mutant '/^_pf_check "\$HERE" "\$0"$/d; s#^\. "\$HERE/lib.sh"$#. "$HERE/lib.sh"\n_pf_check "$HERE" "$0"#' backup.sh
+t "mutant that checks only after sourcing lib.sh is caught by the order test (test is live)" "$(order_ok "$T/mut/backup.sh" && echo yes)" ""
+rmtree "$T/pfs"
+
+# RCLONE_CONFIG kao root (load_env zove check_root_file): pripada rootu i nije upisiv ni citljiv drugima. ls se menja funkcijom
+# samo za rclone.conf; poziv iz load_env se ne zamenjuje, pa mutant bez poziva obara test.
+echo seed > "$T/rclone.conf"
+printf 'RCLONE_CONFIG=%s\n' "$T/rclone.conf" > "$T/rcl.env"
+printf 'RCLONE_CONFIG=%s\n' "$T/no-such-rclone.conf" > "$T/rcl2.env"
+rcheck() { # $1 = folder sa lib.sh, $2 = env fajl, $3 = yes ako je root; ls red za rclone.conf je u FLS_RC
+  ( . "$1/lib.sh"
+    if [ "$3" = yes ]; then is_root() { return 0; }; else is_root() { return 1; }; fi
+    pin_tools() { :; }
+    ls() { case $* in *rclone.conf*) echo "$FLS_RC $*" ;; *) command ls "$@" ;; esac; }
+    load_env "$2" ) 2>&1
+  echo "rc=$?"
+}
+GOODRC='-rw------- 1 0 0 0 Jan 1 00:00'
+FLS_RC=$GOODRC; t "as root a root-owned 600 rclone config is accepted" "$(rcheck "$HERE" "$T/rcl.env" yes)" "rc=0"
+FLS_RC='-rw------- 1 1000 0 0 Jan 1 00:00'; t "as root an rclone config owned by someone else is refused" "$(rcheck "$HERE" "$T/rcl.env" yes | grep -c 'must be owned by root')" 1
+FLS_RC='-rw-rw---- 1 0 0 0 Jan 1 00:00'; t "as root an rclone config writable by the group is refused" "$(rcheck "$HERE" "$T/rcl.env" yes | grep -c 'must not be writable')" 1
+FLS_RC='-rw-r--r-- 1 0 0 0 Jan 1 00:00'; t "as root an rclone config readable by others is refused (it holds the Drive token)" "$(rcheck "$HERE" "$T/rcl.env" yes | grep -c 'must not be readable')" 1
+FLS_RC='-rw------- 1 1000 0 0 Jan 1 00:00'; t "the refusal is a failure exit" "$(rcheck "$HERE" "$T/rcl.env" yes | tail -n 1)" "rc=1"
+FLS_RC='-rw-rw-rw- 1 1000 0 0 Jan 1 00:00'; t "a normal user is not checked for the rclone config" "$(rcheck "$HERE" "$T/rcl.env" no)" "rc=0"
+FLS_RC='-rw-rw-rw- 1 1000 0 0 Jan 1 00:00'; t "a missing rclone config is not this check's business" "$(rcheck "$HERE" "$T/rcl2.env" yes)" "rc=0"
+mutant 's/^    check_root_file "\${RCLONE_CONFIG.*$/    :/' lib.sh
+FLS_RC='-rw-rw-rw- 1 1000 0 0 Jan 1 00:00'; t "mutant load_env without the rclone config check accepts a foreign writable config (test is live)" "$(rcheck "$T/mut" "$T/rcl.env" yes)" "rc=0"
+mutant 's/^  case \${5:-x} in 0) ;; .*$/  :/' lib.sh
+FLS_RC='-rw------- 1 1000 0 0 Jan 1 00:00'; t "mutant check_root_file without the owner check accepts a foreign config (test is live)" "$(rcheck "$T/mut" "$T/rcl.env" yes)" "rc=0"
+# (provera upisa bez provere "private" nema mutant: private vec ukljucuje "nije upisiv", pa bi mutant bio ekvivalentan)
+mutant 's/^  if \[ "\$2" = private \].*$/  :/' lib.sh
+FLS_RC='-rw-r--r-- 1 0 0 0 Jan 1 00:00'; t "mutant check_root_file without the private check accepts a readable config (test is live)" "$(rcheck "$T/mut" "$T/rcl.env" yes)" "rc=0"
+t "README tells to create the rclone config with sudo" "$(grep -c 'sudo rclone config' "$HERE/README.md")" 1
+
+# Clan arhive za kljuc je tacno <poslednji deo KEYS_PATH>/<key_id>.pem; podfolder (old-<UTC>) se ne racuna.
+mre() { ( . "$HERE/lib.sh"; keys_member_re "$1" ); }
+t "keys_member_re matches keys/k1.pem" "$(printf 'keys/k1.pem\n' | grep -Ec "$(mre k1)")" 1
+t "keys_member_re matches ./keys/k1.pem" "$(printf './keys/k1.pem\n' | grep -Ec "$(mre k1)")" 1
+t "keys_member_re does not match keys/old-20260101T000000Z/k1.pem" "$(printf 'keys/old-20260101T000000Z/k1.pem\n' | grep -Ec "$(mre k1)")" 0
+t "keys_member_re does not match another key with the same ending" "$(printf 'keys/xk1.pem\n' | grep -Ec "$(mre k1)")" 0
+t "keys_member_re does not match a bare k1.pem" "$(printf 'k1.pem\n' | grep -Ec "$(mre k1)")" 0
+t "keys_member_re follows KEYS_PATH (trailing slash too)" "$(KEYS_PATH=/data/signing/ mre k1)" '^(\./)?signing/k1\.pem$'
+mkdir -p "$T/keys_old/keys/old-20260101T000000Z"; cp "$T/keys/keys/k1.pem" "$T/keys_old/keys/old-20260101T000000Z/k1.pem"
+# Uputstvo: kljucevi se vracaju kroz privremeni kontejner kao root (docker exec chown ne radi uz cap_drop ALL i zaustavljen kontejner),
+# stari .pem se sklanja, izlazni kod age se proverava posebno, a docker komande imaju sudo.
+RD="$HERE/README.md"; GL="$HERE/../../../docs/go-live.md"
+t "README recovers keys through docker run --volumes-from as root" "$(grep -c 'docker run --rm -u 0 --entrypoint sh --volumes-from' "$RD" | awk '{print ($1 >= 3) ? "yes" : "no"}')" yes
+t "README no longer uses docker exec for chown or ls on the keys container" "$(grep -c 'docker exec -u root\|docker exec <KEYS_CONTAINER>' "$RD")" 0
+t "README moves old pem files away before key recovery" "$(grep -c 'mv /var/lib/admin-panel/keys/\*.pem' "$RD")" 1
+t "README checks the age exit code separately (no pipefail on DSM)" "$(grep -cF 'echo 1 > "$rc"' "$RD")" 1
+t "README says that a wrong identity can still give exit 0" "$(grep -c 'pogresan identity moze da vrati izlazni kod 0' "$RD")" 1
+t "README recovery runs in a root shell on the NAS (ssh -t, sudo -i), not as ssh commands without a terminal" "$(grep -cF 'ssh -t <nas>' "$RD")" 1
+t "README has no ssh line that runs docker (no terminal for sudo, no stdin for the identity)" "$(grep -E 'ssh <nas>' "$RD" | grep -cE 'docker (exec|cp|run)')" 0
+t "README uses IMG only after defining it on the NAS" "$(grep -c 'IMG=\$(docker inspect' "$RD")" 1
+t "README restore tests are called through sudo" "$(grep -E 'ssh <nas> .AGE_IDENTITY' "$RD" | grep -vc 'sudo -n /bin/sh')" 0
+t "go-live restore tests are called through sudo" "$(grep -E 'ssh <nas> .AGE_IDENTITY' "$GL" | grep -vc 'sudo -n /bin/sh')" 0
+t "go-live first backup is run through sudo" "$(grep -c 'sudo env BACKUP_ENV=<path to backup.env> sh /opt/admin-backup/backup.sh' "$GL")" 1
+t "README recovery fetches the keys copy from keys/daily with its sha256" "$(grep -cF 'rclone copy <RCLONE_REMOTE>/keys/daily' "$RD")" 1
+t "README recovery checks both sha256 files before age -d" "$(grep -c 'sha256sum -c admin-central-\(keys-\)\{0,1\}<UTC>' "$RD")" 2
+# Starost kopije: upozorenje, ne greska.
+t "an old copy name gets a WARN" "$(lib warn_if_old admin-central-20200101T000000Z.dump.age 2>&1 | grep -c 'WARN: newest copy')" 1
+t "a fresh copy name gets no WARN" "$(lib warn_if_old "admin-central-$(date -u +%Y%m%dT%H%M%SZ).dump.age" 2>&1 | wc -c | tr -d ' ')" 0
+t "RESTORE_WARN_AGE_HOURS can raise the limit" "$(RESTORE_WARN_AGE_HOURS=999999 lib warn_if_old admin-central-20200101T000000Z.dump.age 2>&1 | wc -c | tr -d ' ')" 0
+t "RESTORE_WARN_AGE_HOURS must be a number" "$( ( . "$HERE/lib.sh"; fail() { echo "refused: $*"; exit 1; }; RESTORE_WARN_AGE_HOURS=abc warn_if_old admin-central-20200101T000000Z.dump.age ) 2>&1 | grep -c 'RESTORE_WARN_AGE_HOURS must be')" 1
+mutant 's/ -gt "\$((_h \* 3600))"/ -gt 99999999999/' lib.sh
+t "mutant that never warns is caught (test is live)" "$( ( . "$T/mut/lib.sh"; warn_if_old admin-central-20200101T000000Z.dump.age ) 2>&1 | grep -c WARN)" 0
 # release_lock skida samo svoj lock.
 mkdir -p "$T/lk"
 t "release_lock removes its own lock" "$( ( . "$HERE/lib.sh"; acquire_lock "$T/lk"; release_lock; [ -d "$T/lk/.lock.d" ] || echo gone ) )" gone
 t "release_lock leaves a lock that now belongs to another process" "$( ( . "$HERE/lib.sh"; acquire_lock "$T/lk"; echo "1 x:y" > "$LOCKDIR/pid"; release_lock; [ -d "$T/lk/.lock.d" ] && echo kept ) )" kept
-rm -rf "$T/lk"; mkdir -p "$T/lk"
+rmtree "$T/lk"
+mkdir -p "$T/lk"
 mutant 's/^  if \[ "\$_cur" = "\$\$" \]; then rm -rf "\$LOCKDIR"; fi$/  rm -rf "$LOCKDIR"/' lib.sh
 t "mutant release_lock that removes any lock is caught (test is live)" "$( ( . "$T/mut/lib.sh"; acquire_lock "$T/lk"; echo "1 x:y" > "$LOCKDIR/pid"; release_lock; [ -d "$T/lk/.lock.d" ] && echo kept ) )" ""
-rm -rf "$T/lk"
+rmtree "$T/lk"
 # find bez -mmin (busybox): glasno upozorenje, a prazan pid fajl se ne preuzima (bezbedan smer).
 mkdir -p "$T/findbin" "$T/lk/.lock.d"
 printf '#!/bin/sh\necho "find: unknown option -mmin" >&2\nexit 1\n' > "$T/findbin/find"; chmod +x "$T/findbin/find"
@@ -262,7 +398,8 @@ t "a find without -mmin does not take over a lock" "$([ -d "$T/lk/.lock.d" ] && 
 mutant '/warning: find -mmin failed/d' lib.sh
 out=$(nofind "$TP" "$T/mut/lib.sh")
 t "mutant that hides the find error is caught (test is live)" "$(printf '%s' "$out" | grep -c 'find -mmin failed')" 0
-rm -rf "$T/lk" "$T/findbin"
+rmtree "$T/lk"
+rmtree "$T/findbin"
 
 # 5. backup.sh kroz lazne alate (potrebni su tar i sha256sum)
 if command -v tar > /dev/null 2>&1 && command -v sha256sum > /dev/null 2>&1; then
@@ -370,7 +507,8 @@ if command -v tar > /dev/null 2>&1 && command -v sha256sum > /dev/null 2>&1; the
   done
   wait
   t "of six concurrent takeovers of a stale lock exactly one wins" "$(wc -l < "$T/won.txt" | tr -d ' ')" 1
-  rm -rf "$T/local/.lock.d" "$T/won.txt"
+  rmtree "$T/local/.lock.d"
+  rm -f "$T/won.txt"
 
   # Prekid usred rada: HUP ostavlja cist folder i nema plaintext-a.
   resetlogs
@@ -385,7 +523,9 @@ if command -v tar > /dev/null 2>&1 && command -v sha256sum > /dev/null 2>&1; the
   t "HUP is reported as a failure" "$(grep -c 'BACKUP FAILED (exit 129)' "$T/o")" 1
   t "HUP leaves no work folder" "$(ls -a "$T/local" | grep -c '^\.work')" 0
   t "HUP leaves no lock" "$(ls -a "$T/local" | grep -c '^\.lock\.')" 0
-  rm -rf "$T/local" "$T/remote"; resetlogs
+  rmtree "$T/local"
+  rmtree "$T/remote"
+  resetlogs
 
   # Seme za retenciju: baza i kljucevi, daily 20 i weekly 12, lokalno i na Drive-u.
   mkdir -p "$T/local/daily" "$T/local/weekly" "$T/local/keys/daily" "$T/local/keys/weekly" "$T/remote/daily" "$T/remote/weekly" "$T/remote/keys/daily" "$T/remote/keys/weekly"
@@ -462,6 +602,14 @@ if command -v tar > /dev/null 2>&1 && command -v sha256sum > /dev/null 2>&1; the
   FAKE_KEYS_DIR="$T/keys_bad" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a .pem without the PEM header is refused" "$(grep -c 'empty or is not a private key PEM' "$T/o")" 1
   FAKE_KEYS_DIR="$T/keys_cert" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a CERTIFICATE (not PRIVATE KEY) PEM is refused" "$(grep -c 'empty or is not a private key PEM' "$T/o")" 1
   t "no signing key content in the failure log" "$(grep -c 'not a pem\|PRIVATE-KEY-SECRET' "$T/o")" 0
+  # Mutant: poruka o gresci ispise i sadrzaj .pem-a. Isti poziv (keys_cert, druga linija fajla je tajna) mora da ga uhvati.
+  mutant 's#is empty or is not a private key PEM file"#is empty: $(keys_tar | tar -xOf - "$member")"#' backup.sh
+  FAKE_KEYS_DIR="$T/keys_cert" sh "$T/mut/backup.sh" > "$T/o" 2>&1
+  t "mutant that prints the key content in the failure log is caught by the leak check (test is live)" "$(grep -c 'PRIVATE-KEY-SECRET' "$T/o")" 1  # Samo keys/old-<UTC>/k1.pem (bez keys/k1.pem) nije aktivan kljuc: backup mora da odbije, a stari regex (^|/)k1.pem$ je to propustao.
+  FAKE_KEYS_DIR="$T/keys_old" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "an archive with only keys/old-<UTC>/k1.pem is refused" "$(grep -c 'the keys archive has no k1.pem' "$T/o")" 1
+  mutant 's#grep -E "$(keys_member_re "$k")" "$TMP/keys.lst"#grep -E "(^|/)$k\\.pem$" "$TMP/keys.lst"#' backup.sh
+  grep -c '(^|/)$k' "$T/mut/backup.sh" > "$T/o2"; t "the backup mutant with the old unanchored regex was really built" "$(cat "$T/o2")" 1
+  FAKE_KEYS_DIR="$T/keys_old" sh "$T/mut/backup.sh" > "$T/o" 2>&1; t "mutant backup.sh with the old regex accepts only old-<UTC>/k1.pem (test is live)" $? 0
   # Drugi poziv pg_dump-a i docker cp-a (sifrovanje) ili prvi (provera) pada: svaka oznaka greske mora da okine.
   resetlogs; FAKE_AGE_FAIL=1 sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a failing age step is reported as such" "$(grep -c 'age failed on the dump' "$T/o")" 1
   # Backup koji preskace sifrovanje (cat umesto age) ne sme da prodje: guard zaglavlja i velicine to hvata.
@@ -519,6 +667,7 @@ if command -v tar > /dev/null 2>&1 && command -v sha256sum > /dev/null 2>&1; the
   keyid() { printf 'AGE-SECRET-KEY-keysrecipient\n'; }
   resetlogs; : > "$T/plaintext.seen"
   dbid | sh "$HERE/restore-test.sh" local > "$T/o" 2>&1; rc=$?; [ "$rc" -eq 0 ] || cat "$T/o"; t "database restore test from the local copy passes" "$rc" 0
+  t "a fresh copy gives no WARN (database restore)" "$(grep -c WARN "$T/o")" 0
   t "the first docker call clears a leftover temporary database" "$(sed -n 1p "$T/docker.log" | grep -c 'dropdb -U u --if-exists proddb_restoretest$')" 1
   dbid | sh "$HERE/restore-test.sh" > "$T/o" 2>&1; t "database restore test from the remote copy passes" $? 0
   t "it says RESTORE TEST OK" "$(grep -c 'RESTORE TEST OK' "$T/o")" 1
@@ -588,12 +737,20 @@ if command -v tar > /dev/null 2>&1 && command -v sha256sum > /dev/null 2>&1; the
   # 7. restore-test-keys.sh (ne zove docker: sve ide kroz age, tar i cev)
   : > "$T/plaintext.seen"; : > "$T/docker.log"
   keyid | EXPECTED_KEY_ID=k1 sh "$HERE/restore-test-keys.sh" local > "$T/o" 2>&1; rc=$?; [ "$rc" -eq 0 ] || cat "$T/o"; t "keys restore test from the local copy passes" "$rc" 0
+  t "a fresh copy gives no WARN (keys restore)" "$(grep -c WARN "$T/o")" 0
   keyid | EXPECTED_KEY_ID=k1 sh "$HERE/restore-test-keys.sh" > "$T/o" 2>&1; t "keys restore test from the remote copy passes" $? 0
   t "it reports the key it found" "$(grep -c 'found k1.pem' "$T/o")" 1
   t "it prints no key content" "$(grep -c 'PRIVATE-KEY-SECRET\|AGE-SECRET-KEY' "$T/o")" 0
   echo k1 > "$T/expected.txt"; keyid | EXPECTED_KEY_ID_FILE="$T/expected.txt" sh "$HERE/restore-test-keys.sh" > "$T/o" 2>&1; t "the expected key id can come from a file" $? 0
   keyid | EXPECTED_KEY_ID=k9 sh "$HERE/restore-test-keys.sh" > "$T/o" 2>&1; t "an active key_id missing from the archive fails" "$(grep -c 'k9.pem is not in the archive' "$T/o")" 1
-  keyid | sh "$HERE/restore-test-keys.sh" > "$T/o" 2>&1; t "no expected key_id fails" "$(grep -c 'set EXPECTED_KEY_ID' "$T/o")" 1
+  # Arhiva sa samo keys/old-<UTC>/k1.pem: restore test mora da javi da k1.pem nema (bez toga bi stari kljuc bio "OK").
+  kn=admin-central-keys-$(date -u +%Y%m%dT%H%M%SZ).tar.age; mkdir -p "$T/oldkeys/keys/daily"
+  tar -C "$T/keys_old" -cf - keys | "$T/bin/age" -R "$T/rcpt_keys" -o "$T/oldkeys/keys/daily/$kn"
+  ( cd "$T/oldkeys/keys/daily" && sha256sum "$kn" > "$kn.sha256" ); envwith BACKUP_DIR "$T/oldkeys" okeys.env
+  keyid | EXPECTED_KEY_ID=k1 BACKUP_ENV="$T/okeys.env" sh "$HERE/restore-test-keys.sh" local > "$T/o" 2>&1; t "keys restore test refuses an archive with only keys/old-<UTC>/k1.pem" "$(grep -c 'k1.pem is not in the archive' "$T/o")" 1
+  mutant 's#grep -E "$(keys_member_re "$k")" "$TMP/keys.lst"#grep -E "(^|/)$k\\.pem$" "$TMP/keys.lst"#' restore-test-keys.sh
+  keyid | EXPECTED_KEY_ID=k1 BACKUP_ENV="$T/okeys.env" sh "$T/mut/restore-test-keys.sh" local > "$T/o" 2>&1; t "mutant restore-test-keys.sh with the old regex says OK for only old-<UTC>/k1.pem (test is live)" "$(grep -c 'KEYS RESTORE TEST OK' "$T/o")" 1
+  rmtree "$T/oldkeys"  keyid | sh "$HERE/restore-test-keys.sh" > "$T/o" 2>&1; t "no expected key_id fails" "$(grep -c 'set EXPECTED_KEY_ID' "$T/o")" 1
   dbid | EXPECTED_KEY_ID=k1 sh "$HERE/restore-test-keys.sh" > "$T/o" 2>&1; t "the database identity cannot open the keys archive" "$(grep -c 'decryption failed' "$T/o")" 1
   env -u AGE_IDENTITY EXPECTED_KEY_ID=k1 sh "$HERE/restore-test-keys.sh" > "$T/o" 2>&1; t "keys restore test without an identity refuses" "$(nz $?)" yes
   t "the keys restore test never calls docker" "$(wc -c < "$T/docker.log" | tr -d ' ')" 0
@@ -620,7 +777,9 @@ if command -v tar > /dev/null 2>&1 && command -v sha256sum > /dev/null 2>&1; the
   mutant 's#drain_after tar -tf -#drain_after tar -xf -#' restore-test-keys.sh
   keyid | EXPECTED_KEY_ID=k1 sh "$T/mut/restore-test-keys.sh" local > "$T/o" 2>&1
   t "mutant restore-test-keys.sh that extracts the archive into the working folder is caught (test is live)" "$([ -s "$T/plaintext.seen" ] && echo yes)" yes
-  rm -rf "$T/cwd"; mkdir -p "$T/cwd"; cd "$T/cwd" || exit 1
+  rmtree "$T/cwd"
+  mkdir -p "$T/cwd"
+  cd "$T/cwd" || exit 1
   : > "$T/plaintext.seen"
   mutant 's#^( "\$AGE" -d -i "\$AGE_IDENTITY"#cat > "$TMP/id"; ( "$AGE" -d -i "$TMP/id"#' restore-test-keys.sh
   keyid | EXPECTED_KEY_ID=k1 sh "$T/mut/restore-test-keys.sh" local > "$T/o" 2>&1
@@ -655,6 +814,36 @@ if command -v tar > /dev/null 2>&1 && command -v sha256sum > /dev/null 2>&1; the
   t "keys restore leaves no plaintext work dir" "$(ls -a "$T/local" | grep -c '^\.restore')" 0
   t "no identity copy anywhere under the backup folder" "$(ls -R "$T/local" | grep -c 'id_\|identity')" 0
 
+  # Stara kopija: ispravna kopija (kopija sveze, samo preimenovana u 2020), pa restore testovi PROLAZE (izlaz 0) i samo upozore (WARN).
+  # Mutant bez poziva upozorenja prolazi isto, ali bez WARN-a; zato se proverava i izlazni kod i WARN.
+  mkdir -p "$T/old/daily" "$T/old/keys/daily"
+  oldn=admin-central-20200101T000000Z.dump.age; oldk=admin-central-keys-20200101T000000Z.tar.age
+  cp "$T/local/daily/$new" "$T/old/daily/$oldn"; ( cd "$T/old/daily" && sha256sum "$oldn" > "$oldn.sha256" )
+  cp "$T/local/keys/daily/$knew" "$T/old/keys/daily/$oldk"; ( cd "$T/old/keys/daily" && sha256sum "$oldk" > "$oldk.sha256" )
+  envwith BACKUP_DIR "$T/old" old.env
+  dbid | BACKUP_ENV="$T/old.env" sh "$HERE/restore-test.sh" local > "$T/o" 2>&1; rc=$?
+  t "database restore test over a 2020 copy still passes (exit 0)" "$rc" 0
+  t "database restore test over a 2020 copy says RESTORE TEST OK" "$(grep -c 'RESTORE TEST OK' "$T/o")" 1
+  t "database restore test warns about a copy older than 48 hours" "$(grep -c 'WARN: newest copy admin-central-20200101T000000Z.dump.age' "$T/o")" 1
+  keyid | EXPECTED_KEY_ID=k1 BACKUP_ENV="$T/old.env" sh "$HERE/restore-test-keys.sh" local > "$T/o" 2>&1; rc=$?
+  t "keys restore test over a 2020 copy still passes (exit 0)" "$rc" 0
+  t "keys restore test over a 2020 copy says KEYS RESTORE TEST OK" "$(grep -c 'KEYS RESTORE TEST OK' "$T/o")" 1
+  t "keys restore test warns about a copy older than 48 hours" "$(grep -c 'WARN: newest copy admin-central-keys-20200101T000000Z.tar.age' "$T/o")" 1
+  dbid | RESTORE_WARN_AGE_HOURS=999999 BACKUP_ENV="$T/old.env" sh "$HERE/restore-test.sh" local > "$T/o" 2>&1; rc=$?
+  t "RESTORE_WARN_AGE_HOURS raises the limit for the database restore test (still exit 0)" "$rc" 0
+  t "and then there is no WARN" "$(grep -c 'WARN' "$T/o")" 0
+  mutant '/^warn_if_old/d' restore-test.sh
+  dbid | BACKUP_ENV="$T/old.env" sh "$T/mut/restore-test.sh" local > "$T/o" 2>&1; rc=$?
+  t "mutant restore-test.sh without the age warning still passes, so the exit code alone proves nothing" "$rc" 0
+  t "mutant restore-test.sh without the age warning prints no WARN (test is live)" "$(grep -c 'WARN' "$T/o")" 0
+  mutant '/^warn_if_old/d' restore-test-keys.sh
+  keyid | EXPECTED_KEY_ID=k1 BACKUP_ENV="$T/old.env" sh "$T/mut/restore-test-keys.sh" local > "$T/o" 2>&1; rc=$?
+  t "mutant restore-test-keys.sh without the age warning still passes, so the exit code alone proves nothing" "$rc" 0
+  t "mutant restore-test-keys.sh without the age warning prints no WARN (test is live)" "$(grep -c 'WARN' "$T/o")" 0
+  mutant 's/^warn_if_old "\$NAME"/# warn_if_old "$NAME"/' restore-test.sh
+  dbid | BACKUP_ENV="$T/old.env" sh "$T/mut/restore-test.sh" local > "$T/o" 2>&1
+  t "mutant with the warn_if_old call commented out prints no WARN (test is live)" "$(grep -c 'WARN' "$T/o")" 0
+  rmtree "$T/old"
   failure_scenarios
 
   # 8. Telegram: token ide kroz stdin, nikad u argumente ni u log
