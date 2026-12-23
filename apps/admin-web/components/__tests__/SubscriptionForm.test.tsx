@@ -246,10 +246,11 @@ describe('SubscriptionForm', () => {
     const onSubmit = renderEdit(undefined, detail({ status: 'active' }));
     await previewSettled();
     pick('Status', 'suspended');
+    fireEvent.change(screen.getByLabelText('Razlog (obavezno)'), { target: { value: 'Neplaćeno' } });
     await previewSettled();
     fireEvent.click(save());
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
-    expect(onSubmit.mock.calls[0][0]).toMatchObject({ status: 'suspended', expectedStatus: 'active' });
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ status: 'suspended', reason: 'Neplaćeno', expectedStatus: 'active' });
   });
 
   it('expectations are frozen at mount: a newer refetched prop does not make a stale save look fresh', async () => {
@@ -354,12 +355,70 @@ describe('SubscriptionForm', () => {
     const onSubmit = renderEdit();
     await previewSettled();
     pick('Status', 'cancelled');
+    fireEvent.change(screen.getByLabelText('Razlog (obavezno)'), { target: { value: 'Klijent otkazao' } });
     await previewSettled();
     fireEvent.click(save());
     expect(onSubmit).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole('button', { name: 'Otkaži pretplatu' }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
     expect(onSubmit.mock.calls[0][0].status).toBe('cancelled');
+    expect(onSubmit.mock.calls[0][0].reason).toBe('Klijent otkazao');
+  });
+
+  describe('reason for a status change', () => {
+    it('is not asked for until the status differs from the saved one, and never on a new subscription', async () => {
+      renderEdit();
+      expect(screen.queryByLabelText(/^Razlog/)).toBeNull();
+      pick('Status', 'suspended');
+      expect(screen.getByLabelText('Razlog (obavezno)')).toBeInTheDocument();
+      pick('Status', 'active');
+      expect(screen.queryByLabelText(/^Razlog/)).toBeNull();
+    });
+
+    it('is never asked for on a new subscription', () => {
+      render(<SubscriptionForm catalogue={catalogue} plans={plans} clientId="c-1" submitLabel="Dodaj" onSubmit={vi.fn()} />);
+      pick('Status', 'suspended');
+      expect(screen.queryByLabelText(/^Razlog/)).toBeNull();
+    });
+
+    it('blocks suspending without a reason (nothing is sent), then sends it trimmed once typed', async () => {
+      const onSubmit = renderEdit();
+      await previewSettled();
+      pick('Status', 'suspended');
+      await previewSettled();
+      fireEvent.click(save());
+      expect(await screen.findByText('Unesite razlog.')).toBeInTheDocument();
+      expect(onSubmit).not.toHaveBeenCalled();
+      fireEvent.change(screen.getByLabelText('Razlog (obavezno)'), { target: { value: '  Neplaćeno  ' } });
+      fireEvent.click(save());
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      expect(onSubmit.mock.calls[0][0]).toMatchObject({ status: 'suspended', reason: 'Neplaćeno' });
+    });
+
+    it('appears with the server message when the server answers reason_required to a form that did not ask', async () => {
+      const onSubmit = vi.fn().mockRejectedValue(new ApiError(422, 'reason_required', 'Razlog je obavezan za suspenziju i otkazivanje pretplate.'));
+      renderEdit(onSubmit, detail({ status: 'suspended' })); // stale: the saved status is unchanged, so no field yet
+      await previewSettled();
+      expect(screen.queryByLabelText(/^Razlog/)).toBeNull();
+      fireEvent.click(save());
+      const field = await screen.findByLabelText('Razlog (obavezno)');
+      await waitFor(() => expect(field).toHaveAttribute('aria-invalid', 'true'));
+      expect(screen.getByText('Razlog je obavezan za suspenziju i otkazivanje pretplate.')).toBeInTheDocument();
+      fireEvent.click(save()); // the field is now required: nothing more is sent until it is filled
+      expect(await screen.findByText('Unesite razlog.')).toBeInTheDocument();
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+
+    it('is optional when reactivating: sent only when typed', async () => {
+      const onSubmit = renderEdit(undefined, detail({ status: 'suspended' }));
+      await previewSettled();
+      pick('Status', 'active');
+      expect(screen.getByLabelText('Razlog (nije obavezno)')).toBeInTheDocument();
+      await previewSettled();
+      fireEvent.click(save());
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      expect(onSubmit.mock.calls[0][0]).not.toHaveProperty('reason');
+    });
   });
 
   it('does not offer "Otkazana" when creating', () => {

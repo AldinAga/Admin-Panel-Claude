@@ -164,7 +164,7 @@ Kad gateway nema signal 30 minuta (zadata vrednost), instalacija dobija značku 
 
 ### Suspenzija
 
-Gde: stranica pretplate, polje „Status“, izbor „Suspendovana“, pa „Sačuvaj“. Za to nema posebnog dugmeta ni pitanja za potvrdu. Polje za razlog ne postoji.
+Gde: stranica pretplate, polje „Status“, izbor „Suspendovana“, pa upišite „Razlog (obavezno)“ (do 500 znakova, u jednom redu) koji se pojavi ispod polja i kliknite „Sačuvaj“. Bez razloga se suspenzija ne čuva („Unesite razlog.“). Za to nema posebnog dugmeta ni pitanja za potvrdu. Razlog se vidi na stranici Revizija kao „Razlog: …“. Ne ide u licencu ni u ono što gateway dobija, pa ga vidi samo tim koji ima pristup reviziji. Ne upisujte lične podatke koji nisu neophodni.
 
 Šta vidi gateway: čim se status promeni, prvi sledeći heartbeat ili preuzimanje licence dobija novu reviziju sa statusom „suspended“. Za proizvod sa zaključavanjem ta licenca ima prazan spisak modula i limita. Odgovor servera je i dalje 200. Status putuje u samoj licenci, a proveravač na gateway-u zaključava pristup, pa program odbija svaki modul kao `module_not_licensed`. Za siguran režim moduli ostaju u licenci i program radi samo bezbedne radnje. Hub na sledećoj proveri dobija odgovor `suspended`.
 
@@ -176,7 +176,7 @@ Na stranici pretplate žuta poruka kaže „Pretplata je suspendovana.“ Na str
 
 Postoje dva načina, i oba idu kroz isti obrazac.
 
-Ako je pretplata suspendovana (ili kasni) a period još traje, žuti okvir nudi dugme „Vrati“ i kaže: „Plaćeni period traje do DD.MM.GGGG. Vrati samo uključuje pretplatu ponovo, kraj perioda se ne menja; zatim kliknite Sačuvaj.“ Pritisnite „Vrati“, pa „Sačuvaj“. Dugme postavlja status na „Aktivna“, a kraj perioda ostaje kakav jeste. „Produži“ u tom stanju ne postoji. Isto radi i izbor „Aktivna“ u polju „Status“.
+Ako je pretplata suspendovana (ili kasni) a period još traje, žuti okvir nudi dugme „Vrati“ i kaže: „Plaćeni period traje do DD.MM.GGGG. Vrati samo uključuje pretplatu ponovo, kraj perioda se ne menja; zatim kliknite Sačuvaj.“ Pritisnite „Vrati“, pa „Sačuvaj“. Dugme postavlja status na „Aktivna“, a kraj perioda ostaje kakav jeste. „Produži“ u tom stanju ne postoji. Isto radi i izbor „Aktivna“ u polju „Status“. Polje „Razlog (nije obavezno)“ možete popuniti, na primer „Uplata stigla“; ide samo u reviziju.
 
 Vraćanje i produženje su dva odvojena koraka. Ako treba i jedno i drugo, prvo vratite i sačuvajte, pa tek onda pritisnite „Produži za period“. Server odbija pomeranje kraja unapred dok je pretplata suspendovana ili kasni a period joj još traje (409 `extend_requires_active`).
 
@@ -186,7 +186,7 @@ Posle čuvanja nova licenca stiže istim putem kao pri produženju: worker izdaj
 
 ### Otkazivanje je konačno
 
-Gde: polje „Status“, izbor „Otkazana“. Opcija se nudi samo za već napravljenu pretplatu. Aplikacija pita „Otkazivanje pretplate: Otkazana pretplata se više ne može menjati. Da li ste sigurni?“ i dugme „Otkaži pretplatu“.
+Gde: polje „Status“, izbor „Otkazana“. Opcija se nudi samo za već napravljenu pretplatu. Upišite „Razlog (obavezno)“; bez njega se otkazivanje ne šalje. Razlog se vidi na stranici Revizija i ne ide u licencu. Aplikacija pita „Otkazivanje pretplate: Otkazana pretplata se više ne može menjati. Da li ste sigurni?“ i dugme „Otkaži pretplatu“.
 
 Otkazana pretplata se ne može menjati, ni produžiti ni vratiti. Forma tada piše „Otkazana pretplata je samo za čitanje.“ Ako klijent opet treba licencu, pravi se nova pretplata (odeljak 2a) i nova instalacija sa novim kodom. Stara instalacija ostaje sa otkazanom licencom i ne budi se. Hub za otkazanu pretplatu dobija odgovor `none`, isti kao za klijenta koji nikad nije bio pretplaćen.
 
@@ -241,7 +241,7 @@ Ovo su rupe između postupka iz ovog vodiča i onoga što ekran danas nudi. Nije
 
 7. Nema pregleda ni opoziva pozivnica za vlasnika lokala. Ekran izdaje samo novu, koja poništava prethodnu (`apps/admin-web/components/OwnerInviteDialog.tsx:20-37`). Ruta je jedna: `POST /admin/v1/subscriptions/:subscriptionId/owner-invite` (`apps/admin-api/src/subscriptions/owner-invite.controller.ts:14-16`). Isto je otvorena stavka 3 u owner-daily-flow.md.
 
-8. Suspenzija, vraćanje i otkazivanje nemaju polje za razlog. Obrazac šalje samo status (`SubscriptionForm.tsx:232-242`), pa Audit pamti „pre“ i „posle“ bez objašnjenja, za razliku od opoziva instalacije koji traži „Razlog opoziva“ (`RevokeDialog.tsx:62-63`).
+8. ~~Suspenzija, vraćanje i otkazivanje nemaju polje za razlog.~~ Rešeno: forma pretplate traži razlog kad se promeni status (obavezan pri suspendovanju i otkazivanju, opcion pri vraćanju), a stranica Revizija ga pokazuje kao „Razlog: …“ (vidi odeljke „Suspenzija“ i „Otkazivanje je konačno“ iznad). Razlog ne ide u licencu ni u ono što gateway dobija.
 
 9. Vlasnik ne može na ekranu da potvrdi da je nova licenca stigla do gateway-a. Panel „Zdravlje“ (`apps/admin-web/components/HeartbeatPanel.tsx`) pokazuje verziju, backup i dostupnost. Heartbeat ne nosi reviziju licence koju instalacija drži (`docs/installation-api.md`, tabela polja heartbeata), pa server to i ne zna. Jedini nagoveštaj je upozorenje „Ističe zakup“ na ekranu Flota. Rute koje postoje: `GET /admin/v1/fleet/:installationId` i `GET /admin/v1/installations/:id/heartbeats` (`apps/admin-api/src/fleet/fleet.controller.ts:18` i `:24`).
 

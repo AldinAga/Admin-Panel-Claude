@@ -11,6 +11,8 @@ export interface SubscriptionInput {
   removedModules?: string[];
   limitOverrides?: Record<string, LimitValue>;
   status?: string;
+  /** PATCH only; audit text for a status change (required when suspending or cancelling). */
+  reason?: string;
   currentPeriodStart?: string;
   currentPeriodEnd?: string;
   /** PATCH only: the end the operator saw; the server refuses with 409 period_changed when it has moved since. */
