@@ -23,6 +23,7 @@ const ERROR_CODE_FIELD: Record<string, string> = {
   plan_not_found: 'plan',
   plan_inactive: 'plan',
   plan_product_mismatch: 'plan',
+  extend_requires_active: 'end',
 };
 
 const INSTALLATIONS = 'installations';
@@ -62,6 +63,11 @@ export function lapsedBecause(s: Pick<SubscriptionDetail, 'status' | 'currentPer
   if (s.status === 'past_due') return 'Pretplata kasni sa plaćanjem.';
   if (Date.parse(s.currentPeriodEnd) <= now.getTime()) return `Period pretplate je istekao ${formatDate(s.currentPeriodEnd)}.`;
   return null;
+}
+
+/** Suspended / past due with the paid period still running: it is switched back on, never given another period. */
+export function reactivateOnly(s: Pick<SubscriptionDetail, 'status' | 'currentPeriodEnd'>, now: Date = new Date()): boolean {
+  return (s.status === 'suspended' || s.status === 'past_due') && Date.parse(s.currentPeriodEnd) > now.getTime();
 }
 
 interface LimitDraft {
@@ -270,6 +276,11 @@ export function SubscriptionForm({
   // A saved subscription that has run out (period over, or the sweep / an operator moved it to past_due or
   // suspended) must say so and offer the way back: "Produži" fills the form, Sačuvaj makes it real.
   const lapsedReason = !subscription || locked ? null : lapsedBecause(subscription);
+  const vratiOnly = !!subscription && !locked && reactivateOnly(subscription);
+  function restore() {
+    setStatus('active');
+    clear('status');
+  }
   function extend() {
     const period = planById.get(planId)?.period ?? 'month';
     // From today, or from the end date in the form when that is still ahead (an early extension).
@@ -286,14 +297,28 @@ export function SubscriptionForm({
       {lapsedReason && (
         <div role="note" aria-label="Pretplata je istekla" className="notice notice-warn space-y-2">
           <p className="notice-title">{lapsedReason}</p>
-          <p>
-            Kad licenca instalacije istekne i prođe odlaganje, program radi prema režimu isteka proizvoda (zaključavanje ili
-            siguran režim). Kliknite Produži, proverite pregled prava i sačuvajte; nova licenca se izdaje ubrzo posle čuvanja i
-            stiže na instalaciju pri sledećem osvežavanju.
-          </p>
-          <button type="button" onClick={extend} className="btn-glass-primary btn-sm">
-            Produži
-          </button>
+          {vratiOnly ? (
+            <>
+              <p>
+                Plaćeni period traje do {formatDate(subscription!.currentPeriodEnd)}. Vrati samo uključuje pretplatu ponovo, kraj
+                perioda se ne menja; zatim kliknite Sačuvaj.
+              </p>
+              <button type="button" onClick={restore} disabled={status === 'active'} className="btn-glass-primary btn-sm">
+                Vrati
+              </button>
+            </>
+          ) : (
+            <>
+              <p>
+                Kad licenca instalacije istekne i prođe odlaganje, program radi prema režimu isteka proizvoda (zaključavanje ili
+                siguran režim). Kliknite Produži, proverite pregled prava i sačuvajte; nova licenca se izdaje ubrzo posle čuvanja i
+                stiže na instalaciju pri sledećem osvežavanju.
+              </p>
+              <button type="button" onClick={extend} className="btn-glass-primary btn-sm">
+                Produži
+              </button>
+            </>
+          )}
         </div>
       )}
       {formError && (

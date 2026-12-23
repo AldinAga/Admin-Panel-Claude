@@ -5,7 +5,7 @@ import DashboardSidebar, { navigationItems } from '@/components/DashboardSidebar
 vi.mock('next/navigation', () => ({ usePathname: () => '/clients/abc' }));
 
 describe('DashboardSidebar', () => {
-  it('lists exactly the fourteen sections, in order, with their routes', () => {
+  it('lists exactly the fifteen sections, in order, with their routes', () => {
     render(<DashboardSidebar />);
     const links = within(screen.getByRole('navigation', { name: 'Glavna navigacija' })).getAllByRole('link');
 
@@ -16,6 +16,7 @@ describe('DashboardSidebar', () => {
       ['Uplate', '/payments'],
       ['Uvoz izvoda', '/bank-imports'],
       ['Proizvodi', '/products'],
+      ['Instalacije', '/installations'],
       ['Flota', '/fleet'],
       ['Izdanja', '/releases'],
       ['Prijave rušenja', '/crash-reports'],
@@ -31,6 +32,7 @@ describe('DashboardSidebar', () => {
     const byHref = Object.fromEntries(navigationItems.map((i) => [i.href, i.permission]));
     expect(navigationItems.length).toBeGreaterThanOrEqual(10);
     expect(byHref['/fleet']).toBe('installation.read');
+    expect(byHref['/installations']).toBe('installation.read');
     expect(byHref['/releases']).toBe('product.read');
     expect(byHref['/crash-reports']).toBe('installation.read');
   });

@@ -262,6 +262,8 @@ are described under "Operator read endpoints" and below each write.
   The reason is stored only in the audit event (`after.reason`, returned by `GET /admin/v1/audit`; the audit page shows it as
   text). It is not a subscription field and is never put in the outbox payload, the change feed, the signed licence or a log
   line, because it can contain personal data. `POST` does not accept it (`422 unknown_field`).
+  A `suspended` or `past_due` subscription whose period has not ended cannot have `currentPeriodEnd` moved later:
+  `409 extend_requires_active`. Reactivate it first (status only), then extend. A lapsed one is extended in one request.
   The rights are recomputed and a `subscription.changed` event is queued, so the worker re-issues the licences. Status-only or period-only edits do not
   recompute rights, so a catalogue drift cannot block a suspend or cancel.
 - `GET /admin/v1/clients/:clientId/subscriptions` (`status`, `limit`, `cursor`) and `.../:id`: `404 subscription_not_found`.
@@ -337,11 +339,18 @@ themselves, not as wildcards. A blank, repeated or over-long `q` is `400 validat
 ### GET /admin/v1/installations
 
 `installation.read`. Query: `clientId`, `subscriptionId`, `productId` (uuids),
-`status` (`pending` | `active` | `revoked`), `limit`, `cursor`. Newest first.
+`status` (`pending` | `active` | `revoked`), `licenceState` (`valid` | `grace` | `expired` | `locked` | `none`), `limit`, `cursor`. Newest first.
 Item: `{ id, subscriptionId, clientId, clientName, productKey, kind, name, status,
 version, releaseChannel, lastHeartbeatAt, createdAt, latestRevision,
-latestValidUntil, silent }`. `silent` is the same rule as the dashboard count and the fleet
-(active on-prem only, a fresh activation is not silent), so a screen never recomputes it. A client filter never returns another client's installation,
+latestValidUntil, latestGraceUntil, latestIssuedAt, licenceState, licenceCause, silent }`. `silent` is the same rule as the dashboard count and the fleet
+(active on-prem only, a fresh activation is not silent), so a screen never recomputes it.
+`licenceState` is the server's verdict on the newest stored licence, computed with the verifier's rule
+(`evaluateLicense`, docs/license-state-matrix.md): `valid` (now up to `valid_until`), `grace` (up to
+`grace_until`, both ends inclusive), `expired` (past grace on a `safe_mode` product: only safe actions),
+`locked` (installation revoked; subscription suspended or cancelled, by the live row or by the stored
+licence; past grace on a product that is not `safe_mode`), `null` while no licence exists. `licenceCause`
+is one Serbian sentence naming the cause. The server does not know which revision the gateway holds:
+`latestRevision` is the newest issued one. A client filter never returns another client's installation,
 even with a `subscriptionId` of someone else's (empty list). Errors:
 `400 validation_error` (malformed uuid, unknown status or cursor).
 
