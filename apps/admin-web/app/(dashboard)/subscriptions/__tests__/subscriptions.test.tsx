@@ -211,7 +211,8 @@ describe('SubscriptionPage', () => {
         expectedPlanId: 'pl-1',
       });
       expect(await screen.findByText(/Period:.*28\.02\.2099/)).toBeInTheDocument();
-      expect(screen.getByLabelText('Kraj perioda')).toHaveValue('2099-02-28');
+      // The header shows the re-read detail one render before the page re-keys the form onto it, so wait for the form.
+      await waitFor(() => expect(screen.getByLabelText('Kraj perioda')).toHaveValue('2099-02-28'));
       expect(screen.getByLabelText('Status')).toHaveValue('active');
     });
   });
