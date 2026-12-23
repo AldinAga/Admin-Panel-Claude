@@ -6,9 +6,17 @@ Day-one order, from an empty NAS to a verified first licence. This is a procedur
 separate decision. The details live in the linked documents (several are in Serbian); this page fixes the order and says how to
 check each step and how to undo it.
 
-Decisions this page assumes (owner, locked): Central Admin at `admin.ald1n.com` through a Cloudflare Tunnel on the NAS with Cloudflare
-Access in front, DNS zone in Cloudflare; POS restaurant admin-web at `pos.ald1n.com`; alerts through Telegram; off-site backup to
+Decisions this page assumes (owner, locked): Central Admin at `admin.ald1n.com` through a Cloudflare Tunnel on the NAS, DNS zone in
+Cloudflare; POS restaurant admin-web at `pos.ald1n.com`; alerts through Telegram; off-site backup to
 Google Drive; key rotation by the owner only, TOTP in Google Authenticator. Billing stays off until the accountant answers.
+
+Decided by the owner on 2026-12-23: there is NO Cloudflare Access in front of the admin ("Ne, samo prijava sa TOTP kodom"): the admin is
+protected by operator login (password and TOTP) and the in-app rate limits only. Open decision 8 of the plan (where the production POS
+cloud-api runs) is closed with "Isti NAS, drugi tunel": the POS cloud-api stays on the same NAS behind its own tunnel, and the admin gets
+its own second tunnel, `admin-prod`. Because there is no Access policy, both `/v1/*` and the operator web (login page and BFF `/api/*`) are
+reachable through the tunnel hostname; `/admin/v1/*` is not routed to the API by the tunnel (it ends at Next with a 404) and is reached only
+by `admin-web` over the internal network. What protects the login is listed in the
+[checklist, section 2](go-live-checklist.md#2-cloudflare-tunel-i-waf-bez-access-a).
 
 Anything the repo cannot confirm is marked **unverified**. No secret, token or real id appears here; angle brackets are placeholders.
 
@@ -44,7 +52,7 @@ C="docker compose --env-file /volume1/docker/admin-prod/prod.env -f <repo>/infra
 
 | # | Step | Who | Command or UI path | Expected result | How to verify | Rollback |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Deploy stack, tunnel and Access | Owner (Cloudflare, NAS files) then Claude (start, checks) | See [step 1](#step-1-deploy-stack-tunnel-and-access) | Five containers up. `/v1/*` public, everything else behind Access. | `curl -si https://admin.ald1n.com/v1/keys`, `/admin/v1/dashboard`, `/` | `$C down` (never `-v`) |
+| 1 | Deploy stack and tunnel | Owner (Cloudflare, NAS files) then Claude (start, checks) | See [step 1](#step-1-deploy-stack-and-tunnel) | Five containers up. `/v1/*` reaches the API, everything else reaches the operator web login. No Access policy. | `curl -si https://admin.ald1n.com/v1/keys`, `/admin/v1/dashboard`, `/` | `$C down` (never `-v`) |
 | 2 | First operator and TOTP | Owner | See [step 2](#step-2-first-operator-and-totp) | One `owner` operator, TOTP in Google Authenticator, login works. | Login at `https://admin.ald1n.com` | Not possible once it exists. Fix inside the app. |
 | 3 | Rotate the first production signing key | Owner (TOTP), Claude watches | UI: Keys page, "Rotiraj ključ". See [step 3](#step-3-first-signing-key) | `201 { newKeyId }`. `/v1/keys` goes from 503 to 200. | `curl -s https://admin.ald1n.com/v1/keys` | No un-rotate. See step 3. |
 | 4 | Pin the root key set into the gateway and hub builds | Claude builds, owner approves | See [step 4](#step-4-pin-the-root-key-set) | Production builds carry the bare `{issued_at, keys}` and the production address. | Gateway starts, licence status is not `no_trusted_keys` | Re-pin the previous value. A pin is public data. |
@@ -56,18 +64,18 @@ C="docker compose --env-file /volume1/docker/admin-prod/prod.env -f <repo>/infra
 | 10 | Backup run and restore tests | Owner (two age key pairs, Drive, runs the restore tests), Claude (runs the backup only) | See [step 10](#step-10-backup-and-restore-drill) | `BACKUP OK`, then `RESTORE TEST OK` and `KEYS RESTORE TEST OK`. `.age` and `.sha256` files for the database in `daily/` and for the keys in `keys/daily/` on Drive. | Exit codes, Drive folders, test timing | Nothing live is touched. |
 | 11 | Final checklist | Owner and Claude | [Final checklist](#final-checklist) | Every box ticked and dated. | Each line has its own check | n/a |
 
-## Step 1: deploy stack, tunnel and Access
+## Step 1: deploy stack and tunnel
 
 Doc: plan sections 2, 5, 6 and 12 (items 1 to 4, 10).
 
 Owner, in Cloudflare (menu names change, so these are **unverified** against the current dashboard):
 
-1. Zero Trust, Networks, Tunnels: create a tunnel `admin-prod` of type Cloudflared. Copy only the token.
+1. Zero Trust, Networks, Tunnels: create a tunnel `admin-prod` of type Cloudflared (the second tunnel on this NAS, separate from the POS tunnel). Copy only the token.
 2. Public hostnames, most specific first: `admin.ald1n.com` path `^/v1/` to `http://admin-api:4100`, then `admin.ald1n.com` with no path to
    `http://admin-web:3100`. That the path field accepts a regular expression is **unverified**; the checks below prove it.
-3. Access: a Self-hosted application on `admin.ald1n.com` with an Allow rule for the owner's email only, for every path except `/v1/*`
-   (two applications, or one with a Bypass for `^/v1/`; the exact form is **unverified**). Installations call `/v1/*`, so it stays public.
-   Access must be working before the first operator exists.
+3. No Access application and no Bypass rule: the owner decided against Cloudflare Access. Installations call `/v1/*`, and the operator login is
+   protected by password, TOTP and the in-app limits. Optional and recommended, since nothing else sits in front: a WAF rate-limit rule on
+   `/api/auth/login` (plan, section 2, item 7).
 4. SSL/TLS: Always Use HTTPS on. HSTS at `max-age` 3600 without `includeSubDomains` and `preload`; raise it after a week (step 11).
 
 Owner, on the NAS:
@@ -95,7 +103,7 @@ $C up -d --remove-orphans
 | --- | --- | --- |
 | Public API through the tunnel | `curl -si https://admin.ald1n.com/v1/keys` | `503` with `no_key_set`, valid TLS |
 | Operator path is not public | `curl -si https://admin.ald1n.com/admin/v1/dashboard` | `404` from Next, not `401` from the API |
-| UI is behind Access | `curl -si https://admin.ald1n.com/` | Redirect to the Cloudflare Access login |
+| UI serves its own login, no Access | `curl -si https://admin.ald1n.com/` | `200`, or a redirect to the admin-web `/login`; never a Cloudflare Access page |
 | Containers | `$C ps` | Five up, `admin-api` healthy |
 
 Rollback: `$C down`. Never `down -v`, which deletes the `keys` and `pgdata` volumes. Remove the public hostname rules in Cloudflare to take the
@@ -111,12 +119,13 @@ $C exec -w /app/apps/admin-api admin-api node dist/operators/bootstrap-owner.js 
 ```
 
 It prints one `otpauth://` URI. Add it to Google Authenticator at once; it is shown once. The command refuses to run if any operator already exists.
-Then sign in at `https://admin.ald1n.com` (Access first, then password and a six-digit code).
+Then sign in at `https://admin.ald1n.com` (password and a six-digit code; there is no Access step).
 
 Open decision 5 in the plan: there is no TOTP recovery path in the docs. Add a second device now or a second owner operator
 (`operator.manage`, TOTP on the write) before leaving the page.
 
-Verify: login succeeds and the audit log shows `operator.login` with the owner's public address, not `172.30.98.x` (plan, item 12). If it shows a
+Verify: login succeeds. The login itself is not audited (the code has no `operator.login` action), so the client-address check moves to step 3: after the
+first rotation the audit event `key.rotate` must show the owner's public address in `ip`, not `172.30.98.x` (plan, item 12). If it shows a
 container address, the client-address chain in plan section 4 is not working; stop and fix before going on.
 
 ## Step 3: first signing key
@@ -130,6 +139,7 @@ Doc: [runbooks/key-rotation.md](runbooks/key-rotation.md) (owner only). Until th
 2. Expected: `201 { newKeyId }`. The first rotation on an empty database has no predecessor; the new key signs its own set. That set is the root
    that products pin in step 4.
 3. Verify: `curl -s https://admin.ald1n.com/v1/keys` returns `200`, one set, one key with `active_until: null`. Dashboard `keys.activeKeyId` equals `newKeyId`.
+   The audit page shows a `key.rotate` event whose `ip` is the owner's public address (this is the client-address check from step 2).
 
 Rollback: there is no un-rotate (the controller has only `rotate` and `revoke`). A failed rotation rolls back by itself. `503 signing_key_unavailable`
 means a `.pem` is missing: restore it from the key archive, never generate a replacement (runbook, section 7).
@@ -155,10 +165,13 @@ Compare `issued_at` with `latestKeySetIssuedAt` from `GET /admin/v1/keys` (opera
 | --- | --- | --- |
 | Hotel API | `HOTEL_ROOT_KEYSET` | Since commit `17a41b2` (19 Dec 2026). Older builds need the bare form. |
 | Hub | `HUB_ROOT_KEYSET` | Since `17a41b2`. |
-| POS gateway | `CENTRAL_ADMIN_ROOT_KEYSET` | **Unverified.** Use the bare form. |
+| POS gateway | `CENTRAL_ADMIN_ROOT_KEYSET` | Parser takes both (`apps/site-gateway/src/licensing/licence-manager.ts:116-143`), but a signed set is refused once it is signed by a key that the same set retires (after a rotation). Use the bare form. |
 
-The production builds must also carry `https://admin.ald1n.com` and must not be able to reach the staging address (plan, section 3). That the POS
-and hotel code does this, and walks the chain with `?since=`, is **unverified** from this repo; Claude checks it in those repos.
+The production builds must also carry `https://admin.ald1n.com` and must not be able to reach the staging address (plan, section 3). Read in the POS
+and hotel code on 2026-12-23: the POS gateway walks the chain with `?since=` (`licence-manager.ts:528-556`) and takes the key set it receives at
+activation as a signed envelope (`:393`); the hotel hub walks `?since=` (`apps/hotel-hub/src/licensing/central-admin.client.ts:290-301`) and its production
+guard requires exactly `https://admin.ald1n.com`. That the POS gateway build is locked to the production address is **unverified**: the gateway reads
+`CENTRAL_ADMIN_URL` from its environment and refuses plain http unless `CENTRAL_ADMIN_ALLOW_INSECURE=1` (`apps/site-gateway/src/config/index.ts:35-39`).
 
 Verify: the gateway starts without a key-set error, the POS licence status is not `no_trusted_keys`, the hotel API starts (a bad pin makes it exit with
 `HOTEL_ROOT_KEYSET is not a valid key set`). Rollback: set the previous value and restart. The pin is public data; never paste a `.pem`.
@@ -170,8 +183,10 @@ Doc: [owner-daily-flow.md](owner-daily-flow.md), part 2; README, "Staging na NAS
 
 1. Owner: Products, "Novi proizvod": key `pos`, expiry `hard_lock`, delivery `hosted` and `on_prem`, default lease and grace. Hotel later, same way.
 2. Owner: on the product page, "Servisni tokeni", "Novi token", twice: role `hosted_service` and role `product_publisher`. Each needs its own fresh TOTP code.
-   A token is shown once. Store it on the product's server env, never in git or chat. The variable names in the production POS environment are **unverified**;
-   staging uses `CENTRAL_ADMIN_SERVICE_TOKEN` and `CENTRAL_ADMIN_PUBLISHER_TOKEN`.
+   A token is shown once. Store it on the product's server env, never in git or chat. Variable names, read in the POS code (same code on staging and production):
+   `CENTRAL_ADMIN_SERVICE_TOKEN` (with `CENTRAL_ADMIN_URL`) in the cloud-api environment (`apps/cloud-api/src/modules/parent-link/parent-link.config.ts:4-5`), and
+   `CENTRAL_ADMIN_PUBLISHER_TOKEN` only for the `publish:manifest` run (`apps/cloud-api/src/scripts/publish-manifest.ts:8`), not as a standing server variable.
+   Hotel: `HOTEL_PUBLISHER_TOKEN` for `scripts/publish-manifest.mjs`.
 3. The product starts with the publisher token and publishes its manifest (`POST /v1/products/<productKey>/manifests`; the version must increase).
 4. Owner: on the product page "Novi plan", pick modules and limits, set the price.
 
@@ -259,8 +274,9 @@ Real Telegram delivery has never been tried in this repo (alerts.md, "Nije pokri
 
 Doc: [contracts/signed-license-check.md](contracts/signed-license-check.md) (the answer the hub verifies), [installation-api.md](installation-api.md),
 "Pinning the root set", [admin-api.md](admin-api.md). The hub is the hotel repo's hub server. The hotel repo is not part of this repository, so every hub
-variable name below is **as given by the hotel session, confirm against the hotel repo** before the owner types it. The Admin Panel side (token role,
-endpoint, request and answer) is read from this repo.
+variable name below was read in the hotel repo (`origin/master`, 2026-12-23): `HUB_ROOT_KEYSET`, `HUB_CENTRAL_ADMIN_URL`, `HUB_CENTRAL_ADMIN_TOKEN`
+(`apps/hotel-hub/src/licensing/central-admin.client.ts:169-170`, `:272`) and for the hotel API `CENTRAL_ADMIN_URL`, `HOTEL_ROOT_KEYSET`, `HOTEL_SECRET_KEY`
+(`apps/hotel-api/src/licensing/licensing.config.ts:64-77`). The Admin Panel side (token role, endpoint, request and answer) is read from this repo.
 
 Delivery order, hard rule: the Admin Panel with PR #45 (signed check) must be live before hub #14 goes out. An older Admin Panel rejects the
 unknown request fields `nonce` and `installationId` with `422 unknown_field`, so the hub's very first check would fail. Step 1 deploys the current
@@ -268,16 +284,17 @@ unknown request fields `nonce` and `installationId` with `422 unknown_field`, so
 
 Owner, on the hub server (nothing here goes in git or chat):
 
-1. Take `PRODUCTION_ROOT_PUBLIC_KEYS` from the first production signing key: the public part of the active key in
-   `curl -s https://admin.ald1n.com/v1/keys` (step 3). Never the private key, never a `.pem`.
+1. `PRODUCTION_ROOT_PUBLIC_KEYS` is not an environment variable: it is a constant in the hotel repo (`packages/hub-protocol/src/production-root.ts`), and the
+   production guards of the hotel API and hub refuse a root that is not on it (`apps/hotel-hub/src/production-guard.ts:18`). Fill it from the first production
+   signing key: the public part of the active key in `curl -s https://admin.ald1n.com/v1/keys` (step 3), through a hotel repo change. Never the private key, never a `.pem`.
 2. Set `HUB_ROOT_KEYSET`, the pinned key set. Use the bare form `{issued_at, keys}` from step 4. The hotel hub also accepts the signed envelope since commit
    `17a41b2`; the bare form stays the recommendation.
 3. Create the token: Admin UI, Products, product `hotel`, "Servisni tokeni", "Novi token", role `hosted_service`, with a fresh TOTP code. The API behind it is
    `POST /admin/v1/products/<productId>/service-tokens`. The token is shown once. Store it in the hub server env only. The variable name that holds it is
-   as given by the hotel session, confirm against the hotel repo (the POS staging name is `CENTRAL_ADMIN_SERVICE_TOKEN`).
+   `HUB_CENTRAL_ADMIN_TOKEN` (hotel repo, `central-admin.client.ts:170`).
    The product `hotel` must exist first (step 5, "Hotel later, same way"); that its manifest is published is **unverified** for the hub.
 4. Set `HUB_CENTRAL_ADMIN_URL=https://admin.ald1n.com`.
-5. Set `HOTEL_SECRET_KEY` on the hub server (as given by the hotel session; its format is **unverified**, generate it on the server).
+5. Set `HOTEL_SECRET_KEY` (canonical base64url of exactly 32 bytes, `apps/hotel-api/src/licensing/secret-box.ts:21`; generate it on the server). Which of the two hotel services need it was not checked for the hub: see the hotel repo's `docs/produkcija-hub.md`.
 6. Enter the activation code in the hub. The code is made the way step 6 makes one, for a hotel client (Clients, subscription, "Nova instalacija").
    How the hub UI takes the code, and whether it needs a hotel client with its own subscription, is **unverified**.
 
@@ -348,7 +365,7 @@ Run the backup again after every rotation.
 Date and initial each line.
 
 - [ ] Five containers up, `admin-api` healthy, `docker logs admin-worker` has no `Job ... failed`.
-- [ ] `/v1/keys` public and valid TLS; `/admin/v1/*` is not reachable from outside; `/` is behind Access.
+- [ ] `/v1/keys` public and valid TLS; `/admin/v1/*` is not routed to the API from outside (404 from Next); `/` shows the admin-web login, not an Access page.
 - [ ] Owner operator works with TOTP; recovery device or second owner exists (open decision 5).
 - [ ] One active signing key; `activeKeyId` on the dashboard matches `/v1/keys`.
 - [ ] Production gateway and hub builds pin the bare key set and the production address.
@@ -358,7 +375,7 @@ Date and initial each line.
 - [ ] Telegram stale and recovery messages received.
 - [ ] The backup failure alarm reached Telegram (one deliberate failing run, for example a wrong PG_CONTAINER in a copy of ackup.env; Pi-hole may block pi.telegram.org). A night when the backup does not start at all raises no alarm: see the dead-man check in step 10 (open decision 4).
 - [ ] `BACKUP OK` after the latest rotation; `RESTORE TEST OK` and `KEYS RESTORE TEST OK`; recovery time recorded.
-- [ ] Audit `operator.login` shows the owner's real public address.
+- [ ] Audit `key.rotate` (first rotation) shows the owner's real public address in `ip`.
 - [ ] HSTS raised from 3600 to 31536000 after seven quiet days.
 - [ ] Release note recorded (date, sha, who) in `/volume1/docker/admin-prod/releases.log` (plan, section 10).
 - [ ] Section "What stays OFF" below matches `app.env` line by line.
@@ -382,13 +399,12 @@ Date and initial each line.
 
 ## Unverified in this document
 
-- Cloudflare dashboard menu names, the regular expression in the tunnel path field, and the Access Bypass form.
+- Cloudflare dashboard menu names and the regular expression in the tunnel path field.
 - The production image build (no `Dockerfile`), and that `user: 1000:1000` can write the `keys` volume and that the subnet `172.30.98.0/24` is free.
 - Production container names for the backup scripts, and that the DSM busybox, the `age` binary (not in DSM, must be installed), `rclone` and `curl` run them (the README in `infra/production/backup/` says the same).
 - That Cloudflare appends the visitor address to `X-Forwarded-For` (plan, section 14); step 2 checks it.
-- Whether the POS gateway accepts the signed envelope; the bare form is recommended everywhere.
-- That POS and hotel gateways walk the chain with `?since=` and trust the Cloudflare certificate authority.
-- The service-token variable names in the production POS environment, and the token delete path.
-- Hub variable names (`HUB_ROOT_KEYSET`, `HUB_CENTRAL_ADMIN_URL`, `HOTEL_SECRET_KEY`, `PRODUCTION_ROOT_PUBLIC_KEYS`), the hub's token variable, the hub's handling of each check answer, and how the hub takes the activation code: from the hotel session, not checked against the hotel repo.
+- Settled by reading code on 2026-12-23 (not run): the POS gateway parser takes the bare form and the signed envelope but refuses the envelope after a rotation, so the bare form stays the rule; POS and hotel clients walk the chain with `?since=`; the POS and hotel token variable names are in step 5 and step 9. Platform Kit `master` was read, the gateway pins `@platform/licensing` 0.3.0, and that difference was not checked.
+- That the clients trust the Cloudflare certificate authority (not looked at), and the token delete path (the controller has `DELETE :tokenId`, UI preferred).
+- The hub's handling of each check answer beyond `central-admin.client.ts`, and how the hub takes the activation code.
 - A Telegram alert for a failed backup, and the external uptime service (both open).
 - That Pi-hole lets `*.argotunnel.com` and `api.telegram.org` through.

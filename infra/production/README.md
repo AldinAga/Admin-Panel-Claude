@@ -153,7 +153,7 @@ Vlasnik (tajne i nalozi):
 1. Pravi `/volume1/docker/admin-prod`, `prod.env` i `app.env` (mod 600) iz `*.env.example`, sa vrednostima generisanim na serveru.
    `POSTGRES_PASSWORD` je hex (`head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'`); znakovi `@ / :` kvare `DATABASE_URL`.
 2. Pravi tunel u Cloudflare Zero Trust-u, stavlja `TUNNEL_TOKEN` u `prod.env` i podešava pravila: `/v1/*` ka `http://admin-api:4100`,
-   ostalo ka `http://admin-web:3100`, plus Access za sve van `/v1/*`. Token nikad u chat ni repo.
+   ostalo ka `http://admin-web:3100`. Cloudflare Access ne postoji (odluka vlasnika 2026-12-23). Token nikad u chat ni repo.
 3. Odlučuje i drži: NAS pristup, računovođine odgovore za fakturisanje, rotaciju ključa (jednom godišnje).
 4. Uključuje NTP u DSM-u i proverava da je podmreža `172.30.98.0/24` slobodna (`docker network ls`, pa `inspect`).
 

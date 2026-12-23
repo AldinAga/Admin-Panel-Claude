@@ -4,6 +4,13 @@ Stanje prema `master`-u na dan 2026-12-23 (kratki SHA `c349130`). Stanje PR-a se
 
 Ova lista odgovara na jedno pitanje: šta mora da se uradi pre nego što prvi restoran (POS dete) dobije licencu od produkcionog Centralnog admina, i ko to radi. Ništa u njoj nije pokrenuto na produkciji. Redosled komandi i povratak po koraku su u [go-live.md](go-live.md) (engleski) i [runbooks/go-live-central-admin.md](runbooks/go-live-central-admin.md). Ovde su samo stavke, vlasnici i stvarno stanje.
 
+Odluke vlasnika od 2026-12-23, više nisu otvorene:
+
+- Cloudflare Access ispred admina NE postoji. Vlasnikov odgovor: "Ne, samo prijava sa TOTP kodom". Admin štite prijava operatera (lozinka i TOTP) i ograničenja u aplikaciji (odeljak 2).
+- Odluka 8 iz plana (gde radi produkcijski POS cloud-api): "Isti NAS, drugi tunel". POS cloud-api je na istom NAS-u, a admin ima svoj, drugi Cloudflare tunel (`admin-prod`), odvojen od tunela za POS.
+
+Šta mora lično vlasnik, redom, sa komandama: [owner/sta-mora-vlasnik.md](owner/sta-mora-vlasnik.md).
+
 Ko: VLASNIK je vlasnik (Cloudflare, Google, Telegram, NAS, TOTP, sve tajne). TIM su Claude sesije (repo, slika, provere). Tajne, tokeni, ključevi i stvarne vrednosti ne ulaze u repo ni u čet. Uglaste zagrade u drugim dokumentima su mesta za vrednosti.
 
 Stanje svake stavke je jedno od: GOTOVO (spojeno u `master`, sa brojem PR-a), U TOKU (postoji, ali nije u `master`), NE POSTOJI (nije napisano ni podešeno), ČEKA VLASNIKA (radi samo vlasnik ili čeka njegov odgovor). "Nepotvrđeno" znači da repo ne može da dokaže tvrdnju, pa se proverava na prvom pokretanju.
@@ -14,35 +21,37 @@ Stanje svake stavke je jedno od: GOTOVO (spojeno u `master`, sa brojem PR-a), U 
 | --- | --- | --- |
 | `Dockerfile` i `docker-compose.yml` za produkciju (`infra/production/`) | TIM | GOTOVO, PR #83. Slika nikad nije građena ni pokrenuta. |
 | Gradnja slike `admin-panel:<sha>` iz `git archive <ref>` stabla, nikad iz radnog foldera i nikad preko `infra/staging/deploy.sh` | TIM | NE POSTOJI, nije građena. |
-| Odluka gde se gradi (na NAS-u, ili na računaru pa `docker save` i `docker load`) | VLASNIK | ČEKA VLASNIKA, otvorena odluka 2 u planu. |
+| Odluka gde se gradi (na NAS-u, ili na računaru pa `docker save` i `docker load`) | VLASNIK | ČEKA VLASNIKA, otvorena odluka 2 u planu (nije menjana ovim PR-om). |
 | Folder `/volume1/docker/admin-prod`, `prod.env` i `app.env` (mod 600, vrednosti generisane na serveru), NTP u DSM-u, podmreža `172.30.98.0/24` slobodna | VLASNIK | ČEKA VLASNIKA. |
 | Migracije: 21 fajl (`0001_init` do `0021_alert_state`), pokreće ih `admin-api` sam pri startu pod advisory lock-om, nema down migracija | TIM | GOTOVO u kodu. |
 | Backup baze i ključeva pre svakog izdanja koje ima novi migracioni fajl, pa tek onda promena `IMAGE_TAG` | TIM | GOTOVO kao postupak (`infra/production/README.md`), zavisi od backupa u odeljku 7. |
 | `monitor.sh`, `notify.sh`, `release.sh` iz plana (R2) | TIM | NE POSTOJI. Upozorenja dolaze iz same aplikacije (odeljak 6), izdanja se rade ručno po planu, sekcija 10. |
 | Beleška izdanja u `releases.log` (datum, sha, ko) | TIM | NE POSTOJI, vodi se ručno. |
 
-## 2. Cloudflare: tunel, Access, WAF
+## 2. Cloudflare: tunel i WAF (bez Access-a)
 
 | Stavka | Ko | Stanje |
 | --- | --- | --- |
-| Tunel `admin-prod`, `TUNNEL_TOKEN` samo u `prod.env`. Pravila: `^/v1/` ka `http://admin-api:4100`, sve ostalo ka `http://admin-web:3100`. Na ruteru nijedan otvoren port | VLASNIK | ČEKA VLASNIKA. Nepotvrđeno: da polje putanje prima regularni izraz i nazivi menija. |
-| Cloudflare Access ispred `admin.ald1n.com` za sve osim `/v1/*`, Allow samo za mejl vlasnika. Mora raditi pre prvog operatera | VLASNIK | ČEKA VLASNIKA. Nepotvrđeno: oblik pravila (dve aplikacije ili Bypass za `^/v1/`). |
-| Provera tunela posle podešavanja: `/v1/keys` vraća `503 no_key_set` pre prvog ključa, `/admin/v1/dashboard` vraća 404 sa Next-a, `/` preusmerava na Access | TIM | NE POSTOJI, čeka tunel. |
-| Host zaglavlje i CSRF: admin-web poredi `Origin` sa `Host` zaglavljem (`rejectCsrf` u `apps/admin-web/lib/bff.ts`). Iza tunela `Host` mora ostati `admin.ald1n.com`. Ako tunel ili Access ga prepišu, svaki POST iz pregledača vraća `403 csrf_rejected` | TIM | Nepotvrđeno do probe iza pravog tunela. Proba: probni alarm iz konzole (odeljak 6). |
-| Adresa operatera u auditu: `operator.login` mora da pokaže javnu adresu vlasnika, ne `172.30.98.x`. Zavisi od toga da Cloudflare dopiše adresu u `X-Forwarded-For` | TIM | Nepotvrđeno do probe (plan, sekcija 12, stavka 12). |
+| Drugi tunel `admin-prod` na istom NAS-u (odluka 8, odvojen od tunela za POS), `TUNNEL_TOKEN` samo u `prod.env`. Pravila: `^/v1/` ka `http://admin-api:4100`, sve ostalo ka `http://admin-web:3100`. Na ruteru nijedan otvoren port | VLASNIK | ČEKA VLASNIKA. Nepotvrđeno: da polje putanje prima regularni izraz i nazivi menija. |
+| Cloudflare Access ispred `admin.ald1n.com` | VLASNIK | ODLUČENO 2026-12-23: NE. Nema Access aplikacije ni Bypass pravila. Putanje `/v1/*` stižu do API-ja kroz tunel po pravilu `^/v1/`, a operaterski web (prijava i BFF `/api/*`) je dostupan sa interneta preko iste adrese. Zaštita je prijava i TOTP plus ograničenja ispod. `/admin/v1/*` tunel ne šalje na API (završava na Next-u, 404); do tih ruta stiže samo admin-web preko interne mreže. |
+| Provera tunela posle podešavanja: `/v1/keys` vraća `503 no_key_set` pre prvog ključa, `/admin/v1/dashboard` vraća 404 sa Next-a, `/` vraća stranicu za prijavu admin-weba (200 ili preusmerenje na `/login`, ne na Cloudflare) | TIM | NE POSTOJI, čeka tunel. |
+| Host zaglavlje i CSRF: admin-web poredi `Origin` sa `Host` zaglavljem (`rejectCsrf` u `apps/admin-web/lib/bff.ts`). Iza tunela `Host` mora ostati `admin.ald1n.com`. Ako ga tunel prepiše, svaki POST iz pregledača vraća `403 csrf_rejected` | TIM | Nepotvrđeno do probe iza pravog tunela. Proba: probni alarm iz konzole (odeljak 6). |
+| Adresa operatera u auditu: audit red `key.rotate` (prva rotacija, vlasnik) mora da pokaže javnu adresu vlasnika, ne `172.30.98.x`. Zavisi od toga da Cloudflare dopiše adresu u `X-Forwarded-For`. Prijava se ne upisuje u audit (nema akcije `operator.login` u kodu), pa se ne proverava njome | TIM | Nepotvrđeno do probe (plan, sekcija 12, stavka 12). |
 | WAF pravilo ispred `/v1/`: ograničenje za putanje koje počinju sa `/v1/` iznad 600 zahteva u minuti po adresi. Aplikacija ima isti prag po adresi kao rezervu (README, "Ograničenja `/v1` ruta") | VLASNIK | NE POSTOJI. Pravilo nije u dokumentima, vrednost 600 je dogovor, nije proverena u Cloudflare-u. |
-| WAF pravilo za prijavu `/api/auth/login`, oko 20 u minuti po adresi (plan, sekcija 2, korak 7) | VLASNIK | NE POSTOJI. Preporuka. Aplikacija već ograničava prijavu po adresi i po mejlu. |
+| WAF pravilo za prijavu `/api/auth/login`, oko 20 u minuti po adresi (plan, sekcija 2, korak 7) | VLASNIK | NE POSTOJI. Bez Access-a ovo je jedina grana ispred aplikacije, pa je preporuka jača. Aplikacija već ograničava prijavu po adresi i po mejlu. |
 | Ograničenja prijave u aplikaciji | TIM | GOTOVO. Nepotvrđeno iza tunela: dve pogrešne lozinke sa druge adrese moraju pasti u drugu korpu (plan, stavka 12). |
+| Šta stvarno štiti prijavu admina bez Access-a (pročitano u `apps/admin-api` i `apps/admin-web`, nije pokretano): prijava traži lozinku (scrypt) i TOTP; jedna poruka greške za pogrešan mejl, lozinku ili kod (`sessions.service.ts:32-36`, `:56-60`); TOTP kod se ne može upotrebiti dvaput (`consumeTotpStep`, `:168`); najviše 5 pokušaja u minuti po adresi i 10 u 15 minuta po mejlu (`login-throttle.ts:18-21`, IPv6 po `/64`); sesija ističe posle 12 sati mirovanja i 24 sata ukupno (`sessions.service.ts:11-13`); kolačić `ap_session` je `HttpOnly`, `SameSite=Strict` i `Secure` (`apps/admin-web/lib/bff.ts:79`); CSRF provera `Origin` naspram `Host`; rotacija i opoziv ključa, servisni tokeni, operateri, fakture i uplate traže sveži TOTP kod (`@RequireFreshTotp`), a rotacija ključa i dozvolu `key.rotate` (`keys.controller.ts:15-30`) | TIM | GOTOVO u kodu. |
+| Praznine koje kod ima (prijavljeno, nije menjano): (1) prijava se ne upisuje u audit, nema akcije `operator.login`, pa nema traga ko se kad prijavio ni sa koje adrese; (2) brojači ograničenja su u memoriji jednog procesa i nestaju pri restartu; (3) nema trajnog zaključavanja naloga ni alarma na pogrešne prijave; (4) korpa po mejlu broji i tuđe pokušaje, pa neko ko zna mejl vlasnika može da mu blokira prijavu na 15 minuta sa 10 pogrešnih pokušaja (nedostupnost, ne proboj). Popravka (1) menja broj audit redova u oko 15 postojećih e2e specifikacija, pa ide kao poseban PR uz CI | TIM | NE POSTOJI. Preporuka je da (1) uđe pre prvog operatera. |
 | HSTS: počinje na `max-age` 3600, posle sedam mirnih dana 31536000, bez `includeSubDomains` i bez `preload` | VLASNIK | ČEKA VLASNIKA, posle puštanja. |
-| `pos.ald1n.com` za POS admin-web | VLASNIK | ČEKA VLASNIKA. Taj hostname služi POS, ne Centralni admin. Gde radi produkcioni POS cloud-api je otvorena odluka 8 u planu. |
+| `pos.ald1n.com` za POS admin-web | VLASNIK | ČEKA VLASNIKA. Taj hostname služi POS, ne Centralni admin. Odluka 8 je doneta 2026-12-23 ("Isti NAS, drugi tunel"): produkcioni POS cloud-api je na istom NAS-u, iza svog tunela, a admin ima drugi. Tunel za POS postavlja tim koji diže POS stek. |
 
 ## 3. Operater i TOTP
 
 | Stavka | Ko | Stanje |
 | --- | --- | --- |
-| Prvi operater: `bootstrap-owner.js` u kontejneru, lozinka od 12 ili više znakova na TTY-u, `otpauth://` odmah u Google Authenticator (prikazuje se jednom). Tek posle Access-a | VLASNIK | ČEKA VLASNIKA. |
+| Prvi operater: `bootstrap-owner.js` u kontejneru, lozinka od 12 ili više znakova na TTY-u, `otpauth://` odmah u Google Authenticator (prikazuje se jednom). Tek posle provere tunela iz odeljka 2 (Access ne postoji, prijava je jedina zaštita) | VLASNIK | ČEKA VLASNIKA. |
 | Drugi uređaj ili drugi vlasnik-operater pre odlaska sa stranice. Put oporavka TOTP-a ne postoji | VLASNIK | ČEKA VLASNIKA, otvorena odluka 5. |
-| Provera adrese u auditu posle prve prijave | TIM | Vidi odeljak 2. |
+| Provera adrese u auditu posle prve rotacije ključa (prijava se ne upisuje u audit) | TIM | Vidi odeljak 2. |
 
 ## 4. Ključevi potpisivanja
 
@@ -53,7 +62,7 @@ Stanje svake stavke je jedno od: GOTOVO (spojeno u `master`, sa brojem PR-a), U 
 | Opoziv ključa: posle rotacije, samo kroz API (UI nema dugme), sa drugim svežim kodom. Instalacije sa licencom starog ključa padaju dok worker ne izda novu | VLASNIK | GOTOVO u kodu. Uvežbavanje samo uz prisutnog vlasnika. |
 | Backup odmah posle prvog ključa i posle svake rotacije, pa `restore-test-keys.sh` sa novim aktivnim `key_id` | TIM | Vidi odeljak 7. Do prvog backupa privatni ključ postoji samo na NAS-u. |
 | Gubitak ključa: vraća se `<key_id>.pem` iz šifrovane kopije ključeva, zamena se nikad ne generiše. Bez `.pem` aktivnog ključa nema novih licenci, a nova rotacija ne pomaže | VLASNIK | Postupak GOTOVO u README backupa. Potpuno nov koren poverenja NE POSTOJI, odlučuje samo vlasnik. |
-| Pin korena u POS gateway i hotel hub: goli oblik `{issued_at, keys}` iz `GET /v1/keys`, nikad potpisana omotnica, uz adresu `https://admin.ald1n.com` | TIM gradi, VLASNIK odobrava | NE POSTOJI. Nepotvrđeno u ovom repou: POS gateway prima omotnicu (`CENTRAL_ADMIN_ROOT_KEYSET`) i šeta lanac sa `?since=`. |
+| Pin korena u POS gateway i hotel hub: goli oblik `{issued_at, keys}` iz `GET /v1/keys` (polja `payload.issued_at` i `payload.keys`), uz adresu `https://admin.ald1n.com` | TIM gradi, VLASNIK odobrava | NE POSTOJI (pin nije napravljen). Provereno u kodu 2026-12-23: POS gateway `parseRootKeySet` prima i goli oblik i potpisanu omotnicu (`apps/site-gateway/src/licensing/licence-manager.ts:116-143`), ali omotnicu samo dok je skup potpisan ključem koji je u njemu otvoren; posle prve rotacije najnoviji skup potpisuje stari ključ sa `active_until`, pa ga `acceptKeySet` odbija (`@platform/licensing` `keyset.ts:115-116`, pročitano, ne pokrenuto). Zato za POS uvek goli oblik. Ono što gateway PRIMA od centra (`keySet` pri aktivaciji, `keySets` iz `?since=`) mora biti potpisana omotnica, goli oblik se odbija (`keyset.ts:105`). Hotel hub i hotel API primaju i omotnicu posle rotacije. Gateway šeta lanac sa `?since=` (`licence-manager.ts:528-556`), hub isto (`apps/hotel-hub/src/licensing/central-admin.client.ts:290-301`). |
 
 ## 5. Okruženje (imena promenljivih, bez vrednosti)
 
@@ -135,7 +144,7 @@ Dve šifrovane kopije (age), svaka za svog primaoca: baza i `keys` volume. Vidi 
 
 | Stavka | Ko | Stanje |
 | --- | --- | --- |
-| Krug: aktivacija, `GET /v1/license`, heartbeat, suspenzija sa tenantom Test KDS (POS gasi KDS rute), reaktivacija, istek van grace perioda i zaključavanje. Poredi se sa [license-state-matrix.md](license-state-matrix.md) | VLASNIK uz TIM | ČEKA VLASNIKA. Test KDS tenant se u ovom repou pominje samo u planu faze 2, nije potvrđen. |
+| Krug: aktivacija, `GET /v1/license`, heartbeat, suspenzija sa tenantom Test KDS (POS gasi KDS rute), reaktivacija, istek van grace perioda i zaključavanje. Poredi se sa [license-state-matrix.md](license-state-matrix.md) | VLASNIK uz TIM | ČEKA VLASNIKA. Test KDS tenant se u ovom repou pominje samo u planu faze 2, a u POS repou se ne pojavljuje (pretraga "Test KDS" bez pogodaka), pa nije potvrđen. |
 | Isti koraci jednom na produkciji sa test klijentom (`TEST go-live`), jer klijent se ne može obrisati | TIM | NE POSTOJI. |
 | Zaključavanje po ugovoru: proizvod `pos` ima `expiry_mode` `hard_lock`. Istekla licenca van grace perioda ne daje module. Svežina licence: `GET /v1/license` ponovo potpisuje licencu stariju od sat vremena sa istim rokom | TIM | GOTOVO, PR #90 i #91. Nepotvrđeno: kako POS prikazuje zaključavanje, to je u POS repou. |
 
@@ -160,7 +169,7 @@ Prva faktura ne mora da bude pre prvog restorana. Koraci 6 i 7 u [go-live.md](go
 | Stavka | Ko | Stanje |
 | --- | --- | --- |
 | Proizvod `pos` na stranici Proizvodi: `hard_lock`, isporuka `hosted` i `on_prem`, podrazumevani zakup i grace | VLASNIK | ČEKA VLASNIKA. |
-| Dva servisna tokena na stranici proizvoda: `hosted_service` i `product_publisher`, svaki sa svežim TOTP kodom. Token se prikazuje jednom i ide samo u okruženje POS servera. Opoziv: `DELETE /admin/v1/products/:productId/service-tokens/:tokenId` | VLASNIK | ČEKA VLASNIKA. Imena promenljivih u produkcionom POS okruženju su nepotvrđena (na stagingu `CENTRAL_ADMIN_SERVICE_TOKEN` i `CENTRAL_ADMIN_PUBLISHER_TOKEN`). |
+| Dva servisna tokena na stranici proizvoda: `hosted_service` i `product_publisher`, svaki sa svežim TOTP kodom. Token se prikazuje jednom i ide samo u okruženje POS servera. Opoziv: `DELETE /admin/v1/products/:productId/service-tokens/:tokenId` | VLASNIK | ČEKA VLASNIKA. Imena promenljivih potvrđena u POS kodu (isti kod na stagingu i produkciji): `hosted_service` token ide u `CENTRAL_ADMIN_SERVICE_TOKEN` uz `CENTRAL_ADMIN_URL` (`apps/cloud-api/src/modules/parent-link/parent-link.config.ts:4-5`), `product_publisher` token se daje samo skripti `publish:manifest` kao `CENTRAL_ADMIN_PUBLISHER_TOKEN` (`apps/cloud-api/src/scripts/publish-manifest.ts:8,32`) i ne stoji trajno u okruženju servera. Hotel: `HOTEL_PUBLISHER_TOKEN` (`scripts/publish-manifest.mjs`), hub `HUB_CENTRAL_ADMIN_TOKEN` (`apps/hotel-hub/src/licensing/central-admin.client.ts:170`). Produkcioni POS cloud-api odbija `CENTRAL_ADMIN_ALLOW_INSECURE=1` (`parent-link.config.ts:25-33`), adresa mora biti https. |
 | POS objavljuje manifest sa `product_publisher` tokenom (verzija mora da raste). Plan sa modulima i limitima | TIM (proizvod), VLASNIK (plan) | ČEKA VLASNIKA. |
 | Pravi klijent, pretplata, "Nova instalacija", aktivacioni kod se prikazuje jednom i predaje se lično | VLASNIK | ČEKA VLASNIKA. |
 | Pozivnica za vlasnika restorana (`owner-invite`): važi 72 sata, prikazuje se na stranici pretplate, ne šalje se mejlom jer je `MAIL_PROVIDER=noop`. POS je preuzima kroz `hosted_service` token | VLASNIK | GOTOVO u kodu, ČEKA VLASNIKA za prvu pozivnicu. |
@@ -182,7 +191,7 @@ Ekran po ekran za ove korake (klijent, pretplata, aktivacioni kod, produženje, 
 ## Bez čega prvi restoran ne sme
 
 1. Slika izgrađena iz `git archive` stabla i prvi uspešan start na NAS-u (TIM, uz odluku vlasnika gde se gradi).
-2. Tunel sa pravilom `^/v1/` i Cloudflare Access ispred ostalog, proveren sa tri `curl` provere (VLASNIK, TIM).
+2. Tunel sa pravilom `^/v1/` (bez Cloudflare Access-a, odluka vlasnika), proveren sa tri `curl` provere (VLASNIK, TIM).
 3. Prvi operater sa TOTP-om u Google Authenticator-u i drugi uređaj ili drugi vlasnik-operater (VLASNIK).
 4. Prvi potpisni ključ koji rotira vlasnik sa TOTP-om (VLASNIK).
 5. Prvi `BACKUP OK`, oba restore testa i vreme oporavka. Vlasnik mora da napravi dva age para i podesi `rclone` (VLASNIK, TIM).
@@ -211,4 +220,4 @@ Polje `reason` (`cancelled` ili `never_subscribed`) uz nepromenjen `status` u od
 
 ## Šta ova lista nije mogla da potvrdi
 
-Sve što zavisi od Cloudflare-a (nazivi menija, regularni izraz u putanji tunela, oblik Access pravila, `Host` zaglavlje, `X-Forwarded-For`, WAF pragovi), rad skripti na DSM-u (`age`, `rclone`, `sudo`, imena kontejnera), stvarna isporuka Telegram poruka kroz Pi-hole, ponašanje POS gateway-a i hotel hub-a (omotnica skupa, `?since=`, imena promenljivih tokena, prikaz zaključavanja) i postojanje tenanta Test KDS. PR #84, #92 i #96 su spojeni u `master` (proveri `git log origin/master`).
+Sve što zavisi od Cloudflare-a (nazivi menija, regularni izraz u putanji tunela, `Host` zaglavlje, `X-Forwarded-For`, WAF pragovi), rad skripti na DSM-u (`age`, `rclone`, `sudo`, imena kontejnera), stvarna isporuka Telegram poruka kroz Pi-hole, prikaz zaključavanja na kasi i postojanje tenanta Test KDS (reč "Test KDS" se ne pojavljuje u POS repou). Omotnica skupa, `?since=` i imena promenljivih tokena su sada pročitana u kodu POS-a i hotela (vidi red "Pin korena" u odeljku 4 i odeljak 10), ali nisu pokrenuta: čitani su `master` POS repoa i `origin/master` hotel repoa, a paket `@platform/licensing` je pročitan iz Platform Kit `master`-a, dok gateway pinuje 0.3.0 (razlika nije proverena). PR #84, #92 i #96 su spojeni u `master` (proveri `git log origin/master`).

@@ -69,8 +69,8 @@ After rotating, with a second fresh TOTP code (wait for the next 30-second code)
 - A `subscription.changed` outbox event is queued for every subscription with an active installation that has a licence signed by
   that key. The worker re-issues those licences with the current key. Watch the outbox drain.
 - The old `.pem` stays on disk as evidence. Remove it by hand only after the incident is closed and a backup without it is accepted.
-- Whether an installation pinned to a root set that lists the revoked key can still walk the chain: **unverified** (the verifier is
-  in `@platform/licensing`, which is not in this repo).
+- Whether an installation pinned to a root set that lists the revoked key can still walk the chain: yes by the `acceptKeySet` rules
+  (each set must be signed by a key that is open-ended in the previously accepted set; Platform Kit `keyset.ts:114-126`), read not run.
 
 ## 4. Licences and signed license checks
 
@@ -92,10 +92,12 @@ After rotating, with a second fresh TOTP code (wait for the next 30-second code)
 - Responses are cached for 5 minutes (`max-age=300`); `GET /v1/keys` is limited to 60 requests per minute per address.
 - Outbound HTTPS to `admin.ald1n.com:443` must work, or the chain walk fails.
 - New installs and any re-pin: pin the **bare form** `{issued_at, keys}` taken from the current set, never the envelope.
-  Hotel builds from before 19 Dec 2026 and the POS gateway (`CENTRAL_ADMIN_ROOT_KEYSET`) need it; whether the POS gateway is fixed
-  is **unverified**. Steps: [production-deploy-plan.md](../production-deploy-plan.md) section 8, "Pinning a gateway after a rotation".
+  Hotel builds from before 19 Dec 2026 and the POS gateway (`CENTRAL_ADMIN_ROOT_KEYSET`) need it. The POS gateway is NOT fixed (read on
+  2026-12-23): `parseRootKeySet` accepts an envelope, but verifies it against its own keys, and after a rotation the newest set is signed by
+  the key that the same set retires, so it is refused (`apps/site-gateway/src/licensing/licence-manager.ts:132-138`). Steps: [production-deploy-plan.md](../production-deploy-plan.md) section 8, "Pinning a gateway after a rotation".
 - No re-pin is needed after a routine rotation: gateways walk the chain from their pinned set.
-- The hotel/POS gateway code that walks the chain is not in this repo: **unverified** that each one does it.
+- The hotel/POS client code that walks the chain is not in this repo, but it was read on 2026-12-23 and both walk `?since=` (POS gateway
+  `licence-manager.ts:528-556`, hotel hub `central-admin.client.ts:290-301`); not run.
 
 ## 6. Verify after rotating
 

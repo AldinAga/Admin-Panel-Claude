@@ -32,21 +32,21 @@ Gotovo kad: `admin-api` je `healthy`, a `select count(*) from schema_migrations`
 
 Provera: poslednja migracija u tabeli je `0021_alert_state`. Povratak: nema down migracija, vraća se dump (plan, sekcija 10).
 
-### 3. Tunel i Cloudflare Access (bez portova na ruteru)
+### 3. Tunel (bez Cloudflare Access-a, bez portova na ruteru)
 
-Vlasnik. Tunel `admin-prod` tipa Cloudflared, `admin.ald1n.com`: putanja `^/v1/` na `http://admin-api:4100`, ostalo na `http://admin-web:3100`. Cloudflare Access ispred svega osim `/v1/*`, sa Allow samo za mejl vlasnika. Na ruteru se ne otvara nijedan port. `TUNNEL_TOKEN` se upisuje samo u `prod.env` na NAS-u.
+Vlasnik. Drugi tunel na istom NAS-u, `admin-prod` tipa Cloudflared (odluka 8: "Isti NAS, drugi tunel"), `admin.ald1n.com`: putanja `^/v1/` na `http://admin-api:4100`, ostalo na `http://admin-web:3100`. Cloudflare Access ne postoji (odluka vlasnika 2026-12-23: "Ne, samo prijava sa TOTP kodom"), pa nema ni Bypass pravila: `/v1/*` stiže do API-ja kroz tunel, a operaterski web je javan i štite ga prijava, TOTP i ograničenja u aplikaciji ([go-live-checklist.md](../go-live-checklist.md), odeljak 2). Na ruteru se ne otvara nijedan port. `TUNNEL_TOKEN` se upisuje samo u `prod.env` na NAS-u.
 
 Gotovo kad: tri provere ispod daju očekivano, a na ruteru nema prosleđenih portova.
 
-Provera: `curl -si https://admin.ald1n.com/v1/keys` vraća `503 no_key_set` (pre prvog ključa), `/admin/v1/dashboard` vraća 404 sa Next-a, `/` preusmerava na prijavu Cloudflare Access. Provera: nepotvrđeno za nazive menija u Cloudflare-u i za oblik Access pravila (dve aplikacije ili Bypass za `^/v1/`). Izvršava se u probi. Detalji: [go-live.md, korak 1](../go-live.md#step-1-deploy-stack-tunnel-and-access).
+Provera: `curl -si https://admin.ald1n.com/v1/keys` vraća `503 no_key_set` (pre prvog ključa), `/admin/v1/dashboard` vraća 404 sa Next-a, `/` vraća stranicu admin-weba (nikad Cloudflare Access). Provera: nepotvrđeno za nazive menija u Cloudflare-u i da polje putanje prima `^/v1/`. Izvršava se u probi. Detalji: [go-live.md, korak 1](../go-live.md#step-1-deploy-stack-and-tunnel).
 
 ### 4. Prvi operater sa TOTP-om
 
-Vlasnik, tek posle koraka 3 (Access mora da radi pre prvog operatera). Komanda `bootstrap-owner.js` u kontejneru, lozinka od 12 ili više znakova se unosi na TTY-u. `otpauth://` URI ide odmah u Google Authenticator, prikazuje se jednom.
+Vlasnik, tek posle koraka 3. Bez Access-a je prijava jedina zaštita, pa lozinka ima 12 ili više znakova. Komanda `bootstrap-owner.js` u kontejneru, lozinka se unosi na TTY-u. `otpauth://` URI ide odmah u Google Authenticator, prikazuje se jednom.
 
-Gotovo kad: prijava radi (Access, lozinka, šestocifreni kod), a drugi uređaj ili drugi vlasnik-operater postoji, jer put oporavka TOTP-a ne postoji (otvorena odluka 5).
+Gotovo kad: prijava radi (lozinka, šestocifreni kod), a drugi uređaj ili drugi vlasnik-operater postoji, jer put oporavka TOTP-a ne postoji (otvorena odluka 5).
 
-Provera: audit `operator.login` pokazuje javnu adresu vlasnika, ne `172.30.98.x`. Ako pokazuje adresu kontejnera, stati i popraviti lanac adrese (plan, sekcija 4).
+Provera: prijava se ne upisuje u audit (u kodu nema akcije `operator.login`). Adresa klijenta se proverava u koraku 5: audit `key.rotate` mora da pokaže javnu adresu vlasnika, ne `172.30.98.x`. Ako pokazuje adresu kontejnera, stati i popraviti lanac adrese (plan, sekcija 4).
 
 ### 5. Prvi potpisni ključ
 
@@ -54,7 +54,7 @@ Vlasnik sa TOTP-om, Claude posmatra. Ključ rotira samo vlasnik, postupak je u [
 
 Gotovo kad: `GET /v1/keys` vraća 200, jedan skup, jedan ključ sa `active_until: null`.
 
-Provera: `curl -s https://admin.ald1n.com/v1/keys`, a na kontrolnoj tabli `keys.activeKeyId` jednak `newKeyId`.
+Provera: `curl -s https://admin.ald1n.com/v1/keys`, a na kontrolnoj tabli `keys.activeKeyId` jednak `newKeyId`. Na stranici audita red `key.rotate` ima `ip` sa javnom adresom vlasnika.
 
 ### 6. Backup na Google Drive i probni restore
 
@@ -70,7 +70,7 @@ Vlasnik (tokeni, plan), proizvod (objavljuje manifest). Proizvod `pos`, dva serv
 
 Gotovo kad: stranica proizvoda pokazuje module i limite (nestaje "Manifest još nije objavljen"), plan postoji.
 
-Provera: stranica proizvoda, "Servisni tokeni". Provera: nepotvrđeno za imena promenljivih u produkcionom POS okruženju. Na stagingu su `CENTRAL_ADMIN_SERVICE_TOKEN` i `CENTRAL_ADMIN_PUBLISHER_TOKEN`.
+Provera: stranica proizvoda, "Servisni tokeni". Imena promenljivih su pročitana u POS kodu (isti kod za staging i produkciju): `CENTRAL_ADMIN_SERVICE_TOKEN` uz `CENTRAL_ADMIN_URL` u okruženju cloud-api (`apps/cloud-api/src/modules/parent-link/parent-link.config.ts:4-5`), a `CENTRAL_ADMIN_PUBLISHER_TOKEN` samo za izvršavanje skripte `publish:manifest` (`apps/cloud-api/src/scripts/publish-manifest.ts:8`). Hotel: `HOTEL_PUBLISHER_TOKEN` (`scripts/publish-manifest.mjs`), hub `HUB_CENTRAL_ADMIN_TOKEN`.
 
 ### 8. Telegram test alarma (OBAVEZNO pre produkcije)
 
@@ -104,7 +104,7 @@ Claude gradi, vlasnik odobrava. Pinuje se goli oblik `{issued_at, keys}` iz teku
 
 Gotovo kad: gateway se diže, status licence nije `no_trusted_keys`.
 
-Provera: [go-live.md, korak 4](../go-live.md#step-4-pin-the-root-key-set). Provera: nepotvrđeno u ovom repou da POS gateway prihvata omotnicu (`CENTRAL_ADMIN_ROOT_KEYSET`) i da šeta lanac sa `?since=`.
+Provera: [go-live.md, korak 4](../go-live.md#step-4-pin-the-root-key-set). Pročitano u POS kodu 2026-12-23 (nije pokrenuto): gateway šeta lanac sa `?since=` (`apps/site-gateway/src/licensing/licence-manager.ts:528-556`), a `CENTRAL_ADMIN_ROOT_KEYSET` prima i goli oblik i omotnicu (`:116-143`), s tim da omotnicu posle rotacije odbija. Zato goli oblik, kako je gore.
 
 ### 11. Prvi restoran na pos.ald1n.com
 
@@ -112,7 +112,7 @@ Vlasnik. Test klijent je već prošao, sad pravi klijent: "Novi klijent", pretpl
 
 Gotovo kad: instalacija je `active`, a restoran radi na `pos.ald1n.com` sa licencom koju je potpisao produkcioni ključ.
 
-Provera: stranica instalacije, `POST /v1/licenses/check` sa tokenom `hosted_service` i svežim `nonce`. Provera: nepotvrđeno gde je produkcioni POS cloud-api (na ovom NAS-u, drugde ili na LAN-u) i kako se `pos.ald1n.com` objavljuje. To je otvorena odluka 8 u planu.
+Provera: stranica instalacije, `POST /v1/licenses/check` sa tokenom `hosted_service` i svežim `nonce`. Mesto produkcionog POS cloud-api-ja je odlučeno 2026-12-23 (odluka 8, "Isti NAS, drugi tunel"): isti NAS, svoj tunel za `pos.ald1n.com`. Provera: nepotvrđeno kako se `pos.ald1n.com` objavljuje, to postavlja tim koji diže POS stek.
 
 ### 12. Završna lista i prvi dani
 
@@ -134,11 +134,10 @@ Gotovo kad: svaka stavka je datirana, a `BACKUP OK` postoji posle poslednje rota
 ## Spisak "provera: nepotvrđeno"
 
 - Produkciona slika i mesto gradnje (korak 1).
-- Nazivi menija u Cloudflare-u, `^/v1/` u polju putanje tunela i oblik Access pravila (korak 3).
+- Nazivi menija u Cloudflare-u i `^/v1/` u polju putanje tunela (korak 3).
 - Imena produkcionih kontejnera za backup i rad skripti na DSM-u (korak 6).
-- Imena promenljivih servisnih tokena u produkcionom POS okruženju (korak 7).
 - Stvarna isporuka Telegram poruka i da Pi-hole propušta `api.telegram.org` i `*.argotunnel.com` (korak 8).
 - Prikaz hard lock-a u POS-u (korak 9).
-- POS gateway: omotnica skupa i šetnja lanca sa `?since=` (korak 10).
-- Mesto produkcionog POS cloud-api-ja i objavljivanje `pos.ald1n.com` (korak 11).
+- POS gateway: omotnica skupa i šetnja lanca sa `?since=` su pročitani u kodu, ali nisu pokrenuti (korak 10).
+- Objavljivanje `pos.ald1n.com` (korak 11).
 - Da Cloudflare dopisuje adresu posetioca u `X-Forwarded-For` (proverava se u koraku 4).

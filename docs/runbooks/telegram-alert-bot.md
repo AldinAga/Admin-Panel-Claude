@@ -117,7 +117,7 @@ Ako je prvi token bio pogrešan, upozorenja se i dalje pokušavaju (najređe na 
 
 ## 7. Šta je nepotvrđeno
 
-Stvarna isporuka na Telegram nikad nije probana iz ovog repoa; ovaj korak je prva živa proba. Isto važi za poziv iz konzole: provera `X-Admin-Web` i `Origin` je pročitana u kodu, ali poziv kroz pravi pregledač i Cloudflare Access nije proban.
+Stvarna isporuka na Telegram nikad nije probana iz ovog repoa; ovaj korak je prva živa proba. Isto važi za poziv iz konzole: provera `X-Admin-Web` i `Origin` je pročitana u kodu, ali poziv kroz pravi pregledač i kroz Cloudflare tunel nije proban (Access ne postoji).
 
 ## 8. Rotacija tokena
 

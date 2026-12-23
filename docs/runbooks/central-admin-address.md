@@ -10,7 +10,7 @@ Oznaka "provera: nepotvrđeno" znači da se tvrdnja ne može potvrditi iz ovog r
 
 Adresa se ne upisuje ni u jednu aplikaciju u ovom repou. Pretraga nije našla promenljivu za javnu adresu, `CORS` podešavanje, `issuer` ni `audience` u kodu `admin-api`, `admin-web` i `admin-worker`.
 
-- Javno ime `admin.ald1n.com` postoji na tri mesta van koda: Cloudflare Tunnel (public hostname), Cloudflare Access (aplikacija) i DNS (CNAME koji pravi tunel).
+- Javno ime `admin.ald1n.com` postoji na dva mesta van koda: Cloudflare Tunnel (public hostname) i DNS (CNAME koji pravi tunel). Cloudflare Access ne postoji (odluka vlasnika 2026-12-23).
 - Licenca ne nosi adresu. Polja licence koja ovaj repo kopira u potpis su `type`, `client_id`, `product`, `installation_id`, `subscription_status`, `modules`, `limits`, `expiry_mode`, `claims` (`apps/admin-api/src/licenses/license-issuer.ts:24`), uz datume. Adrese nema.
 - Adresu moraju da znaju klijenti: POS gateway, hotelski hub i hotelski API. Njihov kod nije u ovom repou. Ta mesta su navedena kao "spoljno".
 
@@ -45,7 +45,7 @@ Posle promene adrese treba ih pročitati i ispraviti, ali ne utiču na rad siste
 |---|---|---|---|
 | 15 | `docs/go-live.md:7-8`, `:59-61`, `:87-89`, `:105`, `:120-123`, `:139-142`, `:191`, `:200`, `:254` | Odluke o hostnameu, pravila tunela, probe `curl` i primeri aktivacije sa `https://admin.ald1n.com`. | Da (tekst, primeri naredbi). |
 | 16 | `docs/go-live.md:151`, `:261` | Produkcioni build POS-a i hotela mora da nosi `https://admin.ald1n.com`. Hub: `HUB_CENTRAL_ADMIN_URL=https://admin.ald1n.com`. | Da (tekst). Stvarna promena je u hub-u (tačka 3.2). |
-| 17 | `docs/production-deploy-plan.md:1`, `:20`, `:88-124`, `:139`, `:295`, `:325`, `:332-334`, `:376-378`, `:422-423`, `:506`, `:526` | Plan produkcije: tunel, Access, tabela staging naspram produkcije (`:139`), potrebe gatewaya (`:325`), probe. | Da (tekst). |
+| 17 | `docs/production-deploy-plan.md:1`, `:20`, `:88-124`, `:139`, `:295`, `:325`, `:332-334`, `:376-378`, `:422-423`, `:506`, `:526` | Plan produkcije: tunel (Access je izbačen odlukom vlasnika), tabela staging naspram produkcije (`:139`), potrebe gatewaya (`:325`), probe. | Da (tekst). |
 | 18 | `docs/runbooks/go-live-central-admin.md:35`, `:39`, `:55`, `:99` | Isti koraci u obliku liste za vlasnika. | Da (tekst). |
 | 19 | `docs/runbooks/key-rotation.md:45`, `:93`, `:102` | Primeri `curl` ka `https://admin.ald1n.com`. Red 93: klijenti moraju moći da izađu na `admin.ald1n.com:443`, inače hodanje po lancu ključeva ne uspeva. | Da (tekst). Važno: stara adresa mora da radi dok svi klijenti ne pređu (tačka 4.3). |
 | 20 | `docs/runbooks/hotel-license-renewal.md:43`, `:47`, `:70`, `:91` | Hotel na stagingu: `http://192.168.1.199:4100` i `:3100`; `HUB_CENTRAL_ADMIN_URL`, `HUB_CENTRAL_ADMIN_TOKEN` hub-a. | Da, ako se menja staging. |
@@ -69,7 +69,7 @@ Posle promene adrese treba ih pročitati i ispraviti, ali ne utiču na rad siste
 |---|---|---|
 | `DEMO_API_URL` | `.env.example:18`, `infra/production/docker-compose.yml:91`, `prod.env.example:13`, `apps/admin-web/lib/demo-bff.ts:66` | Interna adresa POS `cloud-api` za demo restorane. Spoljno za ovaj repo. Nikad javna adresa (`docs/staging-runbook.md:74`). Menja se samo ako se menja adresa POS cloud-api-ja. |
 | `DEMO_ADMIN_TOKEN` | isti fajlovi | **Tajna.** Ista vrednost kao u POS cloud-api-ju. Ne dira se zbog promene adrese Centralnog admina. |
-| `CENTRAL_ADMIN_SERVICE_TOKEN`, `CENTRAL_ADMIN_PUBLISHER_TOKEN` | `README.md:153-154` | Imena tokena u POS staging okruženju (spoljno). **Tajne.** Da li je token vezan za ime hosta: u ovom repou nije (provera: nepotvrđeno za klijenta). |
+| `CENTRAL_ADMIN_SERVICE_TOKEN`, `CENTRAL_ADMIN_PUBLISHER_TOKEN` | `README.md:153-154` | Imena tokena u POS okruženju, potvrđena u POS kodu (`apps/cloud-api/src/modules/parent-link/parent-link.config.ts:4-5`, `apps/cloud-api/src/scripts/publish-manifest.ts:8`). **Tajne.** Da li je token vezan za ime hosta: u ovom repou nije, a POS kod ga samo šalje kao bearer na `CENTRAL_ADMIN_URL`. |
 | `CENTRAL_ADMIN_ROOT_KEYSET`, `HOTEL_ROOT_KEYSET`, `HUB_ROOT_KEYSET` | `docs/go-live.md:147-149`, `docs/installation-api.md:50-53` | Pinovani skup javnih ključeva, ne adresa. Javni podaci. |
 
 ## 2. Spoljna mesta (klijenti Centralnog admina)
@@ -78,13 +78,13 @@ Ovi sistemi nisu u ovom repou. Podaci su iz dokumenata navedenih u koloni "Izvor
 
 | # | Sistem | Šta se upisuje | Izvor u ovom repou | Tajna | Provera |
 |---|---|---|---|---|---|
-| E1 | Hotelski hub | `HUB_CENTRAL_ADMIN_URL=https://admin.ald1n.com` (osnovna adresa Centralnog admina). Uz njega `HUB_CENTRAL_ADMIN_TOKEN` (token `hosted_service`). | `docs/go-live.md:261`, `docs/runbooks/hotel-license-renewal.md:42`, `:91`, `:105` | URL ne, token **da** | Spoljno: potvrditi u hotelskom repou (ime promenljive, da li hub traži HTTPS, da li kešira adresu). Provera: nepotvrđeno. |
-| E2 | Hotelski API | Pin `HOTEL_ROOT_KEYSET`. Da li hotelski API ima i adresu Centralnog admina: nepotvrđeno. | `docs/installation-api.md:50`, `docs/go-live.md:147` | Pin ne (javni ključevi) | Spoljno: potvrditi u hotelskom repou. Provera: nepotvrđeno. |
-| E3 | POS gateway (restoran, na lokaciji) | Adresa Centralnog admina i pin `CENTRAL_ADMIN_ROOT_KEYSET`. Ime promenljive za adresu nije navedeno ni u jednom dokumentu ovog repoa. | `docs/go-live.md:149`, `:151`; `docs/production-deploy-plan.md:325` ("centralnu adresu, odlazni HTTPS ka `admin.ald1n.com:443`") | pin ne | Spoljno: potvrditi u POS repou (`infrastructure/nas/README.md` ga pominje u `README.md:155`). Provera: nepotvrđeno. |
-| E4 | POS cloud-api | Servisni tokeni `CENTRAL_ADMIN_SERVICE_TOKEN`, `CENTRAL_ADMIN_PUBLISHER_TOKEN`, adresa feed-a pretplata (ime promenljive nije u ovom repou). | `README.md:153-157` | tokeni **da** | Spoljno: potvrditi u POS repou. Provera: nepotvrđeno. |
+| E1 | Hotelski hub | `HUB_CENTRAL_ADMIN_URL=https://admin.ald1n.com` (osnovna adresa Centralnog admina). Uz njega `HUB_CENTRAL_ADMIN_TOKEN` (token `hosted_service`). | `docs/go-live.md:261`, `docs/runbooks/hotel-license-renewal.md:42`, `:91`, `:105` | URL ne, token **da** | POTVRĐENO u hotelskom repou (`origin/master`, 2026-12-23): hub čita `HUB_CENTRAL_ADMIN_URL` i `HUB_CENTRAL_ADMIN_TOKEN` iz okruženja pri svakom pozivu, bez keša (`apps/hotel-hub/src/licensing/central-admin.client.ts:169-171`); produkcioni čuvar traži tačno `https://admin.ald1n.com` (`apps/hotel-hub/src/production-guard.ts:137-170`), pa promena imena traži izmenu u hotel repou. |
+| E2 | Hotelski API | `CENTRAL_ADMIN_URL`, `CENTRAL_ADMIN_ALLOW_HTTP`, pin `HOTEL_ROOT_KEYSET`, `HOTEL_SECRET_KEY` (hotel repo, `apps/hotel-api/src/licensing/licensing.config.ts:64-77`, potvrđeno). | `docs/installation-api.md:50`, `docs/go-live.md:147` | Pin ne (javni ključevi) | POTVRĐENO: hotelski API ima adresu u okruženju. |
+| E3 | POS gateway (restoran, na lokaciji) | `CENTRAL_ADMIN_URL` i pin `CENTRAL_ADMIN_ROOT_KEYSET`. | `docs/go-live.md:149`, `:151`; `docs/production-deploy-plan.md:325` ("centralnu adresu, odlazni HTTPS ka `admin.ald1n.com:443`") | pin ne | POTVRĐENO u POS repou: oba se čitaju iz okruženja (`apps/site-gateway/src/config/index.ts:35-36`), a instalater ih upisuje kao podrazumevane vrednosti iz `UGPOS_CENTRAL_ADMIN_URL` i `UGPOS_CENTRAL_ADMIN_ROOT_KEYSET` (`apps/site-gateway/installer/build.mjs:91-94`). |
+| E4 | POS cloud-api | `CENTRAL_ADMIN_URL`, `CENTRAL_ADMIN_SERVICE_TOKEN`, `CENTRAL_ADMIN_PUBLISHER_TOKEN` (samo skripta `publish:manifest`). | `README.md:153-157` | tokeni **da** | POTVRĐENO u POS repou (`parent-link.config.ts:4-6`, `publish-manifest.ts:8`). |
 | E5 | POS admin-web (`pos.ald1n.com`) | Ako zove Centralni admin, adresa je u njegovoj konfiguraciji. Ne pominje se nigde u ovom repou. | `docs/go-live.md:8` pominje samo ime `pos.ald1n.com` | nepoznato | Spoljno: potvrditi u POS repou. Provera: nepotvrđeno. |
-| E6 | Produkcioni buildovi POS-a i hotela | Adresa ugrađena u build ("produkcioni build nosi adresu `https://admin.ald1n.com` i ne sme da dosegne staging adresu"). | `docs/go-live.md:151`, `docs/production-deploy-plan.md:145`, `docs/runbooks/go-live-central-admin.md:99` | ne | Spoljno: potvrditi u POS i hotelskom repou da li je adresa ugrađena u build ili je u okruženju (ako je ugrađena, menja se novim buildom). Provera: nepotvrđeno. |
-| E7 | Cloudflare (nalog vlasnika) | Tunel `admin-prod`: public hostname `admin.ald1n.com`, putanja `^/v1/` na `http://admin-api:4100`, ostalo na `http://admin-web:3100`. DNS zona `ald1n.com`, CNAME `admin` pravi sam tunel. Access aplikacija na `admin.ald1n.com` (Allow samo za mejlove vlasnika, `/v1/*` van Accessa). | `docs/go-live.md:59-61`, `docs/production-deploy-plan.md:94-124` | `TUNNEL_TOKEN` **da** | Deo je potvrđen dokumentima. Oblik Access pravila (dve aplikacije ili Bypass za `^/v1/`) i to da polje putanje prima regularni izraz: provera: nepotvrđeno (`go-live.md:60`). |
+| E6 | Produkcioni buildovi POS-a i hotela | Adresa ugrađena u build ("produkcioni build nosi adresu `https://admin.ald1n.com` i ne sme da dosegne staging adresu"). | `docs/go-live.md:151`, `docs/production-deploy-plan.md:145`, `docs/runbooks/go-live-central-admin.md:99` | ne | Delimično potvrđeno: POS gateway čita adresu iz okruženja, a instalater je samo upisuje kao podrazumevanu vrednost (`installer/build.mjs:91-92`), pa se menja i bez novog builda ako vlasnik ima svoju vrednost. Hotelski API i hub čitaju adresu iz okruženja, a produkcioni čuvar huba traži tačno `https://admin.ald1n.com`. Da gateway build ne može da dosegne staging adresu: nepotvrđeno. |
+| E7 | Cloudflare (nalog vlasnika) | Tunel `admin-prod`: public hostname `admin.ald1n.com`, putanja `^/v1/` na `http://admin-api:4100`, ostalo na `http://admin-web:3100`. DNS zona `ald1n.com`, CNAME `admin` pravi sam tunel. Access aplikacije nema (odluka vlasnika 2026-12-23). Tunel `admin-prod` je drugi tunel na istom NAS-u, odvojen od tunela za POS. | `docs/go-live.md:59-61`, `docs/production-deploy-plan.md:94-124` | `TUNNEL_TOKEN` **da** | Deo je potvrđen dokumentima. To da polje putanje prima regularni izraz: provera: nepotvrđeno (`go-live.md:60`). |
 | E8 | Backup i alarmi | Pretraga u `infra/backup/` i `apps/admin-api/src/alerts/` nije našla adresu Centralnog admina (Telegram šalje na `api.telegram.org`, `PING_URL` je spoljna provera). | `infra/backup/backup.env.example:28`, `apps/admin-api/src/alerts/telegram.ts:95` | `PING_URL`, token **da** | Ne menja se. |
 
 ## 3. Adresa i licence
@@ -106,13 +106,13 @@ Ovo je potvrđeno iz koda ovog repoa, osim tamo gde piše drugačije.
 Redosled je bitan: novo ime se podiže pre nego što se staro gasi.
 
 1. **Cloudflare, DNS i tunel (vlasnik).** U tunelu `admin-prod` dodati public hostname novog imena sa ista dva pravila (`^/v1/` na `http://admin-api:4100`, ostalo na `http://admin-web:3100`). Cloudflare sam pravi CNAME za novo ime.
-2. **Cloudflare Access (vlasnik).** Napraviti ili izmeniti aplikaciju za novo ime sa istim pravilom (Allow samo za mejlove vlasnika, `/v1/*` van Accessa). Tek ovde je vidljiva razlika: staro ime ostaje sa starim pravilom.
+2. **Cloudflare Access.** Ne postoji, pa nema šta da se pravi (odluka vlasnika 2026-12-23).
 3. **Server, `prod.env` i `app.env`.** Ne menjati ništa zbog imena: u njima nema javne adrese. `TUNNEL_TOKEN` ostaje isti ako se koristi isti tunel.
 4. **Rebuild slike.** Nije potreban. U sliku se ne upisuje javna adresa.
-5. **Probe.** `curl -si https://<novo>/v1/keys` mora da vrati 200 ili `503 no_key_set`. `curl -si https://<novo>/admin/v1/dashboard` mora da vrati 404 sa Next-a. `curl -si https://<novo>/` mora da preusmeri na prijavu Cloudflare Access.
+5. **Probe.** `curl -si https://<novo>/v1/keys` mora da vrati 200 ili `503 no_key_set`. `curl -si https://<novo>/admin/v1/dashboard` mora da vrati 404 sa Next-a. `curl -si https://<novo>/` mora da vrati stranicu admin-weba (nikad prijavu Cloudflare Access-a).
 6. **Klijenti.** Redom, posle uspešnih proba: hub (`HUB_CENTRAL_ADMIN_URL`), POS gateway, POS cloud-api, hotelski API, POS admin-web (spoljno, tačke E1 do E6). Posle svakog restart i provera da je status licence `active`, ne `no_trusted_keys` ni `unknown_key`.
 7. **Operateri.** Prijavljuju se ponovo na novom imenu (kolačić nema `Domain`, tačka 1.1 red 10).
-8. **Staro ime.** Ostaje uključeno dok svi klijenti ne pređu i dok Cloudflare analitika tunela ne pokaže da zahteva sa starog imena nema. Tek onda se uklanja iz tunela, Accessa i DNS-a.
+8. **Staro ime.** Ostaje uključeno dok svi klijenti ne pređu i dok Cloudflare analitika tunela ne pokaže da zahteva sa starog imena nema. Tek onda se uklanja iz tunela i DNS-a.
 
 ### 4.2 Staging: nov IP NAS-a ili nov port
 
@@ -133,14 +133,14 @@ Stara i nova adresa moraju da rade istovremeno. Razlog: klijenti u polju ne prel
 2. Potvrditi u POS i hotelskom repou gde je adresa upisana (okruženje ili build) i kako se zove promenljiva. Dok to nije potvrđeno, ne gasiti staro ime. Provera: nepotvrđeno.
 3. Uraditi snimak stanja: backup baze i direktorijuma ključeva po `docs/backup-restore.md`. Adresa ne menja podatke, ali prelaz se ne radi bez povratka.
 4. Cloudflare: dodati public hostname novog imena u tunel `admin-prod` (isti servisi i pravila). Proveriti DNS zapis.
-5. Cloudflare Access: aplikacija za novo ime, isto pravilo, `/v1/*` van Accessa.
-6. Probe sa spoljne mreže: `GET /v1/keys` (200 ili 503 `no_key_set`), `/admin/v1/dashboard` (404 sa Next-a), `/` (preusmerenje na Access). Proveriti `Host` i CSRF: prijava operatera i jedna izmena u UI-ju moraju da prođu.
-7. Proveriti u audit zapisu `operator.login` da je `ip` javna adresa vlasnika, ne `172.30.98.x` (`docs/go-live.md:110`).
+5. Cloudflare Access: ne postoji, preskočiti.
+6. Probe sa spoljne mreže: `GET /v1/keys` (200 ili 503 `no_key_set`), `/admin/v1/dashboard` (404 sa Next-a), `/` (stranica admin-weba, ne Access). Proveriti `Host` i CSRF: prijava operatera i jedna izmena u UI-ju moraju da prođu.
+7. Proveriti u audit zapisu prve izmene posle prijave (na primer `operator.update` ili `key.rotate`) da je `ip` javna adresa vlasnika, ne `172.30.98.x`. Prijava se ne upisuje u audit (`docs/go-live.md`, korak 2).
 8. Redom prebaciti klijente (hub, POS gateway, POS cloud-api, hotelski API, POS admin-web). Posle svakog: restart, status licence `active`, jedan uspešan `heartbeat` ili `licenses/check`.
 9. Proveriti da klijentima ostaje isti pin ključeva (skup iz `GET /v1/keys`, goli oblik `{issued_at, keys}`), bez ponovnog pinovanja.
 10. Ispraviti dokumente iz tačke 1.2 (redovi 15 do 23) i primere `curl`.
 11. Sačekati dok Cloudflare analitika tunela ne pokaže da na starom imenu nema saobraćaja klijenata.
-12. Ukloniti staro ime iz tunela, Accessa i DNS-a. Ne brisati tunel ni `TUNNEL_TOKEN`.
+12. Ukloniti staro ime iz tunela i DNS-a. Ne brisati tunel ni `TUNNEL_TOKEN`.
 13. Za staging dodatno: `STAGING_ALLOWED_HOST` ili izmena `scripts/staging-seed-licenses.mjs:58`, pa pokrenuti `node scripts/staging-seed-licenses.mjs --dry-run` (ne šalje mrežne pozive, ali pokreće proveru hosta).
 
 ## Šta se NE menja
@@ -153,16 +153,16 @@ Stara i nova adresa moraju da rade istovremeno. Razlog: klijenti u polju ne prel
 6. **Interne adrese kontejnera.** `admin-api:4100`, `admin-web:3100`, `172.30.98.x`, `172.30.99.x`, `TRUST_PROXY`, `TRUSTED_PROXY_ADDRESSES`.
 7. **Portovi i ime proizvoda.** `3100` i `4100` ostaju. E2E portovi `3199`, `4199`, `4198` ostaju.
 8. **Radni tokovi.** `.github/workflows/*` nisu dirani i ne sadrže adresu.
-9. **Putanje API-ja.** `/v1/*` ostaje javno, `/admin/v1/*` ostaje iza `admin-web` i Accessa. Proksi ne sme da prepisuje putanju (potpis zahteva je vezan za nju, `docs/installation-api.md:90-92`).
+9. **Putanje API-ja.** `/v1/*` ostaje javno, `/admin/v1/*` ostaje iza `admin-web` (tunel ga ne šalje na API). Proksi ne sme da prepisuje putanju (potpis zahteva je vezan za nju, `docs/installation-api.md:90-92`).
 
 ## Provera: nepotvrđeno (sažetak)
 
 Ovo se ne može potvrditi iz ovog repoa.
 
 1. Da Cloudflare Tunnel prosleđuje javno ime u `Host` zaglavlju koje CSRF provera (`apps/admin-web/lib/bff.ts:125`) poredi sa `Origin`. Proba je prijava i jedna izmena u UI-ju.
-2. Da polje putanje u public hostname-u tunela prima regularni izraz `^/v1/` (`docs/go-live.md:60`) i oblik Access pravila (dve aplikacije ili Bypass).
-3. Ime i mesto promenljive sa adresom Centralnog admina u POS gatewayu, POS cloud-api-ju i POS admin-webu.
-4. Da li su adresa (i pinovani sertifikat) ugrađeni u produkcioni build POS-a i hotela ili su u okruženju.
+2. Da polje putanje u public hostname-u tunela prima regularni izraz `^/v1/` (`docs/go-live.md:60`).
+3. Da li POS admin-web (`pos.ald1n.com`) zove Centralni admin: `CENTRAL_ADMIN` se u njegovom kodu ne pojavljuje u pretrazi POS repoa (nije pregledan do kraja). Gateway i cloud-api: potvrđeno, promenljiva je `CENTRAL_ADMIN_URL`.
+4. Da li su adresa (i pinovani sertifikat) ugrađeni u produkcioni build POS-a ili su u okruženju: adresa je u okruženju (instalater je upisuje kao podrazumevanu), pinovanje sertifikata nije nađeno.
 5. Hotelski API: da li ima adresu Centralnog admina, i da li hub pamti adresu (`HUB_CENTRAL_ADMIN_URL`) između restarta.
 6. Da `@platform/licensing` ne dodaje u licencu polje sa adresom (šema kita nije u repou).
 7. Ponašanje klijenta kad stara adresa prestane da odgovara: kad tačno proverava licencu, koliko drži keš, kada prelazi u grace i `hard_lock`.

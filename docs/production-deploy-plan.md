@@ -21,6 +21,8 @@ Ko radi šta: **VLASNIK** drži Cloudflare nalog, Google nalog, Telegram bota, p
 | Hosting | NAS, poseban compose projekat `admin-prod` |
 | DNS | zona `ald1n.com` u Cloudflare-u |
 | Pristup sa interneta | Cloudflare Tunnel, bez otvorenih portova na ruteru |
+| Cloudflare Access ispred admina | NE (2026-12-23: "Ne, samo prijava sa TOTP kodom"). Prijava operatera: lozinka i TOTP, uz ograničenja u aplikaciji |
+| Gde radi produkcijski POS cloud-api (bivša otvorena odluka 8) | Isti NAS, drugi tunel (2026-12-23). POS cloud-api je na ovom NAS-u iza svog tunela, a admin ima svoj tunel `admin-prod` |
 | TLS | na Cloudflare ivici; unutar Docker mreže je običan HTTP |
 | Upozorenja | Telegram |
 | Backup | Google Drive |
@@ -118,12 +120,13 @@ Koraci za VLASNIKA u Cloudflare nalogu:
    Bez `includeSubDomains` i bez `preload`: pod `ald1n.com` žive drugi sajtovi.
 7. Preporučeno: pravilo za ograničenje brzine (Security, WAF) za `/api/auth/login`, 20 u minuti po adresi. Aplikacija ima
    svoje ograničenje; ovo je gruba grana ispred. Ograničenja besplatnog plana nisu proverena.
-8. **OBAVEZNO pre prvog operatera (stavka 10, sekcija 12):** Cloudflare Access ispred operaterskog weba. Ovaj sistem potpisuje
-   licence, pa prijava operatera ne sme da bude izložena celom internetu samo iza lozinke i TOTP-a. Aplikacija (Self-hosted
-   application) na `admin.ald1n.com` sa pravilom Allow samo za mejlove vlasnika (i zamenika), za sve putanje **osim**
-   `/v1/*` (taj deo mora ostati javan, njega zovu instalacije). Pošto Access pravila idu po putanji, napravi dve aplikacije ili
-   jednu sa izuzetkom Bypass za `^/v1/`; tačan oblik nije proveren, proveri u probi: `curl -si https://admin.ald1n.com/`
-   bez prijave vraća preusmerenje na prijavu Cloudflare Access, a `curl -s https://admin.ald1n.com/v1/keys` i dalje API.
+8. **Cloudflare Access: ne postoji (odluka vlasnika, 2026-12-23: "Ne, samo prijava sa TOTP kodom").** Ranija verzija ovog koraka tražila je
+   Access pre prvog operatera; to više ne važi. Nema Access aplikacije ni Bypass pravila. Putanje `/v1/*` stižu do API-ja po pravilu tunela
+   `^/v1/`, a operaterski web (stranica prijave i BFF `/api/*`) dostupan je sa interneta preko iste adrese; `/admin/v1/*` tunel ne šalje na API
+   (Next vraća 404), do njih stiže samo `admin-web` preko interne mreže. Prijavu štite lozinka (scrypt), TOTP sa zaštitom od ponavljanja koda,
+   najviše 5 pokušaja u minuti po adresi i 10 u 15 minuta po mejlu, sesija od 12 sati mirovanja i 24 sata ukupno, kolačić `HttpOnly`, `SameSite=Strict`,
+   `Secure`, i sveži TOTP kod za rotaciju ključa, servisne tokene, operatere, fakture i uplate. Praznine i spisak sa mestima u kodu su u
+   [go-live-checklist.md](go-live-checklist.md), odeljak 2. Provera: `curl -si https://admin.ald1n.com/` vraća stranicu admin-weba, nikad prijavu Cloudflare Access-a.
 
 Zaštita koju je Caddy davao, a sada je drugde: zaglavlja bezbednosti dolaze iz `apps/admin-web/next.config.js`; HSTS iz
 Cloudflare-a; limit tela od 2 MiB radi sam API (`JSON_BODY_LIMIT`, 413 na prekoračenje); ograničenja brzine rade u aplikaciji.
@@ -364,7 +367,9 @@ Povratak: rotacija se ne može poništiti kroz API.
 >
 > POPRAVLJENO: hotelski API (`HOTEL_ROOT_KEYSET`) i hub (`HUB_ROOT_KEYSET`) od commita `17a41b2` (19.12.2026) prihvataju i
 > omotnicu i goli oblik; hotel build stariji od 19.12.2026 traži goli oblik. POS gateway (`CENTRAL_ADMIN_ROOT_KEYSET`):
-> nepotvrđeno, pinuj goli oblik dok se ne potvrdi.
+> POTVRĐENO čitanjem koda 2026-12-23, bez popravke: parser (`apps/site-gateway/src/licensing/licence-manager.ts:132-138`) proverava nalepljenu omotnicu prema
+> sopstvenim ključevima (`acceptKeySet`, ključ potpisnik mora biti otvoren, `keyset.ts:115-116`), pa posle rotacije odbija omotnicu. Pinuj goli oblik.
+> Popravka je u POS repou (isti postupak kao hotel `17a41b2`) i ovde se ne radi.
 
 Goli oblik je sadržaj omotnice bez potpisa. Kod ga prihvata kad ima string `issued_at` i neprazan niz `keys`.
 
@@ -517,8 +522,8 @@ Redosled je važan. Upiši datum i ko je uradio.
    se ne šalje mejlom, kod se prikazuje na stranici pretplate (važi 72 sata).
 9. CLAUDE: u repoima POS-a i hotela proveri da produkcijski buildovi uzimaju produkcijsku adresu i koren skupa, šetaju
    lanac ključeva i ne mogu da dosegnu staging adresu. **Napomena:** posle prve rotacije ili opoziva pinuj goli `{ issued_at, keys }` iz sekcije 8;
-   omotnicu prihvata samo hotel build od 19.12.2026 (POS gateway nepotvrđeno).
-10. VLASNIK: Cloudflare Access ispred operaterskog weba je podešen i proveren (sekcija 2, korak 8). Tek onda prvi operater, u terminalu na NAS-u (komanda traži TTY za lozinku; lozinka ima 12+ znakova i nikad u komandnoj liniji):
+   omotnicu posle rotacije prihvata hotel build od 19.12.2026, a POS gateway je odbija (`licence-manager.ts:116-143` uz `acceptKeySet`, pročitano 2026-12-23), pa za POS uvek goli oblik.
+10. VLASNIK: tunel je proveren sa tri `curl` provere (Access ne postoji, sekcija 2, korak 8). Tek onda prvi operater, u terminalu na NAS-u (komanda traži TTY za lozinku; lozinka ima 12+ znakova i nikad u komandnoj liniji):
     ```
     docker compose --env-file /volume1/docker/admin-prod/prod.env -f <putanja do repoa>/infra/production/docker-compose.yml \
       exec -w /app/apps/admin-api admin-api node dist/operators/bootstrap-owner.js --email <mejl vlasnika> --name "<ime>"
@@ -526,7 +531,7 @@ Redosled je važan. Upiši datum i ko je uradio.
     Odštampani `otpauth://` URI odmah u aplikaciju za autentifikaciju (prikazuje se jednom). Komanda se ne pokreće ako
     operater već postoji. Dodaj drugi uređaj ili plan oporavka pre odlaska sa stranice (**otvorena odluka 5**).
 11. VLASNIK: prijava na `https://admin.ald1n.com`; po želji drugi operater (zamenik), `operator.manage`, TOTP na oba upisa.
-12. CLAUDE: provera adrese klijenta. Pročitaj audit `operator.login`: `ip` je javna adresa VLASNIKA, ne `172.30.98.x`.
+12. CLAUDE: provera adrese klijenta. Prijava se ne upisuje u audit (u kodu nema akcije `operator.login`), pa pročitaj audit `key.rotate` posle prve rotacije: `ip` je javna adresa VLASNIKA, ne `172.30.98.x`.
     Pošalji dve pogrešne lozinke sa druge adrese i potvrdi drugu korpu. Spolja pošalji `curl` sa lažnim
     `CF-Connecting-IP`: Cloudflare ga prepisuje pravom adresom, pa se ograničenje i dalje računa po stvarnoj adresi.
     Ako `ip` u auditu nije prava adresa, vidi napomenu u sekciji 4.
@@ -556,8 +561,8 @@ pristup (tunel), kanal upozorenja (Telegram), backup (Drive), rotacija (godišnj
 6. Podaci za fakturisanje: naziv, PIB, MB, adresa, račun, PDV status, tekst oslobođenja, šifra plaćanja i odgovori računovođe o
    gotovini u EUR. SEF ostaje isključen dok ne postoje API ključ, adapter i testovi na demo okruženju (billing.md).
 7. Kad se uključuje `BILLING_AUTO_INVOICE` i sme li prvi krug da se izda bez nadzora.
-8. Da li je produkcijski POS cloud-api na ovom NAS-u, drugde ili na LAN-u, jer od toga zavisi odakle se koriste servisni
-   tokeni i da li ograničenja na `/v1/*` odgovaraju.
+8. ZATVORENO 2026-12-23 ("Isti NAS, drugi tunel"): produkcijski POS cloud-api je na ovom NAS-u iza svog tunela, admin ima drugi tunel `admin-prod`.
+   Servisni tokeni se koriste sa ovog NAS-a. Nepotvrđeno: koju adresu admin vidi kad ga POS cloud-api zove kroz Cloudflare (ograničenja na `/v1/*` idu po adresi, pa više pozivalaca sa jedne adrese deli korpu `hosted-ip`, 600 u minuti).
 9. Da li se pravi pravi mailer (pošta faktura i opomena) pre ili posle puštanja.
 
 ## 14. Pretpostavke u ovom planu
@@ -569,7 +574,7 @@ pristup (tunel), kanal upozorenja (Telegram), backup (Drive), rotacija (godišnj
 - NAS može da drži produkciju pored stagingа (resursi, podmreža `172.30.98.0/24` slobodna) i dopušta izlaz na Cloudflare i Telegram.
 - `user: 1000:1000` može da piše u `keys` volume, a Next.js radi kao ne-root bez upisa u `.next`; proveriti u probi.
 - Višestepena slika može da se napravi iz javnog repoa bez prijave u registar.
-- POS i hotel gateway ugrađuju koren skupa, šetaju lanac sa `?since=` i veruju CA-u koji je izdao sertifikat; nije proveravano.
+- POS i hotel gateway pinuju koren skupa i šetaju lanac sa `?since=`: pročitano u njihovom kodu 2026-12-23 (vidi go-live-checklist.md, odeljak 4), nije pokrenuto. Da veruju CA-u koji je izdao sertifikat nije proveravano.
 - Rok čuvanja računovodstvenih dokumenata (10 godina) i pravni tekst napomene o PDV-u potvrđuje računovođa.
 - Trenutni opoziv ključa pokriven je e2e specifikacijama; uvežbati na stagingu pre produkcije.
 - Ništa u ovom dokumentu nije izvršeno; nijedan server, DNS zapis, NAS kontejner ni GitHub podešavanje nije menjano.
