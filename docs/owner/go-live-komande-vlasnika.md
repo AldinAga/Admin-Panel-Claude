@@ -189,7 +189,7 @@ Broj minuta u poruci je nepotvrđen (očekuj 3 do 5). Ponavljanje iste poruke id
 $C start admin-worker
 ```
 
-Očekuješ jednu poruku `Oporavljeno: worker ponovo javlja signal.` i u logu API-ja red `Worker heartbeat alert: 1 sent`. Posle starta `/health/worker` je oko tri minuta 503, to je normalno. Ako nijedna poruka ne stigne, vidi 1.7. Ako je prvi token bio pogrešan, alarm je odustao i ne budi se sam: obriši stanje kako piše u [alerts.md](../alerts.md), "Rucno brisanje stanja".
+Očekuješ jednu poruku `Oporavljeno: worker ponovo javlja signal.` i u logu API-ja red `Worker heartbeat alert: 1 sent`. Posle starta `/health/worker` je oko tri minuta 503, to je normalno. Ako nijedna poruka ne stigne, vidi 1.7. Ako je prvi token bio pogrešan, alarm se ponovo šalje posle 15, 30 i 60 minuta, pa na svakih `ALERT_RETRY_MAX_MINUTES`, i ispravan token ga isporuči sam uz napomenu "Alarm kasni". Za odmah obriši stanje kako piše u [alerts.md](../alerts.md), "Rucno brisanje stanja".
 
 ## 2. Proba rotacije i opoziva na stagingu (stavka 6)
 

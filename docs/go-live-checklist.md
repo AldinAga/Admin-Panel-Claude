@@ -1,6 +1,6 @@
 # Go-live lista za licenciranje
 
-Stanje prema `master`-u na dan 2026-12-23 (kratki SHA `7fd795f`). Stanje PR-a se proverava sa `git log origin/master --oneline`, pa red koji kaže GOTOVO sa brojem PR-a važi i kad se SHA pomeri.
+Stanje prema `master`-u na dan 2026-12-23 (kratki SHA `c349130`). Stanje PR-a se proverava sa `git log origin/master --oneline`, pa red koji kaže GOTOVO sa brojem PR-a važi i kad se SHA pomeri.
 
 Ova lista odgovara na jedno pitanje: šta mora da se uradi pre nego što prvi restoran (POS dete) dobije licencu od produkcionog Centralnog admina, i ko to radi. Ništa u njoj nije pokrenuto na produkciji. Redosled komandi i povratak po koraku su u [go-live.md](go-live.md) (engleski) i [runbooks/go-live-central-admin.md](runbooks/go-live-central-admin.md). Ovde su samo stavke, vlasnici i stvarno stanje.
 
@@ -73,6 +73,7 @@ Postavljena a prazna promenljiva zaustavlja start. Neiskorišćenu promenljivu i
 | `BILLING_PAYMENT_CODE` | podrazumevana `221` | Predlog dok računovođa ne potvrdi. |
 | `ALERT_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | `telegram`, tajne samo na serveru | Redovi su u `app.env.example`, vrednosti popunjava vlasnik PRE prvog starta. `noop`, nepostavljen ili drugi provajder, kao i prazan ili pogrešno oblikovan token ili chat id, zaustavljaju API i worker. Povratak nikad nije `noop`. |
 | `ALERT_STALE_LICENSE_HOURS`, `ALERT_REPEAT_HOURS`, `STUCK_OUTBOX_AFTER_ATTEMPTS`, `ALERT_EXPIRY_DAYS` | podrazumevane (48, 24, 10, 7) | Prag tihe instalacije, razmak ponavljanja, prag zaglavljenog događaja i broj dana pre isteka pretplate. |
+| `ALERT_RETRY_MAX_MINUTES`, `HEARTBEAT_PING_URL`, `HEARTBEAT_PING_INTERVAL_SECONDS` | podrazumevano 60; ping URL postavlja vlasnik (tajna, mod 600), interval 300 | Najveći razmak ponovnog slanja odustalog alarma (1 do 1440). Adresa za ping otkucaja workera (bez nje se ništa ne šalje) i njen interval (60 do 3600 s). Kapija ih ne proverava. |
 | `DATABASE_URL`, `SIGNING_KEYS_DIR` | iz `docker-compose.yml` | Obavezne. `SIGNING_KEYS_DIR` je apsolutna putanja, ista u API-ju i workeru. |
 | `POSTGRES_PASSWORD`, `IMAGE_TAG`, `APP_ENV_FILE`, `TUNNEL_TOKEN` | u `prod.env` | `POSTGRES_PASSWORD` mora biti hex, znakovi `@ / :` kvare `DATABASE_URL`. |
 | `THROTTLE_MULTIPLIER`, `ADMIN_WEB_INSECURE_COOKIES` | nikad | Samo za testove i staging. Prvi olabavljuje sva ograničenja, drugi skida `Secure` sa kolačića. |
@@ -104,9 +105,9 @@ Stanje: primeri `app.env.example` i `prod.env.example` GOTOVO (PR #83). Popunjav
 | Pravi test: zaustaviti `admin-worker` oko 4 minuta, pa ga pokrenuti. Očekuje se jedna poruka da worker ćuti i jedno "Oporavljeno" | TIM | NE POSTOJI, čeka produkciju. Obavezno pre prvog restorana. |
 | Pi-hole: `api.telegram.org` i `*.argotunnel.com` na whitelist. TIM uporedi `Resolve-DnsName <host> -Server 192.168.1.199` sa `-Server 1.1.1.1` i javi tačne domene, ništa ne menja sam | VLASNIK | ČEKA VLASNIKA. Nepotvrđeno. |
 | Alarm za neuspeo backup: `backup.sh` šalje poruku ako su token i chat id u `backup.env` | TIM | GOTOVO u skripti, PR #84. Nikad probano. Prvi put se proba jednim pokretanjem sa pogrešnim `PG_CONTAINER`. |
-| Alarm kad se backup uopšte ne pokrene, i spoljna provera kad NAS padne | VLASNIK | NE POSTOJI, otvorena odluka 4. |
+| Alarm kad se backup uopšte ne pokrene, i spoljna provera kad NAS padne | TIM piše, VLASNIK nalog | GOTOVO u kodu: backup vidi red "Mrtvački prekidač" u odeljku 7 (PR #121), NAS pokriva otkucaj workera u odeljku 11 (PR #119). Čeka vlasnika da napravi provere na servisu. |
 | Dnevnik odbijenih zahteva: 4xx odgovori ulaze u log kao jedan WARN red | TIM | GOTOVO, PR #93 i #94. |
-| Produkciona kapija odbija `ALERT_PROVIDER=noop` (kao i prazan, nepostavljen ili drugi provajder) i prazan ili pogrešno oblikovan `TELEGRAM_BOT_TOKEN` i `TELEGRAM_CHAT_ID`, pa zaboravljen red u `app.env` ne može da znači produkciju bez alarma. Povratak nikad nije `noop` | TIM | U TOKU, PR #117. Opis kapije u odeljku 5 već važi za ovu granu; u `master`-u kapija još propušta podrazumevani `noop`. |
+| Produkciona kapija odbija `ALERT_PROVIDER=noop` (kao i prazan, nepostavljen ili drugi provajder) i prazan ili pogrešno oblikovan `TELEGRAM_BOT_TOKEN` i `TELEGRAM_CHAT_ID`, pa zaboravljen red u `app.env` ne može da znači produkciju bez alarma. Povratak nikad nije `noop` | TIM | GOTOVO, PR #117. U produkciji (`ADMIN_DEPLOY_ENV=production`) `admin-api`, `admin-worker` i `admin-web` odbijaju start ako `ALERT_PROVIDER` nije `telegram` ili ako `TELEGRAM_BOT_TOKEN` ili `TELEGRAM_CHAT_ID` nedostaje ili je pogrešno oblikovan. Opis kapije je u odeljku 5. |
 
 ## 7. Backup
 
@@ -122,7 +123,7 @@ Dve šifrovane kopije (age), svaka za svog primaoca: baza i `keys` volume. Vidi 
 | Prvi `BACKUP OK`, pa `daily/` i `keys/daily/` na Drive-u sa `.age` i `.sha256` | TIM | NE POSTOJI. Radi se odmah posle prvog ključa. |
 | Dokaz u CI-ju da licenca potpisana pre backupa i skup ključeva važe i posle restora (`apps/admin-api/test/backup-restore-proof.e2e-spec.ts`): ključevi kroz tar tok u prazan folder, baza u praznu bazu, stara licenca i lanac skupa se proveravaju, vraćeni ključevi potpisuju novu licencu i novu rotaciju, a restore bez ključa, sa praznim folderom, sa tuđim ključem ili bez `key_set` pada | TIM | GOTOVO, PR #105. Radi u postojećem jobu `Typecheck and tests`. Varijanta sa `pg_dump` i `pg_restore` se glasno preskače kad nema klijenta iste glavne verzije; `REQUIRE_PG_DUMP=1` je pretvara u grešku, a `ci.yml` ga ne postavlja (nepotvrđeno: da li CI mašina ima klijent verzije 16). Ne pokriva age, Drive ni NAS. |
 | `backup.sh` odbija dump bez podataka tabele `key_set` (bez nje povraćaj nema lanac ključeva), uz test i mutant u `test.sh` | TIM | GOTOVO, PR #106. |
-| Mrtvački prekidač za backup: opcioni `PING_URL` u `backup.sh`, ping na kraju `BACKUP OK`, period 1 dan, grace 6 h, alarm na Telegram i mejl servisa. Nalog na servisu i URL su vlasnikovi | TIM piše, VLASNIK nalog | U TOKU, PR #121. Kad se spoji, zamenjuje red "Alarm kad se backup uopšte ne pokrene" iz odeljka 6. |
+| Mrtvački prekidač za backup: opcioni `PING_URL` u `backup.sh`, ping na kraju `BACKUP OK`, period 1 dan, grace 6 h, alarm na Telegram i mejl servisa. Nalog na servisu i URL su vlasnikovi | TIM piše, VLASNIK nalog | GOTOVO u kodu, PR #121 (zamenjuje red "Alarm kad se backup uopšte ne pokrene" iz odeljka 6). Ostaje vlasniku: napraviti proveru na servisu, upisati `PING_URL` u `backup.env` (mod 600) i potvrditi prvi pravi ping (zeleno u servisu), pa jednom pogrešan `PG_CONTAINER` da se vidi `/fail`. Nikad probano na NAS-u. |
 | Probni restore baze i ključeva, jednom, sa merenjem vremena. Vlasnik pokreće sa SVOG računara, privatni ključ kroz ssh na stdin (`AGE_IDENTITY=-`), nikad kao fajl na NAS-u, u repou ni u četu. Posebno za bazu (`restore-test.sh`, identity baze) i za ključeve (`restore-test-keys.sh`, identity ključeva, `EXPECTED_KEY_ID` iz `GET /v1/keys`). `restore-test-keys.sh` proverava samo da `<key_id>.pem` postoji u arhivi, ne i sadržaj | VLASNIK | ČEKA VLASNIKA. TIM ne dobija privatne ključeve. Zapisati vreme oporavka. Gotove komande i očekivani ispis: [owner/go-live-komande-vlasnika.md](owner/go-live-komande-vlasnika.md), odeljak 1. |
 | Stvarni prolazi vlasnika: provera `age` i `rclone` na NAS-u, prvi `BACKUP OK`, oba restore testa sa merenjem vremena, probna Telegram poruka, Pi-hole provera i test zaustavljenog workera (odeljci 4, 6 i 7 ove liste) | VLASNIK | ČEKA VLASNIKA. Komande i očekivani ispis: [owner/go-live-komande-vlasnika.md](owner/go-live-komande-vlasnika.md), odeljak 1. |
 | Proba rotacije i opoziva na stagingu sa potrošačem (POS gateway) i merenjem vremena od opoziva do nove licence | VLASNIK | ČEKA VLASNIKA. Koraci: [owner/go-live-komande-vlasnika.md](owner/go-live-komande-vlasnika.md), odeljak 2. |
@@ -174,9 +175,9 @@ Ekran po ekran za ove korake (klijent, pretplata, aktivacioni kod, produženje, 
 | --- | --- | --- |
 | `GET /health` (baza) i `GET /health/worker` (otkucaj ne stariji od 180 s). Oba su interna, tunel ih ne izlaže | TIM | GOTOVO. Posle starta `/health/worker` je oko tri minuta 503, to je normalno. |
 | Pregled posle izdanja: `/v1/keys` 200, pet kontejnera gore, `docker logs admin-worker` bez `Job ... failed` i `signing_key_unavailable`, outbox bez zaglavljenih | TIM | GOTOVO kao postupak. |
-| Spoljna provera dostupnosti | VLASNIK | NE POSTOJI, otvorena odluka 4. |
-| Otkucaj workera ka spoljnom servisu i spoljna provera javnog `GET /v1/keys` (200 dok je API živ). Pokriva pad API-ja, workera i NAS-a zajedno, što interni alarmi ne mogu | TIM piše, VLASNIK nalog i URL | U TOKU, grana `alerts-heartbeat-external` (nije u `master`-u). |
-| Alarmi koji odustaju posle 5 neuspešnih slanja ponovo se bude kad slanje opet radi | TIM | NE POSTOJI, grana `alerts-giveup-retry` je planirana, nije počela. Do tada ručno brisanje stanja iz [alerts.md](alerts.md). |
+| Spoljna provera dostupnosti | VLASNIK | ČEKA VLASNIKA, otvorena odluka 4 (izbor servisa). Monitor 2 iz [runbooks/external-monitoring.md](runbooks/external-monitoring.md) je uptime proba na javnom `GET /v1/keys`, bez koda. |
+| Otkucaj workera ka spoljnom servisu i spoljna provera javnog `GET /v1/keys` (200 dok je API živ). Pokriva pad API-ja, workera i NAS-a zajedno, što interni alarmi ne mogu | TIM piše, VLASNIK nalog i URL | GOTOVO u kodu, PR #119: worker šalje ping na `HEARTBEAT_PING_URL` samo dok je zdrav, a `admin-worker` je dobio mrežu `egress`, pa i Telegram alarmi iz workera mogu da izađu sa NAS-a. Ostaje vlasniku: napraviti dva monitora na servisu (otkucaj workera: period 5 min, grace 10 min; uptime proba na `GET /v1/keys`), upisati `HEARTBEAT_PING_URL` u `app.env`, dozvoliti `api.telegram.org` i domen monitora u Pi-hole-u i potvrditi da servis javlja "up". Nikad probano na NAS-u ([runbooks/external-monitoring.md](runbooks/external-monitoring.md)). |
+| Alarmi koji odustaju posle 5 neuspešnih slanja ponovo se bude kad slanje opet radi | TIM | GOTOVO, PR #120. Posle 5 neuspeha upozorenje se ne napušta: novi pokušaji posle 15, 30 i 60 min, pa na svakih `ALERT_RETRY_MAX_MINUTES` (podrazumevano 60). Kad poruka konačno prođe, stiže jedna napomena "Alarm kasni" po prolazu, a odustalo "Oporavljeno" se takođe ponavlja dok ne prođe. Ručno brisanje stanja iz [alerts.md](alerts.md) više nije potrebno, samo ubrzava. |
 
 ## Bez čega prvi restoran ne sme
 
@@ -200,7 +201,7 @@ Hotel hub i pitanja 9 do 11 ([go-live.md, korak 9](go-live.md#step-9-hotel-hub);
 
 Ponovno izdavanje aktivacionog koda, zamena opozvane instalacije i prikaz revizije koju gateway drži: predlozi i odluke u [proposals/ekran-nalazi-1-6-9.md](proposals/ekran-nalazi-1-6-9.md).
 
-Alarm za tihe instalacije već radi kroz aplikaciju. Dodatni alarm kad se backup ne pokrene i spoljna provera dostupnosti.
+Alarm za tihe instalacije već radi kroz aplikaciju. Alarm kad se backup ne pokrene (PR #121) i otkucaj workera (PR #119) su u kodu; ostaje vlasnikov nalog na servisu i spoljna provera dostupnosti.
 
 HSTS na 31536000 posle sedam mirnih dana. CI job za skripte backupa.
 
