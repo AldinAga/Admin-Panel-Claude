@@ -32,6 +32,7 @@ Paket `@platform/licensing` je u repou kao tarball (`vendor/platform/`), bez pri
 - Staging na NAS-u, deploy, rollback, backup i restore: [docs/staging-runbook.md](docs/staging-runbook.md)
 - Plan produkcije (admin.ald1n.com: VPS, TLS, proxy, backup, rotacija ključeva, go-live; samo plan, ništa nije pokrenuto): [docs/production-deploy-plan.md](docs/production-deploy-plan.md)
 - Go-live, redosled prvog dana kao tabela (engleski): [docs/go-live.md](docs/go-live.md)
+- Prva licenca korak po korak, po ekranima (vlasnik): [docs/owner/prva-licenca-korak-po-korak.md](docs/owner/prva-licenca-korak-po-korak.md)
 
 ## Pokretanje
 
