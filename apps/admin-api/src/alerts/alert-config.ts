@@ -1,5 +1,6 @@
 import { STUCK_AFTER_ATTEMPTS } from '../outbox/stuck';
-import { AlertChannel, NoopAlertChannel, TelegramAlertChannel } from './telegram';
+import { effectiveAlertProvider } from './alert-provider';
+import { AlertChannel,NoopAlertChannel, TelegramAlertChannel } from './telegram';
 
 export interface AlertConfig {
   provider: 'noop' | 'telegram';
@@ -41,11 +42,11 @@ function hours(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
 
 // Messages name the variable, never its value, so a bad token cannot reach a log through a boot error.
 export function parseAlertConfig(env: NodeJS.ProcessEnv): Readonly<AlertConfig> {
-  const raw = env.ALERT_PROVIDER;
-  if (raw !== undefined && raw !== 'noop' && raw !== 'telegram') {
+  const raw = effectiveAlertProvider(env);
+  if (raw !== 'noop' && raw !== 'telegram') {
     throw new Error('Environment variable ALERT_PROVIDER: unknown provider (use "noop" or "telegram")');
   }
-  const provider = raw ?? 'noop';
+  const provider: AlertConfig['provider'] = raw;
   let telegram: AlertConfig['telegram'] = null;
   if (provider === 'telegram') {
     const token = env.TELEGRAM_BOT_TOKEN?.trim();

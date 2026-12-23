@@ -1,8 +1,11 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
+import { parseAlertConfig } from './alerts/alert-config';
 import { assertProductionConfig, isExactProxyList, isLocalDbHost, productionGateProblems } from './production-gate';
 
 // What infra/production/docker-compose.yml plus app.env give the API and the worker. Built at run time, so no
 // secret-like literal sits in the source. It is the positive control for every refusal below.
+// A token of the real shape (<digits>:<url-safe secret>), random per run so it is never a literal in the source.
+const GOOD_TOKEN = `${randomInt(100000000, 999999999)}:${randomBytes(26).toString('base64url')}`;
 const goodEnv = (): NodeJS.ProcessEnv => ({
   NODE_ENV: 'production',
   ADMIN_DEPLOY_ENV: 'production',
@@ -10,7 +13,9 @@ const goodEnv = (): NodeJS.ProcessEnv => ({
   SIGNING_KEYS_DIR: '/var/lib/admin-panel/keys',
   TRUST_PROXY: '172.30.98.10,172.30.98.11',
   TRUST_CF_CONNECTING_IP: 'true',
-  ALERT_PROVIDER: 'noop',
+  ALERT_PROVIDER: 'telegram',
+  TELEGRAM_BOT_TOKEN: GOOD_TOKEN,
+  TELEGRAM_CHAT_ID: '-1001234567890',
   BILLING_AUTO_INVOICE: 'false',
 });
 
@@ -63,8 +68,20 @@ const RULES: Array<[string, NodeJS.ProcessEnv, string, string]> = [
   ['TRUST_PROXY: wide network', { TRUST_PROXY: '10.0.0.0/8', TRUST_CF_CONNECTING_IP: 'false' }, 'TRUST_PROXY', '10.0.0.0/8'],
   ['TRUST_PROXY: wildcard word', { TRUST_PROXY: 'true', TRUST_CF_CONNECTING_IP: 'false' }, 'TRUST_PROXY', '"true"'],
   ['TRUST_CF_CONNECTING_IP: true without TRUST_PROXY', { TRUST_PROXY: undefined }, 'TRUST_CF_CONNECTING_IP', 'zzz-no-value'],
-  ['TELEGRAM_BOT_TOKEN: empty with ALERT_PROVIDER=telegram', { ALERT_PROVIDER: 'telegram', TELEGRAM_BOT_TOKEN: '  ', TELEGRAM_CHAT_ID: '12345' }, 'TELEGRAM_BOT_TOKEN', '12345'],
-  ['TELEGRAM_CHAT_ID: empty with ALERT_PROVIDER=telegram', { ALERT_PROVIDER: 'telegram', TELEGRAM_BOT_TOKEN: 'tok-abc-123', TELEGRAM_CHAT_ID: '' }, 'TELEGRAM_CHAT_ID', 'tok-abc-123'],
+  ['TELEGRAM_BOT_TOKEN: blank with ALERT_PROVIDER=telegram', { TELEGRAM_BOT_TOKEN: '  ', TELEGRAM_CHAT_ID: '12345' }, 'TELEGRAM_BOT_TOKEN', '12345'],
+  ['TELEGRAM_CHAT_ID: empty with ALERT_PROVIDER=telegram', { TELEGRAM_CHAT_ID: '' }, 'TELEGRAM_CHAT_ID', GOOD_TOKEN],
+  ['TELEGRAM_BOT_TOKEN: missing with ALERT_PROVIDER=telegram (mutant: skip the token check)', { TELEGRAM_BOT_TOKEN: undefined }, 'TELEGRAM_BOT_TOKEN', 'undefined'],
+  ['TELEGRAM_CHAT_ID: missing with ALERT_PROVIDER=telegram (mutant: skip the chat check)', { TELEGRAM_CHAT_ID: undefined }, 'TELEGRAM_CHAT_ID', 'undefined'],
+  ['TELEGRAM_BOT_TOKEN: wrong shape, no colon (mutant: drop the token shape check)', { TELEGRAM_BOT_TOKEN: 'nocolonSECRETtokenvalue' }, 'TELEGRAM_BOT_TOKEN', 'SECRETtokenvalue'],
+  ['TELEGRAM_BOT_TOKEN: wrong shape, letters before the colon', { TELEGRAM_BOT_TOKEN: 'bot123:SECRETtokenvalue' }, 'TELEGRAM_BOT_TOKEN', 'SECRETtokenvalue'],
+  ['TELEGRAM_CHAT_ID: wrong shape, a @channel name (mutant: drop the chat shape check)', { TELEGRAM_CHAT_ID: '@secretchannelname' }, 'TELEGRAM_CHAT_ID', 'secretchannelname'],
+  ['TELEGRAM_CHAT_ID: wrong shape, digits and letters', { TELEGRAM_CHAT_ID: '12ab34' }, 'TELEGRAM_CHAT_ID', '12ab34'],
+  // The alert provider must be telegram. Mutant: delete the effectiveAlertProvider branch from production-gate.ts.
+  ['ALERT_PROVIDER: noop (production without alarms)', { ALERT_PROVIDER: 'noop' }, 'ALERT_PROVIDER', 'noop'],
+  ['ALERT_PROVIDER: unset defaults to noop (mutant: only refuse when the variable is set)', { ALERT_PROVIDER: undefined }, 'ALERT_PROVIDER', 'undefined'],
+  ['ALERT_PROVIDER: empty', { ALERT_PROVIDER: '' }, 'ALERT_PROVIDER', 'zzz-no-value'],
+  ['ALERT_PROVIDER: unknown provider', { ALERT_PROVIDER: 'sms-SECRETVALUE' }, 'ALERT_PROVIDER', 'SECRETVALUE'],
+  ['ALERT_PROVIDER: wrong case (the app accepts only the exact word)', { ALERT_PROVIDER: 'Telegram' }, 'ALERT_PROVIDER', 'Telegram'],
 ];
 
 describe('production start gate (api, worker, migrate)', () => {
@@ -74,8 +91,30 @@ describe('production start gate (api, worker, migrate)', () => {
   });
 
   it('passes a production configuration with a working Telegram channel and exact /32 proxies', () => {
-    const env = { ...goodEnv(), ALERT_PROVIDER: 'telegram', TELEGRAM_BOT_TOKEN: 'x', TELEGRAM_CHAT_ID: 'y', TRUST_PROXY: '172.30.98.10/32,fd00::1/128' };
+    const env = { ...goodEnv(), TRUST_PROXY: '172.30.98.10/32,fd00::1/128' };
     expect(productionGateProblems(env)).toEqual([]);
+  });
+
+  it('accepts a private chat id, a group id and a padded value (the app trims too)', () => {
+    for (const TELEGRAM_CHAT_ID of ['12345', '-4567', '-1001234567890', ' 42 ']) {
+      expect(productionGateProblems({ ...goodEnv(), TELEGRAM_CHAT_ID })).toEqual([]);
+    }
+    expect(productionGateProblems({ ...goodEnv(), TELEGRAM_BOT_TOKEN: `  ${GOOD_TOKEN} ` })).toEqual([]);
+  });
+
+  it('a noop provider is one problem naming ALERT_PROVIDER only, whatever the Telegram variables hold', () => {
+    const problems = productionGateProblems({ ...goodEnv(), ALERT_PROVIDER: 'noop', TELEGRAM_BOT_TOKEN: 'junk', TELEGRAM_CHAT_ID: undefined });
+    expect(problems).toHaveLength(1);
+    expect(problems[0].startsWith('ALERT_PROVIDER')).toBe(true);
+  });
+
+  // The gate and the app read the provider through the same function: what the app would load as noop, the gate refuses.
+  it('agrees with parseAlertConfig: a provider the gate lets through is one the app builds as telegram', () => {
+    const cfg = parseAlertConfig(goodEnv());
+    expect(cfg.provider).toBe('telegram');
+    expect(cfg.telegram).not.toBeNull();
+    expect(parseAlertConfig({}).provider).toBe('noop');
+    expect(productionGateProblems({ ...goodEnv(), ALERT_PROVIDER: undefined }).length).toBeGreaterThan(0);
   });
 
   it.each(RULES)('refuses in production: %s', (_rule, overrides, name, secret) => {
