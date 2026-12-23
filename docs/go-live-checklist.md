@@ -158,6 +158,8 @@ Prva faktura ne mora da bude pre prvog restorana. Koraci 6 i 7 u [go-live.md](go
 | Provera: instalacija `active`, `POST /v1/licenses/check` sa `hosted_service` tokenom i svežim `nonce`, `signed.key_id` jednak aktivnom ključu | TIM | NE POSTOJI. |
 | Hotel hub | VLASNIK | Posle prvog restorana, vidi odeljak "Šta može posle". |
 
+Ekran po ekran za ove korake (klijent, pretplata, aktivacioni kod, produženje, suspenzija, opoziv, česte greške): [owner/prva-licenca-korak-po-korak.md](owner/prva-licenca-korak-po-korak.md).
+
 ## 11. Monitoring i zdravlje
 
 | Stavka | Ko | Stanje |
@@ -184,7 +186,7 @@ Prva faktura i računovođini odgovori na pitanja 1 do 8. Fakturu za prvi restor
 
 `BILLING_AUTO_INVOICE`, `BILLING_EUR_CASH`, SEF, pravi mailer i PDF računa.
 
-Hotel hub i pitanja 9 do 11 ([go-live.md, korak 9](go-live.md#step-9-hotel-hub)).
+Hotel hub i pitanja 9 do 11 ([go-live.md, korak 9](go-live.md#step-9-hotel-hub); aktivacija i produženje: [owner/prva-licenca-korak-po-korak.md](owner/prva-licenca-korak-po-korak.md)).
 
 Alarm za tihe instalacije već radi kroz aplikaciju. Dodatni alarm kad se backup ne pokrene i spoljna provera dostupnosti.
 
