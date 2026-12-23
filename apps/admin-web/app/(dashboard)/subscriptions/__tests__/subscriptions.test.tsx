@@ -123,8 +123,9 @@ beforeEach(() => {
     if (p === '/api/admin/clients/c-1/subscriptions/s-1' && method === 'PATCH') {
       const body = JSON.parse(String(init?.body));
       current = detail({
-        status: body.status,
-        limitOverrides: body.limitOverrides,
+        // a partial PATCH (quick extend) omits these: an undefined key would blank the field and fail the response schema
+        ...(body.status ? { status: body.status } : {}),
+        ...(body.limitOverrides ? { limitOverrides: body.limitOverrides } : {}),
         ...(body.currentPeriodEnd ? { currentPeriodEnd: body.currentPeriodEnd } : {}),
       });
       return json(current);
