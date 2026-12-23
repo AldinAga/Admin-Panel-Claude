@@ -31,7 +31,7 @@ describe('runExternalHeartbeatPing', () => {
   beforeEach(() => {
     logged = [];
     for (const m of ['log', 'warn', 'error', 'debug', 'verbose'] as const) {
-      jest.spyOn(Logger.prototype, m).mockImplementation((msg: unknown) => void logged.push(String(msg)));
+      jest.spyOn(Logger.prototype, m).mockImplementation((...args: unknown[]) => void logged.push(args.map(String).join(' ')));
     }
   });
   afterEach(() => jest.restoreAllMocks());
