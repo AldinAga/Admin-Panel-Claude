@@ -104,7 +104,10 @@ export function SubscriptionForm({
   const [status, setStatus] = useState(subscription?.status ?? 'active');
   const [reason, setReason] = useState('');
   // Only a saved subscription whose status the operator is changing is asked why.
-  const askReason = !!subscription && status !== subscription.status;
+  // The server can know better than this (possibly stale) form: once it answers reason_required, ask regardless.
+  const [serverWantsReason, setServerWantsReason] = useState(false);
+  const askReason = !!subscription && (serverWantsReason || status !== subscription.status);
+  const reasonNeeded = serverWantsReason || reasonRequired(status, subscription?.status);
   const [start, setStart] = useState(subscription ? dateOf(subscription.currentPeriodStart) : today);
   const [end, setEnd] = useState(subscription ? dateOf(subscription.currentPeriodEnd) : '');
   // Until the operator types an end date themselves, a new subscription's end follows the plan period.
@@ -209,6 +212,7 @@ export function SubscriptionForm({
       const code = err instanceof ApiError ? err.code : undefined;
       const message = err instanceof Error ? err.message : 'Došlo je do greške.';
       const field = code ? ERROR_CODE_FIELD[code] : undefined;
+      if (code === 'reason_required') setServerWantsReason(true);
       if (field) setFieldError({ field, message });
       else setFormError(message);
     } finally {
@@ -236,7 +240,7 @@ export function SubscriptionForm({
     }
 
     if (askReason) {
-      const issue = reasonIssue(reason) ?? (reasonRequired(status, subscription?.status) && !reason.trim() ? 'Unesite razlog.' : null);
+      const issue = reasonIssue(reason) ?? (reasonNeeded && !reason.trim() ? 'Unesite razlog.' : null);
       if (issue) return setFieldError({ field: 'reason', message: issue });
     }
 
@@ -351,7 +355,7 @@ export function SubscriptionForm({
           </FormField>
         </div>
 
-        {askReason && <StatusReasonField value={reason} onChange={(v) => { setReason(v); clear('reason'); }} required={reasonRequired(status, subscription?.status)} error={errorFor('reason')} />}
+        {askReason && <StatusReasonField value={reason} onChange={(v) => { setReason(v); clear('reason'); }} required={reasonNeeded} error={errorFor('reason')} />}
 
         <ModuleSwitches
           catalogue={catalogue}

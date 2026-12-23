@@ -255,7 +255,7 @@ are described under "Operator read endpoints" and below each write.
 - `PATCH /admin/v1/clients/:clientId/subscriptions/:id`: any of `planId`, `extraModules`, `removedModules`, `limitOverrides`,
   `status`, `currentPeriodStart`, `currentPeriodEnd`, plus an optional `reason`. Setting `status` to `cancelled` is final: a cancelled subscription is
   `409 subscription_cancelled` for every later change, and the audit action is `subscription.cancel`.
-  `reason` is trimmed text of at most 500 characters without control characters (also no line break); anything else is
+  `reason` is trimmed text of at most 500 characters without control characters (also no line break, no U+0000) and without lone UTF-16 surrogates; anything else is
   `422 invalid_reason`. It is required when a PATCH moves the status to `suspended` or `cancelled` from another status
   (`422 reason_required`; absent, `null` and blank all count as missing) and optional for every other change, reactivation
   included. A PATCH that changes nothing, such as suspending an already suspended subscription, needs none and writes nothing.

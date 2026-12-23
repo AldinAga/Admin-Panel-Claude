@@ -744,6 +744,8 @@ describe('plans and subscriptions (e2e)', () => {
         ['an object', { text: 'x' }],
         ['a control character', 'a\u0000b'],
         ['a line break', 'a\nb'],
+        ['a lone high surrogate', 'a\ud800b'],
+        ['a lone low surrogate', 'a\udc00'],
         ['501 characters', 'x'.repeat(501)],
       ])('%s as the reason is 422 invalid_reason; 500 characters are accepted', async (_name, reason) => {
         const { token, url } = await live();

@@ -33,7 +33,9 @@ export function optionalText(label: string, v: unknown, max: number): string | n
   return v.trim() === '' ? null : v.trim();
 }
 
-const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
+// C0/C1 controls including U+0000 (Postgres text/jsonb refuses it), and a lone UTF-16 surrogate, which JSON.stringify
+// emits as an escape that jsonb rejects: both would otherwise surface as a 500 at the audit insert.
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 
 // Optional free-text reason for an operator action. Absent, null or blank all mean "none" (the caller decides
 // whether that is allowed); a non-string, a control character or more than `max` trimmed characters is 422

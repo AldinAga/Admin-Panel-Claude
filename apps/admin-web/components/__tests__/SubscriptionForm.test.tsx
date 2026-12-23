@@ -310,6 +310,20 @@ describe('SubscriptionForm', () => {
       expect(onSubmit.mock.calls[0][0]).toMatchObject({ status: 'suspended', reason: 'Neplaćeno' });
     });
 
+    it('appears with the server message when the server answers reason_required to a form that did not ask', async () => {
+      const onSubmit = vi.fn().mockRejectedValue(new ApiError(422, 'reason_required', 'Razlog je obavezan za suspenziju i otkazivanje pretplate.'));
+      renderEdit(onSubmit, detail({ status: 'suspended' })); // stale: the saved status is unchanged, so no field yet
+      await previewSettled();
+      expect(screen.queryByLabelText(/^Razlog/)).toBeNull();
+      fireEvent.click(save());
+      const field = await screen.findByLabelText('Razlog (obavezno)');
+      await waitFor(() => expect(field).toHaveAttribute('aria-invalid', 'true'));
+      expect(screen.getByText('Razlog je obavezan za suspenziju i otkazivanje pretplate.')).toBeInTheDocument();
+      fireEvent.click(save()); // the field is now required: nothing more is sent until it is filled
+      expect(await screen.findByText('Unesite razlog.')).toBeInTheDocument();
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+
     it('is optional when reactivating: sent only when typed', async () => {
       const onSubmit = renderEdit(undefined, detail({ status: 'suspended' }));
       await previewSettled();
