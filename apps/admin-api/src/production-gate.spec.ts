@@ -180,7 +180,8 @@ describe('production start gate (api, worker, migrate)', () => {
   });
 
   // Literal list (not read from the gate): dropping any single name from LOCAL_NAMES turns exactly its row red.
-  it.each(['localhost.localdomain', 'localhost4', 'localhost4.localdomain4', 'localhost6', 'localhost6.localdomain6', 'ip6-localhost', 'ip6-loopback', 'ip6-localnet', 'ip6-mcastprefix', 'ip6-allnodes', 'ip6-allrouters', 'broadcasthost', 'loopback'])(
+  // Mutant: delete 'ip6-allhosts', 'ipv6-localhost', 'ipv6-loopback' or 'host.docker.internal' from LOCAL_NAMES and its row fails at isLocalDbHost.
+  it.each(['localhost.localdomain', 'localhost4', 'localhost4.localdomain4', 'localhost6', 'localhost6.localdomain6', 'ip6-localhost', 'ip6-loopback', 'ip6-localnet', 'ip6-mcastprefix', 'ip6-allnodes', 'ip6-allrouters', 'broadcasthost', 'loopback', 'ip6-allhosts', 'ipv6-localhost', 'ipv6-loopback', 'host.docker.internal'])(
     'a /etc/hosts name for this machine is refused as a database host: %s',
     (name) => {
       expect(isLocalDbHost(name)).toBe(true);
@@ -188,7 +189,8 @@ describe('production start gate (api, worker, migrate)', () => {
       const url = `postgres://admin_panel:${'9f8e7d6c'.repeat(4)}@${name}/admin_panel`;
       const problems = productionGateProblems({ ...goodEnv(), DATABASE_URL: url });
       expect(problems.some((p) => p.startsWith('DATABASE_URL points at a local database host'))).toBe(true);
-      expect(problems.join('\n')).not.toContain(name);
+      // The fixed message text says "loopback", so test for the host in URL position, not the bare word.
+      expect(problems.join('\n')).not.toContain(`@${name}`);
     },
   );
 

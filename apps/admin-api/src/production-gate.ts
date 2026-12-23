@@ -30,6 +30,8 @@ export function isExactProxyList(raw: string | undefined): boolean {
 export const LOCAL_NAMES: ReadonlySet<string> = new Set([
   'localhost.localdomain', 'localhost4', 'localhost4.localdomain4', 'localhost6', 'localhost6.localdomain6',
   'ip6-localhost', 'ip6-loopback', 'ip6-localnet', 'ip6-mcastprefix', 'ip6-allnodes', 'ip6-allrouters', 'broadcasthost', 'loopback',
+  // Other spellings of this machine: older /etc/hosts, and the name Docker Desktop gives the host.
+  'ip6-allhosts', 'ipv6-localhost', 'ipv6-loopback', 'host.docker.internal',
 ]);
 
 export function isLocalDbHost(raw: string): boolean {
