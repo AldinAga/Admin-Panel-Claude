@@ -633,6 +633,45 @@ describe('plans and subscriptions (e2e)', () => {
       expect(await counts()).toEqual(before);
     });
 
+    it('early extension: expectedPlanId must match the stored plan too (a stale tab cannot add a period after the plan was changed); end unchanged => still 409', async () => {
+      const token = await login('sales');
+      const p = await seedProduct();
+      const c = await seedClient();
+      const yearly = await seedPlan(p.id, { name: 'Godišnji', period: 'year' });
+      const monthly = await seedPlan(p.id, { name: 'Mesečni', period: 'month' });
+      const day = 864e5;
+      const end = new Date(Date.now() + 30 * day).toISOString();
+      const next = new Date(Date.now() + 60 * day).toISOString();
+      const created = await http()
+        .post(subsUrl(c.id))
+        .set(auth(token))
+        .send(subBody(yearly.id, { currentPeriodStart: new Date(Date.now() - day).toISOString(), currentPeriodEnd: end }))
+        .expect(201);
+      const url = `${subsUrl(c.id)}/${created.body.id}`;
+
+      // Another operator moves the subscription to the monthly plan; the end stays as the stale tab saw it.
+      await http().patch(url).set(auth(token)).send({ planId: monthly.id }).expect(200);
+
+      const before = await counts();
+      const stale = await http()
+        .patch(url)
+        .set(auth(token))
+        .send({ currentPeriodEnd: next, expectedPeriodEnd: end, expectedPlanId: yearly.id })
+        .expect(409);
+      expect(stale.body.code).toBe('period_changed');
+      expect(await counts()).toEqual(before);
+      const [still] = await db.select().from(schema.subscription).where(eq(schema.subscription.id, created.body.id));
+      expect(still.planId).toBe(monthly.id);
+      expect(still.currentPeriodEnd.toISOString()).toBe(end);
+
+      // Both match: allowed. A malformed or lone expectedPlanId is a validation error and writes nothing.
+      await http().patch(url).set(auth(token)).send({ currentPeriodEnd: next, expectedPeriodEnd: end, expectedPlanId: monthly.id }).expect(200);
+      const after = await counts();
+      await http().patch(url).set(auth(token)).send({ currentPeriodEnd: end, expectedPlanId: 'x' }).expect(422);
+      await http().patch(url).set(auth(token)).send({ expectedPlanId: monthly.id }).expect(422);
+      expect(await counts()).toEqual(after);
+    });
+
     it('unknown client -> 404; another client\'s subscription id is not reachable through this client', async () => {
       const token = await login('sales');
       const p = await seedProduct();

@@ -15,6 +15,8 @@ export interface SubscriptionInput {
   currentPeriodEnd?: string;
   /** PATCH only: the end the operator saw; the server refuses with 409 period_changed when it has moved since. */
   expectedPeriodEnd?: string;
+  /** PATCH only: the plan the operator saw; checked together with expectedPeriodEnd (409 period_changed). */
+  expectedPlanId?: string;
 }
 
 export function useSubscription(id: string) {

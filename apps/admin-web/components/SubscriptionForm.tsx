@@ -268,6 +268,12 @@ export function SubscriptionForm({
       ? `${addPeriod(dateOf(subscription.currentPeriodEnd), currentPlan.period)}${subscription.currentPeriodEnd.slice(10)}`
       : null;
   const [confirmExtend, setConfirmExtend] = useState(false);
+  // The page re-mounts the form on the re-read detail after every save, which would drop unsaved edits while the
+  // page says "sačuvana"; so the quick extension waits until the form matches what is saved.
+  const snapshot = JSON.stringify({ planId, status, start, end, modules: [...modules].sort(), limitDrafts });
+  const savedSnapshot = useRef<string | null>(null);
+  savedSnapshot.current ??= snapshot;
+  const dirty = snapshot !== savedSnapshot.current;
   function restore() {
     setStatus('active');
     clear('status');
@@ -313,8 +319,19 @@ export function SubscriptionForm({
         </div>
       )}
       {quickEnd && (
-        <div className="flex justify-end">
-          <button type="button" onClick={() => setConfirmExtend(true)} disabled={pending} className="btn-glass btn-sm">
+        <div className="flex items-center justify-end gap-3">
+          {dirty && (
+            <span id="quick-extend-hint" className="text-sm text-soft">
+              Prvo sačuvajte izmene.
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => setConfirmExtend(true)}
+            disabled={pending || dirty}
+            aria-describedby={dirty ? 'quick-extend-hint' : undefined}
+            className="btn-glass btn-sm"
+          >
             Produži za period
           </button>
         </div>
@@ -470,7 +487,9 @@ export function SubscriptionForm({
         onCancel={() => setConfirmExtend(false)}
         onConfirm={async () => {
           setConfirmExtend(false);
-          if (quickEnd && subscription) await perform({ currentPeriodEnd: quickEnd, expectedPeriodEnd: subscription.currentPeriodEnd });
+          if (quickEnd && subscription && !dirty) {
+            await perform({ currentPeriodEnd: quickEnd, expectedPeriodEnd: subscription.currentPeriodEnd, expectedPlanId: subscription.planId });
+          }
         }}
       />
       <ConfirmDialog

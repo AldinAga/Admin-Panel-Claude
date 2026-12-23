@@ -333,9 +333,20 @@ describe('SubscriptionForm', () => {
     const END = '2099-01-31T10:30:00.000Z';
     const quick = () => screen.getByRole('button', { name: 'Produži za period' });
 
-    it('shows old and new end, asks to confirm, then sends only the new end and the end it saw (one plan period from the CURRENT end)', async () => {
+    it('is disabled with a hint while any field has an unsaved edit, and enabled again once it is put back', () => {
+      renderEdit(undefined, detail({ currentPeriodEnd: END }));
+      expect(quick()).toBeEnabled();
+      fireEvent.change(screen.getByLabelText('Plan'), { target: { value: 'pl-2' } });
+      expect(quick()).toBeDisabled();
+      expect(screen.getByText('Prvo sačuvajte izmene.')).toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText('Plan'), { target: { value: 'pl-1' } });
+      expect(quick()).toBeEnabled();
+      fireEvent.click(screen.getByLabelText('Neograničeno (Uređaji)'));
+      expect(quick()).toBeDisabled();
+    });
+
+    it('shows old and new end, asks to confirm, then sends only the new end and the end and plan it saw (one plan period from the CURRENT end)', async () => {
       const onSubmit = renderEdit(undefined, detail({ currentPeriodEnd: END }));
-      fireEvent.change(screen.getByLabelText('Plan'), { target: { value: 'pl-2' } }); // an unsaved edit must not be sent
       fireEvent.click(quick());
       const dialog = await screen.findByRole('dialog');
       expect(dialog).toHaveTextContent('31.01.2099');
@@ -343,7 +354,7 @@ describe('SubscriptionForm', () => {
       expect(onSubmit).not.toHaveBeenCalled();
       fireEvent.click(within(dialog).getByRole('button', { name: 'Potvrdi produženje' }));
       await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
-      expect(onSubmit.mock.calls[0][0]).toEqual({ currentPeriodEnd: '2099-02-28T10:30:00.000Z', expectedPeriodEnd: END });
+      expect(onSubmit.mock.calls[0][0]).toEqual({ currentPeriodEnd: '2099-02-28T10:30:00.000Z', expectedPeriodEnd: END, expectedPlanId: 'pl-1' });
     });
 
     it('cancelling the dialog sends nothing', async () => {

@@ -122,7 +122,11 @@ beforeEach(() => {
     if (p === '/api/admin/subscriptions/preview') return json(okPreview());
     if (p === '/api/admin/clients/c-1/subscriptions/s-1' && method === 'PATCH') {
       const body = JSON.parse(String(init?.body));
-      current = detail({ status: body.status, limitOverrides: body.limitOverrides });
+      current = detail({
+        status: body.status,
+        limitOverrides: body.limitOverrides,
+        ...(body.currentPeriodEnd ? { currentPeriodEnd: body.currentPeriodEnd } : {}),
+      });
       return json(current);
     }
     if (p === '/api/admin/clients/c-1/subscriptions' && method === 'POST') return json({ ...detail({ id: 's-9' }) }, 201);
@@ -167,6 +171,45 @@ describe('SubscriptionPage', () => {
       status: 'suspended',
     });
     expect(await screen.findByText('Pretplata je sačuvana.')).toBeInTheDocument();
+  });
+
+  describe('Produži za period', () => {
+    const END = '2099-01-31T10:30:00.000Z';
+    const quick = () => screen.getByRole('button', { name: 'Produži za period' });
+
+    it('is disabled while the form has unsaved changes (a re-mount after the save would drop them), and says why', async () => {
+      current = detail({ currentPeriodEnd: END });
+      renderWith(<SubscriptionPage />);
+      await screen.findByText('Pogođene instalacije: 2', {}, SLOW);
+      expect(quick()).toBeEnabled();
+      fireEvent.change(await screen.findByLabelText('Status'), { target: { value: 'suspended' } });
+      expect(quick()).toBeDisabled();
+      expect(screen.getByText('Prvo sačuvajte izmene.')).toBeInTheDocument();
+      fireEvent.click(quick());
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(calls('PATCH', '/api/admin/clients/c-1/subscriptions/s-1')).toHaveLength(0);
+      // Putting the value back makes the form clean again.
+      fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'active' } });
+      expect(quick()).toBeEnabled();
+      expect(screen.queryByText('Prvo sačuvajte izmene.')).toBeNull();
+    });
+
+    it('a clean form extends: sends the end and plan it saw, then shows the new end', async () => {
+      current = detail({ currentPeriodEnd: END });
+      renderWith(<SubscriptionPage />);
+      await screen.findByText('Pogođene instalacije: 2', {}, SLOW);
+      fireEvent.click(quick());
+      fireEvent.click(await screen.findByRole('button', { name: 'Potvrdi produženje' }));
+      await waitFor(() => expect(calls('PATCH', '/api/admin/clients/c-1/subscriptions/s-1')).toHaveLength(1));
+      expect(JSON.parse(String(calls('PATCH', '/api/admin/clients/c-1/subscriptions/s-1')[0][1].body))).toEqual({
+        currentPeriodEnd: '2099-02-28T10:30:00.000Z',
+        expectedPeriodEnd: END,
+        expectedPlanId: 'pl-1',
+      });
+      expect(await screen.findByText(/Period:.*28\.02\.2099/)).toBeInTheDocument();
+      expect(screen.getByLabelText('Kraj perioda')).toHaveValue('2099-02-28');
+      expect(screen.getByLabelText('Status')).toHaveValue('active');
+    });
   });
 
   it('renders a cancelled subscription without any enabled field or save button', async () => {
