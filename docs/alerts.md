@@ -6,15 +6,15 @@ Kod je u `apps/admin-api/src/alerts/`. Stanje je u tabeli `alert_state` (migraci
 
 | Varijabla | Podrazumevano | Znacenje |
 |---|---|---|
-| `ALERT_PROVIDER` | `noop` | `noop` ili `telegram`. Bilo sta drugo zaustavlja API i worker pri pokretanju (`loadConfig`). |
-| `TELEGRAM_BOT_TOKEN` | nema | Obavezno uz `telegram`. Postavlja vlasnik na serveru, nikad u repo, test ni log. |
-| `TELEGRAM_CHAT_ID` | nema | Obavezno uz `telegram`. |
+| `ALERT_PROVIDER` | `noop` | `noop` ili `telegram`. Bilo sta drugo zaustavlja API i worker pri pokretanju (`loadConfig`). U produkciji (`NODE_ENV=production`, `ADMIN_DEPLOY_ENV` nije `staging`) dozvoljen je samo `telegram`: `noop`, prazna ili nepostavljena vrednost zaustavlja start (produkciona kapija, `production-gate.ts`). `noop` ostaje za razvoj, testove i staging. |
+| `TELEGRAM_BOT_TOKEN` | nema | Obavezno uz `telegram`. Postavlja vlasnik na serveru, nikad u repo, test ni log. U produkciji oblika `<cifre>:<slova, cifre, _ ili ->`, inace start staje. |
+| `TELEGRAM_CHAT_ID` | nema | Obavezno uz `telegram`. U produkciji ceo broj (grupa je negativna), inace start staje. |
 | `ALERT_STALE_LICENSE_HOURS` | `48` | Sati bez signala posle kojih se salje upozorenje (1 do 168). |
 | `ALERT_REPEAT_HOURS` | `24` | Isto upozorenje se ponavlja tek posle ovoliko sati, i samo dok stanje traje (1 do 168). |
 | `STUCK_OUTBOX_AFTER_ATTEMPTS` | `10` | Posle toliko neuspelih pokusaja nepreradjen outbox dogadjaj se prijavljuje. Ceo broj, najmanje 3; `10x` ili `2` zaustavlja API i worker pri pokretanju. Sa backoff-om iz `process-outbox.ts` 10 pokusaja je oko 17 min. |
 | `ALERT_EXPIRY_DAYS` | `7` | Probna ili aktivna pretplata kojoj period istice za najvise ovoliko dana javlja se jednom po periodu (1 do 60). |
 
-Poruke o gresci u konfiguraciji imenuju varijablu, nikad njenu vrednost. Sa `noop` nista se ne salje, a u logu pri startu stoji jedno upozorenje.
+Poruke o gresci u konfiguraciji imenuju varijablu, nikad njenu vrednost. Sa `noop` (samo van produkcije) nista se ne salje, a u logu pri startu stoji jedno upozorenje.
 
 ## Probni alarm
 
@@ -28,7 +28,7 @@ Poruke o gresci u konfiguraciji imenuju varijablu, nikad njenu vrednost. Sa `noo
 - Pretplata koja uskoro istice: `trial` ili `active` pretplata sa `current_period_end` u narednih `ALERT_EXPIRY_DAYS` dana (i jos nije prosao, bez vec dospelog `cancel_at`). Poziva je worker, posao `expiry-alerts` jednom na sat, kljuc `expiry:<id pretplate>:<kraj perioda>`. Poruka nosi id pretplate, naziv proizvoda iz kataloga, datum i broj dana; ime klijenta se ne salje. Salje se jednom po periodu: produzenje perioda daje novi kljuc (nova poruka tek kad se novi kraj priblizi), a istekao period se tiho brise, bez poruke "Oporavljeno".
 - Zaglavljen outbox i "dead letter": u sistemu ne postoji zavrsno stanje neuspeha. Worker nikad ne odustaje od dogadjaja (R17), pa je alarm iznad ("zaglavljen") jedini i potpun oblik. Nista se ne dodaje.
 - Alarm samo javlja. Worker nikad ne odustaje od dogadjaja (R17, nema gornje granice pokusaja) i i dalje ga pokusava jednom na sat; bez alarma bi suspendovana pretplata mogla ostati sa vazecom licencom a da niko ne zna. Postojeci satni log `warnStuckEvents` ostaje.
-- Bez Telegrama (`ALERT_PROVIDER=noop`) nema alarma ni za zaglavljen outbox ni za neuspeo backup. Korak 8 u `go-live.md` je OBAVEZAN pre produkcije.
+- Bez Telegrama (`ALERT_PROVIDER=noop`) nema alarma ni za zaglavljen outbox ni za neuspeo backup. Zato produkcija sa `noop` ne startuje: Telegram se podesi pre prvog starta (korak 1 u `go-live.md`), a korak 8 samo proverava da poruka stize.
 - Kad problem prode, stize jedna poruka "Oporavljeno" (samo ako je upozorenje stvarno stiglo). Novo utihnuce posle toga javlja odmah.
 
 Poruka nosi samo id instalacije i razlog. Ime klijenta i naziv instalacije se ne salju trecoj strani (ime klijenta moze biti ime fizickog lica); ime se nalazi u panelu po id-u.
@@ -63,7 +63,7 @@ DELETE FROM alert_state;
 
 Upozorenje: sledeci prolaz ponovo salje sva upozorenja za probleme koji i sada traju (i one koja su vec stigla), a "Oporavljeno" se za brisana stanja ne salje. Za jedan kljuc: `DELETE FROM alert_state WHERE key = 'stale:<id instalacije>';` ili `key = 'worker:heartbeat'`.
 
-Staging compose ne prosledjuje `ALERT_*` ni `TELEGRAM_*` u kontejnere: tamo je `noop`, bez slanja. Za Telegram na nekom okruzenju te varijable se dodaju u env tog okruzenja za API i worker (isti fajl), uz tajnu van repoa.
+Staging compose ne prosledjuje `ALERT_*` ni `TELEGRAM_*` u kontejnere: tamo je `noop`, bez slanja (staging nosi `ADMIN_DEPLOY_ENV=staging`, pa ga produkciona kapija ne proverava). Produkcija to ne sme. Za Telegram na nekom okruzenju te varijable se dodaju u env tog okruzenja za API i worker (isti fajl), uz tajnu van repoa.
 Vremena u `alert_state` su milisekunde sata procesa koji pise (jedan sat po tabeli je dovoljan jer je posao u jednom workeru i jednom API-ju).
 
 ## Test

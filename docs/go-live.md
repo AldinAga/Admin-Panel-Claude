@@ -36,6 +36,9 @@ C="docker compose --env-file /volume1/docker/admin-prod/prod.env -f <repo>/infra
 3. The production backup sends a Telegram message on failure only when `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set in `backup.env`,
    and that delivery has never been tried (Pi-hole may block `api.telegram.org`). A night in which the backup does not run at all raises no
    alarm yet: that needs an external dead-man check, which is still open (step 10).
+4. The Telegram bot, its token and the chat id must exist before step 1 starts the stack. In production the API and worker refuse to start
+   unless `ALERT_PROVIDER=telegram` and `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set and well-formed (the production gate). Create the bot
+   first with [runbooks/telegram-alert-bot.md](runbooks/telegram-alert-bot.md), sections 1 and 2. Step 8 only tests delivery.
 
 ## The table
 
@@ -48,7 +51,7 @@ C="docker compose --env-file /volume1/docker/admin-prod/prod.env -f <repo>/infra
 | 5 | Product manifests, service tokens, plans | Owner (tokens, plans), product (publishes) | See [step 5](#step-5-manifests-tokens-and-plans) | Product page shows modules and limits. A plan exists. | Product page, "Servisni tokeni" and catalogue | Revoke the token. Archive or edit the plan. |
 | 6 | First client and first licence | Owner | Clients, "Novi klijent", then "Nova pretplata", then "Nova instalacija". See [step 6](#step-6-first-client-and-subscription) | A test client with a `trial` subscription and a one-time activation code. | Subscription page shows the installation as pending | Cancel the subscription. |
 | 7 | Trial activation of one installation | Owner or product, Claude verifies | See [step 7](#step-7-trial-activation) | Installation `active`, licence revision 1 signed by the active key. | Installation page, `/v1/licenses/check` | Revoke the installation, cancel the subscription. |
-| 8 | Telegram test message | Owner (bot), Claude (trigger) | See [step 8](#step-8-telegram-test) | A "worker stale" message, then "Oporavljeno". | Messages in the Telegram chat, API log | `ALERT_PROVIDER=noop`, `$C up -d` |
+| 8 | Telegram test message | Owner (bot), Claude (trigger) | See [step 8](#step-8-telegram-test) | A "worker stale" message, then "Oporavljeno". | Messages in the Telegram chat, API log | Put the previous token and chat id back in `app.env`, `$C up -d`. Never `noop` or unset: the gate refuses that start. |
 | 9 | Hotel hub: pinned key set, service token, activation | Owner (all settings and the activation code), Claude (read-only verification, nothing on production) | See [step 9](#step-9-hotel-hub) | Hub holds the pinned set, the `hosted_service` token and the activation code. Its licence check answers with a verified `signed` block. | `POST /v1/licenses/check` with fresh `nonce` and `installationId`; verify `signed` against `/v1/keys` | Revoke the token, unset the hub variables. See step 9. |
 | 10 | Backup run and restore tests | Owner (two age key pairs, Drive, runs the restore tests), Claude (runs the backup only) | See [step 10](#step-10-backup-and-restore-drill) | `BACKUP OK`, then `RESTORE TEST OK` and `KEYS RESTORE TEST OK`. `.age` and `.sha256` files for the database in `daily/` and for the keys in `keys/daily/` on Drive. | Exit codes, Drive folders, test timing | Nothing live is touched. |
 | 11 | Final checklist | Owner and Claude | [Final checklist](#final-checklist) | Every box ticked and dated. | Each line has its own check | n/a |
@@ -76,7 +79,9 @@ install -m 600 /dev/null /volume1/docker/admin-prod/app.env
 
 Fill `prod.env` (`POSTGRES_PASSWORD` as hex, `IMAGE_TAG`, `TUNNEL_TOKEN`) and `app.env` from the two `.env.example` files. In `app.env` keep the
 billing lines exactly as in the example: `BILLING_AUTO_INVOICE=false`, `BILLING_SEF_MODE=off`, `SEF_PROVIDER=noop`,
-`INVOICE_PDF_PROVIDER=noop`, `MAIL_PROVIDER=noop`, and no `BILLING_EUR_CASH`. Generate each secret on the server, never in chat.
+`INVOICE_PDF_PROVIDER=noop`, `MAIL_PROVIDER=noop`, and no `BILLING_EUR_CASH`. The alert block is different: `ALERT_PROVIDER=telegram` stays as in the
+example and the owner fills `TELEGRAM_BOT_TOKEN` (form `<digits>:<secret>`) and `TELEGRAM_CHAT_ID` (an integer, negative for a group) before the first
+`$C up -d`. Left empty, the first start fails (the gate lists the variable names, never the values). Generate each secret on the server, never in chat.
 Enable NTP in DSM (the API accepts signed requests only within 5 minutes of its own clock).
 
 Claude, start and check (read `$C config` on screen only, it prints expanded values):
@@ -210,11 +215,15 @@ rows stay, which is why step 6 names them as tests.
 
 ## Step 8: Telegram test
 
-This step is MANDATORY before production. With `ALERT_PROVIDER=noop` there is no alarm for an outbox event that keeps failing (a suspended subscription
-could then keep a VALID licence while nobody knows) and no Telegram alarm for a failed backup. The worker never gives up on such an event; the alarm
+This step is MANDATORY before production, and the configuration is NOT done here: it is done in step 1, before the first start. The production gate
+refuses to start the API and the worker unless `ALERT_PROVIDER=telegram` and both `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set and well-formed.
+Without alerts there would be no alarm for an outbox event that keeps failing (a suspended subscription could then keep a VALID licence while nobody
+knows) and no Telegram alarm for a failed backup. The worker never gives up on such an event; the alarm
 (`stuck-outbox-alerts`, after `STUCK_OUTBOX_AFTER_ATTEMPTS`, default 10, about 17 minutes) is the only thing that tells a human. See [alerts.md](alerts.md).
+This step proves that a message really arrives.
 
-Doc: [alerts.md](alerts.md). Owner creates the bot with `@BotFather`, sends it one message, and writes the token and chat id into `app.env` on the server (mode 600):
+Doc: [alerts.md](alerts.md). Owner created the bot with `@BotFather` and wrote the token and chat id into `app.env` on the server (mode 600) in step 1. The three lines
+are in `infra/production/app.env.example`; the values are set on the server only:
 
 ```
 ALERT_PROVIDER=telegram
@@ -222,8 +231,8 @@ TELEGRAM_BOT_TOKEN=<set on the server only>
 TELEGRAM_CHAT_ID=<chat id>
 ```
 
-`app.env.example` does not list these lines, so add them by hand. Misspelling the provider or leaving a token empty stops the API and worker at start, and the
-message names the variable, not the value. Pi-hole may block `api.telegram.org`; if the log shows `telegram_network`, compare
+The gate checks the shape of the values, not whether Telegram accepts them, so a wrong but well-formed token starts fine and shows up here as `telegram_http_401`.
+Pi-hole may block `api.telegram.org`; if the log shows `telegram_network`, compare
 `Resolve-DnsName api.telegram.org -Server 192.168.1.199` with `-Server 1.1.1.1` and send the owner the exact domain for the whitelist.
 
 Bot setup and a one-call test message (`POST /admin/v1/alerts/test`, owner only, once a minute): [runbooks/telegram-alert-bot.md](runbooks/telegram-alert-bot.md). Do that first.
@@ -231,7 +240,7 @@ Bot setup and a one-call test message (`POST /admin/v1/alerts/test`, owner only,
 Claude, trigger (the worker heartbeat alert fires when the last heartbeat is older than three minutes; the API checks every minute):
 
 ```
-$C up -d                      # recreates api and worker with the new env
+$C up -d                      # only if app.env changed: recreates api and worker with the new env
 $C stop admin-worker          # wait about 4 minutes
 $C start admin-worker
 ```
@@ -240,7 +249,10 @@ Expected: one worker-stale message in the chat, then one "Oporavljeno: worker po
 for `admin-api` (line `Worker heartbeat alert: 1 sent`) and in the chat. The stale-installation alert needs 48 hours of silence, so it cannot be tested on day one.
 
 If the first token was wrong, the alert gives up (`gave_up`) and a corrected token does not wake it. Clear the state as described in alerts.md,
-"Rucno brisanje stanja" (`DELETE FROM alert_state;`, which resends every alert for problems that still exist). Rollback: `ALERT_PROVIDER=noop` and `$C up -d`.
+"Rucno brisanje stanja" (`DELETE FROM alert_state;`, which resends every alert for problems that still exist). Rollback: never switch alerts off. `ALERT_PROVIDER=noop`, an unset provider or `ADMIN_DEPLOY_ENV=staging` all either make the API and worker refuse to start or
+disable the gate, so none of them is a rollback. If a token change broke delivery, put the previous token and chat id back in `app.env` (from the owner's password
+manager) and run `$C up -d`; if the token is lost or revoked, issue a new one with `/revoke` in `@BotFather` ([runbooks/telegram-alert-bot.md](runbooks/telegram-alert-bot.md), section 8).
+If the whole release is the problem, set the previous `IMAGE_TAG` in `prod.env` and run `$C up -d`, with the Telegram lines left in `app.env`.
 Real Telegram delivery has never been tried in this repo (alerts.md, "Nije pokriveno"), so this is its first live run.
 
 ## Step 9: hotel hub
@@ -365,7 +377,7 @@ Date and initial each line.
 | `THROTTLE_MULTIPLIER` | never | Test-only; it loosens every rate limit. |
 | `ADMIN_WEB_INSECURE_COOKIES` | never | Without `Secure` the session cookie travels in clear text. |
 | `DEMO_API_URL`, `DEMO_ADMIN_TOKEN` | empty | Demo restaurants are optional and need an internal address only. |
-| `ALERT_PROVIDER` | `noop` until step 8 | Then `telegram`. |
+| `ALERT_PROVIDER` | `telegram` from the first start (never `noop`) | Not an "off" setting: the production gate refuses to start the API and worker with `noop`, unset or any other provider. Token and chat id go in before step 1. |
 | HSTS `includeSubDomains`, `preload` | off | Other sites live under `ald1n.com`. |
 
 ## Unverified in this document

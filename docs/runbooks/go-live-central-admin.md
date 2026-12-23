@@ -18,9 +18,9 @@ Vrednosti za fakturisanje ostaju kao u [app.env.example](../../infra/production/
 
 ### 1. Slika, NAS i vreme
 
-Vlasnik (NAS), Claude (slika). Napraviti `/volume1/docker/admin-prod`, uključiti NTP u DSM-u, pripremiti sliku `admin-panel:<sha>`.
+Vlasnik (NAS), Claude (slika). Napraviti `/volume1/docker/admin-prod`, uključiti NTP u DSM-u, pripremiti sliku `admin-panel:<sha>`. Vlasnik pre prvog starta pravi i Telegram bota i upisuje `ALERT_PROVIDER=telegram`, `TELEGRAM_BOT_TOKEN` i `TELEGRAM_CHAT_ID` u `app.env` (postupak: [telegram-alert-bot.md](telegram-alert-bot.md), koraci 1 do 3). Produkciona kapija odbija start API-ja i workera bez ta tri reda ili sa `noop`, pa prvi `up` iz koraka 2 ne prolazi ako se ovo preskoči. Korak 8 kasnije samo proverava da poruka stiže.
 
-Gotovo kad: slika postoji na NAS-u, `docker network ls` ne pokazuje zauzetu podmrežu `172.30.98.0/24`, sat odstupa manje od 1 s.
+Gotovo kad: slika postoji na NAS-u, `docker network ls` ne pokazuje zauzetu podmrežu `172.30.98.0/24`, sat odstupa manje od 1 s, a u `app.env` su sva tri Telegram reda popunjena.
 
 Provera: `docker images admin-panel`, `docker network ls`. Provera: nepotvrđeno. `infra/production/Dockerfile` postoji (uputstvo: `infra/production/README.md`), ali još nije građen ni pokrenut; mesto gradnje je otvorena odluka 2 u planu.
 
@@ -74,9 +74,9 @@ Provera: stranica proizvoda, "Servisni tokeni". Provera: nepotvrđeno za imena p
 
 ### 8. Telegram test alarma (OBAVEZNO pre produkcije)
 
-Vlasnik (bot, token na serveru), Claude (okida). `ALERT_PROVIDER` je podrazumevano `noop`, a tada nikom ne stiže poruka kad događaj u outbox-u stalno pada. Pretplata bi mogla da ostane sa važećom licencom a da niko ne zna. Zato se bez ovog koraka u produkciju ne ide.
+Vlasnik (bot, token na serveru), Claude (okida). Sa `ALERT_PROVIDER=noop` nikom ne stiže poruka kad događaj u outbox-u stalno pada. Pretplata bi mogla da ostane sa važećom licencom a da niko ne zna. Zato produkcija sa `noop` ne startuje, i zato se bez ovog koraka u produkciju ne ide.
 
-U `app.env` na serveru: `ALERT_PROVIDER=telegram`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`. Pogrešan naziv provajdera ili prazan token zaustavlja API i worker pri startu (`alert-config.ts`). Prag zaglavljenog događaja je `STUCK_OUTBOX_AFTER_ATTEMPTS` (podrazumevano 10).
+Podešavanje se ne radi ovde nego u koraku 1, pre prvog starta. U `app.env` na serveru moraju da stoje `ALERT_PROVIDER=telegram`, `TELEGRAM_BOT_TOKEN` (oblika `<cifre>:<tajna>`) i `TELEGRAM_CHAT_ID` (ceo broj). Bez njih, ili sa `noop`, nepostavljenim ili pogrešno oblikovanim vrednostima, API i worker ne startuju (`production-gate.ts`, `alert-config.ts`). Ovaj korak proverava da poruka zaista stiže. Prag zaglavljenog događaja je `STUCK_OUTBOX_AFTER_ATTEMPTS` (podrazumevano 10). Povratak nije isključivanje alarma: vrati prethodni token i chat id, ili izdaj novi token kod `@BotFather` (vidi [go-live.md, korak 8](../go-live.md#step-8-telegram-test)).
 
 Bot, chat id, rotacija tokena i probni alarm jednim pozivom (`POST /admin/v1/alerts/test`, samo vlasnik): [telegram-alert-bot.md](telegram-alert-bot.md). Probni alarm prvo, jer odmah pokazuje da poruka stiže.
 
