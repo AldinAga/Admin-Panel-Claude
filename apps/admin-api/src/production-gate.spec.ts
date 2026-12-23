@@ -179,6 +179,42 @@ describe('production start gate (api, worker, migrate)', () => {
     expect(p[0]).toMatch(/^DATABASE_URL must start with postgres:\/\//);
   });
 
+  // Literal list (not read from the gate): dropping any single name from LOCAL_NAMES turns exactly its row red.
+  it.each(['localhost.localdomain', 'localhost4', 'localhost4.localdomain4', 'localhost6', 'localhost6.localdomain6', 'ip6-localhost', 'ip6-loopback', 'ip6-localnet', 'ip6-mcastprefix', 'ip6-allnodes', 'ip6-allrouters', 'broadcasthost', 'loopback'])(
+    'a /etc/hosts name for this machine is refused as a database host: %s',
+    (name) => {
+      expect(isLocalDbHost(name)).toBe(true);
+      expect(isLocalDbHost(name.toUpperCase() + '.')).toBe(true);
+      const url = `postgres://admin_panel:${'9f8e7d6c'.repeat(4)}@${name}/admin_panel`;
+      const problems = productionGateProblems({ ...goodEnv(), DATABASE_URL: url });
+      expect(problems.some((p) => p.startsWith('DATABASE_URL points at a local database host'))).toBe(true);
+      expect(problems.join('\n')).not.toContain(name);
+    },
+  );
+
+  it('a missing pg-connection-string is its own problem: it blames the installation, never the password, and names no value', () => {
+    const pw = randomBytes(24).toString('hex');
+    const env = { ...goodEnv(), DATABASE_URL: `postgres://admin_panel:${pw}@db.internal/admin_panel` };
+    const problems = productionGateProblems(env, () => {
+      throw new Error(`Cannot find module 'pg-connection-string' (${pw})`);
+    });
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(/^DATABASE_URL cannot be checked: the gate could not load pg-connection-string from the pg package/);
+    expect(problems[0]).not.toMatch(/password|percent-encoded/i);
+    expect(problems[0]).not.toContain(pw);
+  });
+
+  it('an unparseable DATABASE_URL keeps the percent-encoding advice and does not blame the installation', () => {
+    const env = { ...goodEnv(), DATABASE_URL: 'postgres://admin_panel:topsecretvalue@db.internal/admin_panel' };
+    const problems = productionGateProblems(env, () => () => {
+      throw new Error('Invalid URL: topsecretvalue');
+    });
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(/^DATABASE_URL cannot be parsed the way node-postgres parses it .*percent-encoded/);
+    expect(problems[0]).not.toMatch(/installation|could not load/);
+    expect(problems[0]).not.toContain('topsecretvalue');
+  });
+
   it('isExactProxyList accepts exact addresses and "off", refuses counts and networks', () => {
     for (const ok of [undefined, '', 'off', '172.30.98.10', '172.30.98.10, 172.30.98.11', '10.0.0.1/32', 'fd00::1/128']) expect(isExactProxyList(ok)).toBe(true);
     for (const bad of ['1', '10', '10.0.0.0/8', '172.30.98.0/24', '::/0', 'true', '*', '172.30.98.10,', 'a.b.c.d']) expect(isExactProxyList(bad)).toBe(false);

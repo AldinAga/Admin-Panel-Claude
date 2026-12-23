@@ -26,11 +26,17 @@ export function isExactProxyList(raw: string | undefined): boolean {
 
 // Local means "this machine, not a separate database server": loopback, the unspecified address, a unix socket.
 // Numeric hosts are read the way getaddrinfo does (127.1, 0x7f.0.0.1, 2130706433), so odd spellings cannot slip by.
+// Names the standard /etc/hosts files (Debian, Fedora, macOS) map to this machine or to a non-server address.
+export const LOCAL_NAMES: ReadonlySet<string> = new Set([
+  'localhost.localdomain', 'localhost4', 'localhost4.localdomain4', 'localhost6', 'localhost6.localdomain6',
+  'ip6-localhost', 'ip6-loopback', 'ip6-localnet', 'ip6-mcastprefix', 'ip6-allnodes', 'ip6-allrouters', 'broadcasthost', 'loopback',
+]);
+
 export function isLocalDbHost(raw: string): boolean {
   let h = raw.trim().toLowerCase();
   if (h.startsWith('/') || h.startsWith('@')) return true; // unix socket path, or Linux abstract socket
   h = h.replace(/^\[|\]$/g, '').replace(/\.$/, '');
-  if (h === 'localhost' || h.endsWith('.localhost')) return true;
+  if (h === 'localhost' || h.endsWith('.localhost') || LOCAL_NAMES.has(h)) return true;
   if (h.includes(':')) {
     const mapped = /^(.*:)(\d+\.\d+\.\d+\.\d+)$/.exec(h); // ::ffff:127.0.0.1
     if (mapped) return isLocalDbHost(mapped[2]) && /^(0*:)+(ffff:)?$/.test(mapped[1]);
@@ -54,22 +60,24 @@ export function isLocalDbHost(raw: string): boolean {
 // the gate then judges exactly what the pool will connect to (last query parameter wins, `?database=` is ignored,
 // `hostaddr` is not read, ...). It is loaded lazily so a missing package surfaces as a gate problem, not a crash.
 type PgParsed = Record<string, string | null | undefined>;
-let pgParse: ((s: string) => PgParsed) | undefined;
-function parseLikePg(raw: string): PgParsed {
-  pgParse ??= (createRequire(require.resolve('pg'))('pg-connection-string') as { parse: (s: string) => PgParsed }).parse;
-  return pgParse(raw);
-}
-
+export type PgParse = (s: string) => PgParsed;
+export const loadPgParser = (): PgParse => (createRequire(require.resolve('pg'))('pg-connection-string') as { parse: PgParse }).parse;
 // The values pg will use (pg/lib/connection-parameters.js, val()): the parsed value when truthy, else PGHOST / PGUSER /
 // PGPASSWORD / PGDATABASE, else the default (host localhost, database = user). The gate runs in the app's environment.
-function databaseProblems(raw: string | undefined, env: NodeJS.ProcessEnv): string[] {
+function databaseProblems(raw: string | undefined, env: NodeJS.ProcessEnv, loader: () => PgParse): string[] {
   if (!set(raw)) return ['DATABASE_URL is not set'];
   const unreadable = (why: string) => [`DATABASE_URL ${why}`];
   // pg would read anything else as a relative URL against a dummy host, and socket: puts the path in the host.
   if (!/^postgres(ql)?:\/\//i.test(raw)) return unreadable('must start with postgres:// or postgresql:// (a socket: URL, a bare path or text without a scheme is refused)');
+  let parse: PgParse;
+  try {
+    parse = loader();
+  } catch {
+    return unreadable('cannot be checked: the gate could not load pg-connection-string from the pg package (check the installation)');
+  }
   let cfg: PgParsed;
   try {
-    cfg = parseLikePg(raw);
+    cfg = parse(raw);
   } catch {
     return unreadable('cannot be parsed the way node-postgres parses it (a password with @ / : must be percent-encoded or generated as hex)');
   }
@@ -100,9 +108,9 @@ function databaseProblems(raw: string | undefined, env: NodeJS.ProcessEnv): stri
   }
   return out;
 }
-export function productionGateProblems(env: NodeJS.ProcessEnv): string[] {
+export function productionGateProblems(env: NodeJS.ProcessEnv, loader: () => PgParse = loadPgParser): string[] {
   if (env.NODE_ENV !== 'production' || env.ADMIN_DEPLOY_ENV === 'staging') return [];
-  const problems = databaseProblems(env.DATABASE_URL, env);
+  const problems = databaseProblems(env.DATABASE_URL, env, loader);
 
   // .env.example ships D:/admin-panel/keys and .env.test.example D:/admin-panel/keys-test (Windows development paths).
   const keysDir = env.SIGNING_KEYS_DIR ?? '';
