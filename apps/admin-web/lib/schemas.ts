@@ -130,6 +130,11 @@ export const installationListItemSchema = z.object({
   createdAt: z.string(),
   latestRevision: z.number().nullable(),
   latestValidUntil: z.string().nullable(),
+  /** Licence state as the server judged the newest licence (valid, grace, expired, locked); optional so an older API reads as unknown. */
+  licenceState: z.enum(['valid', 'grace', 'expired', 'locked']).nullable().optional(),
+  licenceCause: z.string().nullable().optional(),
+  latestGraceUntil: z.string().nullable().optional(),
+  latestIssuedAt: z.string().nullable().optional(),
   /** The server's silent verdict (D1); optional so an older API reads as not silent. */
   silent: z.boolean().optional(),
 });
