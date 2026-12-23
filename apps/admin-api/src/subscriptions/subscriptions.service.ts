@@ -435,7 +435,8 @@ export class SubscriptionsService {
 
   async patch(clientId: string, id: string, body: unknown, actor: Actor): Promise<SubscriptionView> {
     const b = asRecord(body);
-    rejectUnknownFields(b, [...FIELDS, 'expectedPeriodEnd', 'expectedPlanId']);
+    rejectUnknownFields(b, [...FIELDS, 'expectedPeriodEnd', 'expectedPlanId', 'expectedStatus']);
+    const expectedStatus = b.expectedStatus === undefined ? undefined : statusOf(b.expectedStatus);
     // Optimistic concurrency for a period extension: the end and the plan the operator saw. Not stored fields.
     const expectedEnd = b.expectedPeriodEnd === undefined ? undefined : timestampOf('expectedPeriodEnd', b.expectedPeriodEnd);
     if (b.expectedPlanId !== undefined && (typeof b.expectedPlanId !== 'string' || !UUID.test(b.expectedPlanId))) {
@@ -469,6 +470,9 @@ export class SubscriptionsService {
         ) {
           throw new DomainError('period_changed', 'Kraj perioda je u međuvremenu izmenjen. Osvežite stranicu i pokušajte ponovo.', 409);
         }
+        if (expectedStatus !== undefined && expectedStatus !== current.status) {
+          throw new DomainError('status_changed', 'Status pretplate je u međuvremenu izmenjen. Osvežite stranicu i pokušajte ponovo.', 409);
+        }
         const decision = await evaluateSubscriptionChange(tx, { kind: 'patch', current, changes }, { lock: true });
         if (!decision.ok) return throwRefusal(decision);
         if (decision.kind !== 'patch') throw new Error('unreachable');
@@ -480,6 +484,10 @@ export class SubscriptionsService {
         }
         if (after.planId.toLowerCase() !== current.planId.toLowerCase() && expectedPlan === undefined) {
           throw new DomainError('precondition_required', 'Uz izmenu plana navedite "expectedPlanId" (plan koji ste videli).', 422);
+        }
+
+        if (after.status !== current.status && expectedStatus === undefined) {
+          throw new DomainError('precondition_required', 'Uz izmenu statusa navedite "expectedStatus" (status koji ste videli).', 422);
         }
 
         const cancelling = after.status === 'cancelled';

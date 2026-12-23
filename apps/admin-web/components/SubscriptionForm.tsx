@@ -103,6 +103,7 @@ export function SubscriptionForm({
   const offeredPlans = plans.filter((p) => p.active || p.id === subscription?.planId);
 
   const today = localDate(new Date());
+  const [loaded] = useState(subscription);
   const [planId, setPlanId] = useState(subscription?.planId ?? '');
   const [status, setStatus] = useState(subscription?.status ?? 'active');
   const [start, setStart] = useState(subscription ? dateOf(subscription.currentPeriodStart) : today);
@@ -210,7 +211,7 @@ export function SubscriptionForm({
       const code = err instanceof ApiError ? err.code : undefined;
       const message = err instanceof Error ? err.message : 'Došlo je do greške.';
       const field = code ? ERROR_CODE_FIELD[code] : undefined;
-      if (code === 'period_changed') {
+      if (code === 'period_changed' || code === 'status_changed') {
         // The form stays as typed; saving again would only be refused again, so it waits for the reload.
         setStale(true);
         setFormError(null);
@@ -251,7 +252,8 @@ export function SubscriptionForm({
         subscription && start === dateOf(subscription.currentPeriodStart) ? subscription.currentPeriodStart : toIso(start),
       currentPeriodEnd: subscription && end === dateOf(subscription.currentPeriodEnd) ? subscription.currentPeriodEnd : toIso(end),
       // What was loaded: the server refuses (409 period_changed) when a newer end or plan has been saved since.
-      ...(subscription && { expectedPeriodEnd: subscription.currentPeriodEnd, expectedPlanId: subscription.planId }),
+      // Frozen at mount like the editable state above: a newer refetched prop must not make a stale save look fresh.
+      ...(loaded && { expectedPeriodEnd: loaded.currentPeriodEnd, expectedPlanId: loaded.planId, expectedStatus: loaded.status }),
     };
     // Cancelling is terminal (the API refuses every later change), so it is confirmed first.
     if (status === 'cancelled' && subscription?.status !== 'cancelled') {

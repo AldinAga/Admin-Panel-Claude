@@ -49,12 +49,12 @@ describe('subscription.changed: which events carry change "status" (e2e)', () =>
   const events = async () => (await db.select().from(schema.outboxEvent).orderBy(schema.outboxEvent.seq)).map((e) => [e.kind, e.payload]);
   const patch = (b: Billable, body: object) =>
     http().patch(`/admin/v1/clients/${b.clientId}/subscriptions/${b.subscriptionId}`).set('Authorization', `Bearer ${owner}`).send(body);
-  // What an operator's form would have loaded: a PATCH that moves the end or the plan must carry it.
-  async function seen(b: Billable): Promise<{ expectedPeriodEnd: string; expectedPlanId: string }> {
-    const { rows } = await db.execute<{ e: string; p: string }>(
-      sql`SELECT to_char(current_period_end AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS e, plan_id AS p FROM subscription WHERE id = ${b.subscriptionId}`,
+  // What an operator's form would have loaded: a PATCH that moves the end, the plan or the status must carry it.
+  async function seen(b: Billable): Promise<{ expectedPeriodEnd: string; expectedPlanId: string; expectedStatus: string }> {
+    const { rows } = await db.execute<{ e: string; p: string; s: string }>(
+      sql`SELECT to_char(current_period_end AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS e, plan_id AS p, status AS s FROM subscription WHERE id = ${b.subscriptionId}`,
     );
-    return { expectedPeriodEnd: rows[0].e, expectedPlanId: rows[0].p };
+    return { expectedPeriodEnd: rows[0].e, expectedPlanId: rows[0].p, expectedStatus: rows[0].s };
   }
   async function otherPlan(b: Billable): Promise<string> {
     const { rows } = await db.execute<{ id: string }>(
@@ -83,9 +83,9 @@ describe('subscription.changed: which events carry change "status" (e2e)', () =>
 
   type Row = [string, NonNullable<Parameters<typeof seedBillable>[1]>, (b: Billable) => Promise<unknown>, (b: Billable) => unknown[]];
   const rows: Row[] = [
-    ['suspend (status only)', {}, async (b) => patch(b, { status: 'suspended' }).expect(200), status],
-    ['reactivate (status only)', { status: 'suspended' }, async (b) => patch(b, { status: 'active' }).expect(200), status],
-    ['cancel (status only)', {}, async (b) => patch(b, { status: 'cancelled' }).expect(200), status],
+    ['suspend (status only)', {}, async (b) => patch(b, { status: 'suspended', expectedStatus: (await seen(b)).expectedStatus }).expect(200), status],
+    ['reactivate (status only)', { status: 'suspended' }, async (b) => patch(b, { status: 'active', expectedStatus: (await seen(b)).expectedStatus }).expect(200), status],
+    ['cancel (status only)', {}, async (b) => patch(b, { status: 'cancelled', expectedStatus: (await seen(b)).expectedStatus }).expect(200), status],
     ['status + planId in one PATCH', {}, async (b) => patch(b, { status: 'suspended', planId: await otherPlan(b), ...(await seen(b)) }).expect(200), plain],
     [
       'status + currentPeriodEnd in one PATCH',

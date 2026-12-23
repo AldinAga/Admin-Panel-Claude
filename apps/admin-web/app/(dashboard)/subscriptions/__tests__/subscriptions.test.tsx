@@ -172,6 +172,7 @@ describe('SubscriptionPage', () => {
       status: 'suspended',
       expectedPeriodEnd: current.currentPeriodEnd,
       expectedPlanId: 'pl-1',
+      expectedStatus: 'active',
     });
     expect(await screen.findByText('Pretplata je sačuvana.')).toBeInTheDocument();
   });

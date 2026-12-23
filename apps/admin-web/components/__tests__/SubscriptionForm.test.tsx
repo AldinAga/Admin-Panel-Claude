@@ -238,6 +238,50 @@ describe('SubscriptionForm', () => {
     expect(onSubmit.mock.calls[0][0]).toMatchObject({ planId: 'pl-2', expectedPeriodEnd: '2026-11-01T10:30:00.000Z', expectedPlanId: 'pl-1' });
   });
 
+  it('an ordinary save carries the status as loaded (a PATCH that changes status must say what it saw)', async () => {
+    const onSubmit = renderEdit(undefined, detail({ status: 'active' }));
+    await previewSettled();
+    pick('Status', 'suspended');
+    await previewSettled();
+    fireEvent.click(save());
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ status: 'suspended', expectedStatus: 'active' });
+  });
+
+  it('expectations are frozen at mount: a newer refetched prop does not make a stale save look fresh', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const props = { catalogue, plans, clientId: 'c-1', submitLabel: 'Sačuvaj', onSubmit };
+    const { rerender } = render(<SubscriptionForm {...props} subscription={detail()} />);
+    await previewSettled();
+    // Someone else saved meanwhile and the page refetched: newer end, other plan, other status.
+    rerender(
+      <SubscriptionForm
+        {...props}
+        subscription={detail({ planId: 'pl-2', status: 'past_due', currentPeriodEnd: '2027-11-01T10:30:00.000Z' })}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText('Uređaji (kom)'), { target: { value: '9' } });
+    await previewSettled();
+    fireEvent.click(save());
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({
+      expectedPeriodEnd: '2026-11-01T10:30:00.000Z',
+      expectedPlanId: 'pl-1',
+      expectedStatus: 'active',
+    });
+  });
+
+  it('a 409 status_changed shows the same reload message and stops further saves', async () => {
+    const onSubmit = vi.fn().mockRejectedValue(new ApiError(409, 'status_changed', 'Status pretplate je u međuvremenu izmenjen.'));
+    renderEdit(onSubmit);
+    await previewSettled();
+    fireEvent.change(screen.getByLabelText('Uređaji (kom)'), { target: { value: '9' } });
+    await previewSettled();
+    fireEvent.click(save());
+    expect(await screen.findByText('Pretplata je u međuvremenu izmenjena. Učitajte stranicu ponovo.')).toBeInTheDocument();
+    expect(save()).toBeDisabled();
+  });
+
   it('a new subscription carries no expectations', async () => {
     const create = vi.fn().mockResolvedValue(undefined);
     render(<SubscriptionForm catalogue={catalogue} plans={plans} clientId="c-1" submitLabel="Napravi" onSubmit={create} />);
@@ -248,6 +292,7 @@ describe('SubscriptionForm', () => {
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     expect(create.mock.calls[0][0]).not.toHaveProperty('expectedPeriodEnd');
     expect(create.mock.calls[0][0]).not.toHaveProperty('expectedPlanId');
+    expect(create.mock.calls[0][0]).not.toHaveProperty('expectedStatus');
   });
 
   it('a 409 period_changed on an ordinary save shows the reload message, keeps the typed input and stops further saves', async () => {
