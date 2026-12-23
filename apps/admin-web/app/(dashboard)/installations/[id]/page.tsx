@@ -6,6 +6,7 @@ import { useParams } from 'next/navigation';
 import { ChannelDialog } from '@/components/ChannelDialog';
 import DataState from '@/components/DataState';
 import HeartbeatPanel from '@/components/HeartbeatPanel';
+import LicenceStateBadge from '@/components/LicenceStateBadge';
 import { RevokeDialog } from '@/components/RevokeDialog';
 import StatusBadge from '@/components/StatusBadge';
 import { useInstallation, useInstallationActions } from '@/hooks/useInstallations';
@@ -66,6 +67,13 @@ function InstallationBody({ detail }: { detail: InstallationDetail }) {
     ['Proizvod', detail.productKey],
   ];
 
+  const licenceFields: Array<[string, ReactNode]> = [
+    ['Poslednja izdata revizija', detail.latestRevision ?? '—'],
+    ['Poslednja licenca izdata', formatDateTime(detail.latestIssuedAt)],
+    ['Licenca važi do', formatDateTime(detail.latestValidUntil)],
+    ['Odlaganje traje do', formatDateTime(detail.latestGraceUntil)],
+  ];
+
   return (
     <>
       <div className="page-head">
@@ -120,6 +128,25 @@ function InstallationBody({ detail }: { detail: InstallationDetail }) {
           Aktivacioni kod je aktivan
         </p>
       )}
+      <GlassCard as="section" className="card-pad" aria-label="Stanje licence">
+        <div className="flex items-center gap-3">
+          <h2 className="card-title">Stanje licence</h2>
+          <LicenceStateBadge state={detail.licenceState} />
+        </div>
+        <p className="text-sm">{detail.licenceCause ?? 'Instalacija još nema izdatu licencu.'}</p>
+        <dl className="detail-list sm:grid-cols-3">
+          {licenceFields.map(([label, value]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd className="font-medium">{value}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="text-xs text-soft">
+          Stanje se računa na serveru iz poslednje izdate licence i pretplate, istim pravilom kao u programu. Server ne zna koju
+          reviziju gateway trenutno drži; ovde se vidi poslednja izdata revizija.
+        </p>
+      </GlassCard>
       <GlassCard as="section" className="card-pad">
         <dl className="detail-list sm:grid-cols-3">
           {fields.map(([label, value]) => (

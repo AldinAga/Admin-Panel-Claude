@@ -57,6 +57,8 @@ describe('DashboardHeader operator area', () => {
   it.each([
     ['/fleet', 'Flota'],
     ['/fleet/abc', 'Flota'],
+    ['/installations', 'Instalacije'],
+    ['/installations/abc', 'Instalacija'],
     ['/releases', 'Izdanja'],
     ['/crash-reports', 'Prijave rušenja'],
     ['/crash-reports/abc', 'Prijave rušenja'],
