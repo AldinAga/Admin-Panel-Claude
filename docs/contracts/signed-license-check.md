@@ -118,6 +118,10 @@ of the check are as in 0.5.2. `keys.e2e-spec.ts` feeds `GET /v1/keys` to the kit
 (`createLicenceChecker`, the kit's `KeyStore` interface, `safeCause`) for products that call the check; the Admin
 Panel is the issuing side and does not import it. The main entry and `/contract`, which we use, are unchanged.
 
+0.9.2 (vendored in place of 0.7.1) changes nothing we sign. Signing, canonicalisation and the licence and key-set formats are
+unchanged; `expires_at` on a key set stays optional and we do not set it. What is new is on the verifying side: `evaluateLicense`
+returns an extra `highestNow` in the memory and can answer `expired_keyset` for a key set that carries `expires_at`.
+
 Signing is done under the shared key-rotation lock that licence issuance uses, so a rotation
 cannot commit between reading the key and stamping `issued_at`.
 

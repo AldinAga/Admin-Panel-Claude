@@ -25,7 +25,7 @@ import { DAY } from './license-fixtures';
 import { activatedInstallation, signedRequest, ActivatedInstallation } from './installation-fixtures';
 
 // One licence, whole life, through the real operator endpoints and the real installation API, verified the
-// way a consumer does it (vendored @platform/licensing 0.7.1): the trust root is the key set the activation
+// way a consumer does it (vendored @platform/licensing 0.9.2): the trust root is the key set the activation
 // handed out, later sets are walked from GET /v1/keys?since= (walkKeyChain), every envelope goes through
 // evaluateLicense with the verifier memory carried from step to step. Neighbours cover each piece alone
 // (license-cause-chain, installation-api, outbox-revoked); this spec is the one continuous story.
