@@ -277,6 +277,37 @@ export function sweepExpiringSubscriptionAlerts(
   return sweep('expiry:', live, null, channel, store, EXPIRY_REPEAT_HOURS, now, opts);
 }
 
+// Only counts leave the system: no operator email or name, no address. The audit rows hold the detail for whoever opens the audit log.
+export const LOGIN_FAILURES_KEY = 'login:failures';
+export const loginFailuresMessage = (failures: number, windowMinutes: number, addresses: number) =>
+  `Upozorenje: ${failures} neuspelih prijava operatera u poslednjih ${windowMinutes} min, sa ${addresses} razl. adresa. Detalji su u dnevniku revizije (operator.login_failed).`;
+export const loginFailuresRecovered = () => 'Oporavljeno: neuspele prijave operatera su ponovo ispod praga.';
+
+// A type alias, not an interface: db.execute<T> needs an index signature.
+export type LoginFailures = { failures: number; addresses: number };
+
+// Refused logins recorded by the audit trail in the last `windowMinutes`. Throttled rows are not counted: a throttle only
+// trips after several refused attempts, which are already in this count.
+export async function findLoginFailures(db: Db, windowMinutes: number): Promise<LoginFailures> {
+  const { rows } = await db.execute<LoginFailures>(sql`
+    SELECT count(*)::int AS failures, count(DISTINCT ip)::int AS addresses
+    FROM audit_event
+    WHERE action = 'operator.login_failed' AND created_at > now() - ${windowMinutes} * interval '1 minute'`);
+  return rows[0] ?? { failures: 0, addresses: 0 };
+}
+
+export function sweepLoginFailureAlerts(
+  found: LoginFailures,
+  channel: AlertChannel,
+  store: AlertStore,
+  cfg: { repeatHours: number; loginFailuresThreshold: number; loginFailuresWindowMinutes: number },
+  now = Date.now(),
+  opts: Opts = {},
+): Promise<SweepResult> {
+  const live = found.failures >= cfg.loginFailuresThreshold ? [{ key: LOGIN_FAILURES_KEY, text: loginFailuresMessage(found.failures, cfg.loginFailuresWindowMinutes, found.addresses) }] : [];
+  return sweep('login:', live, loginFailuresRecovered, channel, store, cfg.repeatHours, now, opts);
+}
+
 // Age of the worker's last beat in seconds from the database clock; null when it never beat.
 export async function readWorkerAge(db: Db): Promise<number | null> {
   const { rows } = await db.execute<{ age: number | null }>(sql`SELECT floor(extract(epoch FROM now() - max(beat_at)))::int AS age FROM worker_heartbeat`);

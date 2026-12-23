@@ -1,5 +1,5 @@
 import { ExecutionContext, Injectable } from '@nestjs/common';
-import { ThrottlerGuard } from '@nestjs/throttler';
+import { ThrottlerGuard, ThrottlerLimitDetail } from '@nestjs/throttler';
 import { createHash } from 'node:crypto';
 import { ipBucket } from './client-ip';
 import { DomainError } from './errors';
@@ -91,7 +91,11 @@ export abstract class NamedThrottlerGuard extends ThrottlerGuard {
     return createHash('sha256').update(`${name}:${suffix}`).digest('hex');
   }
 
-  protected async throwThrottlingException(): Promise<void> {
+  // Hook for a guard that records refusals; must not throw (the 429 below is the answer either way).
+  protected async onBlocked(_context: ExecutionContext, _detail: ThrottlerLimitDetail): Promise<void> {}
+
+  protected async throwThrottlingException(context: ExecutionContext, detail: ThrottlerLimitDetail): Promise<void> {
+    await this.onBlocked(context, detail);
     throw new DomainError('rate_limited', this.message, 429);
   }
 }

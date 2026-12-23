@@ -4,7 +4,7 @@ import request from 'supertest';
 import { BillingConfig } from '../src/config';
 import { Db } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
-import { createTestApp, loginToken, seedOperator, totpFor } from './app-harness';
+import { createTestApp, loginToken, nonLoginAudit, seedOperator, totpFor } from './app-harness';
 import { seedBillable, seedIssuedInvoice, seedPayment } from './billing-fixtures';
 
 const DAY = 86_400_000;
@@ -75,7 +75,7 @@ describe('invoices (e2e)', () => {
       expect(res.body.lines[0]).toMatchObject({ position: 1, quantity: 1, unitPriceMinor: 1_000_000, netMinor: 1_000_000 });
       expect(res.body.lines[0].description).toMatch(/^Proizvod, plan Plan, \d\d\.\d\d\.\d{4}–\d\d\.\d\d\.\d{4}$/);
 
-      const audits = await db.select().from(schema.auditEvent);
+      const audits = await nonLoginAudit(db);
       expect(audits).toHaveLength(1);
       expect(audits[0]).toMatchObject({ action: 'invoice.issue', actorType: 'operator', actorId: fin.op.id, entityType: 'invoice', entityId: res.body.id });
     });
@@ -305,7 +305,7 @@ describe('invoices (e2e)', () => {
       expect(res.status).toBe(200);
       expect(res.body).toMatchObject({ id: inv.invoiceId, status: 'void', voidReason: 'Pogresno izdata' });
       expect(res.body.voidedAt).toEqual(expect.any(String));
-      const audits = await db.select().from(schema.auditEvent);
+      const audits = await nonLoginAudit(db);
       expect(audits).toHaveLength(1);
       expect(audits[0]).toMatchObject({ action: 'invoice.void', actorId: fin.op.id, entityId: inv.invoiceId, before: { status: 'issued' }, after: { status: 'void', reason: 'Pogresno izdata' } });
       const again = await voidIt(fin, inv.invoiceId);

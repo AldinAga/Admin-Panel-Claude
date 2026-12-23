@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { parseThrottleMultiplier } from '../config';
 import { AuthController } from './auth.controller';
+import { LoginAuditService } from './login-audit';
 import { loginThrottlers } from './login-throttle';
 import { OperatorAuthGuard } from './operator-auth.guard';
 import { OperatorsController } from './operators.controller';
@@ -13,7 +14,7 @@ import { SessionsService } from './sessions.service';
 @Module({
   imports: [ThrottlerModule.forRootAsync({ useFactory: () => loginThrottlers({ multiplier: parseThrottleMultiplier(process.env) }) })],
   controllers: [AuthController, OperatorsController],
-  providers: [SessionsService, OperatorAuthGuard, OperatorsService],
+  providers: [SessionsService, LoginAuditService, OperatorAuthGuard, OperatorsService],
   // ThrottlerModule is re-exported so the public activation route can use the
   // same options and storage with its own guard.
   exports: [SessionsService, OperatorAuthGuard, ThrottlerModule],

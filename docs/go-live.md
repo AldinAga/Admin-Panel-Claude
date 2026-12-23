@@ -124,8 +124,8 @@ Then sign in at `https://admin.ald1n.com` (password and a six-digit code; there 
 Open decision 5 in the plan: there is no TOTP recovery path in the docs. Add a second device now or a second owner operator
 (`operator.manage`, TOTP on the write) before leaving the page.
 
-Verify: login succeeds. The login itself is not audited (the code has no `operator.login` action), so the client-address check moves to step 3: after the
-first rotation the audit event `key.rotate` must show the owner's public address in `ip`, not `172.30.98.x` (plan, item 12). If it shows a
+Verify: login succeeds. The login writes an audit event `operator.login`, and after the first rotation the audit event `key.rotate` as well; either
+must show the owner's public address in `ip`, not `172.30.98.x` (plan, item 12). If it shows a
 container address, the client-address chain in plan section 4 is not working; stop and fix before going on.
 
 ## Step 3: first signing key

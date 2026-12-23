@@ -8,7 +8,7 @@ import { Db } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
 import { KeysService } from '../src/keys/keys.service';
 import { hashServiceToken, newServiceToken, ServiceTokenRole } from '../src/service-tokens/service-token.guard';
-import { createTestApp, seedOperator } from './app-harness';
+import { createTestApp, nonLoginAudit, seedOperator } from './app-harness';
 import { resetDb, testDatabaseUrl } from './db-harness';
 import { ActivatedInstallation, activatedInstallation, newNonce, signedRequest, SignedOptions } from './installation-fixtures';
 
@@ -73,7 +73,7 @@ describe('releases (e2e)', () => {
     ...over,
   });
   const releases = () => db.select().from(schema.release);
-  const audits = () => db.select().from(schema.auditEvent).orderBy(schema.auditEvent.seq);
+  const audits = () => nonLoginAudit(db);
 
   async function addRelease(productId: string, over: Partial<typeof schema.release.$inferInsert> = {}) {
     const [r] = await db

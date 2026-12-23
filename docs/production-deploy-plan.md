@@ -531,7 +531,7 @@ Redosled je važan. Upiši datum i ko je uradio.
     Odštampani `otpauth://` URI odmah u aplikaciju za autentifikaciju (prikazuje se jednom). Komanda se ne pokreće ako
     operater već postoji. Dodaj drugi uređaj ili plan oporavka pre odlaska sa stranice (**otvorena odluka 5**).
 11. VLASNIK: prijava na `https://admin.ald1n.com`; po želji drugi operater (zamenik), `operator.manage`, TOTP na oba upisa.
-12. CLAUDE: provera adrese klijenta. Prijava se ne upisuje u audit (u kodu nema akcije `operator.login`), pa pročitaj audit `key.rotate` posle prve rotacije: `ip` je javna adresa VLASNIKA, ne `172.30.98.x`.
+12. CLAUDE: provera adrese klijenta. Prijava se upisuje u audit kao `operator.login`; pročitaj taj red ili audit `key.rotate` posle prve rotacije: `ip` je javna adresa VLASNIKA, ne `172.30.98.x`.
     Pošalji dve pogrešne lozinke sa druge adrese i potvrdi drugu korpu. Spolja pošalji `curl` sa lažnim
     `CF-Connecting-IP`: Cloudflare ga prepisuje pravom adresom, pa se ograničenje i dalje računa po stvarnoj adresi.
     Ako `ip` u auditu nije prava adresa, vidi napomenu u sekciji 4.

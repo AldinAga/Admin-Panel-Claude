@@ -5,7 +5,7 @@ import request from 'supertest';
 import { Db, withTransaction } from '../src/db/database.module';
 import { storedSubscriptionRights } from '../src/plans/subscription-rights';
 import * as schema from '../src/db/schema';
-import { createTestApp, loginToken, seedOperator } from './app-harness';
+import { createTestApp, loginToken, nonLoginAudit, seedOperator } from './app-harness';
 import { resetDb } from './db-harness';
 import { seedInstallation } from './license-fixtures';
 
@@ -42,7 +42,7 @@ describe('subscriptions list and rights preview (e2e)', () => {
 
   // A preview must leave no trace at all, refused or not.
   const snapshot = async () => ({
-    audit: (await db.select().from(schema.auditEvent)).length,
+    audit: (await nonLoginAudit(db)).length,
     outbox: (await db.select().from(schema.outboxEvent)).length,
     changes: (await db.select().from(schema.subscriptionChange)).length,
     subs: JSON.stringify(await db.select().from(schema.subscription).orderBy(schema.subscription.id)),

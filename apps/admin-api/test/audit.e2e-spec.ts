@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { Db } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
-import { createTestApp, loginToken, seedOperator, totpFor } from './app-harness';
+import { createTestApp, loginToken, nonLoginAudit, seedOperator, totpFor } from './app-harness';
 import { resetDb } from './db-harness';
 
 describe('GET /admin/v1/audit (e2e)', () => {
@@ -66,8 +66,9 @@ describe('GET /admin/v1/audit (e2e)', () => {
   });
 
   it('returns newest first and defaults to 50 rows', async () => {
-    await seedEvents(60);
+    // Logged in first: the login's own audit row is then older than every seeded event.
     const { token } = await login(['readonly']);
+    await seedEvents(60);
     const res = await get(token).expect(200);
     expect(res.body.items).toHaveLength(50);
     expect(res.body.items[0].after).toEqual({ n: 59 });
@@ -78,7 +79,7 @@ describe('GET /admin/v1/audit (e2e)', () => {
   it("the last page has nextCursor null (exactly one page of rows is not a next page)", async () => {
     await seedEvents(3);
     const { token } = await login(["readonly"]);
-    const res = await get(token, "?limit=3").expect(200);
+    const res = await get(token, "?limit=3&entityType=client").expect(200);
     expect(res.body.items).toHaveLength(3);
     expect(res.body.nextCursor).toBeNull();
   });
@@ -90,7 +91,7 @@ describe('GET /admin/v1/audit (e2e)', () => {
     let cursor: string | null = null;
     let pages = 0;
     do {
-      const res: { body: { items: { after: { n: number } }[]; nextCursor: string | null } } = await get(token, "?limit=3" + (cursor ? "&cursor=" + cursor : "")).expect(200);
+      const res: { body: { items: { after: { n: number } }[]; nextCursor: string | null } } = await get(token, "?limit=3&entityType=client" + (cursor ? "&cursor=" + cursor : "")).expect(200);
       pages++;
       seen.push(...res.body.items.map((i: { after: { n: number } }) => i.after.n));
       cursor = res.body.nextCursor;
@@ -110,7 +111,7 @@ describe('GET /admin/v1/audit (e2e)', () => {
     let cursor: string | null = null;
     let pages = 0;
     do {
-      const res: { body: { items: { after: { n: number } }[]; nextCursor: string | null } } = await get(token, "?limit=3" + (cursor ? "&cursor=" + cursor : "")).expect(200);
+      const res: { body: { items: { after: { n: number } }[]; nextCursor: string | null } } = await get(token, "?limit=3&entityType=client" + (cursor ? "&cursor=" + cursor : "")).expect(200);
       pages++;
       seen.push(...res.body.items.map((i: { after: { n: number } }) => i.after.n));
       cursor = res.body.nextCursor;
@@ -154,7 +155,7 @@ describe('GET /admin/v1/audit (e2e)', () => {
       }
     });
     const { token } = await login(['readonly']);
-    const res = await get(token).expect(200);
+    const res = await get(token, '?entityType=client').expect(200);
     expect(res.body.items.map((i: { after: { n: number } }) => i.after.n)).toEqual([11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]);
   });
 
@@ -191,7 +192,7 @@ describe('GET /admin/v1/audit (e2e)', () => {
   it('item shape exposes who, what, when and before/after', async () => {
     await seedEvents(1, { ip: '10.1.2.3', before: { a: 1 } });
     const { token } = await login(['readonly']);
-    const [item] = (await get(token).expect(200)).body.items;
+    const [item] = (await get(token, '?entityType=client').expect(200)).body.items;
     expect(item).toMatchObject({
       actorType: 'operator',
       action: 'client.update',
@@ -245,7 +246,8 @@ describe('operator mutations are audited (e2e)', () => {
       .send({ roles: ['sales'], status: 'disabled' })
       .expect(200);
 
-    const rows = await db.select().from(schema.auditEvent);
+    // The owner's login wrote its own operator.login row; this test is about the two changes.
+    const rows = await nonLoginAudit(db);
     const byAction = Object.fromEntries(rows.map((r) => [r.action, r]));
     expect(rows).toHaveLength(2);
     expect(byAction['operator.create']).toMatchObject({
@@ -281,6 +283,6 @@ describe('operator mutations are audited (e2e)', () => {
       .set('X-TOTP', await totpFor(op.totpSecret))
       .send({ roles: ['sales'] })
       .expect(409);
-    expect(await db.select().from(schema.auditEvent)).toHaveLength(0);
+    expect(await nonLoginAudit(db)).toHaveLength(0);
   });
 });

@@ -1,5 +1,6 @@
 import { Body, Controller, Get, HttpCode, Inject, Post, Req, UseGuards } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
+import type { Request } from 'express';
 import { DB, Db } from '../db/database.module';
 import * as schema from '../db/schema';
 import { LoginThrottlerGuard } from './login-throttle';
@@ -17,9 +18,9 @@ export class AuthController {
   @Post('login')
   @HttpCode(200)
   @UseGuards(LoginThrottlerGuard)
-  async login(@Body() body: unknown): Promise<{ token: string; expiresAt: string; absoluteExpiresAt: string }> {
+  async login(@Body() body: unknown, @Req() req: Request): Promise<{ token: string; expiresAt: string; absoluteExpiresAt: string }> {
     const b = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
-    const { token, expiresAt, absoluteExpiresAt } = await this.sessions.login(b.email, b.password, b.totp);
+    const { token, expiresAt, absoluteExpiresAt } = await this.sessions.login(b.email, b.password, b.totp, req.ip);
     return { token, expiresAt: expiresAt.toISOString(), absoluteExpiresAt: absoluteExpiresAt.toISOString() };
   }
 

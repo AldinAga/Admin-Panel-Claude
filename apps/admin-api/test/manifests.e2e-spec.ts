@@ -7,7 +7,7 @@ import request from 'supertest';
 import { Db } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
 import { routeHandlers } from '../src/operators/permissions';
-import { createTestApp, loginToken, seedOperator, totpFor } from './app-harness';
+import { createTestApp, loginToken, nonLoginAudit, seedOperator, totpFor } from './app-harness';
 import { resetDb } from './db-harness';
 
 const mod = (key: string, extra: Record<string, unknown> = {}) => ({
@@ -71,7 +71,7 @@ describe('service tokens and manifests (e2e)', () => {
   }
   const publish = (productKey: string, token: string, body: unknown) =>
     http().post(`/v1/products/${productKey}/manifests`).set(bearer(token)).send(body as object);
-  const audits = () => db.select().from(schema.auditEvent).orderBy(schema.auditEvent.seq);
+  const audits = () => nonLoginAudit(db);
 
   describe('creating and revoking tokens', () => {
     it('returns pk_ + 43 base64url chars once and stores only the SHA-256, audited without the secret', async () => {

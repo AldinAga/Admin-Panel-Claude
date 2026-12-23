@@ -6,7 +6,7 @@ import * as schema from '../src/db/schema';
 import { OperatorsService } from '../src/operators/operators.service';
 import { verifyPassword } from '../src/operators/password';
 import { generateTotp } from '../src/operators/totp';
-import { createTestApp, loginToken, seedOperator, totpFor } from './app-harness';
+import { createTestApp, loginToken, nonLoginAudit, seedOperator, totpFor } from './app-harness';
 import { resetDb } from './db-harness';
 
 describe('operator management (e2e)', () => {
@@ -179,7 +179,7 @@ describe('operator management (e2e)', () => {
       expect(res.body).toEqual({ code: 'unknown_field', message: 'Nepoznato polje: passwordHash.' });
       const [after] = await db.select().from(schema.operator).where(eq(schema.operator.id, target.id));
       expect(after.passwordHash).toBe(before.passwordHash);
-      expect(await db.select().from(schema.auditEvent)).toHaveLength(0);
+      expect(await nonLoginAudit(db)).toHaveLength(0);
       const created = await create(token, await totpFor(op.totpSecret), { ...newOp, status: 'disabled' }).expect(422);
       expect(created.body.code).toBe('unknown_field');
       expect(await db.select().from(schema.operator).where(eq(schema.operator.email, newOp.email))).toHaveLength(0);
@@ -189,10 +189,10 @@ describe('operator management (e2e)', () => {
       const { op, token } = await owner();
       const target = await seedOperator(db, { email: 'same@example.com', roles: ['finance'] });
       await patch(token, await totpFor(op.totpSecret), target.id, { roles: ['finance'], status: 'active' }).expect(200);
-      expect(await db.select().from(schema.auditEvent)).toHaveLength(0);
+      expect(await nonLoginAudit(db)).toHaveLength(0);
       // Control: a real change does write one, so the zero above is not vacuous.
       await patch(token, await totpFor(op.totpSecret), target.id, { roles: ['support'] }).expect(200);
-      expect(await db.select().from(schema.auditEvent)).toHaveLength(1);
+      expect(await nonLoginAudit(db)).toHaveLength(1);
     });
 
     it('404 for an unknown operator, 400 for an empty or invalid patch', async () => {

@@ -53,6 +53,29 @@ describe('parseAlertConfig', () => {
   });
 });
 
+describe('login failure alert settings', () => {
+  it('default to 10 failures in 15 minutes', () => {
+    expect(parseAlertConfig({})).toMatchObject({ loginFailuresThreshold: 10, loginFailuresWindowMinutes: 15 });
+  });
+
+  it('are read from ALERT_LOGIN_FAILURES_THRESHOLD (1 to 1000) and ALERT_LOGIN_FAILURES_WINDOW_MINUTES (1 to 1440)', () => {
+    expect(parseAlertConfig({ ALERT_LOGIN_FAILURES_THRESHOLD: '1', ALERT_LOGIN_FAILURES_WINDOW_MINUTES: '1' })).toMatchObject({ loginFailuresThreshold: 1, loginFailuresWindowMinutes: 1 });
+    expect(parseAlertConfig({ ALERT_LOGIN_FAILURES_THRESHOLD: '1000', ALERT_LOGIN_FAILURES_WINDOW_MINUTES: '1440' })).toMatchObject({ loginFailuresThreshold: 1000, loginFailuresWindowMinutes: 1440 });
+  });
+
+  it.each(['0', '1001', '1.5', '', 'x', '-1'])('refuse a threshold of %j and name the variable', (v) => {
+    expect(err({ ALERT_LOGIN_FAILURES_THRESHOLD: v })).toContain('ALERT_LOGIN_FAILURES_THRESHOLD');
+  });
+
+  it.each(['0', '1441', '1.5', '', 'x', '-1'])('refuse a window of %j and name the variable', (v) => {
+    expect(err({ ALERT_LOGIN_FAILURES_WINDOW_MINUTES: v })).toContain('ALERT_LOGIN_FAILURES_WINDOW_MINUTES');
+  });
+
+  it('stop the boot on a wrong value', () => {
+    expect(() => loadConfig({ DATABASE_URL: 'postgres://x', SIGNING_KEYS_DIR: resolve('keys'), ALERT_LOGIN_FAILURES_THRESHOLD: '0' })).toThrow('ALERT_LOGIN_FAILURES_THRESHOLD');
+  });
+});
+
 describe('STUCK_OUTBOX_AFTER_ATTEMPTS', () => {
   it('is 10 when absent and accepts an integer of 3 or more', () => {
     expect(parseAlertConfig({}).stuckOutboxAfterAttempts).toBe(10);

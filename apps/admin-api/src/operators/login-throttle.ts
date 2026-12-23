@@ -1,5 +1,6 @@
-import { Injectable } from '@nestjs/common';
-import { ThrottlerOptions } from '@nestjs/throttler';
+import { ExecutionContext, Inject, Injectable } from '@nestjs/common';
+import { ThrottlerLimitDetail, ThrottlerOptions } from '@nestjs/throttler';
+import { LoginAuditService } from './login-audit';
 import { ipBucket } from '../common/client-ip';
 import {
   CRASH_REPORT_LIMIT,
@@ -83,4 +84,13 @@ export function loginThrottlers(limits: ThrottleLimits = {}): ThrottlerOptions[]
 export class LoginThrottlerGuard extends NamedThrottlerGuard {
   protected readonly throttlerNames = [THROTTLER.loginIp, THROTTLER.loginEmail];
   protected readonly message = 'Previše pokušaja prijave. Pokušajte ponovo za nekoliko minuta.';
+
+  // Property injection: the throttler base class owns the constructor.
+  @Inject(LoginAuditService) private readonly loginAudit!: LoginAuditService;
+
+  // One audit row per block window (see LoginAuditService.throttled); nothing from the request body is kept.
+  protected async onBlocked(context: ExecutionContext, detail: ThrottlerLimitDetail): Promise<void> {
+    const ip: string | undefined = context.switchToHttp().getRequest().ip;
+    await this.loginAudit.throttled(detail.key, Math.max(detail.timeToBlockExpire, 1) * 1000, detail.limit, ip);
+  }
 }

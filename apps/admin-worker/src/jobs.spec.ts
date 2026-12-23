@@ -6,7 +6,7 @@ import type { Db } from '../../admin-api/src/db/database.module';
 import * as schema from '../../admin-api/src/db/schema';
 import { resetDb, setupTestDb, testDatabaseUrl } from '../../admin-api/test/db-harness';
 import { seedInstallation, seedSubscription } from '../../admin-api/test/license-fixtures';
-import { runExpiryAlerts, runStuckOutboxAlerts } from '../../admin-api/src/alerts/alerts-run';
+import { runExpiryAlerts, runLoginFailureAlerts, runStuckOutboxAlerts } from '../../admin-api/src/alerts/alerts-run';
 import { Job, JOBS, runDueJobs } from './jobs';
 import { tick } from './tick';
 
@@ -310,5 +310,15 @@ describe('JOBS table', () => {
     expect(job).toBeDefined();
     expect(job!.everyMs).toBe(3_600_000);
     expect(await job!.run(undefined as never, {})).toEqual({ changed: 0, afterCommit: runExpiryAlerts });
+  });
+
+  // Mutant: removing the job from JOBS leaves repeated failed operator logins unreported while every other test stays green.
+  it('runs the login failure alert job every minute, with changed 0 and the send after commit, before the external ping', async () => {
+    const job = JOBS.find((j) => j.name === 'login-failure-alerts');
+    expect(job).toBeDefined();
+    expect(job!.everyMs).toBe(60_000);
+    expect(await job!.run(undefined as never, {})).toEqual({ changed: 0, afterCommit: runLoginFailureAlerts });
+    expect(JOBS.indexOf(job!)).toBeLessThan(JOBS.findIndex((j) => j.name === 'external-heartbeat-ping'));
+    expect(JOBS[JOBS.length - 1].name).toBe('external-heartbeat-ping');
   });
 });

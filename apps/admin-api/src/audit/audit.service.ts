@@ -8,7 +8,8 @@ export interface AuditEventInput {
   // Convention: <entity>.<verb>, e.g. client.create, subscription.update.
   action: string;
   entityType: string;
-  entityId: string;
+  // null when the event concerns no known entity (a login attempt for an unknown email).
+  entityId: string | null;
   before: unknown;
   after: unknown;
   ip?: string;
