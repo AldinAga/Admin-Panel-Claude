@@ -26,7 +26,7 @@ const RULES: Array<[string, NodeJS.ProcessEnv, string, string]> = [
   ['DATABASE_URL: missing', { DATABASE_URL: undefined }, 'DATABASE_URL', 'undefined'],
   // Effective connection values as node-postgres resolves them (query parameters beat the authority and path, empty parts fall back to PG* variables).
   ['DATABASE_URL: ?host=127.0.0.1 overrides a remote authority (mutant: check only url.hostname)', { DATABASE_URL: `postgres://admin_panel:${'1a2b3c4d'.repeat(4)}@db.example/admin_panel?host=127.0.0.1` }, 'DATABASE_URL', '1a2b3c4d1a2b3c4d'],
-  ['DATABASE_URL: ?hostaddr=127.0.0.2 (anything in 127.0.0.0/8)', { DATABASE_URL: `postgres://admin_panel:${'2b3c4d5e'.repeat(4)}@db.example/admin_panel?hostaddr=127.0.0.2` }, 'DATABASE_URL', '2b3c4d5e2b3c4d5e'],
+  ['DATABASE_URL: ?hostaddr=127.0.0.2 (pg ignores hostaddr, so it is refused as confusing)', { DATABASE_URL: `postgres://admin_panel:${'2b3c4d5e'.repeat(4)}@db.example/admin_panel?hostaddr=127.0.0.2` }, 'DATABASE_URL', '2b3c4d5e2b3c4d5e'],
   ['DATABASE_URL: ?host= unix socket directory', { DATABASE_URL: `postgres://admin_panel:${'3c4d5e6f'.repeat(4)}@db.example/admin_panel?host=%2Fvar%2Frun%2Fpostgresql` }, 'DATABASE_URL', 'var/run/postgresql'],
   ['DATABASE_URL: ?host= abstract unix socket', { DATABASE_URL: `postgres://admin_panel:${'4d5e6f70'.repeat(4)}@db.example/admin_panel?host=%40dbsock` }, 'DATABASE_URL', 'dbsock'],
   ['DATABASE_URL: authority host is a socket path', { DATABASE_URL: `postgres://admin_panel:${'5e6f7081'.repeat(4)}@%2Fvar%2Frun%2Fpg/admin_panel` }, 'DATABASE_URL', 'run/pg'],
@@ -47,9 +47,14 @@ const RULES: Array<[string, NodeJS.ProcessEnv, string, string]> = [
   ['PGUSER: postgres used because DATABASE_URL has no user', { DATABASE_URL: `postgres://:${'4d5e6f81'.repeat(4)}@db.example/admin_panel`, PGUSER: 'postgres' }, 'PGUSER', '4d5e6f814d5e6f81'],
   ['DATABASE_URL: ?password= overrides a long authority password', { DATABASE_URL: `postgres://admin_panel:${'5e6f7082'.repeat(4)}@db.example/admin_panel?password=shortpw` }, 'DATABASE_URL', 'shortpw'],
   ['PGPASSWORD: short, used because DATABASE_URL has no password', { DATABASE_URL: 'postgres://admin_panel@db.example/admin_panel', PGPASSWORD: 'shortenv' }, 'PGPASSWORD', 'shortenv'],
-  ['DATABASE_URL: ?dbname=x_test overrides a clean path', { DATABASE_URL: `postgres://admin_panel:${'6f708193'.repeat(4)}@db.example/admin_panel?dbname=x_test` }, 'DATABASE_URL', 'x_test'],
-  ['DATABASE_URL: ?database=x_test overrides a clean path', { DATABASE_URL: `postgres://admin_panel:${'708192a4'.repeat(4)}@db.example/admin_panel?database=y_test` }, 'DATABASE_URL', 'y_test'],
-  ['PGDATABASE: _test used because DATABASE_URL has no database', { DATABASE_URL: `postgres://admin_panel:${'8192a3b5'.repeat(4)}@db.example`, PGDATABASE: 'z_test' }, 'PGDATABASE', 'z_test'],  ['SIGNING_KEYS_DIR: .env.example Windows path', { SIGNING_KEYS_DIR: 'D:/admin-panel/keys' }, 'SIGNING_KEYS_DIR', 'admin-panel/keys'],
+  ['PGDATABASE: _test used because DATABASE_URL has no database', { DATABASE_URL: `postgres://admin_panel:${'8192a3b5'.repeat(4)}@db.example`, PGDATABASE: 'z_test' }, 'PGDATABASE', 'z_test'],  ['DATABASE_URL: ?hostaddr=10.0.0.7 beside a remote host (mutant: drop the hostaddr refusal)', { DATABASE_URL: `postgres://admin_panel:${'a1a2a3a4'.repeat(4)}@db.example/admin_panel?hostaddr=10.0.0.7` }, 'DATABASE_URL', 'a1a2a3a4a1a2a3a4'],
+  ['DATABASE_URL: localhost with ?hostaddr=10.0.0.7 (pg connects to localhost)', { DATABASE_URL: `postgres://admin_panel:${'b1b2b3b4'.repeat(4)}@localhost/admin_panel?hostaddr=10.0.0.7` }, 'DATABASE_URL', 'b1b2b3b4b1b2b3b4'],
+  ['DATABASE_URL: repeated ?host=, the LAST one wins (db.internal then 127.0.0.1)', { DATABASE_URL: `postgres://admin_panel:${'c1c2c3c4'.repeat(4)}@db.example/admin_panel?host=db.internal&host=127.0.0.1` }, 'DATABASE_URL', 'c1c2c3c4c1c2c3c4'],
+  ['DATABASE_URL: repeated ?user=, the LAST one wins (admin_panel then postgres)', { DATABASE_URL: `postgres://admin_panel:${'d1d2d3d4'.repeat(4)}@db.example/admin_panel?user=admin_panel&user=postgres` }, 'DATABASE_URL', 'd1d2d3d4d1d2d3d4'],
+  ['DATABASE_URL: repeated ?password=, the LAST one wins (long then short)', { DATABASE_URL: `postgres://admin_panel@db.example/admin_panel?password=${'e1e2e3e4'.repeat(4)}&password=lastshort` }, 'DATABASE_URL', 'lastshort'],
+  ['PGDATABASE: _test is used although the URL has ?database=prod (pg ignores that parameter)', { DATABASE_URL: `postgres://admin_panel:${'f1f2f3f4'.repeat(4)}@db.internal?database=prod`, PGDATABASE: 'x_test' }, 'PGDATABASE', 'x_test'],
+  ['DATABASE_URL: socket:// scheme (pg puts the path in the host and ?db= in the database)', { DATABASE_URL: `socket://admin_panel:${'1f2f3f4f'.repeat(4)}@db/var/run/postgresql?db=x` }, 'DATABASE_URL', '1f2f3f4f1f2f3f4f'],
+  ['DATABASE_URL: no scheme (pg would read it as a relative URL on a dummy host)', { DATABASE_URL: `admin_panel:${'2f3f4f5f'.repeat(4)}@db.example/admin_panel` }, 'DATABASE_URL', '2f3f4f5f2f3f4f5f'],  ['SIGNING_KEYS_DIR: .env.example Windows path', { SIGNING_KEYS_DIR: 'D:/admin-panel/keys' }, 'SIGNING_KEYS_DIR', 'admin-panel/keys'],
   ['SIGNING_KEYS_DIR: .env.test.example keys-test', { SIGNING_KEYS_DIR: '/srv/keys-test' }, 'SIGNING_KEYS_DIR', '/srv/keys-test'],
   ['THROTTLE_MULTIPLIER: loosened', { THROTTLE_MULTIPLIER: '50' }, 'THROTTLE_MULTIPLIER', '50'],
   ['ADMIN_WEB_INSECURE_COOKIES: staging switch', { ADMIN_WEB_INSECURE_COOKIES: '1' }, 'ADMIN_WEB_INSECURE_COOKIES', '=1'],
@@ -153,6 +158,25 @@ describe('production start gate (api, worker, migrate)', () => {
     for (const h of ['postgres', 'db.internal', '10.0.0.1', '128.0.0.1', '172.30.98.10', '2001:db8::1', '::2', 'localhost.example.com', 'notlocalhost']) {
       expect(isLocalDbHost(h)).toBe(false);
     }
+  });
+
+  it('judges what pg connects to, not what the text looks like: last parameter wins, ?database= and ?dbname= are ignored, PGHOST fills an empty host', () => {
+    const pw = randomBytes(24).toString('hex');
+    const ok = [
+      { DATABASE_URL: `postgres://admin_panel:${pw}@db.example/admin_panel?host=127.0.0.1&host=db.internal` },
+      { DATABASE_URL: `postgres://postgres:${pw}@db.example/admin_panel?user=postgres&user=admin_panel` },
+      { DATABASE_URL: `postgres://admin_panel@db.example/admin_panel?password=short&password=${pw}` },
+      { DATABASE_URL: `postgres://admin_panel:${pw}@db.example/admin_panel?database=x_test&dbname=y_test` },
+      { DATABASE_URL: `postgres://admin_panel:${pw}@/admin_panel`, PGHOST: 'db.internal' },
+      { DATABASE_URL: `postgresql://admin_panel:${pw}@db.example/admin_panel` },
+    ];
+    for (const o of ok) expect(productionGateProblems({ ...goodEnv(), ...o })).toEqual([]);
+  });
+
+  it('a refusal of an unreadable DATABASE_URL names the variable and the scheme rule, not only "not a valid URL"', () => {
+    const p = productionGateProblems({ ...goodEnv(), DATABASE_URL: 'socket://u:p@db/var/run/postgresql?db=x' });
+    expect(p).toHaveLength(1);
+    expect(p[0]).toMatch(/^DATABASE_URL must start with postgres:\/\//);
   });
 
   it('isExactProxyList accepts exact addresses and "off", refuses counts and networks', () => {

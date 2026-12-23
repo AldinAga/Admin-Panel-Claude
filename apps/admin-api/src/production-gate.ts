@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { isIP } from 'node:net';
 
 // Production start gate for admin-api, admin-worker and the migrate step (docs/go-live-checklist.md).
@@ -49,53 +50,53 @@ export function isLocalDbHost(raw: string): boolean {
   return first === 127 || first === 0;
 }
 
-// The connection string as node-postgres reads it: query parameters (host, hostaddr, user, password, database)
-// override the URL authority and path, and whatever is still empty falls back to PGHOST, PGUSER, PGPASSWORD and
-// PGDATABASE (the gate runs in the environment the app starts in). `labelOf` names where a value came from.
+// pg-connection-string is pg's own parser and not a direct dependency here, so it is resolved from pg itself:
+// the gate then judges exactly what the pool will connect to (last query parameter wins, `?database=` is ignored,
+// `hostaddr` is not read, ...). It is loaded lazily so a missing package surfaces as a gate problem, not a crash.
+type PgParsed = Record<string, string | null | undefined>;
+let pgParse: ((s: string) => PgParsed) | undefined;
+function parseLikePg(raw: string): PgParsed {
+  pgParse ??= (createRequire(require.resolve('pg'))('pg-connection-string') as { parse: (s: string) => PgParsed }).parse;
+  return pgParse(raw);
+}
+
+// The values pg will use (pg/lib/connection-parameters.js, val()): the parsed value when truthy, else PGHOST / PGUSER /
+// PGPASSWORD / PGDATABASE, else the default (host localhost, database = user). The gate runs in the app's environment.
 function databaseProblems(raw: string | undefined, env: NodeJS.ProcessEnv): string[] {
   if (!set(raw)) return ['DATABASE_URL is not set'];
-  let url: URL;
+  const unreadable = (why: string) => [`DATABASE_URL ${why}`];
+  // pg would read anything else as a relative URL against a dummy host, and socket: puts the path in the host.
+  if (!/^postgres(ql)?:\/\//i.test(raw)) return unreadable('must start with postgres:// or postgresql:// (a socket: URL, a bare path or text without a scheme is refused)');
+  let cfg: PgParsed;
   try {
-    url = new URL(raw.trim());
-    decodeURIComponent(url.username);
-    decodeURIComponent(url.password);
-    decodeURIComponent(url.hostname);
+    cfg = parseLikePg(raw);
   } catch {
-    return ['DATABASE_URL is not a valid URL (a password with @ / : must be percent-encoded or generated as hex)'];
+    return unreadable('cannot be parsed the way node-postgres parses it (a password with @ / : must be percent-encoded or generated as hex)');
   }
-  const q = url.searchParams;
-  const pick = (...vals: Array<string | undefined>) => vals.find((v) => v !== undefined && v !== '');
-  const out: string[] = [];
+  // pg ignores hostaddr, so a URL that carries one looks like it connects elsewhere than it does.
+  if ('hostaddr' in cfg) return unreadable('carries a hostaddr parameter, which node-postgres ignores (use host)');
 
-  const queryHost = pick(q.get('host') ?? undefined, q.get('hostaddr') ?? undefined);
-  const urlHost = decodeURIComponent(url.hostname);
-  const envHost = pick(env.PGHOST);
-  const hostSource = pick(queryHost, urlHost);
-  const hosts = (hostSource ?? envHost ?? 'localhost').split(',');
-  if (hosts.some(isLocalDbHost)) {
-    if (hostSource !== undefined) out.push('DATABASE_URL points at a local database host (loopback, unspecified address or unix socket), the development default');
-    else if (envHost !== undefined) out.push('PGHOST (used because DATABASE_URL has no host) points at a local database host (loopback, unspecified address or unix socket)');
+  const out: string[] = [];
+  const hostFromUrl = !!cfg.host;
+  const host = cfg.host || env.PGHOST || 'localhost';
+  if (host.split(',').some(isLocalDbHost)) {
+    if (hostFromUrl) out.push('DATABASE_URL points at a local database host (loopback, unspecified address or unix socket), the development default');
+    else if (env.PGHOST) out.push('PGHOST (used because DATABASE_URL has no host) points at a local database host (loopback, unspecified address or unix socket)');
     else out.push('DATABASE_URL has no host and PGHOST is unset, so the app connects to localhost, the development default');
   }
 
-  const user = pick(q.get('user') ?? undefined, decodeURIComponent(url.username));
-  const userFromEnv = user === undefined;
-  if ((user ?? env.PGUSER) === 'postgres') {
-    out.push(`${userFromEnv ? 'PGUSER (used because DATABASE_URL has no user)' : 'DATABASE_URL'} uses the default superuser (production uses its own role)`);
-  }
+  const user = cfg.user || env.PGUSER;
+  if (user === 'postgres') out.push(`${cfg.user ? 'DATABASE_URL' : 'PGUSER (used because DATABASE_URL has no user)'} uses the default superuser (production uses its own role)`);
 
   // .env.example and .env.test.example ship postgres:postgres@localhost and a database ending in _test.
-  const password = pick(q.get('password') ?? undefined, decodeURIComponent(url.password));
-  const passwordFromEnv = password === undefined && pick(env.PGPASSWORD) !== undefined;
-  if ((password ?? env.PGPASSWORD ?? '').length < MIN_DB_PASSWORD) {
-    out.push(`${passwordFromEnv ? 'PGPASSWORD (used because DATABASE_URL has no password)' : 'DATABASE_URL'} carries a development or short database password (production needs at least ${MIN_DB_PASSWORD} characters, generated)`);
+  const password = cfg.password || env.PGPASSWORD || '';
+  if (password.length < MIN_DB_PASSWORD) {
+    out.push(`${cfg.password || !env.PGPASSWORD ? 'DATABASE_URL' : 'PGPASSWORD (used because DATABASE_URL has no password)'} carries a development or short database password (production needs at least ${MIN_DB_PASSWORD} characters, generated)`);
   }
 
-  // node-postgres reads `database`; libpq spells it `dbname`. Both are checked, as is PGDATABASE when the URL names none.
-  const dbs = [url.pathname.replace(/^\//, ''), q.get('database') ?? '', q.get('dbname') ?? ''].map((d) => decodeURIComponent(d));
-  const dbFromEnv = pick(...dbs) === undefined;
-  if ((dbFromEnv ? [env.PGDATABASE ?? ''] : dbs).some((d) => d.endsWith('_test'))) {
-    out.push(`${dbFromEnv ? 'PGDATABASE (used because DATABASE_URL has no database)' : 'DATABASE_URL'} points at a test database (name ends in _test)`);
+  const database = cfg.database || env.PGDATABASE || user || '';
+  if (database.endsWith('_test')) {
+    out.push(`${cfg.database ? 'DATABASE_URL' : env.PGDATABASE ? 'PGDATABASE (used because DATABASE_URL has no database)' : 'DATABASE_URL (no database named, pg uses the user name)'} points at a test database (name ends in _test)`);
   }
   return out;
 }
