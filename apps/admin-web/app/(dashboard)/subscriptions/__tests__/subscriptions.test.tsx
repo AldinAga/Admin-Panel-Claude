@@ -211,8 +211,9 @@ describe('SubscriptionPage', () => {
         expectedPlanId: 'pl-1',
       });
       expect(await screen.findByText(/Period:.*28\.02\.2099/)).toBeInTheDocument();
-      // The header shows the re-read detail one render before the page re-keys the form onto it, so wait for the form.
-      await waitFor(() => expect(screen.getByLabelText('Kraj perioda')).toHaveValue('2099-02-28'));
+      // The form is re-keyed on the re-read detail (not on a save counter, which could remount it on the stale one).
+      // Mutant: key on a save counter again and this field can keep the old end while the header shows the new one.
+      await waitFor(() => expect(screen.getByLabelText('Kraj perioda')).toHaveValue('2099-02-28'), SLOW);
       expect(screen.getByLabelText('Status')).toHaveValue('active');
     });
   });

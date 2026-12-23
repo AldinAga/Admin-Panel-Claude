@@ -25,8 +25,6 @@ function SubscriptionBody({ detail }: { detail: SubscriptionDetail }) {
   const catalogue = useCatalogue(detail.productId);
   const plans = usePlans(detail.productId);
   const update = useUpdateSubscription(detail.clientId, detail.id);
-  // Bumped after each save: the form takes its initial values once, so it is remounted on the re-read detail.
-  const [saves, setSaves] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [inviting, setInviting] = useState(false);
@@ -35,6 +33,18 @@ function SubscriptionBody({ detail }: { detail: SubscriptionDetail }) {
   const pathname = usePathname();
   const canReadInstallations = can(me, 'installation.read');
   const installations = useSubscriptionInstallations(detail.id, canReadInstallations);
+
+  // The form takes its initial values once, so it is re-keyed on the saved values themselves. A save counter raced
+  // the re-read: mutateAsync can resolve a render before the new detail arrives, remounting the form on the OLD one.
+  const formKey = JSON.stringify([
+    detail.id,
+    detail.planId,
+    detail.status,
+    detail.currentPeriodStart,
+    detail.currentPeriodEnd,
+    detail.limitOverrides,
+    detail.effective.modules,
+  ]);
 
   const planName = plans.data?.items.find((p) => p.id === detail.planId)?.name;
 
@@ -55,7 +65,6 @@ function SubscriptionBody({ detail }: { detail: SubscriptionDetail }) {
   async function save(values: SubscriptionInput) {
     setNotice(null);
     await update.mutateAsync(values);
-    setSaves((n) => n + 1);
     setNotice('Pretplata je sačuvana.');
   }
 
@@ -93,7 +102,7 @@ function SubscriptionBody({ detail }: { detail: SubscriptionDetail }) {
         {catalogue.data && plans.data && (
           <GlassCard as="section" className="card-pad">
             <SubscriptionForm
-              key={`${detail.id}:${saves}`}
+              key={formKey}
               catalogue={catalogue.data}
               plans={plans.data.items}
               clientId={detail.clientId}
