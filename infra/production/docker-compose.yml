@@ -10,8 +10,9 @@
 # Putanje /volume1/docker/admin-prod su pretpostavka za Synology; prilagodi pre prve probe.
 # Podmreza 172.30.98.0/24 mora biti slobodna na NAS-u (proveri: docker network ls, pa inspect).
 #
-# Dve mreze: "edge" (cloudflared, admin-web, admin-api) i "data" (internal: true, bez izlaza napolje;
-# samo postgres, admin-api i admin-worker). cloudflared ne moze da dosegne postgres:5432.
+# Tri mreze: "edge" (cloudflared, admin-web, admin-api; ima izlaz napolje), "data" (internal: true, bez izlaza napolje;
+# samo postgres, admin-api i admin-worker) i "egress" (samo admin-worker; izlaz ka Telegramu i spoljnom monitoru).
+# cloudflared ne moze da dosegne postgres:5432, a baza nema put napolje.
 name: admin-prod
 
 x-hardening: &hardening
@@ -111,7 +112,8 @@ services:
     # Slika nosi healthcheck API-ja; worker nema port. Njegovo zdravlje: GET /health/worker na API-ju.
     healthcheck: { disable: true }
     depends_on: { admin-api: { condition: service_healthy } }
-    networks: [data]
+    # data: baza. egress: izlaz ka Telegramu i spoljnom monitoru (upozorenja i heartbeat ping rade u workeru). Bez porta, bez baze na egress.
+    networks: [data, egress]
 
   # Tunel. Pravila (public hostname) se podesavaju u Cloudflare nalogu, ne ovde:
   #   ^/v1/  ->  http://admin-api:4100
@@ -141,5 +143,8 @@ networks:
           ip_range: 172.30.98.128/25
   data:
     internal: true
+  # Samo za admin-worker: obican bridge sa izlazom napolje. Ovde nema baze, cloudflared-a ni objavljenih portova.
+  # Podmrezu bira Docker iz svog opsega; DNS iz kontejnera ide preko hosta (Pi-hole), vidi docs/runbooks/external-monitoring.md.
+  egress: {}
 
 volumes: { pgdata: {}, keys: {} }

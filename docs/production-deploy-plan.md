@@ -192,8 +192,8 @@ rezerva, prijava operatera po adresi i po mejlu. Brojači su u memoriji i nestaj
 Primer: [infra/production/docker-compose.yml](../infra/production/docker-compose.yml), uz
 [prod.env.example](../infra/production/prod.env.example) i [app.env.example](../infra/production/app.env.example).
 Razlike u odnosu na staging, namerno: nema objavljenih portova; cloudflared umesto proksija; nije root; `NODE_ENV` postavljen;
-fiksne adrese za cloudflared, `admin-web` i `admin-api`; bez `ADMIN_WEB_INSECURE_COOKIES`; dve mreže (`edge` i `data` sa `internal: true`, pa
-cloudflared ne može do `postgres:5432`); `cap_drop: [ALL]` i `no-new-privileges` (osim `cap_drop` na Postgresu); healthcheck za `admin-web`;
+fiksne adrese za cloudflared, `admin-web` i `admin-api`; bez `ADMIN_WEB_INSECURE_COOKIES`; tri mreže (`edge`, `data` sa `internal: true`, pa
+cloudflared ne može do `postgres:5432`, i `egress` samo za `admin-worker`, da upozorenja i heartbeat ping izađu napolje bez puta do baze); `cap_drop: [ALL]` i `no-new-privileges` (osim `cap_drop` na Postgresu); healthcheck za `admin-web`;
 ograničenje logova (10 MB, 5 fajlova). `POSTGRES_PASSWORD` mora biti hex, jer znakovi `@ / :` kvare `DATABASE_URL`.
 
 - `admin-api` je jedini koji migrira (pri startu, pod advisory lock-om).
