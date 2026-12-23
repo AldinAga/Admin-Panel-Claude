@@ -178,6 +178,8 @@ HSTS na 31536000 posle sedam mirnih dana. CI job za skripte backupa.
 
 Druga replika `admin-api` nikad, brojači ograničenja su u memoriji.
 
+Polje `reason` (`cancelled` ili `never_subscribed`) uz nepromenjen `status` u odgovoru provere licence. Danas hosted provera vraća `none` i za otkazanu i za nikad pretplaćenu, pa POS cloud-api otkazanom kupcu pokaže `no_entitlement`. Korist je samo tekst poruke. Polje mora u potpisani payload, jer deca ignorišu nepotpisana polja, pa traži izmenu kita `@platform/licensing` pre izmene u Centralnom adminu. Odluka orkestratora: ne sada. Detalji su u F6 u [license-state-matrix.md](license-state-matrix.md).
+
 ## Šta ova lista nije mogla da potvrdi
 
 Sve što zavisi od Cloudflare-a (nazivi menija, regularni izraz u putanji tunela, oblik Access pravila, `Host` zaglavlje, `X-Forwarded-For`, WAF pragovi), rad skripti na DSM-u (`age`, `rclone`, `sudo`, imena kontejnera), stvarna isporuka Telegram poruka kroz Pi-hole, ponašanje POS gateway-a i hotel hub-a (omotnica skupa, `?since=`, imena promenljivih tokena, prikaz zaključavanja) i postojanje tenanta Test KDS. Tvrdnja da je PR #92 spojen u granu a ne u `master` proverena je u git istoriji, ne preko GitHub-a, pa otvorenost novog PR-a nije potvrđena.
