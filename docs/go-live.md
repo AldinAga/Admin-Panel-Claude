@@ -1,5 +1,7 @@
 # Go-live: Central Admin on admin.ald1n.com
 
+Aktuelna lista je [docs/go-live-checklist.md](go-live-checklist.md).
+
 Day-one order, from an empty NAS to a verified first licence. This is a procedure. Nothing in it has been run, and running it is a
 separate decision. The details live in the linked documents (several are in Serbian); this page fixes the order and says how to
 check each step and how to undo it.
