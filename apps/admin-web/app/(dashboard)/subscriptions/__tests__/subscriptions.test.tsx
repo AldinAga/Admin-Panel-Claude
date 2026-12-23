@@ -164,12 +164,14 @@ describe('SubscriptionPage', () => {
     renderWith(<SubscriptionPage />);
     await screen.findByText('Pogođene instalacije: 2', {}, SLOW);
     fireEvent.change(await screen.findByLabelText('Status'), { target: { value: 'suspended' } });
+    fireEvent.change(await screen.findByLabelText('Razlog (obavezno)'), { target: { value: 'Neplaćeno' } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Sačuvaj' })).toBeEnabled(), SLOW);
     fireEvent.click(screen.getByRole('button', { name: 'Sačuvaj' }));
     await waitFor(() => expect(calls('PATCH', '/api/admin/clients/c-1/subscriptions/s-1')).toHaveLength(1));
     expect(JSON.parse(String(calls('PATCH', '/api/admin/clients/c-1/subscriptions/s-1')[0][1].body))).toMatchObject({
       planId: 'pl-1',
       status: 'suspended',
+      reason: 'Neplaćeno',
       expectedPeriodEnd: current.currentPeriodEnd,
       expectedPlanId: 'pl-1',
       expectedStatus: 'active',

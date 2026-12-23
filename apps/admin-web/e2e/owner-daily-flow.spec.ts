@@ -249,6 +249,7 @@ test('owner daily flow: new client to expired licence and back', async ({ page, 
   await test.step('07 hard-lock: suspendovana pretplata, licenca ne važi, jasna sledeća radnja', async () => {
     await page.goto(subscriptionUrl);
     await page.getByLabel('Status').selectOption('suspended');
+    await page.getByLabel('Razlog (obavezno)').fill('E2E: neplaćena faktura');
     await page.getByRole('button', { name: 'Sačuvaj' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Pretplata je sačuvana.' })).toBeVisible();
     // Step 06 left 60 days of paid period, so the page offers "Vrati" (status only, end untouched), never "Produži".

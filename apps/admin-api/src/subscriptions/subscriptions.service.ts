@@ -6,6 +6,7 @@ import { afterCursor, parseCursor, parseLimit, toPage } from '../common/paginati
 import {
   asRecord,
   isUniqueViolationOn,
+  reasonOf,
   rejectUnknownFields,
   rethrowConstraintViolation,
   unprocessable,
@@ -435,7 +436,9 @@ export class SubscriptionsService {
 
   async patch(clientId: string, id: string, body: unknown, actor: Actor): Promise<SubscriptionView> {
     const b = asRecord(body);
-    rejectUnknownFields(b, [...FIELDS, 'expectedPeriodEnd', 'expectedPlanId', 'expectedStatus']);
+    rejectUnknownFields(b, [...FIELDS, 'reason', 'expectedPeriodEnd', 'expectedPlanId', 'expectedStatus']);
+    // Audit only: never part of the stored row, the outbox payload or the signed licence (it can hold personal data).
+    const reason = reasonOf(b.reason);
     const expectedStatus = b.expectedStatus === undefined ? undefined : statusOf(b.expectedStatus);
     // Optimistic concurrency for a period extension: the end and the plan the operator saw. Not stored fields.
     const expectedEnd = b.expectedPeriodEnd === undefined ? undefined : timestampOf('expectedPeriodEnd', b.expectedPeriodEnd);
@@ -485,9 +488,12 @@ export class SubscriptionsService {
         if (after.planId.toLowerCase() !== current.planId.toLowerCase() && expectedPlan === undefined) {
           throw new DomainError('precondition_required', 'Uz izmenu plana navedite "expectedPlanId" (plan koji ste videli).', 422);
         }
-
         if (after.status !== current.status && expectedStatus === undefined) {
           throw new DomainError('precondition_required', 'Uz izmenu statusa navedite "expectedStatus" (status koji ste videli).', 422);
+        }
+        // Taking a subscription away is explained; bringing it back (or any other change) may be.
+        if ((after.status === 'suspended' || after.status === 'cancelled') && after.status !== current.status && reason === null) {
+          throw new DomainError('reason_required', 'Razlog je obavezan za suspenziju i otkazivanje pretplate.', 422);
         }
 
         const cancelling = after.status === 'cancelled';
@@ -503,7 +509,7 @@ export class SubscriptionsService {
           entityType: 'subscription',
           entityId: id,
           before: auditView(current),
-          after: auditView(row),
+          after: reason === null ? auditView(row) : { ...auditView(row), reason },
           ip: actor.ip,
         });
         await recordSubscriptionChange(tx, {
