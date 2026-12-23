@@ -3,6 +3,26 @@
 > **Samo staging.** Ovaj dokument i skripte u `infra/backup/` (age) opisuju staging. Za produkciju važi
 > [infra/production/backup/README.md](../infra/production/backup/README.md): `age` sa dva odvojena primaoca (baza i potpisni ključevi; privatni ključevi samo kod vlasnika)
 > i `restore-test.sh` / `restore-test-keys.sh`.
+>
+> Postupak vežbe ispod (privatni ključ kucan u `/tmp/id.txt` na serveru) važi samo za staging. Na produkciji se privatni
+> ključ nikad ne upisuje u fajl na NAS-u.
+
+## Produkcija: šta je urađeno, a šta radi samo vlasnik
+
+Šta je tim već uradio:
+
+- Dve odvojene šifrovane kopije (baza i potpisni ključevi), svaka za svog primaoca; `backup.sh` odbija zajedničkog primaoca i privatni ključ u recipient fajlu. Čuva se 14 dnevnih i 8 nedeljnih, i na NAS-u i na Drive-u.
+- Alarm pri neuspehu (Telegram, kad su token i chat id upisani). Noć u kojoj se backup uopšte ne pokrene ne daje alarm; spoljna provera "mrtvačkog prekidača" je preporuka vlasniku, nije ugrađena. Prvu isporuku alarma proverava vlasnik.
+- Fake-tools testovi skripti (`infra/production/backup/test.sh`), uz job `backup-scripts` koji vlasnik dodaje (tekst u README backupa).
+- Dokaz u CI-ju (`apps/admin-api/test/backup-restore-proof.e2e-spec.ts`): ključevi se kopiraju kroz tar tok u raspored `keys/<key_id>.pem`, baza se vraća u praznu bazu (SQL-nivo uvek, `pg_dump`/`pg_restore` kad alati rade), pa se proverava da licenca potpisana pre backupa i lanac skupa ključeva važe, da vraćeni ključevi potpisuju novu licencu i novu rotaciju, i da restore bez aktivnog `.pem`, sa praznim folderom, sa tuđim ključem ili bez `key_set` pada. Ne koristi age, Drive ni NAS.
+
+Šta radi samo vlasnik, jer tim ne sme da vidi privatne ključeve:
+
+1. Na svom računaru, van mreže, napraviti dva age para (`age-keygen`), jedan za bazu i jedan za ključeve. Privatne ključeve čuvati u menadžeru lozinki. Nikad na NAS, Drive, repo ni u čet.
+2. Na NAS staviti samo fajlove sa javnim `age1...` redom (po jedan za svaku kopiju).
+3. Restore pokretati samo sa svog računara, privatni ključ kroz ssh na stdin: `ssh <nas> 'AGE_IDENTITY=- sudo -n /bin/sh /opt/admin-backup/restore-test.sh' < baza-identity.txt`, isto za ključeve sa `restore-test-keys.sh`, `EXPECTED_KEY_ID` i `kljucevi-identity.txt` (tačne komande u README backupa).
+4. Jednom odmah posle prvog `BACKUP OK`, pa posle svake rotacije ključa, pokrenuti oba restore testa i zapisati koliko traju. To je stvarno vreme oporavka.
+5. `restore-test-keys.sh` proverava samo da `<key_id>.pem` postoji u arhivi. Da je ključ ispravan dokazuje CI test iznad nad generisanim ključevima, a nad stvarnom kopijom tek stvaran oporavak (README backupa, "Kako se vraća produkcija", korak 7c).
 
 Noću se u 02:30 prave tri šifrovana fajla i šalju na Google Drive: baza `admin_panel` (`pg_dump -Fc`), folder sa privatnim
 potpisnim ključevima (`/var/lib/admin-panel/keys`, fajlovi `<key_id>.pem`) i manifest sa brojem redova svake ključne tabele,
