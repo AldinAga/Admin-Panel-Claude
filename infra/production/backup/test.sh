@@ -178,7 +178,11 @@ export FAKE="$T" BACKUP_ENV="$T/backup.env" PATH="$TP/bin:$PATH" ALLOW_LOCAL_REM
 cd "$T/cwd" || exit 1
 touch "$TP/marker"
 outside_scan() {
+  # Preskace se (1) fajl u folderu drugog pokretanja ovog testa (ima svoj scan.sh, a njegovi lazni kljucevi i identity su namerno
+  # plaintext) i (2) kopija ovog izvora ili njegovog ispisa (sadrzi sam regularni izraz). Pravi plaintext ne sadrzi ni jedno ni drugo.
   { find /tmp /dev/shm "$HOME/.cache" -maxdepth 2 -type f -newer "$TP/marker" 2> /dev/null | grep -v "^$TP/" | while read -r f; do
+    [ ! -e "$(dirname "$f")/scan.sh" ] || continue
+    ! grep -qF 'PRIVATE-KEY-SECRET|AGE-SECRET-KEY' "$f" 2> /dev/null || continue
     grep -lE 'PRIVATE-KEY-SECRET|AGE-SECRET-KEY-(db|keys)recipient|x{64}' "$f" 2> /dev/null || true
   done; } > "$T/outside.seen"
   wc -c < "$T/outside.seen" | tr -d ' '
