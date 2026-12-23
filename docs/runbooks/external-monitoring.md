@@ -1,0 +1,41 @@
+# Spoljni nadzor: ko javlja kad padne i sam alarm
+
+Za vlasnika. Telegram upozorenja ([telegram-alert-bot.md](telegram-alert-bot.md)) rade unutar sistema: alarm "worker ćuti" živi u API-ju, a ostali (utihnula instalacija, zaglavljen outbox, istek) u workeru. Ako padnu oba procesa, baza ili ceo NAS, niko nikoga ne obaveštava. Zato postoje dva spoljna monitora koje drži usluga van našeg servera.
+
+Tim ne pravi nalog ni monitore. Ti otvoriš nalog kod usluge po izboru (ovde je primer u stilu healthchecks.io i bilo kog uptime servisa) i pošalješ nam samo da je gotovo. Adrese za ping su tajne: lepe se samo u `app.env` na serveru (mod 600), ne u git, čet, mejl ni snimak ekrana. Bilo ko sa adresom može da pošalje lažno "živ sam".
+
+## Monitor 1: worker heartbeat (dead-man's switch)
+
+Usluga čeka ping i javlja kad ga nema. Worker ga šalje sam, samo dok je zdrav: baza odgovara i njegov poslednji otkucaj (`worker_heartbeat`) nije stariji od 180 sekundi, isto pravilo kao `GET /health/worker`. Mrtav worker, mrtva baza ili mrtav server prestaju da šalju, pa usluga javlja.
+
+U usluzi napravi proveru tipa "ping prima HTTP GET":
+
+- period 5 minuta
+- grace (tolerancija) 10 minuta
+- obaveštenje na mejl i/ili Telegram koji nije isti kanal kao naš bot (ako Telegram padne, ovo mora da stigne drugim putem)
+
+U `app.env` dodaj:
+
+```
+HEARTBEAT_PING_URL=<adresa za ping iz usluge>
+HEARTBEAT_PING_INTERVAL_SECONDS=300
+```
+
+`HEARTBEAT_PING_INTERVAL_SECONDS` je opciono: podrazumevano 300, najmanje 60, najviše 3600 (vrednost van opsega se ispravlja, ne zaustavlja start). Period u usluzi mora biti veći od ovog intervala. Bez `HEARTBEAT_PING_URL` ništa se ne šalje. Pa ponovo pokreni worker. Neuspeo ping se samo upisuje u log (bez adrese) i ne zaustavlja worker.
+
+Provera: u usluzi proveri da je status "up" posle nekoliko minuta. Zaustavi worker na 15 minuta: usluga mora da javi. Pokreni ga: mora da javi oporavak.
+
+## Monitor 2: uptime probe na `GET /v1/keys`
+
+Javna adresa na kojoj klijenti preuzimaju skup ključeva: `https://admin.ald1n.com/v1/keys`. Ako ona ne odgovara, instalacije ne mogu da provere licence, a to proverava ceo lanac (Cloudflare tunel, proxy, API, baza).
+
+- interval 1 do 5 minuta, GET, bez zaglavlja za prijavu
+- pre prvog objavljenog skupa ključeva odgovor je 200 ili `503` sa `{"code":"no_key_set"}`: oba su u redu
+- posle prvog skupa ključeva sve osim 200 je alarm (pa i 503). Kad se prvi ključ objavi, promeni pravilo u usluzi na "samo 200"
+- alarm posle 2 uzastopna neuspeha, ne posle jednog
+
+Cloudflare Access: putanje `/v1/*` su izuzete iz Access zaštite (bypass), jer ih zovu instalacije bez prijave. Zato spoljna usluga prolazi bez tokena. Ako probe vrati stranicu za prijavu ili 302/403 sa Cloudflare-a, bypass pravilo je izgubljeno: to je problem, ne lažna uzbuna. Proveru uradi kad se ovo prvi put podesi; ovaj dokument nije proveren na živom serveru.
+
+## Šta ovo pokriva, a šta ne
+
+Monitor 1 hvata: pao worker, pala baza, pao NAS, nestalo struje, prekinut izlaz na internet. Monitor 2 hvata: pao API, tunel ili Cloudflare put do klijenata. Oba zajedno hvataju slučaj kad su pali i API i worker. Ne hvataju: logičku grešku u jednom poslu (to rade Telegram upozorenja), niti problem u samoj usluzi za nadzor (zato dva kanala).

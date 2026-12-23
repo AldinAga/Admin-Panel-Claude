@@ -4,6 +4,7 @@ import { safeErrorText } from '../../admin-api/src/common/errors';
 import { WORKER_JOBS_LOCK } from '../../admin-api/src/common/worker-locks';
 import { Db, Tx, withTransaction } from '../../admin-api/src/db/database.module';
 import { runExpiryAlerts, runStaleLicenseAlerts, runStuckOutboxAlerts } from '../../admin-api/src/alerts/alerts-run';
+import { heartbeatPingIntervalMs, runExternalHeartbeatPing } from '../../admin-api/src/alerts/external-heartbeat';
 import { sweepCrashReportRetention } from './jobs/crash-report-retention';
 import { sweepHeartbeatRetention } from './jobs/heartbeat-retention';
 import { sweepCreditNoteDelivery } from './jobs/credit-note-delivery';
@@ -30,6 +31,8 @@ export interface Job {
 
 export const JOBS: Job[] = [
   { name: 'worker-heartbeat', everyMs: WORKER_HEARTBEAT_EVERY_MS, run: (tx) => beatWorkerHeartbeat(tx) },
+  // Dead-man's switch for an external monitor (docs/runbooks/external-monitoring.md); no URL = no-op.
+  { name: 'external-heartbeat-ping', everyMs: heartbeatPingIntervalMs(process.env), run: async () => ({ changed: 0, afterCommit: (db, env) => runExternalHeartbeatPing(db, env) }) },
   { name: 'prune-nonces', everyMs: 0, run: (tx) => pruneNonces(tx) },
   { name: 'subscription-expiry', everyMs: 300_000, run: sweepSubscriptionExpiry },
   { name: 'silent-installations', everyMs: 60_000, run: sweepSilentInstallations },
