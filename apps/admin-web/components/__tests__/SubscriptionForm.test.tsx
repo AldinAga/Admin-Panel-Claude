@@ -160,6 +160,10 @@ describe('SubscriptionForm', () => {
       // The end carries a time of day that the date input cannot show; unchanged, it must be sent back as it was.
       currentPeriodStart: '2026-10-01T00:00:00.000Z',
       currentPeriodEnd: '2026-11-01T10:30:00.000Z',
+      // What the form loaded, so the server can refuse a save made on a stale view.
+      expectedPeriodEnd: '2026-11-01T10:30:00.000Z',
+      expectedPlanId: 'pl-1',
+      expectedStatus: 'active',
     });
   });
 
