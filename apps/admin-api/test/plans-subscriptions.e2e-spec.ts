@@ -596,6 +596,43 @@ describe('plans and subscriptions (e2e)', () => {
       },
     );
 
+    it('early extension: expectedPeriodEnd must match the stored end (409 period_changed otherwise), so a stale second click cannot extend twice; the audit row has both ends', async () => {
+      const token = await login('sales');
+      const p = await seedProduct();
+      const c = await seedClient();
+      const plan = await seedPlan(p.id);
+      const day = 864e5;
+      const end = new Date(Date.now() + 30 * day).toISOString();
+      const next = new Date(Date.now() + 60 * day).toISOString();
+      const created = await http()
+        .post(subsUrl(c.id))
+        .set(auth(token))
+        .send(subBody(plan.id, { currentPeriodStart: new Date(Date.now() - day).toISOString(), currentPeriodEnd: end }))
+        .expect(201);
+      const url = `${subsUrl(c.id)}/${created.body.id}`;
+
+      const auditBefore = (await audits()).length;
+      const ok = await http().patch(url).set(auth(token)).send({ currentPeriodEnd: next, expectedPeriodEnd: end }).expect(200);
+      expect(ok.body).toMatchObject({ status: 'active', currentPeriodEnd: next });
+      const rows = await audits();
+      expect(rows).toHaveLength(auditBefore + 1);
+      const last = rows[rows.length - 1];
+      expect(last.action).toBe('subscription.update');
+      expect((last.before as { currentPeriodEnd: string }).currentPeriodEnd).toBe(end);
+      expect((last.after as { currentPeriodEnd: string }).currentPeriodEnd).toBe(next);
+
+      // The same click again, still holding the old end: refused, nothing written, the end stays where the first one put it.
+      const before = await counts();
+      const stale = await http().patch(url).set(auth(token)).send({ currentPeriodEnd: next, expectedPeriodEnd: end }).expect(409);
+      expect(stale.body.code).toBe('period_changed');
+      expect(await counts()).toEqual(before);
+
+      // The guard is only a precondition: alone it changes nothing, and it must be a timestamp.
+      await http().patch(url).set(auth(token)).send({ expectedPeriodEnd: next }).expect(422);
+      await http().patch(url).set(auth(token)).send({ currentPeriodEnd: end, expectedPeriodEnd: 'x' }).expect(422);
+      expect(await counts()).toEqual(before);
+    });
+
     it('unknown client -> 404; another client\'s subscription id is not reachable through this client', async () => {
       const token = await login('sales');
       const p = await seedProduct();

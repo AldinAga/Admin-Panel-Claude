@@ -13,6 +13,8 @@ export interface SubscriptionInput {
   status?: string;
   currentPeriodStart?: string;
   currentPeriodEnd?: string;
+  /** PATCH only: the end the operator saw; the server refuses with 409 period_changed when it has moved since. */
+  expectedPeriodEnd?: string;
 }
 
 export function useSubscription(id: string) {

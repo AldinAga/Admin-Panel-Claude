@@ -257,6 +257,9 @@ are described under "Operator read endpoints" and below each write.
   `409 subscription_cancelled` for every later change, and the audit action is `subscription.cancel`.
   A `suspended` or `past_due` subscription whose period has not ended cannot have `currentPeriodEnd` moved later:
   `409 extend_requires_active`. Reactivate it first (status only), then extend. A lapsed one is extended in one request.
+  An optional `expectedPeriodEnd` (ISO 8601) is a precondition, not a stored field: when it differs from the stored
+  `currentPeriodEnd` the request is `409 period_changed` and nothing is written. The web "Produži za period" button sends
+  `currentPeriodEnd` (one plan period after the saved end) together with the end it saw, so a stale second click cannot extend twice.
   The rights are recomputed and a `subscription.changed` event is queued, so the worker re-issues the licences. Status-only or period-only edits do not
   recompute rights, so a catalogue drift cannot block a suspend or cancel.
 - `GET /admin/v1/clients/:clientId/subscriptions` (`status`, `limit`, `cursor`) and `.../:id`: `404 subscription_not_found`.

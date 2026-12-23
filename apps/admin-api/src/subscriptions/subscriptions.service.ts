@@ -435,7 +435,9 @@ export class SubscriptionsService {
 
   async patch(clientId: string, id: string, body: unknown, actor: Actor): Promise<SubscriptionView> {
     const b = asRecord(body);
-    rejectUnknownFields(b, FIELDS);
+    rejectUnknownFields(b, [...FIELDS, 'expectedPeriodEnd']);
+    // Optimistic concurrency for a period extension: the end the operator saw. Not a stored field.
+    const expectedEnd = b.expectedPeriodEnd === undefined ? undefined : timestampOf('expectedPeriodEnd', b.expectedPeriodEnd);
     const changes: Partial<Fields> = {};
     if (b.planId !== undefined) changes.planId = planIdOf(b.planId);
     if (b.extraModules !== undefined) changes.extraModules = moduleListOf('extraModules', b.extraModules);
@@ -457,6 +459,9 @@ export class SubscriptionsService {
           .where(and(eq(schema.subscription.id, id), eq(schema.subscription.clientId, clientId)))
           .for('no key update');
         if (!current) throw this.notFound();
+        if (expectedEnd !== undefined && expectedEnd.getTime() !== current.currentPeriodEnd.getTime()) {
+          throw new DomainError('period_changed', 'Kraj perioda je u međuvremenu izmenjen. Osvežite stranicu i pokušajte ponovo.', 409);
+        }
         const decision = await evaluateSubscriptionChange(tx, { kind: 'patch', current, changes }, { lock: true });
         if (!decision.ok) return throwRefusal(decision);
         if (decision.kind !== 'patch') throw new Error('unreachable');
