@@ -42,7 +42,7 @@ Prvo suvi prolaz. On ne šalje ništa i ne traži token:
 node scripts/staging-rotation-drill.mjs --installation <UUID_TEST_INSTALACIJE> --revoke-old-key
 ```
 
-Očekuješ šest numerisanih koraka sa rutama i red `DRY RUN (no network, nothing written)`. Izlazni kod 0.
+Očekuješ sedam numerisanih koraka sa rutama i red `DRY RUN (no network, nothing written)`. Izlazni kod 0.
 
 ## Pokretanje
 
@@ -58,7 +58,7 @@ Varijanta 2, skripta sama zove rutu, a vlasnik ukucava kod kad ga pita. T0 se uz
 node scripts/staging-rotation-drill.mjs --installation <UUID> --totp-prompt --execute
 ```
 
-Opoziv starog ključa (B2) nije u podrazumevanom toku. Dodaje se samo posle odeljka "B2: ponovno pinovanje" ispod, uz `--revoke-old-key`.
+Opoziv starog ključa (B2) nije u podrazumevanom toku. `--revoke-old-key` samo uključuje B2 u ISTO pokretanje, posle rotacije: skripta tada staje i čeka pinovanje potrošača (odeljak "B2: ponovno pinovanje" ispod). Nikad ne pokreći skriptu drugi put da bi opozvala ključ; svako pokretanje rotira iznova.
 
 Kako se meri. Sekunde idu od T0 do trenutka kad stigne PRVI odgovor koji pokazuje novo stanje (ključ u `GET /v1/keys`, `403` na licenci). Oduzima se samo T0, ništa drugo. Trajanje samog poziva upisuje se posebno ("call duration"), a "seconds from the end of the revoke call" je isto merenje bez trajanja poziva. Rezolucija svakog merenja je razmak ispitivanja (`--poll-interval-ms`, podrazumevano 2 s): stvarno stanje je nastalo najviše taj razmak pre prvog odgovora koji ga pokazuje. Uz varijantu 1 donjoj granici se dodaje i razmak između klika i Entera.
 
@@ -72,7 +72,7 @@ Redosled (svaki upis traži novi kod, pa se između koraka čeka sledeći 30-sek
 0. Preflight: ime instalacije počinje sa `TEST`, status `active`, javni ključ iz fajla se poklapa, tačno jedan aktivan ključ, `outbox.stuck` je 0, sat se ne razlikuje više od 60 s. Zatim skripta traži da otkucaš tačno ime instalacije. Svaka greška prekida pre bilo kakve izmene.
 A. Baseline: `key_id` aktivnog ključa (`KEY_A`), `issued_at` skupa, `key_id` i revizija licence.
 B. Rotacija. Mereno: sekunde do novog aktivnog ključa u `GET /v1/keys`. Proverava se: novi skup je noviji, tačno jedan otvoren ključ, `KEY_A` je još objavljen sa datumom (zato stare licence i dalje važe), skup je potpisan starim ključem, lanac `?since=` je ispravan.
-B2. (samo uz `--revoke-old-key`, posle ponovnog pinovanja) Skripta traži da upišeš `REPINNED`, pa opoziva `KEY_A`. Mereno: sekunde do skupa bez `KEY_A`, pa sekunde do licence potpisane novim ključem. Cena opoziva: dok worker ne izda novu licencu, potrošač sa licencom starog ključa dobija `unknown_key`.
+B2. (samo uz `--revoke-old-key`, u istom pokretanju posle B) Skripta traži `REPINNED`, čita dokaz pre opoziva (skup, licenca na `KEY_A`, `pending` 0), pa opoziva `KEY_A` iz koraka A. Mereno: sekunde do skupa bez `KEY_A`, sekunde do licence potpisane novim ključem, sekunde do praznog outbox-a (`pending` 0). Cena opoziva: dok worker ne izda novu licencu, potrošač sa licencom starog ključa dobija `unknown_key`.
 C. Opoziv test instalacije. Mereno: sekunde do prvog `403 installation_revoked`. Zatim admin API mora da pokaže `revoked`.
 E. Završno stanje: `outbox.stuck` je 0, koji su ključevi objavljeni.
 
@@ -84,12 +84,16 @@ Izlazni kodovi: 0 PASS, 1 FAIL (neka provera nije prošla ili je istekao rok), 2
 
 Opoziv `KEY_A` izbacuje ga iz objavljenog skupa. Potrošač koji još drži pin na stari koren (skup samo sa `KEY_A`) mora da prođe lanac `GET /v1/keys?since=<njegov issued_at>` da bi prihvatio skup bez `KEY_A`. Da to zaista radi, u ovom repou nije potvrđeno (signing-key-rotation.md, odeljak "Opoziv"). Zato ide ovim redom:
 
-1. Korak B je prošao (rotacija).
-2. Za svakog potrošača na stagingu (POS gateway, hotel hub): ili potvrdi iz njegovog loga da je prihvatio skup posle rotacije (`KEY_B` poveren), ili ga ponovo pinuj na goli oblik `{issued_at, keys}` iz tekućeg skupa (`GET /v1/keys`, polja `payload.issued_at` i `payload.keys`), kako piše u [installation-api.md](../installation-api.md), "Pinning the root set". Goli oblik, ne potpisana omotnica: posle rotacije stariji parser omotnicu odbija.
-3. Tek tada pokreni skriptu sa `--revoke-old-key` i na upit upiši `REPINNED`.
-4. Posle opoziva proveri log potrošača: licenca potpisana sa `KEY_A` daje `unknown_key` dok worker ne izda novu.
+B2 se NIKAD ne pokreće kao posebno pokretanje posle B. Novo pokretanje bi ponovo rotiralo (nepovratno) i opozvalo ključ koji je tada aktivan na baseline-u, a to nije ključ koji je prva rotacija izbacila. Zato je B2 deo ISTOG pokretanja kao B: pokrećeš jednom, sa `--revoke-old-key`, a skripta posle rotacije sama stane i čeka. `KEY_A` je ključ koji je aktivan u koraku A tog istog pokretanja.
 
-Ako ne možeš da potvrdiš korak 2 za nekog potrošača, ne radi B2. Rotacija i opoziv instalacije se mere i bez njega.
+1. Pokreni skriptu jednom sa `--revoke-old-key` (vidi "Pokretanje"). Ona uradi A i B.
+2. Posle B ispiše skup posle rotacije (`issued_at` i ID-jeve ključeva) i pita `REPINNED`. U tom trenutku, dok skripta čeka, za svakog potrošača na stagingu (POS gateway, hotel hub): ili potvrdi iz njegovog loga da je prihvatio skup posle rotacije (`KEY_B` poveren), ili ga ponovo pinuj na goli oblik `{issued_at, keys}` iz tekućeg skupa (`GET /v1/keys`, polja `payload.issued_at` i `payload.keys`), kako piše u [installation-api.md](../installation-api.md), "Pinning the root set". Goli oblik, ne potpisana omotnica: posle rotacije stariji parser omotnicu odbija.
+3. Tek kad je to gotovo upiši `REPINNED`, pa sačekaj sledeći TOTP kod. Bilo šta drugo prekida probu (ABORTED), i rotacija ostaje urađena.
+4. Neposredno pre opoziva skripta čita stanje i traži dokaz da će se ponovno izdavanje moći pratiti: (a) skup i dalje ima `KEY_B` kao aktivan i `KEY_A` na listi (inače FAIL i ništa se ne opoziva); (b) licenca instalacije je i dalje potpisana sa `KEY_A`; (c) `pending` u outbox-u je 0. Pauza vlasnika je dovoljno duga da server ponovo potpiše licencu sa `KEY_B` (zbog sat vremena starosti, vidi dole). Ako (b) ili (c) ne važe ili se ne mogu pročitati, rezultat B2 je UNVERIFIED i opoziv se ne šalje dok ne upišeš `ACCEPT`.
+5. Posle opoziva skripta čeka licencu potpisanu sa `KEY_B` i zatim prazan outbox (`pending` 0). Ako licenca ne pređe na `KEY_B` ili `pending` ostane iznad 0 do roka (mrtav worker), B2 je FAIL, a opoziv instalacije se ne šalje. Samo `outbox.stuck` nije dovoljan: mrtav worker ostavlja događaje u `pending`.
+6. Proveri log potrošača: licenca potpisana sa `KEY_A` daje `unknown_key` dok worker ne izda novu.
+
+Ako ne možeš da potvrdiš korak 2 za nekog potrošača, ne uključuj `--revoke-old-key`. Rotacija i opoziv instalacije se mere i bez njega.
 
 ## Šta se upisuje
 

@@ -324,6 +324,7 @@ const finish = (s) => {
   for (const c of s.checks) log(`  ${c.ok === true ? 'PASS' : c.ok === false ? 'FAIL' : 'UNVERIFIED'} ${c.name}${c.detail ? ` (${c.detail})` : ''}`);
   return s;
 };
+const failed_ = (checks) => checks.filter((c) => c.ok === false).map((c) => `${c.name} (${c.detail})`).join('; ');
 const timeout = (s, note) => {
   s.timedOut = true;
   s.notes.push(note);
@@ -430,9 +431,35 @@ async function run(opts, io) {
       const B2 = step('B2', 'Old signing key revoke');
       steps.push(B2);
       await gate(steps, ask, 'the old-key revoke');
-      const pin = await ask('KEY_A leaves the published set. Every consumer pinned on the OLD root must already hold the post-rotation set or be re-pinned (runbook, step B2). Type REPINNED to continue: ');
+      // Same process as B: KEY_A is the key THIS run rotated out. A separate run would rotate again and revoke the wrong key.
+      log(`Post-rotation set: issued_at ${after.issuedAt}, key ids ${after.ids.join(', ')}. Re-pin consumers to the bare form {issued_at, keys} of GET /v1/keys now, while this run waits.`);
+      const pin = await ask(`${keyA} leaves the published set. Every consumer pinned on the OLD root must already hold the post-rotation set or be re-pinned (runbook, step B2). Type REPINNED to continue: `);
       if (pin !== 'REPINNED') throw new Abort('aborted: consumers not confirmed as re-pinned');
       await ask('Wait for the NEXT TOTP code (30 s window), then press Enter: ');
+      // Proof read right before the write (the owner waits above, and the server may have re-signed meanwhile).
+      let pending0 = null;
+      try {
+        const n = (await http('GET', '/admin/v1/dashboard')).json?.outbox?.pending;
+        pending0 = Number.isInteger(n) ? n : null;
+      } catch {
+        /* stays null: UNVERIFIED below */
+      }
+      const cur = await getKeySet();
+      const lic = privateKey ? await getLicence() : null;
+      const proof = [
+        chk(`published set still has ${keyB} active and ${keyA} listed`, cur.activeId === keyB && cur.ids.includes(keyA), `active ${cur.activeId}, ids ${cur.ids.join(', ')}`),
+        chk(`licence is signed by ${keyA} right before the revoke`, lic === null ? null : lic.keyId === keyA ? true : null, lic === null ? 'no key file' : `licence answer ${lic.keyId ?? lic.kind}`),
+        chk('outbox is idle (pending = 0) right before the revoke', pending0 === 0 ? true : null, `pending ${pending0}`),
+      ];
+      B2.checks.push(...proof);
+      if (proof.some((c) => c.ok === false)) {
+        finish(B2);
+        throw new Fail(`not revoking ${keyA}: ${failed_(proof)}. Nothing was revoked; read the report.`);
+      }
+      if (proof.some((c) => c.ok === null)) {
+        const a = await ask(`BEFORE THE REVOKE: ${proof.filter((c) => c.ok === null).map((c) => c.name).join('; ')} could not be shown, so the re-issue cannot be proved. Type ACCEPT to revoke ${keyA} anyway, anything else stops: `);
+        if (a !== 'ACCEPT') throw new Abort(`aborted: ${keyA} not revoked, proof missing`);
+      }
       const w2 = await writeStep(ask, opts, { label: 'Key revoke', method: 'POST', path: `/admin/v1/keys/${keyA}/revoke`, ownerHow: `POST /admin/v1/keys/${keyA}/revoke with X-TOTP (there is no button in the web app).` });
       B2.metrics = { T0: w2.t0Iso, 'T0 meaning': t0Meaning(w2), 'call duration': fmtMs(w2.callMs), 'revoked key (KEY_A)': keyA, 'resolution (poll interval)': fmtMs(opts.intervalMs) };
       const pk = await pollUntil(pollOpts(async () => {
@@ -464,6 +491,25 @@ async function run(opts, io) {
           timeout(B2, `licence still not on KEY_B after ${pl.polls} polls (${pl.reason}). Is the worker running? Check outbox.stuck.`);
         }
       } else B2.checks.push(chk('consumer holds a licence signed by the new key', null, 'no key file'));
+      // The re-issue is done only when the outbox has drained: a dead worker leaves pending events behind.
+      if (!B2.timedOut) {
+        let lastPending = null;
+        const pd = await pollUntil(pollOpts(async () => {
+          try {
+            const n = (await http('GET', '/admin/v1/dashboard')).json?.outbox?.pending;
+            lastPending = Number.isInteger(n) ? n : null;
+          } catch {
+            lastPending = null;
+          }
+          return { done: lastPending === 0, value: lastPending };
+        }, w2.t0));
+        if (pd.ok) {
+          B2.timings.outboxDrainedFromT0Ms = pd.elapsedMs;
+          B2.metrics['seconds from T0 to empty outbox'] = fmtMs(pd.elapsedMs);
+          B2.checks.push(chk('outbox drained (pending = 0) after the re-issue', true));
+        } else if (lastPending === null) B2.checks.push(chk('outbox drained (pending = 0) after the re-issue', null, 'dashboard not readable'));
+        else timeout(B2, `outbox still has ${lastPending} pending event(s) after ${pd.polls} polls (${pd.reason}). The re-issue is not proved finished: is the worker running?`);
+      }
       finish(B2);
     }
 
