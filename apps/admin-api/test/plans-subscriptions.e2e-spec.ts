@@ -568,7 +568,7 @@ describe('plans and subscriptions (e2e)', () => {
           .send(subBody(plan.id, { currentPeriodStart: new Date(Date.now() - day).toISOString(), currentPeriodEnd: end.toISOString() }))
           .expect(201);
         const url = `${subsUrl(c.id)}/${created.body.id}`;
-        await http().patch(url).set(auth(token)).send({ status }).expect(200);
+        await http().patch(url).set(auth(token)).send({ status, reason: 'test' }).expect(200);
 
         const before = await counts();
         const later = new Date(end.getTime() + 30 * day).toISOString();
@@ -589,7 +589,7 @@ describe('plans and subscriptions (e2e)', () => {
         await http().patch(url).set(auth(token)).send({ currentPeriodEnd: later }).expect(200);
 
         // A lapsed subscription is extended in one step, as before.
-        await http().patch(url).set(auth(token)).send({ status }).expect(200);
+        await http().patch(url).set(auth(token)).send({ status, reason: 'test' }).expect(200);
         await db.update(schema.subscription).set({ currentPeriodEnd: new Date(Date.now() - day) }).where(eq(schema.subscription.id, created.body.id));
         const lapsed = await http().patch(url).set(auth(token)).send({ status: 'active', currentPeriodEnd: later }).expect(200);
         expect(lapsed.body).toMatchObject({ status: 'active', currentPeriodEnd: later });
