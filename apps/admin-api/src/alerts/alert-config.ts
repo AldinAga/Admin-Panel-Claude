@@ -11,6 +11,16 @@ export interface AlertConfig {
   repeatHours: number;
   // An unprocessed outbox event that failed this many times is reported (integer, 3 or more).
   stuckOutboxAfterAttempts: number;
+  // A trial or active subscription whose period ends within this many days is reported once per period (1 to 60).
+  expiryDays: number;
+}
+
+function days(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+  const raw = env[name];
+  if (raw === undefined) return fallback;
+  const v = Number(raw.trim());
+  if (!/^\d+$/.test(raw.trim()) || v < 1 || v > 60) throw new Error(`Environment variable ${name} must be an integer between 1 and 60`);
+  return v;
 }
 
 function attempts(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
@@ -52,6 +62,7 @@ export function parseAlertConfig(env: NodeJS.ProcessEnv): Readonly<AlertConfig> 
     staleLicenseHours: hours(env, 'ALERT_STALE_LICENSE_HOURS', 48),
     repeatHours: hours(env, 'ALERT_REPEAT_HOURS', 24),
     stuckOutboxAfterAttempts: attempts(env, 'STUCK_OUTBOX_AFTER_ATTEMPTS', STUCK_AFTER_ATTEMPTS),
+    expiryDays: days(env, 'ALERT_EXPIRY_DAYS', 7),
   });
 }
 

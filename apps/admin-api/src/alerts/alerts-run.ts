@@ -4,7 +4,7 @@ import { DB, Db, DatabaseModule } from '../db/database.module';
 import { alertChannelFromEnv, createAlertChannel, parseAlertConfig } from './alert-config';
 import { PgAlertStore } from './alert-store';
 import type { AlertChannel } from './telegram';
-import { findStaleInstallations, findStuckOutboxEvents, readWorkerAge, sweepStaleLicenseAlerts, sweepStuckOutboxAlerts, sweepWorkerHeartbeatAlert, warnIfDisabled } from './alerts';
+import { findExpiringSubscriptions, findStaleInstallations, findStuckOutboxEvents, readWorkerAge, sweepExpiringSubscriptionAlerts, sweepStaleLicenseAlerts, sweepStuckOutboxAlerts, sweepWorkerHeartbeatAlert, warnIfDisabled } from './alerts';
 
 const logger = new Logger('Alerts');
 
@@ -28,6 +28,16 @@ export async function runStuckOutboxAlerts(db: Db, env: NodeJS.ProcessEnv, chann
   const rows = await findStuckOutboxEvents(db, cfg.stuckOutboxAfterAttempts);
   const r = await sweepStuckOutboxAlerts(rows, channel, new PgAlertStore(db), cfg);
   if (r.sent + r.failed > 0) logger.log(`Stuck outbox alerts: ${r.sent} sent, ${r.failed} failed, ${r.gaveUp} given up`);
+}
+
+export async function runExpiryAlerts(db: Db, env: NodeJS.ProcessEnv, channel?: AlertChannel): Promise<void> {
+  const cfg = parseAlertConfig(env);
+  channel ??= createAlertChannel(cfg);
+  warnIfDisabled(channel);
+  if (!channel.enabled) return;
+  const rows = await findExpiringSubscriptions(db, cfg.expiryDays);
+  const r = await sweepExpiringSubscriptionAlerts(rows, channel, new PgAlertStore(db));
+  if (r.sent + r.failed > 0) logger.log(`Expiry alerts: ${r.sent} sent, ${r.failed} failed, ${r.gaveUp} given up`);
 }
 
 export async function runWorkerHeartbeatAlert(db: Db, env: NodeJS.ProcessEnv): Promise<void> {

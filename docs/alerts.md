@@ -12,6 +12,7 @@ Kod je u `apps/admin-api/src/alerts/`. Stanje je u tabeli `alert_state` (migraci
 | `ALERT_STALE_LICENSE_HOURS` | `48` | Sati bez signala posle kojih se salje upozorenje (1 do 168). |
 | `ALERT_REPEAT_HOURS` | `24` | Isto upozorenje se ponavlja tek posle ovoliko sati, i samo dok stanje traje (1 do 168). |
 | `STUCK_OUTBOX_AFTER_ATTEMPTS` | `10` | Posle toliko neuspelih pokusaja nepreradjen outbox dogadjaj se prijavljuje. Ceo broj, najmanje 3; `10x` ili `2` zaustavlja API i worker pri pokretanju. Sa backoff-om iz `process-outbox.ts` 10 pokusaja je oko 17 min. |
+| `ALERT_EXPIRY_DAYS` | `7` | Probna ili aktivna pretplata kojoj period istice za najvise ovoliko dana javlja se jednom po periodu (1 do 60). |
 
 Poruke o gresci u konfiguraciji imenuju varijablu, nikad njenu vrednost. Sa `noop` nista se ne salje, a u logu pri startu stoji jedno upozorenje.
 
@@ -24,6 +25,8 @@ Poruke o gresci u konfiguraciji imenuju varijablu, nikad njenu vrednost. Sa `noo
 - Instalacija bez licence: aktivna on-prem instalacija bez heartbeata ili licence duze od praga (isto pravilo "bez signala" kao oznaka "utihnula" u floti, `fleet/silent.ts`, samo duzi prag). Poziva je worker, posao `stale-license-alerts` na svaki minut.
 - Worker: poslednji otkucaj stariji od tri minuta ili nikad (pravilo `GET /health/worker`). Proverava je API (`WorkerAlertRunner`, svaki minut), jer mrtav worker ne moze sam da javi.
 - Zaglavljen outbox dogadjaj: red u `outbox_event` sa `processed_at IS NULL` i `attempts >= STUCK_OUTBOX_AFTER_ATTEMPTS`. Poziva ga worker, posao `stuck-outbox-alerts` na svaki minut, kljuc `outbox:<id dogadjaja>`. Poruka nosi samo id dogadjaja, vrstu i broj pokusaja; `last_error` i ime klijenta se ne salju (greska moze citirati podatke, pogledaj je u panelu). Kad se dogadjaj obradi, stize jedna poruka "Oporavljeno". Pojedinacno se javlja najvise 10 najstarijih (po `seq`); ako ih ima vise, stize jedna poruka "jos N zapelih" (kljuc `outbox:overflow`). Dogadjaj koji je zapeo, a van je tih 10, ne dobija "Oporavljeno" dok se zaista ne obradi.
+- Pretplata koja uskoro istice: `trial` ili `active` pretplata sa `current_period_end` u narednih `ALERT_EXPIRY_DAYS` dana (i jos nije prosao, bez vec dospelog `cancel_at`). Poziva je worker, posao `expiry-alerts` jednom na sat, kljuc `expiry:<id pretplate>:<kraj perioda>`. Poruka nosi id pretplate, naziv proizvoda iz kataloga, datum i broj dana; ime klijenta se ne salje. Salje se jednom po periodu: produzenje perioda daje novi kljuc (nova poruka tek kad se novi kraj priblizi), a istekao period se tiho brise, bez poruke "Oporavljeno".
+- Zaglavljen outbox i "dead letter": u sistemu ne postoji zavrsno stanje neuspeha. Worker nikad ne odustaje od dogadjaja (R17), pa je alarm iznad ("zaglavljen") jedini i potpun oblik. Nista se ne dodaje.
 - Alarm samo javlja. Worker nikad ne odustaje od dogadjaja (R17, nema gornje granice pokusaja) i i dalje ga pokusava jednom na sat; bez alarma bi suspendovana pretplata mogla ostati sa vazecom licencom a da niko ne zna. Postojeci satni log `warnStuckEvents` ostaje.
 - Bez Telegrama (`ALERT_PROVIDER=noop`) nema alarma ni za zaglavljen outbox ni za neuspeo backup. Korak 8 u `go-live.md` je OBAVEZAN pre produkcije.
 - Kad problem prode, stize jedna poruka "Oporavljeno" (samo ako je upozorenje stvarno stiglo). Novo utihnuce posle toga javlja odmah.

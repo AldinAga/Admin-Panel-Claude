@@ -54,7 +54,8 @@ const retryDue = (r: AlertRecord | undefined, now: number) => !r || ((r.claimedU
 async function sweep(
   prefix: string,
   live: Item[],
-  recoveredText: (key: string) => string,
+  // null: nothing is announced as over (a date that passed is not a recovery); the record is just dropped.
+  recoveredText: ((key: string) => string) | null,
   channel: AlertChannel,
   store: AlertStore,
   repeatHours: number,
@@ -116,7 +117,7 @@ async function sweep(
   for (const rec of records.values()) {
     if (liveKeys.has(rec.key)) continue;
     // Nobody was told about it, or the alert was abandoned: nothing to announce as over.
-    if (rec.sentAt === null || rec.gaveUp) {
+    if (rec.sentAt === null || rec.gaveUp || !recoveredText) {
       await store.remove(rec.key);
       continue;
     }
@@ -202,6 +203,42 @@ export function sweepStuckOutboxAlerts(
   if (found.beyond.length > 0) live.push({ key: OUTBOX_OVERFLOW_KEY, text: stuckOutboxOverflowMessage(found.total - found.rows.length) });
   const recovered = (k: string) => (k === OUTBOX_OVERFLOW_KEY ? stuckOutboxOverflowRecovered() : stuckOutboxRecovered(k.slice('outbox:'.length)));
   return sweep('outbox:', live, recovered, channel, store, cfg.repeatHours, now, opts, found.beyond.map((id) => `outbox:${id}`));
+}
+
+// Only ids, the catalogue product name and the date leave the system: a client name can be a private person's name.
+export const subscriptionExpiringMessage = (subscriptionId: string, product: string, endDate: string, daysLeft: number) =>
+  `Upozorenje: pretplata ${subscriptionId} (${product}) ističe ${endDate}, za ${daysLeft} d. Ako nije plaćena, licenca staje posle toga.`;
+// One message per subscription and period: a later period has a new key, and a lapsed period is not a "recovery".
+export const EXPIRY_REPEAT_HOURS = 24 * 365;
+
+type ExpiringRow = { id: string; product_name: string; end_date: string; end_epoch: string; days_left: number };
+
+// Trial or active subscriptions whose period ends within `days` days and has not ended yet (what the expiry sweep
+// has not yet moved to past_due). Same cancel_at rule as the sweep: a cancellation already due is not "expiring".
+export async function findExpiringSubscriptions(db: Db, days: number): Promise<ExpiringRow[]> {
+  const { rows } = await db.execute<ExpiringRow>(sql`
+    SELECT s.id, p.name AS product_name,
+      to_char(s.current_period_end AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS end_date,
+      floor(extract(epoch FROM s.current_period_end))::bigint::text AS end_epoch,
+      ceil(extract(epoch FROM s.current_period_end - now()) / 86400)::int AS days_left
+    FROM subscription s JOIN product p ON p.id = s.product_id
+    WHERE s.status IN ('trial', 'active')
+      AND s.current_period_end > now()
+      AND s.current_period_end <= now() + ${days} * interval '1 day'
+      AND (s.cancel_at IS NULL OR s.cancel_at > now())
+    ORDER BY s.current_period_end, s.id`);
+  return rows;
+}
+
+export function sweepExpiringSubscriptionAlerts(
+  rows: ExpiringRow[],
+  channel: AlertChannel,
+  store: AlertStore,
+  now = Date.now(),
+  opts: Opts = {},
+): Promise<SweepResult> {
+  const live = rows.map((r) => ({ key: `expiry:${r.id}:${r.end_epoch}`, text: subscriptionExpiringMessage(r.id, r.product_name, r.end_date, r.days_left) }));
+  return sweep('expiry:', live, null, channel, store, EXPIRY_REPEAT_HOURS, now, opts);
 }
 
 // Age of the worker's last beat in seconds from the database clock; null when it never beat.
