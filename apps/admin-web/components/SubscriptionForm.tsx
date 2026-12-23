@@ -261,6 +261,19 @@ export function SubscriptionForm({
   // suspended) must say so and offer the way back: "Produži" fills the form, Sačuvaj makes it real.
   const lapsedReason = !subscription || locked ? null : lapsedBecause(subscription);
   const vratiOnly = !!subscription && !locked && reactivateOnly(subscription);
+  // Early extension of a subscription in good standing: exactly one plan period from the SAVED end, nothing else
+  // in the form is sent, so unsaved edits are neither saved nor lost.
+  const quickEnd =
+    subscription && currentPlan && !locked && subscription.status === 'active' && !lapsedBecause(subscription)
+      ? `${addPeriod(dateOf(subscription.currentPeriodEnd), currentPlan.period)}${subscription.currentPeriodEnd.slice(10)}`
+      : null;
+  const [confirmExtend, setConfirmExtend] = useState(false);
+  // The page re-mounts the form on the re-read detail after every save, which would drop unsaved edits while the
+  // page says "sačuvana"; so the quick extension waits until the form matches what is saved.
+  const snapshot = JSON.stringify({ planId, status, start, end, modules: [...modules].sort(), limitDrafts });
+  const savedSnapshot = useRef<string | null>(null);
+  savedSnapshot.current ??= snapshot;
+  const dirty = snapshot !== savedSnapshot.current;
   function restore() {
     setStatus('active');
     clear('status');
@@ -303,6 +316,24 @@ export function SubscriptionForm({
               </button>
             </>
           )}
+        </div>
+      )}
+      {quickEnd && (
+        <div className="flex items-center justify-end gap-3">
+          {dirty && (
+            <span id="quick-extend-hint" className="text-sm text-soft">
+              Prvo sačuvajte izmene.
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => setConfirmExtend(true)}
+            disabled={pending || dirty}
+            aria-describedby={dirty ? 'quick-extend-hint' : undefined}
+            className="btn-glass btn-sm"
+          >
+            Produži za period
+          </button>
         </div>
       )}
       {formError && (
@@ -440,6 +471,27 @@ export function SubscriptionForm({
         </div>
       )}
 
+      <ConfirmDialog
+        open={confirmExtend && quickEnd !== null && !!subscription}
+        title="Produženje pretplate"
+        message={
+          <>
+            Kraj perioda se pomera za jedan period plana, status ostaje isti.
+            <br />
+            Sada: <strong>{subscription ? formatDate(subscription.currentPeriodEnd) : ''}</strong>
+            <br />
+            Posle: <strong>{quickEnd ? formatDate(quickEnd) : ''}</strong>
+          </>
+        }
+        confirmLabel="Potvrdi produženje"
+        onCancel={() => setConfirmExtend(false)}
+        onConfirm={async () => {
+          setConfirmExtend(false);
+          if (quickEnd && subscription && !dirty) {
+            await perform({ currentPeriodEnd: quickEnd, expectedPeriodEnd: subscription.currentPeriodEnd, expectedPlanId: subscription.planId });
+          }
+        }}
+      />
       <ConfirmDialog
         open={confirmCancel !== null}
         title="Otkazivanje pretplate"

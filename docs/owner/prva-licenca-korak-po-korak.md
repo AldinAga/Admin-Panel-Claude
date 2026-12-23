@@ -138,9 +138,13 @@ Pretplata koja je „Kasni plaćanje“ i prošla je odlaganje prelazi u „Susp
 
 Gde: stranica pretplate (Klijenti, klijent, kartica „Pretplate“, red pretplate).
 
-Ako je pretplata istekla, suspendovana ili kasni, na vrhu forme stoji žuti okvir sa porukom razloga („Pretplata je suspendovana.“, „Pretplata kasni sa plaćanjem.“ ili „Period pretplate je istekao DD.MM.GGGG.“) i dugmetom „Produži“. Dugme „Produži“ popunjava formu: status postavlja na „Aktivna“, a „Kraj perioda“ na jedan period plana unapred, računato od danas ili od postojećeg kraja ako je on još u budućnosti. Proverite „Pregled prava pre čuvanja“ i kliknite „Sačuvaj“.
+Ako je pretplata istekla, ili je suspendovana ili kasni a period joj je istekao, na vrhu forme stoji žuti okvir sa porukom razloga („Pretplata je suspendovana.“, „Pretplata kasni sa plaćanjem.“ ili „Period pretplate je istekao DD.MM.GGGG.“) i dugmetom „Produži“. Dugme „Produži“ popunjava formu: status postavlja na „Aktivna“, a „Kraj perioda“ na jedan period plana unapred, računato od danas. Proverite „Pregled prava pre čuvanja“ i kliknite „Sačuvaj“.
 
-Ako je pretplata u redu i ističe tek za neko vreme, dugmeta „Produži“ nema. Tada ručno promenite polje „Kraj perioda“ i kliknite „Sačuvaj“. Za mesečni plan novi kraj je isti dan sledećeg meseca. Datum mora biti posle početka, inače piše „Kraj perioda mora biti posle početka perioda.“
+Ako je pretplata „Aktivna“ i period još traje, iznad forme stoji dugme „Produži za period“. Klik otvara prozor „Produženje pretplate“ sa redovima „Sada: DD.MM.GGGG.“ i „Posle: DD.MM.GGGG.“. Kraj se pomera za jedan period plana od sačuvanog kraja, a status ostaje isti. „Potvrdi produženje“ odmah čuva promenu. Ostala polja forme se ne šalju, pa nesačuvane izmene ostaju u formi.
+
+Ako je kraj perioda u međuvremenu promenjen (drugi administrator ili drugi klik), server odbija zahtev sa 409 `period_changed`. Osvežite stranicu, pogledajte „Sada“ i ponovite. Tako se isti period ne dodaje dvaput.
+
+Za drugačiji datum ručno promenite polje „Kraj perioda“ i kliknite „Sačuvaj“. Datum mora biti posle početka, inače piše „Kraj perioda mora biti posle početka perioda.“ Dok je pretplata suspendovana ili kasni a period joj još traje, server ne dozvoljava pomeranje kraja unapred (409 `extend_requires_active`); prvo je vratite (odeljak 5).
 
 Šta ekran pokaže: zelena poruka „Pretplata je sačuvana.“, novi „Period“ i status „Aktivna“. Izmena se upisuje u Audit.
 
@@ -170,7 +174,9 @@ Na stranici pretplate žuta poruka kaže „Pretplata je suspendovana.“ Na str
 
 Postoje dva načina, i oba idu kroz isti obrazac.
 
-Ako ste pretplatu suspendovali ručno i period još traje, vratite je tako što u polju „Status“ izaberete „Aktivna“ i kliknete „Sačuvaj“. Dugme „Produži“ ne pritiskajte. Ono pomera kraj perioda za ceo period plana od postojećeg kraja, što je produženje i menja koliko klijent dugo ima licencu.
+Ako je pretplata suspendovana (ili kasni) a period još traje, žuti okvir nudi dugme „Vrati“ i kaže: „Plaćeni period traje do DD.MM.GGGG. Vrati samo uključuje pretplatu ponovo, kraj perioda se ne menja; zatim kliknite Sačuvaj.“ Pritisnite „Vrati“, pa „Sačuvaj“. Dugme postavlja status na „Aktivna“, a kraj perioda ostaje kakav jeste. „Produži“ u tom stanju ne postoji. Isto radi i izbor „Aktivna“ u polju „Status“.
+
+Vraćanje i produženje su dva odvojena koraka. Ako treba i jedno i drugo, prvo vratite i sačuvajte, pa tek onda pritisnite „Produži za period“. Server odbija pomeranje kraja unapred dok je pretplata suspendovana ili kasni a period joj još traje (409 `extend_requires_active`).
 
 Ako je pretplata suspendovana jer je istekla i niko nije platio, pritisnite „Produži“, proverite pregled prava i kliknite „Sačuvaj“.
 
@@ -221,9 +227,9 @@ Ovo su rupe između postupka iz ovog vodiča i onoga što ekran danas nudi. Nije
 
 1. Aktivacioni kod se ne može ponovo prikazati ni obnoviti. Kod živi samo u stanju prozora (`apps/admin-web/components/InstallationCreateDialog.tsx:36-53`) i briše se pri zatvaranju (`apps/admin-web/components/OneTimeSecret.tsx:41-56`). Stranica instalacije samo javlja „Aktivacioni kod je aktivan“ (`apps/admin-web/app/(dashboard)/installations/[id]/page.tsx:118-122`). API ima samo `POST /admin/v1/subscriptions/:subscriptionId/installations` (`apps/admin-api/src/installations/installations.controller.ts:14-18`), koji svaki put pravi novu instalaciju. Izgubljen ili istekao kod se zameni tako što se instalacija „Na čekanju“ opozove (`installations.controller.ts:27-33`, a servis poništava kod u `apps/admin-api/src/installations/installations.service.ts:317-323`) i napravi nova. Dok je ne opozovete, ona drži mesto u limitu (`installations.service.ts:112-117`).
 
-2. Nema brzog produženja za pretplatu koja je u redu. „Produži“ se nudi samo kad je pretplata istekla, suspendovana ili kasni (`apps/admin-web/components/SubscriptionForm.tsx:56-62` i `:256-282`). Rano produženje je ručna izmena polja „Kraj perioda“. Ruta postoji: `PATCH /admin/v1/clients/:clientId/subscriptions/:id` (`apps/admin-api/src/subscriptions/subscriptions.controller.ts:33-42`). Isto je navedeno u owner-daily-flow.md, otvorena stavka 4.
+2. ~~Nema brzog produženja za pretplatu koja je u redu.~~ Rešeno: aktivna pretplata kojoj period traje ima dugme „Produži za period“ sa prozorom „Sada“ i „Posle“, a server odbija ponovljen klik sa 409 `period_changed` (vidi odeljak 4, „Produženje u ekranu“).
 
-3. „Produži“ na suspendovanoj pretplati kojoj period još traje dodaje ceo period od postojećeg kraja (`SubscriptionForm.tsx:257-265`, linija 260 uzima postojeći kraj kad je u budućnosti). Za samo vraćanje treba izabrati status „Aktivna“ (`SubscriptionForm.tsx:251` i `:303-321`), što ekran ne objašnjava.
+3. ~~„Produži“ na suspendovanoj pretplati kojoj period još traje dodaje ceo period.~~ Rešeno: u tom stanju ekran nudi „Vrati“, koje samo vraća status i ne dira kraj perioda. Server odbija pomeranje kraja unapred dok je pretplata suspendovana ili kasni a period traje (409 `extend_requires_active`). Vraćanje i produženje su dva koraka (vidi odeljak 5, „Vraćanje posle suspenzije“).
 
 4. ~~Ekran ne kaže u kom je stanju licenca.~~ Rešeno: stranica instalacije ima karticu „Stanje licence“ (vidi „Gde se vidi stanje licence“ iznad). Ostaje samo to što server ne zna koju reviziju gateway drži, vidi nalaz 9.
 
