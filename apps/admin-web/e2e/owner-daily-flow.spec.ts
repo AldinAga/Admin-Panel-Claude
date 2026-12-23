@@ -251,10 +251,12 @@ test('owner daily flow: new client to expired licence and back', async ({ page, 
     await page.getByLabel('Status').selectOption('suspended');
     await page.getByRole('button', { name: 'Sačuvaj' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Pretplata je sačuvana.' })).toBeVisible();
-    // The subscription page explains and offers "Produži".
+    // Step 06 left 60 days of paid period, so the page offers "Vrati" (status only, end untouched), never "Produži".
     const notice = page.getByRole('note', { name: 'Pretplata je istekla' });
     await expect(notice).toContainText('Pretplata je suspendovana.');
-    await expect(notice).toContainText('režimu isteka proizvoda');
+    await expect(notice).toContainText('Vrati samo uključuje pretplatu ponovo');
+    await expect(notice.getByRole('button', { name: 'Vrati' })).toBeVisible();
+    await expect(notice.getByRole('button', { name: 'Produži', exact: true })).toHaveCount(0);
     await shoot(page, '07-hard-lock-pretplata');
     // The installation page says the licence no longer holds and links to the way out.
     await newestLicence(async (row) => {
@@ -266,11 +268,14 @@ test('owner daily flow: new client to expired licence and back', async ({ page, 
     await shoot(page, '07-hard-lock-instalacija');
   });
 
-  await test.step('08 produženje posle hard-locka: Produži, Sačuvaj, licenca ponovo važi', async () => {
+  await test.step('08 povratak posle hard-locka: Vrati, Sačuvaj, licenca ponovo važi', async () => {
     await page.getByRole('link', { name: 'Produži pretplatu' }).click();
     await expect(page).toHaveURL(subscriptionUrl);
-    await page.getByRole('button', { name: 'Produži', exact: true }).click();
+    const endBefore = await page.getByLabel('Kraj perioda').inputValue();
+    await page.getByRole('button', { name: 'Vrati' }).click();
     await expect(page.getByLabel('Status')).toHaveValue('active');
+    // Vrati must not add a period on top of the remaining time.
+    await expect(page.getByLabel('Kraj perioda')).toHaveValue(endBefore);
     await expect(page.getByRole('region', { name: 'Pregled prava' })).toContainText('Pogođene instalacije: 1');
     await page.getByRole('button', { name: 'Sačuvaj' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Pretplata je sačuvana.' })).toBeVisible();
