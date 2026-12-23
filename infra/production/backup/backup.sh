@@ -113,7 +113,7 @@ log "dump $PG_DB from $PG_CONTAINER"
 # pg_restore -l cita samo TOC; "&& cat" cita ostatak, inace pg_dump dobija SIGPIPE (cev ~64 KB) i svaki backup vece baze pada.
 ( dump || : > "$TMP/dump_failed" ) | "$DOCKER" exec -i "$PG_CONTAINER" sh -c 'pg_restore -l && cat > /dev/null' > "$TMP/toc.txt" || fail "pg_restore cannot read the dump"
 [ ! -e "$TMP/dump_failed" ] || fail "pg_dump failed"
-for t in schema_migrations installation subscription license signing_key; do
+for t in schema_migrations installation subscription license signing_key key_set; do
   grep "TABLE DATA public $t " "$TMP/toc.txt" > /dev/null || fail "dump has no TABLE DATA entry for $t"
 done
 ( dump || : > "$TMP/dump_failed2" ) | "$AGE" -R "$TMP/rcpt.db" -o "$TMP/$NAME" || fail "age failed on the dump"
