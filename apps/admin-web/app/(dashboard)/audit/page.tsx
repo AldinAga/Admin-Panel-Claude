@@ -13,6 +13,12 @@ function stringify(value: unknown): string {
   return value === null || value === undefined ? '—' : JSON.stringify(value);
 }
 
+// The operator's reason for a status change (subscription, installation revoke), pulled out of the JSON so it reads as text.
+const reasonOf = (after: unknown): string | null =>
+  typeof after === 'object' && after !== null && typeof (after as { reason?: unknown }).reason === 'string'
+    ? (after as { reason: string }).reason
+    : null;
+
 function AuditList({ entityType, entityId }: { entityType: string; entityId: string }) {
   // Page 1 has no cursor; each "next" pushes the cursor the API handed out. The component is
   // remounted (keyed on the filters) when a filter changes, which is what resets this history.
@@ -57,7 +63,10 @@ function AuditList({ entityType, entityId }: { entityType: string; entityId: str
                       <div className="font-mono text-xs text-soft">{e.entityId ?? '—'}</div>
                     </td>
                     <td className="max-w-xs break-words font-mono text-xs">{stringify(e.before)}</td>
-                    <td className="max-w-xs break-words font-mono text-xs">{stringify(e.after)}</td>
+                    <td className="max-w-xs break-words font-mono text-xs">
+                      {stringify(e.after)}
+                      {reasonOf(e.after) && <div className="mt-1 font-sans text-sm">Razlog: {reasonOf(e.after)}</div>}
+                    </td>
                     <td>{e.ip ?? '—'}</td>
                   </tr>
                 ))}

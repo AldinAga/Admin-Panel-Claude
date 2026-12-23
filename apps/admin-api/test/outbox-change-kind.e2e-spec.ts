@@ -83,10 +83,10 @@ describe('subscription.changed: which events carry change "status" (e2e)', () =>
 
   type Row = [string, NonNullable<Parameters<typeof seedBillable>[1]>, (b: Billable) => Promise<unknown>, (b: Billable) => unknown[]];
   const rows: Row[] = [
-    ['suspend (status only)', {}, async (b) => patch(b, { status: 'suspended', expectedStatus: (await seen(b)).expectedStatus }).expect(200), status],
+    ['suspend (status only)', {}, async (b) => patch(b, { status: 'suspended', reason: 'Neplaćeno', expectedStatus: (await seen(b)).expectedStatus }).expect(200), status],
     ['reactivate (status only)', { status: 'suspended' }, async (b) => patch(b, { status: 'active', expectedStatus: (await seen(b)).expectedStatus }).expect(200), status],
-    ['cancel (status only)', {}, async (b) => patch(b, { status: 'cancelled', expectedStatus: (await seen(b)).expectedStatus }).expect(200), status],
-    ['status + planId in one PATCH', {}, async (b) => patch(b, { status: 'suspended', planId: await otherPlan(b), ...(await seen(b)) }).expect(200), plain],
+    ['cancel (status only)', {}, async (b) => patch(b, { status: 'cancelled', reason: 'Klijent otkazao', expectedStatus: (await seen(b)).expectedStatus }).expect(200), status],
+    ['status + planId in one PATCH', {}, async (b) => patch(b, { status: 'suspended', reason: 'Neplaćeno', planId: await otherPlan(b), ...(await seen(b)) }).expect(200), plain],
     [
       'status + currentPeriodEnd in one PATCH',
       {},

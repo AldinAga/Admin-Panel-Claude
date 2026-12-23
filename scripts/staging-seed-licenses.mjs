@@ -355,7 +355,7 @@ async function seedOne(t, ctx, now) {
   }
   if (t.key === 'suspended') {
     if (sub.status !== 'suspended' && inst?.status === 'active') {
-      sub = await http('PATCH', `/admin/v1/clients/${client.id}/subscriptions/${sub.id}`, { status: 'suspended', expectedStatus: sub.status });
+      sub = await http('PATCH', `/admin/v1/clients/${client.id}/subscriptions/${sub.id}`, { status: 'suspended', reason: 'Staging seed', expectedStatus: sub.status });
       notes.push('suspended subscription (installation was activated)');
     } else if (sub.status !== 'suspended') {
       notes.push('WAITING: activate the installation on the POS, then rerun to suspend');
@@ -432,7 +432,7 @@ if (command === 'status') {
   const r = await statusOne(t);
   if (!r.sub) die(`${t.client} has no live subscription; run seed first`);
   const product = (await all('/admin/v1/products?limit=200')).find((p) => p.id === r.sub.productId);
-  const body = state === 'suspended' ? { status: 'suspended', expectedStatus: r.sub.status } : (({ start, end }) => ({ status: 'active', expectedStatus: r.sub.status, currentPeriodStart: iso(start), currentPeriodEnd: iso(end), expectedPeriodEnd: r.sub.currentPeriodEnd }))(periodFor(state, product, now));
+  const body = state === 'suspended' ? { status: 'suspended', reason: 'Staging seed', expectedStatus: r.sub.status } : (({ start, end }) => ({ status: 'active', expectedStatus: r.sub.status, currentPeriodStart: iso(start), currentPeriodEnd: iso(end), expectedPeriodEnd: r.sub.currentPeriodEnd }))(periodFor(state, product, now));
   await http('PATCH', `/admin/v1/clients/${r.client.id}/subscriptions/${r.sub.id}`, body);
   show([await statusOne(t)]);
   console.log('\nThe worker reissues the licence from the outbox; the POS sees it on its next licence fetch.');
@@ -441,7 +441,7 @@ if (command === 'status') {
     const r = await statusOne(t);
     if (!r.client) continue;
     for (const s of await liveSubscriptions(r.client)) {
-      await http('PATCH', `/admin/v1/clients/${r.client.id}/subscriptions/${s.id}`, { status: 'cancelled', expectedStatus: s.status });
+      await http('PATCH', `/admin/v1/clients/${r.client.id}/subscriptions/${s.id}`, { status: 'cancelled', reason: 'Staging seed cleanup', expectedStatus: s.status });
     }
     await http('PATCH', `/admin/v1/clients/${r.client.id}`, { status: 'archived' });
     console.log(`cleaned ${t.client}`);
