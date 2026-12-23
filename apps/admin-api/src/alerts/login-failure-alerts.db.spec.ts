@@ -6,7 +6,8 @@ import { Pool } from 'pg';
 import type { Db } from '../db/database.module';
 import { resetDb, setupTestDb } from '../../test/db-harness';
 import { MemoryAlertStore, PgAlertStore } from './alert-store';
-import { findLoginFailures, loginFailuresMessage, loginFailuresRecovered, sweepLoginFailureAlerts } from './alerts';
+import { LOGIN_EMAIL_LIMIT } from '../operators/login-throttle';
+import { effectiveLoginThreshold, findLoginFailures, loginFailuresMessage, loginFailuresRecovered, sweepLoginFailureAlerts } from './alerts';
 import { runLoginFailureAlerts } from './alerts-run';
 import { TelegramAlertChannel } from './telegram';
 
@@ -66,13 +67,14 @@ describe('login failure alerts (real Postgres, fake Telegram server)', () => {
     await seed(3, 16);
     await seed(2, 1, { action: 'operator.login_throttled' });
     await seed(2, 1, { action: 'operator.login' });
-    expect(await findLoginFailures(db, 15)).toEqual({ failures: 5, addresses: 2 });
-    expect(await findLoginFailures(db, 20)).toEqual({ failures: 8, addresses: 2 });
-    expect(await findLoginFailures(db, 1)).toEqual({ failures: 0, addresses: 0 });
+    // Throttled rows are counted apart; their address (203.0.113.1) is not a failure address.
+    expect(await findLoginFailures(db, 15)).toEqual({ failures: 5, throttled: 2, addresses: 2 });
+    expect(await findLoginFailures(db, 20)).toEqual({ failures: 8, throttled: 2, addresses: 2 });
+    expect(await findLoginFailures(db, 1)).toEqual({ failures: 0, throttled: 0, addresses: 0 });
   });
 
   it('is empty on an empty audit table', async () => {
-    expect(await findLoginFailures(db, 15)).toEqual({ failures: 0, addresses: 0 });
+    expect(await findLoginFailures(db, 15)).toEqual({ failures: 0, throttled: 0, addresses: 0 });
   });
 
   // Mutant: `>=` turned into `>` sends nothing at exactly the threshold; dropping the check sends below it.
@@ -111,18 +113,57 @@ describe('login failure alerts (real Postgres, fake Telegram server)', () => {
     const store = new PgAlertStore(db);
     await sweep(1_000, {}, store);
     // The same sweep with a lower count: what the next minutes look like once the old rows leave the window.
-    const done = await sweepLoginFailureAlerts({ failures: 3, addresses: 1 }, channel(), store, cfg, 2_000, { sleep: noSleep });
+    const done = await sweepLoginFailureAlerts({ failures: 3, throttled: 0, addresses: 1 }, channel(), store, cfg, 2_000, { sleep: noSleep });
     expect(done.sent).toBe(1);
-    await sweepLoginFailureAlerts({ failures: 3, addresses: 1 }, channel(), store, cfg, 3_000, { sleep: noSleep });
+    await sweepLoginFailureAlerts({ failures: 3, throttled: 0, addresses: 1 }, channel(), store, cfg, 3_000, { sleep: noSleep });
     expect(bodies).toEqual([loginFailuresMessage(10, 15, 1), loginFailuresRecovered()]);
     expect((await pool.query(`select 1 from alert_state`)).rowCount).toBe(0);
   });
 
   it('a count that never reached the threshold leaves no state and no recovery message', async () => {
     const store = new MemoryAlertStore();
-    await sweepLoginFailureAlerts({ failures: 9, addresses: 3 }, channel(), store, cfg, 1_000, { sleep: noSleep });
-    await sweepLoginFailureAlerts({ failures: 0, addresses: 0 }, channel(), store, cfg, 2_000, { sleep: noSleep });
+    await sweepLoginFailureAlerts({ failures: 9, throttled: 0, addresses: 3 }, channel(), store, cfg, 1_000, { sleep: noSleep });
+    await sweepLoginFailureAlerts({ failures: 0, throttled: 0, addresses: 0 }, channel(), store, cfg, 2_000, { sleep: noSleep });
     expect(bodies).toHaveLength(0);
+    expect(store.rows.size).toBe(0);
+  });
+
+  // Mutant: dropping the cap sends nothing here (10 failures < 50); the per-account throttle blocks at 10 failures.
+  it('an attack on one account alerts even when the configured threshold is above the per-account throttle limit', async () => {
+    expect(effectiveLoginThreshold(50)).toBe(LOGIN_EMAIL_LIMIT);
+    expect(effectiveLoginThreshold(3)).toBe(3);
+    await seed(LOGIN_EMAIL_LIMIT, 2);
+    await seed(1, 1, { action: 'operator.login_throttled' });
+    await sweep(1_000, { loginFailuresThreshold: 50 });
+    expect(bodies).toEqual([loginFailuresMessage(LOGIN_EMAIL_LIMIT, 15, 1)]);
+  });
+
+  // Mutant: recovering on failures alone sends "Oporavljeno" while 429s still go on.
+  it('no recovery while a throttled row is in the window, one recovery once the window is clean', async () => {
+    const store = new PgAlertStore(db);
+    const run = (at: number, failures: number, throttled: number) => sweepLoginFailureAlerts({ failures, throttled, addresses: 1 }, channel(), store, cfg, at, { sleep: noSleep });
+    await run(1_000, 10, 1);
+    await run(2_000, 0, 1);
+    await run(3_000, 2, 1);
+    expect(bodies).toEqual([loginFailuresMessage(10, 15, 1)]);
+    expect((await pool.query(`select 1 from alert_state`)).rowCount).toBe(1);
+    await run(4_000, 0, 0);
+    await run(5_000, 0, 0);
+    expect(bodies).toEqual([loginFailuresMessage(10, 15, 1), loginFailuresRecovered()]);
+  });
+
+  // Mutant: recovering as soon as the count is below the threshold gives alert/recovery pairs around 9/10.
+  it('a count oscillating around the threshold gives one alert and no recovery; recovery needs the lower mark', async () => {
+    const store = new PgAlertStore(db);
+    const run = (at: number, failures: number) => sweepLoginFailureAlerts({ failures, throttled: 0, addresses: 1 }, channel(), store, cfg, at, { sleep: noSleep });
+    for (const [i, n] of [10, 9, 10, 9, 10, 5].entries()) await run(1_000 + i * 60_000, n);
+    expect(bodies).toEqual([loginFailuresMessage(10, 15, 1)]);
+    await run(1_000 + 6 * 60_000, 4);
+    await run(1_000 + 7 * 60_000, 4);
+    expect(bodies).toEqual([loginFailuresMessage(10, 15, 1), loginFailuresRecovered()]);
+    // The 10 inside ALERT_REPEAT_HOURS of the first alert did not repeat it; a new episode after the recovery alerts again.
+    await run(1_000 + 8 * 60_000, 10);
+    expect(bodies).toHaveLength(3);
   });
 
   // Mutant: hard-coding 10 / 15 in the runner ignores the environment.
@@ -147,10 +188,39 @@ describe('login failure alerts (real Postgres, fake Telegram server)', () => {
     await expect(runLoginFailureAlerts(db, { ...env, ALERT_LOGIN_FAILURES_WINDOW_MINUTES: '1441' }, channel())).rejects.toThrow('ALERT_LOGIN_FAILURES_WINDOW_MINUTES');
   });
 
-  it('with the noop provider nothing is read or sent', async () => {
-    await seed(20, 1);
-    await runLoginFailureAlerts(db, {});
-    expect(bodies).toHaveLength(0);
-    expect((await pool.query(`select 1 from alert_state`)).rowCount).toBe(0);
+  // Mutants: removing `if (!channel.enabled) return;` from the runner reads the audit table; removing the one in sweep()
+  // claims a state row and calls send. Each is caught by its own assertion below (the guards back each other up otherwise).
+  describe('with a disabled (noop) channel', () => {
+    const disabled = () => ({ enabled: false as const, send: jest.fn(async () => undefined) });
+
+    it('the worker entry point reads nothing, sends nothing and writes no state', async () => {
+      await seed(20, 1);
+      const ch = disabled();
+      const exec = jest.spyOn(db, 'execute');
+      try {
+        await runLoginFailureAlerts(db, {}, ch);
+        expect(exec).not.toHaveBeenCalled();
+      } finally {
+        exec.mockRestore();
+      }
+      expect(ch.send).not.toHaveBeenCalled();
+      expect((await pool.query(`select 1 from alert_state`)).rowCount).toBe(0);
+    });
+
+    it('the sweep itself creates or changes no alert_state row and attempts no send', async () => {
+      const store = new PgAlertStore(db);
+      const ch = disabled();
+      // No row yet: a live count must not create one.
+      const res = await sweepLoginFailureAlerts({ failures: 20, throttled: 2, addresses: 3 }, ch, store, cfg, 1_000, { sleep: noSleep });
+      expect(res).toEqual({ status: 'disabled', sent: 0, failed: 0, gaveUp: 0 });
+      expect((await pool.query(`select 1 from alert_state`)).rowCount).toBe(0);
+      // An existing row (alert already sent) must not be recovered, removed or marked failed.
+      await sweepLoginFailureAlerts({ failures: 10, throttled: 0, addresses: 1 }, channel(), store, cfg, 2_000, { sleep: noSleep });
+      const before = (await pool.query(`select * from alert_state order by key`)).rows;
+      expect(before).toHaveLength(1);
+      await sweepLoginFailureAlerts({ failures: 0, throttled: 0, addresses: 0 }, ch, store, cfg, 3_000, { sleep: noSleep });
+      expect(ch.send).not.toHaveBeenCalled();
+      expect((await pool.query(`select * from alert_state order by key`)).rows).toEqual(before);
+    });
   });
 });

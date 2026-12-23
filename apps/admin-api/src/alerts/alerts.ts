@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import type { Db } from '../db/database.module';
 import { silentPredicate } from '../fleet/silent';
 import { WORKER_STALE_AFTER_S } from '../health.controller';
+import { LOGIN_EMAIL_LIMIT } from '../operators/login-throttle';
 import { AlertRecord, AlertStore } from './alert-store';
 import { AlertChannel, AlertDeliveryError } from './telegram';
 
@@ -284,17 +285,24 @@ export const loginFailuresMessage = (failures: number, windowMinutes: number, ad
 export const loginFailuresRecovered = () => 'Oporavljeno: neuspele prijave operatera su ponovo ispod praga.';
 
 // A type alias, not an interface: db.execute<T> needs an index signature.
-export type LoginFailures = { failures: number; addresses: number };
+export type LoginFailures = { failures: number; throttled: number; addresses: number };
 
-// Refused logins recorded by the audit trail in the last `windowMinutes`. Throttled rows are not counted: a throttle only
-// trips after several refused attempts, which are already in this count.
+// Refused logins recorded by the audit trail in the last `windowMinutes`. `throttled` counts the operator.login_throttled
+// rows (one per throttle window): they are not failures, but they prove the attack is still going on while the throttle
+// answers 429 and no new operator.login_failed row is written.
 export async function findLoginFailures(db: Db, windowMinutes: number): Promise<LoginFailures> {
   const { rows } = await db.execute<LoginFailures>(sql`
-    SELECT count(*)::int AS failures, count(DISTINCT ip)::int AS addresses
+    SELECT count(*) FILTER (WHERE action = 'operator.login_failed')::int AS failures,
+      count(*) FILTER (WHERE action = 'operator.login_throttled')::int AS throttled,
+      count(DISTINCT ip) FILTER (WHERE action = 'operator.login_failed')::int AS addresses
     FROM audit_event
-    WHERE action = 'operator.login_failed' AND created_at > now() - ${windowMinutes} * interval '1 minute'`);
-  return rows[0] ?? { failures: 0, addresses: 0 };
+    WHERE action IN ('operator.login_failed', 'operator.login_throttled') AND created_at > now() - ${windowMinutes} * interval '1 minute'`);
+  return rows[0] ?? { failures: 0, throttled: 0, addresses: 0 };
 }
+
+// The per-account throttle blocks at LOGIN_EMAIL_LIMIT, so more than that many failures against one account can never be
+// recorded: a configured threshold above it is lowered to it, otherwise an attack on one account would never alert.
+export const effectiveLoginThreshold = (configured: number) => Math.min(configured, LOGIN_EMAIL_LIMIT);
 
 export function sweepLoginFailureAlerts(
   found: LoginFailures,
@@ -304,8 +312,13 @@ export function sweepLoginFailureAlerts(
   now = Date.now(),
   opts: Opts = {},
 ): Promise<SweepResult> {
-  const live = found.failures >= cfg.loginFailuresThreshold ? [{ key: LOGIN_FAILURES_KEY, text: loginFailuresMessage(found.failures, cfg.loginFailuresWindowMinutes, found.addresses) }] : [];
-  return sweep('login:', live, loginFailuresRecovered, channel, store, cfg.repeatHours, now, opts);
+  const threshold = effectiveLoginThreshold(cfg.loginFailuresThreshold);
+  const isLive = found.failures >= threshold;
+  const live = isLive ? [{ key: LOGIN_FAILURES_KEY, text: loginFailuresMessage(found.failures, cfg.loginFailuresWindowMinutes, found.addresses) }] : [];
+  // Hysteresis: between the lower mark and the threshold, or while a throttle row is still in the window, the episode is
+  // not over. It stays "held" (no repeat, no recovery), so a count around the threshold gives one alert, not alert/recovery pairs.
+  const held = !isLive && (found.throttled > 0 || found.failures >= Math.ceil(threshold / 2)) ? [LOGIN_FAILURES_KEY] : [];
+  return sweep('login:', live, loginFailuresRecovered, channel, store, cfg.repeatHours, now, opts, held);
 }
 
 // Age of the worker's last beat in seconds from the database clock; null when it never beat.
