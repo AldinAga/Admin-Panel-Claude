@@ -113,3 +113,59 @@ describe('compose files pin ADMIN_DEPLOY_ENV where the gate reads it', () => {
     expect(compose('staging')).not.toMatch(/ADMIN_DEPLOY_ENV: production/);
   });
 });
+
+// Network names of one service: inline `networks: [a, b]` or a list/map one level deeper (4-space key, 6-space entries).
+function serviceNetworks(text: string, service: string): string[] {
+  const lines = block(text, service, 2).split('\n');
+  const at = lines.findIndex((l) => /^ {4}networks:/.test(l));
+  expect({ service, hasNetworks: at >= 0 }).toEqual({ service, hasNetworks: true });
+  const inline = /^ {4}networks:\s*\[(.*)\]/.exec(lines[at]);
+  if (inline) return inline[1].split(',').map((s) => s.trim()).filter(Boolean);
+  const names: string[] = [];
+  for (const l of lines.slice(at + 1)) {
+    if (l.trim() === '' || l.trim().startsWith('#')) continue;
+    if (l.search(/\S/) <= 4) break;
+    const m = /^ {6}(?:- )?([\w-]+)/.exec(l);
+    if (m) names.push(m[1]);
+  }
+  return names;
+}
+
+describe('production compose network topology (alerts and heartbeat run in the worker and must reach out)', () => {
+  const text = compose('production');
+  const nets = block(text, 'networks', 0);
+  const internal = (name: string) => /^\s+internal:\s*true\b/m.test(block(nets, name, 2));
+  const declared = nets.split('\n').flatMap((l) => (/^ {2}([\w-]+):/.exec(l) ?? []).slice(1));
+  const open = (service: string) => serviceNetworks(text, service).filter((n) => !internal(n));
+
+  // Mutant: change the worker back to `networks: [data]`: Telegram alerts and the heartbeat ping can no longer leave the NAS.
+  it('admin-worker is on data and on at least one network that is not internal', () => {
+    const worker = serviceNetworks(text, 'admin-worker');
+    expect(worker).toContain('data');
+    expect(open('admin-worker')).toContain('egress');
+    for (const n of worker) expect(declared).toContain(n);
+  });
+
+  // Mutant: add `internal: true` to the egress network (or drop the network): the worker is cut off again.
+  it('the egress network is declared and is not internal; data stays internal', () => {
+    expect(declared).toContain('egress');
+    expect(internal('egress')).toBe(false);
+    expect(internal('data')).toBe(true);
+  });
+
+  // Mutant: add the egress (or edge) network to postgres, or remove `internal: true` from data: the database gets a path out.
+  it('postgres is only on internal networks', () => {
+    const db = serviceNetworks(text, 'postgres');
+    expect(db).toEqual(['data']);
+    expect(open('postgres')).toEqual([]);
+    expect(block(text, 'postgres', 2)).not.toMatch(/network_mode/);
+  });
+
+  // Mutant: publish a port for the worker or the database (`ports: ['5432:5432']`), or put the worker on edge next to cloudflared.
+  it('no service publishes a port, the worker is not on edge, and nothing but the worker is on egress', () => {
+    expect(text).not.toMatch(/^\s+ports:/m);
+    expect(text).not.toMatch(/^\s+network_mode:/m);
+    expect(serviceNetworks(text, 'admin-worker')).not.toContain('edge');
+    for (const s of ['postgres', 'admin-api', 'admin-web', 'cloudflared']) expect(serviceNetworks(text, s)).not.toContain('egress');
+  });
+});

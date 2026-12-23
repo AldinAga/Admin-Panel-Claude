@@ -107,6 +107,8 @@ Na serveru, iz kontejnera koji šalje poruke (ime kontejnera je kod tebe drugač
 docker exec <kontejner admin-api> nslookup api.telegram.org
 ```
 
+Upozorenja šalju i `admin-api` (edge mreža) i `admin-worker` (mreža `egress`, vidi [external-monitoring.md](external-monitoring.md#mreža-kojim-putem-worker-izlazi-napolje)); proveru pusti iz oba kontejnera.
+
 Ako slika nema `nslookup`, probaj `docker exec <kontejner admin-api> getent hosts api.telegram.org` ili `docker exec <kontejner admin-api> wget -q --spider https://api.telegram.org` (greška razrešavanja imena znači DNS, ne Telegram). Ni jedna od komandi nije proverena u produkcionoj slici.
 
 Ako odgovor je `0.0.0.0`, `::` ili greška, a javni DNS (`nslookup api.telegram.org 1.1.1.1`) daje pravu adresu, Pi-hole blokira. Ne menjaj DNS, hosts fajl ni mrežna podešavanja. Javi tačnu domenu `api.telegram.org` da se doda na whitelist, pa ponovi korak 4.

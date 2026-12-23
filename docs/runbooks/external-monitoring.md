@@ -36,6 +36,25 @@ Javna adresa na kojoj klijenti preuzimaju skup ključeva: `https://admin.ald1n.c
 
 Cloudflare Access: putanje `/v1/*` su izuzete iz Access zaštite (bypass), jer ih zovu instalacije bez prijave. Zato spoljna usluga prolazi bez tokena. Ako probe vrati stranicu za prijavu ili 302/403 sa Cloudflare-a, bypass pravilo je izgubljeno: to je problem, ne lažna uzbuna. Proveru uradi kad se ovo prvi put podesi; ovaj dokument nije proveren na živom serveru.
 
+## Mreža: kojim putem worker izlazi napolje
+
+Ping i Telegram upozorenja iz workera idu preko mreže `egress` (`infra/production/docker-compose.yml`). Pregled:
+
+| Servis | Mreže | Izlaz na internet |
+|---|---|---|
+| `postgres` | `data` (internal) | ne |
+| `admin-worker` | `data`, `egress` | da, samo preko `egress` |
+| `admin-api` | `edge`, `data` | da, preko `edge` |
+| `admin-web`, `cloudflared` | `edge` | da |
+
+Pre ove izmene worker je bio samo na `data` (`internal: true`), pa ping i upozorenja iz workera (utihnula instalacija, zaglavljen outbox, istek) nisu mogli da izađu. Na `egress` nema baze ni objavljenih portova; baza ostaje samo na `data`.
+
+DNS iz kontejnera ide preko hosta, dakle preko Pi-hole-a (`192.168.1.199`). Na whitelist moraju da budu `api.telegram.org` i domen iz `HEARTBEAT_PING_URL`. Kad ping ne prolazi, a URL je ispravan, prvo proveri razrešavanje iz kontejnera workera: `docker exec <kontejner admin-worker> getent hosts <domen monitora>` (komanda nije proverena u produkcionoj slici). Ne menjaj DNS ni mrežna podešavanja; javi tačne domene za whitelist.
+
+Na `egress` se podmreža bira iz Dockerovog opsega. Ako se sudara sa nečim na NAS-u, proveri `docker network inspect admin-prod_egress`. Provera: nepotvrđeno, compose nije pokretan na NAS-u.
+
+Ping je poslednji u listi poslova workera, pa spor ili nedostupan monitor ne odlaže ostale poslove.
+
 ## Šta ovo pokriva, a šta ne
 
 Monitor 1 hvata: pao worker, pala baza, pao NAS, nestalo struje, prekinut izlaz na internet. Monitor 2 hvata: pao API, tunel ili Cloudflare put do klijenata. Oba zajedno hvataju slučaj kad su pali i API i worker. Ne hvataju: logičku grešku u jednom poslu (to rade Telegram upozorenja), niti problem u samoj usluzi za nadzor (zato dva kanala).

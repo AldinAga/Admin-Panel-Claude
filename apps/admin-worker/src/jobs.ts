@@ -31,8 +31,6 @@ export interface Job {
 
 export const JOBS: Job[] = [
   { name: 'worker-heartbeat', everyMs: WORKER_HEARTBEAT_EVERY_MS, run: (tx) => beatWorkerHeartbeat(tx) },
-  // Dead-man's switch for an external monitor (docs/runbooks/external-monitoring.md); no URL = no-op.
-  { name: 'external-heartbeat-ping', everyMs: heartbeatPingIntervalMs(process.env), run: async () => ({ changed: 0, afterCommit: (db, env) => runExternalHeartbeatPing(db, env) }) },
   { name: 'prune-nonces', everyMs: 0, run: (tx) => pruneNonces(tx) },
   { name: 'subscription-expiry', everyMs: 300_000, run: sweepSubscriptionExpiry },
   { name: 'silent-installations', everyMs: 60_000, run: sweepSilentInstallations },
@@ -46,6 +44,9 @@ export const JOBS: Job[] = [
   { name: 'invoice-delivery', everyMs: 60_000, run: sweepInvoiceDelivery },
   { name: 'credit-note-delivery', everyMs: 60_000, run: sweepCreditNoteDelivery },
   { name: 'invoice-reminders', everyMs: 86_400_000, run: sweepInvoiceReminders },
+  // Dead-man's switch for an external monitor (docs/runbooks/external-monitoring.md); no URL = no-op.
+  // Stays LAST: jobs run in order, so a slow or unreachable monitor can never delay the jobs above it.
+  { name: 'external-heartbeat-ping', everyMs: heartbeatPingIntervalMs(process.env), run: async () => ({ changed: 0, afterCommit: (db, env) => runExternalHeartbeatPing(db, env) }) },
 ];
 
 // Runs every job that is due, each in its own transaction behind one advisory

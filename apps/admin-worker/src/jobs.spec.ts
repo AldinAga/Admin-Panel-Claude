@@ -299,6 +299,11 @@ describe('JOBS table', () => {
     expect(typeof outcome === 'object' && outcome.changed === 0 && typeof outcome.afterCommit).toBe('function');
   });
 
+  // Mutant: move the ping back up the list: a slow monitor timeout would delay every job after it.
+  it('keeps the external heartbeat ping as the last job', () => {
+    expect(JOBS[JOBS.length - 1].name).toBe('external-heartbeat-ping');
+  });
+
   // Mutant: removing the job from JOBS leaves expiry alerts unwired while every other test stays green.
   it('runs the expiry alert job hourly, with changed 0 and the send after commit', async () => {
     const job = JOBS.find((j) => j.name === 'expiry-alerts');
