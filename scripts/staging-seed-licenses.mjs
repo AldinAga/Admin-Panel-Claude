@@ -365,6 +365,7 @@ async function seedOne(t, ctx, now) {
       status: 'active',
       currentPeriodStart: iso(period.start),
       currentPeriodEnd: iso(period.end),
+      expectedPeriodEnd: sub.currentPeriodEnd, // the API refuses an end change that does not say which end it saw
     });
     notes.push(`moved subscription to ${t.key}`);
   }
@@ -430,7 +431,7 @@ if (command === 'status') {
   const r = await statusOne(t);
   if (!r.sub) die(`${t.client} has no live subscription; run seed first`);
   const product = (await all('/admin/v1/products?limit=200')).find((p) => p.id === r.sub.productId);
-  const body = state === 'suspended' ? { status: 'suspended' } : (({ start, end }) => ({ status: 'active', currentPeriodStart: iso(start), currentPeriodEnd: iso(end) }))(periodFor(state, product, now));
+  const body = state === 'suspended' ? { status: 'suspended' } : (({ start, end }) => ({ status: 'active', currentPeriodStart: iso(start), currentPeriodEnd: iso(end), expectedPeriodEnd: r.sub.currentPeriodEnd }))(periodFor(state, product, now));
   await http('PATCH', `/admin/v1/clients/${r.client.id}/subscriptions/${r.sub.id}`, body);
   show([await statusOne(t)]);
   console.log('\nThe worker reissues the licence from the outbox; the POS sees it on its next licence fetch.');

@@ -306,7 +306,7 @@ describe('plans and subscriptions (e2e)', () => {
         const url = `${subsUrl(c.id)}/${sub.id}`;
         await http().patch(url).set(auth(token)).send({ limitOverrides: { rooms: 5 } }).expect(200);
         // Moving to a plan that grants reports itself: the stored extra is now redundant, not a new override.
-        await http().patch(url).set(auth(token)).send({ planId: plan2.id, extraModules: [] }).expect(200);
+        await http().patch(url).set(auth(token)).send({ planId: plan2.id, expectedPlanId: plan.id, extraModules: [] }).expect(200);
       });
 
       it('the rights preview refuses with the same code as saving would', async () => {
@@ -580,18 +580,23 @@ describe('plans and subscriptions (e2e)', () => {
 
         // Shortening the end is not an extension.
         const shorter = new Date(end.getTime() - day).toISOString();
-        await http().patch(url).set(auth(token)).send({ currentPeriodEnd: shorter }).expect(200);
+        await http().patch(url).set(auth(token)).send({ currentPeriodEnd: shorter, expectedPeriodEnd: end.toISOString() }).expect(200);
 
         // Vrati: status only, the end stays exactly where it was.
         const back = await http().patch(url).set(auth(token)).send({ status: 'active' }).expect(200);
         expect(back.body.currentPeriodEnd).toBe(shorter);
         // ... and now the extension is a separate, allowed step.
-        await http().patch(url).set(auth(token)).send({ currentPeriodEnd: later }).expect(200);
+        await http().patch(url).set(auth(token)).send({ currentPeriodEnd: later, expectedPeriodEnd: shorter }).expect(200);
 
         // A lapsed subscription is extended in one step, as before.
         await http().patch(url).set(auth(token)).send({ status }).expect(200);
-        await db.update(schema.subscription).set({ currentPeriodEnd: new Date(Date.now() - day) }).where(eq(schema.subscription.id, created.body.id));
-        const lapsed = await http().patch(url).set(auth(token)).send({ status: 'active', currentPeriodEnd: later }).expect(200);
+        const lapsedEnd = new Date(Date.now() - day);
+        await db.update(schema.subscription).set({ currentPeriodEnd: lapsedEnd }).where(eq(schema.subscription.id, created.body.id));
+        const lapsed = await http()
+          .patch(url)
+          .set(auth(token))
+          .send({ status: 'active', currentPeriodEnd: later, expectedPeriodEnd: lapsedEnd.toISOString() })
+          .expect(200);
         expect(lapsed.body).toMatchObject({ status: 'active', currentPeriodEnd: later });
       },
     );
@@ -650,7 +655,7 @@ describe('plans and subscriptions (e2e)', () => {
       const url = `${subsUrl(c.id)}/${created.body.id}`;
 
       // Another operator moves the subscription to the monthly plan; the end stays as the stale tab saw it.
-      await http().patch(url).set(auth(token)).send({ planId: monthly.id }).expect(200);
+      await http().patch(url).set(auth(token)).send({ planId: monthly.id, expectedPlanId: yearly.id }).expect(200);
 
       const before = await counts();
       const stale = await http()
@@ -670,6 +675,82 @@ describe('plans and subscriptions (e2e)', () => {
       await http().patch(url).set(auth(token)).send({ currentPeriodEnd: end, expectedPlanId: 'x' }).expect(422);
       await http().patch(url).set(auth(token)).send({ expectedPlanId: monthly.id }).expect(422);
       expect(await counts()).toEqual(after);
+    });
+
+    it('ordinary save from a stale tab: the old end/plan it loaded is refused (409 period_changed) even for an unrelated change, nothing written; matching values pass', async () => {
+      const token = await login('sales');
+      const p = await seedProduct();
+      const c = await seedClient();
+      const monthly = await seedPlan(p.id, { name: 'Mesečni', period: 'month' });
+      const yearly = await seedPlan(p.id, { name: 'Godišnji', period: 'year' });
+      const day = 864e5;
+      const oldEnd = new Date(Date.now() + 30 * day).toISOString();
+      const newEnd = new Date(Date.now() + 60 * day).toISOString();
+      const created = await http()
+        .post(subsUrl(c.id))
+        .set(auth(token))
+        .send(subBody(monthly.id, { currentPeriodStart: new Date(Date.now() - day).toISOString(), currentPeriodEnd: oldEnd }))
+        .expect(201);
+      const url = `${subsUrl(c.id)}/${created.body.id}`;
+      // Tab A extends the period.
+      await http().patch(url).set(auth(token)).send({ currentPeriodEnd: newEnd, expectedPeriodEnd: oldEnd }).expect(200);
+
+      // Tab B loaded earlier and saves an unrelated change, as the form does: every field, the old end, both expectations.
+      const before = await counts();
+      const stale = await http()
+        .patch(url)
+        .set(auth(token))
+        .send({ planId: monthly.id, limitOverrides: { rooms: 5 }, currentPeriodEnd: oldEnd, expectedPeriodEnd: oldEnd, expectedPlanId: monthly.id })
+        .expect(409);
+      expect(stale.body.code).toBe('period_changed');
+      expect(await counts()).toEqual(before);
+      const [row] = await db.select().from(schema.subscription).where(eq(schema.subscription.id, created.body.id));
+      expect(row.currentPeriodEnd.toISOString()).toBe(newEnd);
+      expect(row.limitOverrides).not.toHaveProperty('rooms');
+
+      // A stale plan is refused the same way.
+      await http().patch(url).set(auth(token)).send({ planId: yearly.id, expectedPlanId: monthly.id }).expect(200);
+      const stalePlan = await http()
+        .patch(url)
+        .set(auth(token))
+        .send({ limitOverrides: { rooms: 5 }, expectedPeriodEnd: newEnd, expectedPlanId: monthly.id })
+        .expect(409);
+      expect(stalePlan.body.code).toBe('period_changed');
+
+      // Values as currently stored pass.
+      await http().patch(url).set(auth(token)).send({ limitOverrides: { rooms: 5 }, expectedPeriodEnd: newEnd, expectedPlanId: yearly.id }).expect(200);
+    });
+
+    it('a PATCH that really changes the end or the plan must carry the matching expectation (422 precondition_required, nothing written); other changes need none', async () => {
+      const token = await login('sales');
+      const p = await seedProduct();
+      const c = await seedClient();
+      const monthly = await seedPlan(p.id, { name: 'Mesečni', period: 'month' });
+      const yearly = await seedPlan(p.id, { name: 'Godišnji', period: 'year' });
+      const day = 864e5;
+      const end = new Date(Date.now() + 30 * day).toISOString();
+      const next = new Date(Date.now() + 60 * day).toISOString();
+      const created = await http()
+        .post(subsUrl(c.id))
+        .set(auth(token))
+        .send(subBody(monthly.id, { currentPeriodStart: new Date(Date.now() - day).toISOString(), currentPeriodEnd: end }))
+        .expect(201);
+      const url = `${subsUrl(c.id)}/${created.body.id}`;
+      const before = await counts();
+      for (const body of [
+        { currentPeriodEnd: next },
+        { currentPeriodEnd: next, expectedPlanId: monthly.id },
+        { planId: yearly.id },
+        { planId: yearly.id, expectedPeriodEnd: end },
+      ]) {
+        const res = await http().patch(url).set(auth(token)).send(body).expect(422);
+        expect(res.body.code).toBe('precondition_required');
+      }
+      expect(await counts()).toEqual(before);
+
+      // Re-sending the stored end or plan changes nothing, so it needs no expectation; status and limits never do.
+      await http().patch(url).set(auth(token)).send({ planId: monthly.id, currentPeriodEnd: end }).expect(200);
+      await http().patch(url).set(auth(token)).send({ status: 'past_due', limitOverrides: { rooms: 3 } }).expect(200);
     });
 
     it('unknown client -> 404; another client\'s subscription id is not reachable through this client', async () => {

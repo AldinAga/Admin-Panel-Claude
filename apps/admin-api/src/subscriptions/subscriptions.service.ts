@@ -474,6 +474,13 @@ export class SubscriptionsService {
         if (decision.kind !== 'patch') throw new Error('unreachable');
         if (decision.noop) return view(current);
         const after = decision.after;
+        // A stale writer must not put an old end or plan back: a PATCH that really moves one of them has to say what it saw.
+        if (after.currentPeriodEnd.getTime() !== current.currentPeriodEnd.getTime() && expectedEnd === undefined) {
+          throw new DomainError('precondition_required', 'Uz izmenu kraja perioda navedite "expectedPeriodEnd" (kraj perioda koji ste videli).', 422);
+        }
+        if (after.planId.toLowerCase() !== current.planId.toLowerCase() && expectedPlan === undefined) {
+          throw new DomainError('precondition_required', 'Uz izmenu plana navedite "expectedPlanId" (plan koji ste videli).', 422);
+        }
 
         const cancelling = after.status === 'cancelled';
         const [row] = await tx

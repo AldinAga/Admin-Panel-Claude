@@ -228,6 +228,41 @@ describe('SubscriptionForm', () => {
     expect(await screen.findByText(message)).toBeInTheDocument();
   });
 
+  it('an ordinary save always carries the end and plan as loaded, even when the operator changed the plan', async () => {
+    const onSubmit = renderEdit(undefined, detail({ currentPeriodEnd: '2026-11-01T10:30:00.000Z' }));
+    await previewSettled();
+    pick('Plan', 'pl-2');
+    await previewSettled();
+    fireEvent.click(save());
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ planId: 'pl-2', expectedPeriodEnd: '2026-11-01T10:30:00.000Z', expectedPlanId: 'pl-1' });
+  });
+
+  it('a new subscription carries no expectations', async () => {
+    const create = vi.fn().mockResolvedValue(undefined);
+    render(<SubscriptionForm catalogue={catalogue} plans={plans} clientId="c-1" submitLabel="Napravi" onSubmit={create} />);
+    pick('Plan', 'pl-1');
+    const make = screen.getByRole('button', { name: 'Napravi' });
+    await waitFor(() => expect(make).toBeEnabled(), SLOW);
+    fireEvent.click(make);
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0][0]).not.toHaveProperty('expectedPeriodEnd');
+    expect(create.mock.calls[0][0]).not.toHaveProperty('expectedPlanId');
+  });
+
+  it('a 409 period_changed on an ordinary save shows the reload message, keeps the typed input and stops further saves', async () => {
+    const onSubmit = vi.fn().mockRejectedValue(new ApiError(409, 'period_changed', 'Kraj perioda je u međuvremenu izmenjen.'));
+    renderEdit(onSubmit);
+    await previewSettled();
+    fireEvent.change(screen.getByLabelText('Uređaji (kom)'), { target: { value: '9' } });
+    await previewSettled();
+    fireEvent.click(save());
+    expect(await screen.findByText('Pretplata je u međuvremenu izmenjena. Učitajte stranicu ponovo.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Učitaj ponovo' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Uređaji (kom)')).toHaveValue('9');
+    expect(save()).toBeDisabled();
+  });
+
   it('sends one request for a double submit', async () => {
     let finish!: () => void;
     const onSubmit = vi.fn().mockImplementation(() => new Promise<void>((r) => (finish = r)));
@@ -373,11 +408,12 @@ describe('SubscriptionForm', () => {
       expect(onSubmit.mock.calls[0][0].currentPeriodEnd).toBe('2100-01-31T10:30:00.000Z');
     });
 
-    it('shows the server refusal period_changed as received', async () => {
+    it('shows the stale-subscription message with a reload action when the quick extension is refused with period_changed', async () => {
       renderEdit(vi.fn().mockRejectedValue(new ApiError(409, 'period_changed', 'Kraj perioda je u međuvremenu izmenjen.')), detail({ currentPeriodEnd: END }));
       fireEvent.click(quick());
       fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Potvrdi produženje' }));
-      expect(await screen.findByText('Kraj perioda je u međuvremenu izmenjen.')).toBeInTheDocument();
+      expect(await screen.findByText('Pretplata je u međuvremenu izmenjena. Učitajte stranicu ponovo.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Učitaj ponovo' })).toBeInTheDocument();
     });
 
     it.each([

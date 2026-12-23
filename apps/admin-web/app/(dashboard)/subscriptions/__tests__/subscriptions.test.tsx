@@ -169,6 +169,8 @@ describe('SubscriptionPage', () => {
     expect(JSON.parse(String(calls('PATCH', '/api/admin/clients/c-1/subscriptions/s-1')[0][1].body))).toMatchObject({
       planId: 'pl-1',
       status: 'suspended',
+      expectedPeriodEnd: current.currentPeriodEnd,
+      expectedPlanId: 'pl-1',
     });
     expect(await screen.findByText('Pretplata je sačuvana.')).toBeInTheDocument();
   });
