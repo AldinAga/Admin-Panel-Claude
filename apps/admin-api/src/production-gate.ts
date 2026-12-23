@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
 import { isIP } from 'node:net';
+import { effectiveAlertProvider } from './alerts/alert-provider';
 
 // Production start gate for admin-api, admin-worker and the migrate step (docs/go-live-checklist.md).
 // With NODE_ENV=production the process refuses to start when the environment still carries a development
@@ -134,9 +135,20 @@ export function productionGateProblems(env: NodeJS.ProcessEnv, loader: () => PgP
     problems.push('TRUST_CF_CONNECTING_IP=true needs TRUST_PROXY with exact addresses; alone it lets any caller choose its address');
   }
 
-  if (env.ALERT_PROVIDER === 'telegram') {
-    for (const name of ['TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID']) {
-      if (!set(env[name])) problems.push(`${name} is empty while ALERT_PROVIDER=telegram`);
+  // Production without alarms is a forgotten line in app.env, so only telegram passes (unset, empty and any other
+  // provider are refused). The default comes from alert-provider.ts, the same function the app reads.
+  if (effectiveAlertProvider(env) !== 'telegram') {
+    problems.push('ALERT_PROVIDER must be telegram in production (unset, empty or any other provider sends no alarms)');
+  } else {
+    // Shapes: bot token is <digits>:<secret>, chat id is an integer (negative for groups). Same trim as alert-config.ts.
+    const shapes: Array<[string, RegExp, string]> = [
+      ['TELEGRAM_BOT_TOKEN', /^\d+:[A-Za-z0-9_-]+$/, 'must look like <digits>:<letters, digits, _ or ->'],
+      ['TELEGRAM_CHAT_ID', /^-?\d+$/, 'must be an integer (negative for a group)'],
+    ];
+    for (const [name, shape, rule] of shapes) {
+      const value = env[name];
+      if (!set(value)) problems.push(`${name} is empty while ALERT_PROVIDER=telegram`);
+      else if (!shape.test(value.trim())) problems.push(`${name} ${rule}`);
     }
   }
   return problems;

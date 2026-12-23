@@ -71,12 +71,12 @@ Postavljena a prazna promenljiva zaustavlja start. Neiskorišćenu promenljivu i
 | `BILLING_SELLER_NAME`, `_PIB`, `_MB`, `_ADDRESS`, `_ACCOUNT` | sve pet ili nijedna | Pola kompleta zaustavlja start. Bez njih ručno izdavanje faktura vraća `422 seller_not_configured`. |
 | `BILLING_SELLER_VAT_STATUS`, `BILLING_VAT_RATE_BP`, `BILLING_VAT_NOTE` | od računovođe | Neobveznik ili stopa 0 traži tekst u `BILLING_VAT_NOTE`. |
 | `BILLING_PAYMENT_CODE` | podrazumevana `221` | Predlog dok računovođa ne potvrdi. |
-| `ALERT_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | `telegram`, tajne samo na serveru | Redovi nisu u `app.env.example`, dodaju se rukom. Pogrešan provajder ili prazan token zaustavlja API i worker. |
+| `ALERT_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | `telegram`, tajne samo na serveru | Redovi su u `app.env.example`, vrednosti popunjava vlasnik PRE prvog starta. `noop`, nepostavljen ili drugi provajder, kao i prazan ili pogrešno oblikovan token ili chat id, zaustavljaju API i worker. Povratak nikad nije `noop`. |
 | `ALERT_STALE_LICENSE_HOURS`, `ALERT_REPEAT_HOURS`, `STUCK_OUTBOX_AFTER_ATTEMPTS`, `ALERT_EXPIRY_DAYS` | podrazumevane (48, 24, 10, 7) | Prag tihe instalacije, razmak ponavljanja, prag zaglavljenog događaja i broj dana pre isteka pretplate. |
 | `DATABASE_URL`, `SIGNING_KEYS_DIR` | iz `docker-compose.yml` | Obavezne. `SIGNING_KEYS_DIR` je apsolutna putanja, ista u API-ju i workeru. |
 | `POSTGRES_PASSWORD`, `IMAGE_TAG`, `APP_ENV_FILE`, `TUNNEL_TOKEN` | u `prod.env` | `POSTGRES_PASSWORD` mora biti hex, znakovi `@ / :` kvare `DATABASE_URL`. |
 | `THROTTLE_MULTIPLIER`, `ADMIN_WEB_INSECURE_COOKIES` | nikad | Samo za testove i staging. Prvi olabavljuje sva ograničenja, drugi skida `Secure` sa kolačića. |
-| `ADMIN_DEPLOY_ENV` | `production`, iz `docker-compose.yml` | Produkciona kapija: sa `NODE_ENV=production` `admin-api`, `admin-worker`, korak migracije i `admin-web` odbijaju start (sa svim problemima odjednom, poruka navodi samo ime promenljive) kad nađu razvojnu ili test vrednost: `DATABASE_URL` (podrazumevana ili kratka lozinka, korisnik `postgres`, lokalni domaćin baze (`localhost`, `127.0.0.0/8`, `::1`, `0.0.0.0`, unix soket; računa se stvarna vrednost kakvu daje `pg-connection-string` (poslednji parametar pobeđuje, `?database=` se ne čita, `hostaddr`, `socket:` i adresa bez `postgres://` se odbijaju), a prazan domaćin uzima `PGHOST`, pa `localhost`), baza `*_test`; isto važi za korisnika, lozinku i bazu iz upita ili iz `PGUSER`, `PGPASSWORD` i `PGDATABASE`), `SIGNING_KEYS_DIR` (putanja diska ili `keys-test`), `THROTTLE_MULTIPLIER`, `ADMIN_WEB_INSECURE_COOKIES`, `BILLING_EUR_CASH=true`, `TRUST_PROXY` i `TRUSTED_PROXY_ADDRESSES` (broj skokova ili mreža), `TRUST_CF_CONNECTING_IP` bez `TRUST_PROXY`, prazan `TELEGRAM_BOT_TOKEN` ili `TELEGRAM_CHAT_ID` uz `telegram`, `ADMIN_API_URL` (nedostaje ili `localhost`), `DEMO_ADMIN_TOKEN` kraći od 32 znaka. Compose ga postavlja iznad `app.env`; samo vrednost `staging` (staging compose) preskače proveru. Kod: `apps/admin-api/src/production-gate.ts`, `apps/admin-web/server.js`. |
+| `ADMIN_DEPLOY_ENV` | `production`, iz `docker-compose.yml` | Produkciona kapija: sa `NODE_ENV=production` `admin-api`, `admin-worker`, korak migracije i `admin-web` odbijaju start (sa svim problemima odjednom, poruka navodi samo ime promenljive) kad nađu razvojnu ili test vrednost: `DATABASE_URL` (podrazumevana ili kratka lozinka, korisnik `postgres`, lokalni domaćin baze (`localhost`, `127.0.0.0/8`, `::1`, `0.0.0.0`, unix soket; računa se stvarna vrednost kakvu daje `pg-connection-string` (poslednji parametar pobeđuje, `?database=` se ne čita, `hostaddr`, `socket:` i adresa bez `postgres://` se odbijaju), a prazan domaćin uzima `PGHOST`, pa `localhost`), baza `*_test`; isto važi za korisnika, lozinku i bazu iz upita ili iz `PGUSER`, `PGPASSWORD` i `PGDATABASE`), `SIGNING_KEYS_DIR` (putanja diska ili `keys-test`), `THROTTLE_MULTIPLIER`, `ADMIN_WEB_INSECURE_COOKIES`, `BILLING_EUR_CASH=true`, `TRUST_PROXY` i `TRUSTED_PROXY_ADDRESSES` (broj skokova ili mreža), `TRUST_CF_CONNECTING_IP` bez `TRUST_PROXY`, `ALERT_PROVIDER` koji nije `telegram` (i `noop`, i prazan, i nepostavljen), prazan ili pogrešno oblikovan `TELEGRAM_BOT_TOKEN` ili `TELEGRAM_CHAT_ID` uz `telegram`, `ADMIN_API_URL` (nedostaje ili `localhost`), `DEMO_ADMIN_TOKEN` kraći od 32 znaka. Compose ga postavlja iznad `app.env`; samo vrednost `staging` (staging compose) preskače proveru. Kod: `apps/admin-api/src/production-gate.ts`, `apps/admin-web/server.js`. |
 
 Uslovi produkcione kapije (`apps/admin-api/src/production-gate.ts`, `apps/admin-web/server.js`). Sa `NODE_ENV=production` start se odbija, uz sve probleme odjednom i samo imena promenljivih u poruci, ako:
 
@@ -85,7 +85,8 @@ Uslovi produkcione kapije (`apps/admin-api/src/production-gate.ts`, `apps/admin-
 - `SIGNING_KEYS_DIR` je putanja sa oznakom diska (razvojna, kao `D:/...`) ili sadrži `keys-test`;
 - `THROTTLE_MULTIPLIER` ili `ADMIN_WEB_INSECURE_COOKIES` su postavljeni (prvi samo uz vrednost različitu od `1`), ili je `BILLING_EUR_CASH` jednak `true`;
 - `TRUST_PROXY` ili `TRUSTED_PROXY_ADDRESSES` nisu lista tačnih adresa (broj skokova ili mreža šira od `/32` odnosno `/128`), ili je `TRUST_CF_CONNECTING_IP` jednak `true` bez `TRUST_PROXY`;
-- `ALERT_PROVIDER` je `telegram`, a `TELEGRAM_BOT_TOKEN` ili `TELEGRAM_CHAT_ID` je prazan;
+- `ALERT_PROVIDER` nije `telegram` (`noop`, prazan, nepostavljen ili drugi provajder);
+- `ALERT_PROVIDER` je `telegram`, a `TELEGRAM_BOT_TOKEN` (oblik `<cifre>:<tajna>`) ili `TELEGRAM_CHAT_ID` (ceo broj) je prazan ili pogrešno oblikovan;
 - `ADMIN_API_URL` nije postavljen ili pokazuje na `localhost`; `DEMO_ADMIN_TOKEN`, ako je postavljen, ima manje od 32 znaka.
 
 `ADMIN_DEPLOY_ENV` mora biti postavljen u compose-u: `production` u `infra/production/docker-compose.yml` (iznad `app.env`, za `admin-api`, `admin-worker` i `admin-web`), `staging` u `infra/staging/docker-compose.yml`. Samo `staging` preskače proveru, pa se u `app.env` ne postavlja. Test `production-gate-wiring.spec.ts` obara izmenu ako se poziv kapije ili ovaj pin obriše.
@@ -96,7 +97,7 @@ Stanje: primeri `app.env.example` i `prod.env.example` GOTOVO (PR #83). Popunjav
 
 | Stavka | Ko | Stanje |
 | --- | --- | --- |
-| Bot kod `@BotFather`, token i chat id upisani u `app.env` na serveru (mod 600) | VLASNIK | ČEKA VLASNIKA ([runbooks/telegram-alert-bot.md](runbooks/telegram-alert-bot.md)). |
+| Bot kod `@BotFather`, token i chat id upisani u `app.env` na serveru (mod 600), PRE prvog starta produkcije (bez njih API i worker ne startuju) | VLASNIK | ČEKA VLASNIKA ([runbooks/telegram-alert-bot.md](runbooks/telegram-alert-bot.md), koraci 1 do 3). |
 | Probni alarm: `POST /admin/v1/alerts/test`, samo vlasnik, jednom u minuti, iz konzole admin-web stranice | VLASNIK | Endpoint GOTOVO, PR #81 i #85. Živa isporuka na Telegram nikad nije probana. |
 | Alarmi workera, zaglavljenog outbox-a i tihe instalacije (`ALERT_STALE_LICENSE_HOURS`) | TIM | GOTOVO, PR #78 i raniji. |
 | Alarm za pretplatu koja uskoro ističe (`ALERT_EXPIRY_DAYS`, jedna poruka po periodu) | TIM | GOTOVO u kodu, hosted CI je dokaz. Živa isporuka nije probana. |
@@ -105,7 +106,7 @@ Stanje: primeri `app.env.example` i `prod.env.example` GOTOVO (PR #83). Popunjav
 | Alarm za neuspeo backup: `backup.sh` šalje poruku ako su token i chat id u `backup.env` | TIM | GOTOVO u skripti, PR #84. Nikad probano. Prvi put se proba jednim pokretanjem sa pogrešnim `PG_CONTAINER`. |
 | Alarm kad se backup uopšte ne pokrene, i spoljna provera kad NAS padne | VLASNIK | NE POSTOJI, otvorena odluka 4. |
 | Dnevnik odbijenih zahteva: 4xx odgovori ulaze u log kao jedan WARN red | TIM | GOTOVO, PR #93 i #94. |
-| Produkciona kapija odbija `ALERT_PROVIDER=noop` i nedostajuće `TELEGRAM_BOT_TOKEN` i `TELEGRAM_CHAT_ID` (danas podrazumevani `noop` prolazi, pa zaboravljen red u `app.env` znači produkciju bez alarma) | TIM | U TOKU, grana `gate-refuses-noop-alerts` (nije u `master`-u). Dok se ne spoji, opis kapije u odeljku 5 važi kakav jeste. |
+| Produkciona kapija odbija `ALERT_PROVIDER=noop` (kao i prazan, nepostavljen ili drugi provajder) i prazan ili pogrešno oblikovan `TELEGRAM_BOT_TOKEN` i `TELEGRAM_CHAT_ID`, pa zaboravljen red u `app.env` ne može da znači produkciju bez alarma. Povratak nikad nije `noop` | TIM | U TOKU, PR #117. Opis kapije u odeljku 5 već važi za ovu granu; u `master`-u kapija još propušta podrazumevani `noop`. |
 
 ## 7. Backup
 

@@ -1,6 +1,6 @@
 # Telegram bot za upozorenja: postavljanje i probni alarm
 
-Za vlasnika. Cilj: Centralni admin šalje upozorenja u tvoj Telegram, a ti jednim pozivom proveriš da poruka stvarno stiže. Ovo je korak 8 liste [go-live-central-admin.md](go-live-central-admin.md) i obavezan je pre produkcije. Šta se prijavljuje i kako rade ponavljanja: [alerts.md](../alerts.md).
+Za vlasnika. Cilj: Centralni admin šalje upozorenja u tvoj Telegram, a ti jednim pozivom proveriš da poruka stvarno stiže. Ovo je korak 8 liste [go-live-central-admin.md](go-live-central-admin.md) i obavezan je pre produkcije. Koraci 1 do 3 ovde (bot, chat id, tri reda u `app.env`) rade se PRE prvog starta produkcije, jer API i worker u produkciji ne startuju bez njih. Koraci 4 i dalje (probni alarm) rade se kad stek radi. Šta se prijavljuje i kako rade ponavljanja: [alerts.md](../alerts.md).
 
 Pravilo koje važi u svakom koraku: token bota je lozinka. Ne šalje se nikome, ne ide u repo, u čet sa Claude-om, u mejl ni na snimak ekrana. Živi samo u `app.env` na serveru (mod 600).
 
@@ -48,9 +48,9 @@ TELEGRAM_BOT_TOKEN=<token iz koraka 1>
 TELEGRAM_CHAT_ID=<chat id iz koraka 2>
 ```
 
-`app.env.example` ne navodi ove redove, dodaju se rukom. Zatim ponovo pokreni API i worker (`$C up -d`, vidi [go-live.md, korak 8](../go-live.md#step-8-telegram-test)).
+`infra/production/app.env.example` već ima ova tri reda, samo ih popuni. Pri prvom puštanju produkcije to uradi pre prvog `$C up -d`. Ako stek već radi, ponovo pokreni API i worker (`$C up -d`, vidi [go-live.md, korak 8](../go-live.md#step-8-telegram-test)).
 
-Pogrešan naziv provajdera ili prazan token zaustavlja API i worker pri startu. Poruka imenuje promenljivu, nikad njenu vrednost. Sa podrazumevanim `ALERT_PROVIDER=noop` ništa se ne šalje.
+U produkciji (`NODE_ENV=production`) API i worker ne startuju ako `ALERT_PROVIDER` nije tačno `telegram` (`noop`, prazna ili nepostavljena vrednost se odbijaju), ako je `TELEGRAM_BOT_TOKEN` prazan ili nije oblika `<cifre>:<slova, cifre, _ ili ->`, ili ako `TELEGRAM_CHAT_ID` nije ceo broj. Poruka imenuje promenljivu, nikad njenu vrednost. Podrazumevani `ALERT_PROVIDER=noop` (razvoj, staging) ništa ne šalje i u produkciji nije dozvoljen. Ne vraćaj se na `noop` ni da bi "isključio" alarme: popravi token ili chat id.
 
 ## 4. Okini probni alarm
 
@@ -65,7 +65,7 @@ Poziv ide na `POST /admin/v1/alerts/test` i traži dozvolu `outbox.manage` (samo
 Odgovor:
 
 - `{"sent":true,"provider":"telegram",...}`: poruka je predata Telegramu.
-- `{"sent":false,"provider":"noop",...}`: provajder je `noop`. Probni alarm NIJE poslat. Vrati se na korak 3 i proveri da li je API ponovo pokrenut posle izmene `app.env`.
+- `{"sent":false,"provider":"noop",...}`: provajder je `noop`. Probni alarm NIJE poslat. U produkciji ovo ne može da se vidi (start bi bio odbijen), pa znači da ovaj API nije produkcioni ili da `ADMIN_DEPLOY_ENV` nije `production`. Na stagingu je to očekivano. Inače proveri korak 3 i da li je API ponovo pokrenut posle izmene `app.env`.
 - `{"sent":false,"provider":"telegram","message":"... (telegram_http_401)"}`: Telegram je odbio poruku. U poruci stoji samo kod greške.
 - `429 rate_limited`: sačekaj minut.
 - `403 csrf_rejected`: proxy je odbio zahtev. Nedostaje zaglavlje `X-Admin-Web: 1` (nalepi komandu iz ovog koraka tačno) ili je konzola otvorena na drugoj stranici od admin-weba.
@@ -75,7 +75,7 @@ Odgovor:
 
 Probni alarm ide kroz isto podešavanje (iste tri promenljive, ista funkcija `alertChannelFromEnv`) kao alarmi workera i API-ja, ali kroz sopstvenu instancu kanala u API procesu: worker ima svoju instancu u svom procesu. Isto je podešavanje, nije ista instanca, pa uspeh probnog alarma ne dokazuje da je worker učitao iste vrednosti.
 
-Cooldown od jednog minuta broji `Date.now()` u jednom procesu API-ja, pa važi po procesu. Worker i API čitaju `app.env` svaki za sebe: ako se razlikuju, probni alarm može da prođe (API), a worker i dalje ne šalje (drugi `app.env`, `noop`). Proveri da oba procesa imaju iste tri promenljive.
+Cooldown od jednog minuta broji `Date.now()` u jednom procesu API-ja, pa važi po procesu. Worker i API čitaju `app.env` svaki za sebe: ako se razlikuju, probni alarm može da prođe (API), a worker ima drugu vrednost. U produkciji ni jedan od njih ne startuje bez ispravnog `telegram` podešavanja, ali dobro oblikovan pogrešan token ili chat id prolazi kapiju. Proveri da oba procesa imaju iste tri promenljive.
 
 ## 5. Šta treba da vidiš u Telegramu
 
