@@ -46,30 +46,50 @@ Očekuješ šest numerisanih koraka sa rutama i red `DRY RUN (no network, nothin
 
 ## Pokretanje
 
-Varijanta 1, vlasnik radi u admin webu (preporučeno za rotaciju, ima dugme "Rotiraj ključ"). Skripta staje i čeka Enter. T0 je tada trenutak Entera, pa je izmerena sekunda gornja granica:
+Varijanta 1, vlasnik radi u admin webu (ima dugme "Rotiraj ključ"). Skripta staje i čeka Enter. T0 je tada trenutak Entera, a klik je bio malo ranije. Zato je izmereno vreme DONJA granica pravog vremena. Greška je obično nekoliko sekundi:
 
 ```powershell
-node scripts/staging-rotation-drill.mjs --installation <UUID> --revoke-old-key --execute
+node scripts/staging-rotation-drill.mjs --installation <UUID> --execute
 ```
 
-Varijanta 2, skripta sama zove rutu, a vlasnik ukucava kod kad ga pita. T0 je tačan početak poziva:
+Varijanta 2, skripta sama zove rutu, a vlasnik ukucava kod kad ga pita. T0 se uzima neposredno pre poziva:
 
 ```powershell
-node scripts/staging-rotation-drill.mjs --installation <UUID> --revoke-old-key --totp-prompt --execute
+node scripts/staging-rotation-drill.mjs --installation <UUID> --totp-prompt --execute
 ```
+
+Opoziv starog ključa (B2) nije u podrazumevanom toku. Dodaje se samo posle odeljka "B2: ponovno pinovanje" ispod, uz `--revoke-old-key`.
+
+Kako se meri. Sekunde idu od T0 do trenutka kad stigne PRVI odgovor koji pokazuje novo stanje (ključ u `GET /v1/keys`, `403` na licenci). Oduzima se samo T0, ništa drugo. Trajanje samog poziva upisuje se posebno ("call duration"), a "seconds from the end of the revoke call" je isto merenje bez trajanja poziva. Rezolucija svakog merenja je razmak ispitivanja (`--poll-interval-ms`, podrazumevano 2 s): stvarno stanje je nastalo najviše taj razmak pre prvog odgovora koji ga pokazuje. Uz varijantu 1 donjoj granici se dodaje i razmak između klika i Entera.
+
+Ishodi. Svaka provera je PASS, FAIL ili UNVERIFIED (nije mogla da se uradi). Ukupni rezultat je PASS samo kad su svi obavezni koraci (0, A, B, E, C, i B2 ako je traženo) PASS. Inače je FAIL, UNVERIFIED ili ABORTED. Prekid vlasnika (pogrešno ime, `abort`, prazan kod) je ABORTED i nikad PASS.
+
+- Bez PEM fajla ili kad licenca posle rotacije stigne kao 500/503: "licence key still verifiable" je UNVERIFIED. Isto važi za dashboard koji ne može da se pročita (npr. 403): provera outbox-a je UNVERIFIED.
+- Posle FAIL u bilo kom koraku skripta staje i ne ide na opoziv. Posle UNVERIFIED pita: upiši `ACCEPT` da nastaviš na nepovratni korak, bilo šta drugo prekida (ABORTED).
 
 Redosled (svaki upis traži novi kod, pa se između koraka čeka sledeći 30-sekundni kod):
 
 0. Preflight: ime instalacije počinje sa `TEST`, status `active`, javni ključ iz fajla se poklapa, tačno jedan aktivan ključ, `outbox.stuck` je 0, sat se ne razlikuje više od 60 s. Zatim skripta traži da otkucaš tačno ime instalacije. Svaka greška prekida pre bilo kakve izmene.
 A. Baseline: `key_id` aktivnog ključa (`KEY_A`), `issued_at` skupa, `key_id` i revizija licence.
 B. Rotacija. Mereno: sekunde do novog aktivnog ključa u `GET /v1/keys`. Proverava se: novi skup je noviji, tačno jedan otvoren ključ, `KEY_A` je još objavljen sa datumom (zato stare licence i dalje važe), skup je potpisan starim ključem, lanac `?since=` je ispravan.
-B2. (samo uz `--revoke-old-key`) Opoziv `KEY_A`. Mereno: sekunde do skupa bez `KEY_A`, pa sekunde do licence potpisane novim ključem. Cena opoziva: dok worker ne izda novu licencu, potrošač sa licencom starog ključa dobija `unknown_key`.
+B2. (samo uz `--revoke-old-key`, posle ponovnog pinovanja) Skripta traži da upišeš `REPINNED`, pa opoziva `KEY_A`. Mereno: sekunde do skupa bez `KEY_A`, pa sekunde do licence potpisane novim ključem. Cena opoziva: dok worker ne izda novu licencu, potrošač sa licencom starog ključa dobija `unknown_key`.
 C. Opoziv test instalacije. Mereno: sekunde do prvog `403 installation_revoked`. Zatim admin API mora da pokaže `revoked`.
 E. Završno stanje: `outbox.stuck` je 0, koji su ključevi objavljeni.
 
 Svaka petlja čekanja ima tvrd rok (`--poll-timeout-s`, podrazumevano 120, najviše 900) i najviše 1000 pokušaja; razmak je `--poll-interval-ms` (podrazumevano 2000, najmanje 1000). Tri uzastopna `401` na licenci prekidaju probu: sat ili ključ nisu u redu.
 
-Izlazni kodovi: 0 sve prošlo, 1 neka provera nije prošla ili je istekao rok, 2 loš ulaz ili odbijen host, 3 vlasnik je prekinuo.
+Izlazni kodovi: 0 PASS, 1 FAIL (neka provera nije prošla ili je istekao rok), 2 loš ulaz ili odbijen host, 3 ABORTED (vlasnik je prekinuo), 4 UNVERIFIED.
+
+## B2: ponovno pinovanje pre opoziva starog ključa
+
+Opoziv `KEY_A` izbacuje ga iz objavljenog skupa. Potrošač koji još drži pin na stari koren (skup samo sa `KEY_A`) mora da prođe lanac `GET /v1/keys?since=<njegov issued_at>` da bi prihvatio skup bez `KEY_A`. Da to zaista radi, u ovom repou nije potvrđeno (signing-key-rotation.md, odeljak "Opoziv"). Zato ide ovim redom:
+
+1. Korak B je prošao (rotacija).
+2. Za svakog potrošača na stagingu (POS gateway, hotel hub): ili potvrdi iz njegovog loga da je prihvatio skup posle rotacije (`KEY_B` poveren), ili ga ponovo pinuj na goli oblik `{issued_at, keys}` iz tekućeg skupa (`GET /v1/keys`, polja `payload.issued_at` i `payload.keys`), kako piše u [installation-api.md](../installation-api.md), "Pinning the root set". Goli oblik, ne potpisana omotnica: posle rotacije stariji parser omotnicu odbija.
+3. Tek tada pokreni skriptu sa `--revoke-old-key` i na upit upiši `REPINNED`.
+4. Posle opoziva proveri log potrošača: licenca potpisana sa `KEY_A` daje `unknown_key` dok worker ne izda novu.
+
+Ako ne možeš da potvrdiš korak 2 za nekog potrošača, ne radi B2. Rotacija i opoziv instalacije se mere i bez njega.
 
 ## Šta se upisuje
 
@@ -95,4 +115,4 @@ Izveštaj nema token, TOTP ni ključeve. Ime hosta i ID-jevi ključeva i instala
 
 - Server ne beleži koji potrošač je primio koji skup, pa skripta dokazuje samo da skup i licenca stižu onome ko pita, ne da ih pravi gateway ili hub zaista preuzima.
 - Skripta proverava oblik, redosled i potpisnika lanca, ali ne proverava Ed25519 potpis skupa (to radi `acceptKeySet` iz `@platform/licensing`, kog ovde nema).
-- Licenca se tokom B ne menja sama: rotacija ne izdaje novu licencu. Nova licenca stiže ili u B2 preko worker-a, ili najkasnije posle sat vremena na `GET /v1/license` (ponovno potpisivanje).
+- Rotacija sama ne izdaje novu licencu. Server novu reviziju izdaje na `GET /v1/license` samo po pravilu `refreshDue` (`apps/admin-api/src/installation-api/installation-api.service.ts:91-128`): (1) status pretplate se razlikuje od statusa u licenci, odmah; (2) pretplata je `trial`, `active` ili `past_due`, licenci je ostalo manje od polovine najdužeg zakupa proizvoda i plaćeni period traje duže od `valid_until`, pa je to obnova roka; (3) licenca je stara bar sat (`LICENSE_FRESHNESS_MS`) i ne zaključava, pa se ponovo potpisuje isti rok sa novim `issued_at` i tekućim ključem. Heartbeat radi samo (1). Zato licenca mlađa od sat vremena ostaje potpisana sa `KEY_A` i posle rotacije, i to je ispravno jer je `KEY_A` još u skupu. Posle opoziva `KEY_A` (B2) novu licencu izdaje worker preko outbox-a (`keys.service.ts:349-354`).
