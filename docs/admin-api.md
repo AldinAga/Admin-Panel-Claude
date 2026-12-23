@@ -264,6 +264,15 @@ are described under "Operator read endpoints" and below each write.
   line, because it can contain personal data. `POST` does not accept it (`422 unknown_field`).
   A `suspended` or `past_due` subscription whose period has not ended cannot have `currentPeriodEnd` moved later:
   `409 extend_requires_active`. Reactivate it first (status only), then extend. A lapsed one is extended in one request.
+  An optional `expectedPeriodEnd` (ISO 8601) is a precondition, not a stored field: when it differs from the stored
+  `currentPeriodEnd` the request is `409 period_changed` and nothing is written. The web "Produži za period" button sends
+  `currentPeriodEnd` (one plan period after the saved end) together with the end and the plan it saw, so a stale second click cannot extend twice.
+  An optional `expectedPlanId` (uuid) is checked the same way, under the same row lock: when the stored `planId` differs the request is
+  `409 period_changed` and nothing is written, so a stale tab cannot add 12 months after the plan was changed to monthly.
+  A malformed `expectedPlanId` is `422`. Neither expected field is stored or audited, and neither changes anything alone.
+  Known limitation: periods are added with end-of-month clamping, in "Produži" as well as "Produži za period", and the clamped day is not
+  remembered. A subscription ending 31.01. becomes 28.02. after one monthly extension and 28.03. after the next, not 31.03.; the days are lost.
+  Set the date by hand in "Kraj perioda" when the exact day matters.
   The rights are recomputed and a `subscription.changed` event is queued, so the worker re-issues the licences. Status-only or period-only edits do not
   recompute rights, so a catalogue drift cannot block a suspend or cancel.
 - `GET /admin/v1/clients/:clientId/subscriptions` (`status`, `limit`, `cursor`) and `.../:id`: `404 subscription_not_found`.

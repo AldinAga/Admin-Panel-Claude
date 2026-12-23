@@ -446,6 +446,28 @@ describe('GET /admin/v1/installations (e2e)', () => {
       expect(body.licenceCause).toContain('suspendovana');
     });
 
+    // Mutation: deleting the stored-licence branch in licenceReasonSql (the `->>'subscription_status'` WHEN) turns this
+    // into "valid" and fails exactly these two cases.
+    it.each([
+      ['suspended', 'suspendovana'],
+      ['cancelled', 'otkazana'],
+    ])('a licence issued as %s with the subscription active again stays locked, and says so', async (status, word) => {
+      const a = await make({ ...CASES[0], status });
+      const [row] = await db.select().from(schema.license).where(eq(schema.license.installationId, a.installationId));
+      expect((row.payload as { subscription_status: string }).subscription_status).toBe(status);
+      // Live row active again; no new revision issued yet, so the gateway still holds the lapsed licence.
+      await db.update(schema.subscription).set({ status: 'active' }).where(eq(schema.subscription.id, a.subscriptionId));
+      const body = await detail(a.installationId);
+      expect(body.licenceState).toBe('locked');
+      expect(body.licenceCause).toMatch(new RegExp(`^Izdata licenca je označena kao ${word}, a pretplata`));
+      expect(body.licenceCause).not.toMatch(/^Pretplata je/);
+      const ev = evaluateLicense({ envelope: row.envelope, installationId: a.installationId, keySet: await publishedKeySet(db), memory: EMPTY_MEMORY, now: new Date() });
+      expect(ev.state).toBe('EXPIRED');
+      // The list agrees and the locked filter finds it.
+      const ids = (await http().get('/admin/v1/installations?licenceState=locked').set(H).expect(200)).body.items.map((i: { id: string }) => i.id);
+      expect(ids).toContain(a.installationId);
+    });
+
     it('an installation without a licence has no state', async () => {
       const bare = await activatedInstallation(db, keys, { withLicense: false });
       const body = await detail(bare.installationId);

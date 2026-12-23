@@ -11,7 +11,7 @@ export const LICENCE_STATES = ['valid', 'grace', 'expired', 'locked'] as const;
 export type LicenceState = (typeof LICENCE_STATES)[number];
 export const LICENCE_STATE_FILTERS = [...LICENCE_STATES, 'none'] as const;
 
-const REASONS = ['valid', 'grace', 'expired', 'revoked', 'suspended', 'cancelled', 'hard_lock'] as const;
+const REASONS = ['valid', 'grace', 'expired', 'revoked', 'suspended', 'cancelled', 'licence_suspended', 'licence_cancelled', 'hard_lock'] as const;
 export type LicenceReason = (typeof REASONS)[number];
 
 const STATE_OF: Record<LicenceReason, LicenceState> = {
@@ -21,6 +21,8 @@ const STATE_OF: Record<LicenceReason, LicenceState> = {
   revoked: 'locked',
   suspended: 'locked',
   cancelled: 'locked',
+  licence_suspended: 'locked',
+  licence_cancelled: 'locked',
   hard_lock: 'locked',
 };
 
@@ -32,6 +34,10 @@ const CAUSE: Record<LicenceReason, string> = {
   revoked: 'Instalacija je opozvana; server joj više ne izdaje licencu i odbija njene zahteve.',
   suspended: 'Pretplata je suspendovana; program je zaključan čim preuzme novu licencu, najkasnije pri sledećem osvežavanju.',
   cancelled: 'Pretplata je otkazana; program je zaključan čim preuzme novu licencu, najkasnije pri sledećem osvežavanju.',
+  // The live subscription row is no longer suspended or cancelled, but the newest issued licence still says so; the gateway
+  // keeps that licence (and stays locked) until a new revision is issued.
+  licence_suspended: 'Izdata licenca je označena kao suspendovana, a pretplata je ponovo aktivna; program ostaje zaključan dok ne stigne nova revizija.',
+  licence_cancelled: 'Izdata licenca je označena kao otkazana, a pretplata više nije otkazana; program ostaje zaključan dok ne stigne nova revizija.',
   hard_lock: 'Odlaganje je isteklo, a proizvod je podešen na zaključavanje; poslovne akcije su odbijene.',
 };
 
@@ -50,7 +56,7 @@ export function licenceReasonSql(now: Date): SQL {
     WHEN installation.status = 'revoked' THEN 'revoked'
     WHEN NOT EXISTS (SELECT 1 FROM license l WHERE l.installation_id = installation.id) THEN NULL
     WHEN subscription.status IN ('suspended', 'cancelled') THEN subscription.status
-    WHEN ${latest}->>'subscription_status' IN ('suspended', 'cancelled') THEN ${latest}->>'subscription_status'
+    WHEN ${latest}->>'subscription_status' IN ('suspended', 'cancelled') THEN 'licence_' || (${latest}->>'subscription_status')
     WHEN ${at} <= (${latest}->>'valid_until')::timestamptz THEN 'valid'
     WHEN ${at} <= (${latest}->>'grace_until')::timestamptz THEN 'grace'
     WHEN ${latest}->>'expiry_mode' = 'safe_mode' THEN 'expired'

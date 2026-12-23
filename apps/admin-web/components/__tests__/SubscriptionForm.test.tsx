@@ -387,6 +387,67 @@ describe('SubscriptionForm', () => {
     });
   });
 
+  describe('Produži za period (early extension)', () => {
+    const END = '2099-01-31T10:30:00.000Z';
+    const quick = () => screen.getByRole('button', { name: 'Produži za period' });
+
+    it('is disabled with a hint while any field has an unsaved edit, and enabled again once it is put back', () => {
+      renderEdit(undefined, detail({ currentPeriodEnd: END }));
+      expect(quick()).toBeEnabled();
+      fireEvent.change(screen.getByLabelText('Plan'), { target: { value: 'pl-2' } });
+      expect(quick()).toBeDisabled();
+      expect(screen.getByText('Prvo sačuvajte izmene.')).toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText('Plan'), { target: { value: 'pl-1' } });
+      expect(quick()).toBeEnabled();
+      fireEvent.click(screen.getByLabelText('Neograničeno (Uređaji)'));
+      expect(quick()).toBeDisabled();
+    });
+
+    it('shows old and new end, asks to confirm, then sends only the new end and the end and plan it saw (one plan period from the CURRENT end)', async () => {
+      const onSubmit = renderEdit(undefined, detail({ currentPeriodEnd: END }));
+      fireEvent.click(quick());
+      const dialog = await screen.findByRole('dialog');
+      expect(dialog).toHaveTextContent('31.01.2099');
+      expect(dialog).toHaveTextContent('28.02.2099'); // monthly plan, clamped to month end
+      expect(onSubmit).not.toHaveBeenCalled();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Potvrdi produženje' }));
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      expect(onSubmit.mock.calls[0][0]).toEqual({ currentPeriodEnd: '2099-02-28T10:30:00.000Z', expectedPeriodEnd: END, expectedPlanId: 'pl-1' });
+    });
+
+    it('cancelling the dialog sends nothing', async () => {
+      const onSubmit = renderEdit(undefined, detail({ currentPeriodEnd: END }));
+      fireEvent.click(quick());
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Otkaži' }));
+      expect(onSubmit).not.toHaveBeenCalled();
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('a yearly plan moves the end by a year', async () => {
+      const onSubmit = renderEdit(undefined, detail({ planId: 'pl-2', currentPeriodEnd: END }));
+      fireEvent.click(quick());
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Potvrdi produženje' }));
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      expect(onSubmit.mock.calls[0][0].currentPeriodEnd).toBe('2100-01-31T10:30:00.000Z');
+    });
+
+    it('shows the server refusal period_changed as received', async () => {
+      renderEdit(vi.fn().mockRejectedValue(new ApiError(409, 'period_changed', 'Kraj perioda je u međuvremenu izmenjen.')), detail({ currentPeriodEnd: END }));
+      fireEvent.click(quick());
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Potvrdi produženje' }));
+      expect(await screen.findByText('Kraj perioda je u međuvremenu izmenjen.')).toBeInTheDocument();
+    });
+
+    it.each([
+      ['suspended', END],
+      ['trial', END],
+      ['active', '2020-01-31T10:30:00.000Z'], // already lapsed: that is Produži, not an early extension
+    ])('is not offered for a %s subscription ending %s', (status, end) => {
+      renderEdit(undefined, detail({ status, currentPeriodEnd: end }));
+      expect(screen.queryByRole('button', { name: 'Produži za period' })).toBeNull();
+    });
+  });
+
   it('sends the client for a new subscription and defaults the end of the period from the plan', async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined);
     render(<SubscriptionForm catalogue={catalogue} plans={plans} clientId="c-9" submitLabel="Sačuvaj" onSubmit={onSubmit} />);
