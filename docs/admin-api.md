@@ -253,8 +253,15 @@ are described under "Operator read endpoints" and below each write.
   Response: the subscription, as in `GET /admin/v1/subscriptions/:id` without `effective`. A client has one live (not cancelled)
   subscription per product: `409 subscription_exists`.
 - `PATCH /admin/v1/clients/:clientId/subscriptions/:id`: any of `planId`, `extraModules`, `removedModules`, `limitOverrides`,
-  `status`, `currentPeriodStart`, `currentPeriodEnd`. Setting `status` to `cancelled` is final: a cancelled subscription is
+  `status`, `currentPeriodStart`, `currentPeriodEnd`, plus an optional `reason`. Setting `status` to `cancelled` is final: a cancelled subscription is
   `409 subscription_cancelled` for every later change, and the audit action is `subscription.cancel`.
+  `reason` is trimmed text of at most 500 characters without control characters (also no line break, no U+0000) and without lone UTF-16 surrogates; anything else is
+  `422 invalid_reason`. It is required when a PATCH moves the status to `suspended` or `cancelled` from another status
+  (`422 reason_required`; absent, `null` and blank all count as missing) and optional for every other change, reactivation
+  included. A PATCH that changes nothing, such as suspending an already suspended subscription, needs none and writes nothing.
+  The reason is stored only in the audit event (`after.reason`, returned by `GET /admin/v1/audit`; the audit page shows it as
+  text). It is not a subscription field and is never put in the outbox payload, the change feed, the signed licence or a log
+  line, because it can contain personal data. `POST` does not accept it (`422 unknown_field`).
   A `suspended` or `past_due` subscription whose period has not ended cannot have `currentPeriodEnd` moved later:
   `409 extend_requires_active`. Reactivate it first (status only), then extend. A lapsed one is extended in one request.
   An optional `expectedPeriodEnd` (ISO 8601) is a precondition, not a stored field: when it differs from the stored
@@ -272,6 +279,8 @@ are described under "Operator read endpoints" and below each write.
   row lock, and a mismatch is `409 status_changed` with nothing written (a stale form cannot silently undo someone else's suspension).
   A PATCH that changes `status` without `expectedStatus` is `422 precondition_required`; re-sending the stored status needs none.
   The web form freezes all three expectations (end, plan, status) when it is opened, not when the page is refetched.
+  A status change to `suspended` or `cancelled` therefore sends both `reason` and `expectedStatus`; a missing `expectedStatus` is
+  answered (`422 precondition_required`) before a missing `reason` (`422 reason_required`).
   Known limitation: periods are added with end-of-month clamping, in "Produži" as well as "Produži za period", and the clamped day is not
   remembered. A subscription ending 31.01. becomes 28.02. after one monthly extension and 28.03. after the next, not 31.03.; the days are lost.
   Set the date by hand in "Kraj perioda" when the exact day matters.
