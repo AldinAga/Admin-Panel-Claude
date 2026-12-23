@@ -75,7 +75,7 @@ case "$*" in
   *pg_dump*) n=$(bump dump); [ -z "${FAKE_DUMP_FAIL:-}" ] || exit 1; [ "${FAKE_DUMP_FAIL_AT:-0}" != "$n" ] || exit 1
              head -c "${FAKE_DUMP_BYTES:-100000}" /dev/zero | tr '\0' x ;;
   # pg_restore -l cita samo pocetak (TOC) i izlazi. Tek "&& cat" iz backup.sh cita ostatak. Bez toga pisac dobija SIGPIPE.
-  *"pg_restore -l"*) head -c 100 > /dev/null; for t in schema_migrations installation subscription license signing_key; do [ "$t" = "${FAKE_TOC_MISSING:-}" ] || echo "1; 0 0 TABLE DATA public $t postgres"; done
+  *"pg_restore -l"*) head -c 100 > /dev/null; for t in schema_migrations installation subscription license signing_key key_set; do [ "$t" = "${FAKE_TOC_MISSING:-}" ] || echo "1; 0 0 TABLE DATA public $t postgres"; done
                      case "$*" in *"&& cat"*) cat > /dev/null ;; esac ;;
   # Pravi pg_restore cita ceo ulaz, a na praznom (age nije dao nista) javlja gresku.
   # Posle potrosnje ulaza se opet trazi plaintext: pisac je mozda tek tada (tee) upisao dump na disk. FAKE_RESTORE_FAIL: ulaz je
@@ -598,6 +598,13 @@ if command -v tar > /dev/null 2>&1 && command -v sha256sum > /dev/null 2>&1; the
   FAKE_IDS="k1 k2" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a key listed in the database but missing in the archive is refused" "$(grep -c 'no k2.pem' "$T/o")" 1
   FAKE_IDS="" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "no signing_key rows is refused" "$(grep -c 'signing_key has no rows' "$T/o")" 1
   FAKE_TOC_MISSING=signing_key sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a dump without the signing_key table is refused" "$(grep -c 'no TABLE DATA entry for signing_key' "$T/o")" 1
+  # key_set: bez njega povracaj nema lanac kljuceva. Odbijanje dolazi pre sifrovanja, pa nista nije sifrovano ni otpremljeno.
+  resetlogs; FAKE_TOC_MISSING=key_set sh "$HERE/backup.sh" > "$T/o" 2>&1; rc=$?
+  t "a dump without the key_set table is refused" "$(grep -c 'no TABLE DATA entry for key_set' "$T/o")" 1
+  t "a dump without the key_set table exits non-zero" "$(nz $rc)" yes
+  t "a dump without the key_set table is reported as a failed backup" "$(grep -c 'BACKUP FAILED' "$T/o")" 1
+  t "a dump without the key_set table encrypts nothing" "$(grep -c -e '-R ' "$T/age.log")" 0
+  t "a dump without the key_set table uploads nothing" "$(grep -c '^copy ' "$T/rclone.log")" 0
   FAKE_KEYS_DIR="$T/keys_empty" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "an empty .pem is refused" "$(grep -c 'empty or is not a private key PEM' "$T/o")" 1
   FAKE_KEYS_DIR="$T/keys_bad" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a .pem without the PEM header is refused" "$(grep -c 'empty or is not a private key PEM' "$T/o")" 1
   FAKE_KEYS_DIR="$T/keys_cert" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a CERTIFICATE (not PRIVATE KEY) PEM is refused" "$(grep -c 'empty or is not a private key PEM' "$T/o")" 1
@@ -629,6 +636,10 @@ if command -v tar > /dev/null 2>&1 && command -v sha256sum > /dev/null 2>&1; the
   sleep 1; FAKE_AGE_BADHEADER=1 sh "$T/mut/backup.sh" > "$T/o" 2>&1; t "mutant without the header guard accepts garbage (test is live)" $? 0
   mutant 's/^  is_private_pem .*$/  true/' backup.sh
   sleep 1; FAKE_KEYS_DIR="$T/keys_empty" sh "$T/mut/backup.sh" > "$T/o" 2>&1; t "mutant without the PEM guard accepts an empty .pem (test is live)" $? 0
+  # key_set: kad se tabela izbaci iz liste, dump bez nje prolazi (kontrola: sa njom je prosao svaki ostali pun backup).
+  mutant 's/license signing_key key_set; do/license signing_key; do/' backup.sh
+  t "the key_set mutant was really built" "$(grep -c 'license signing_key; do' "$T/mut/backup.sh")" 1
+  resetlogs; sleep 1; FAKE_TOC_MISSING=key_set sh "$T/mut/backup.sh" > "$T/o" 2>&1; t "mutant without key_set in the table list accepts a dump without it (test is live)" "$(grep -c 'BACKUP OK' "$T/o")" 1
   # SIGPIPE: bez "&& cat" pg_restore -l izlazi posle TOC-a, a veliki pg_dump (iznad cevi) pada na svakom backupu.
   mutant 's# \&\& cat > /dev/null##' backup.sh
   # 400000 B: Linux cev drzi 64 KB, ali Git sh/MSYS cev drzi vise od 100000 B, pa SIGPIPE tu stize tek iznad toga.

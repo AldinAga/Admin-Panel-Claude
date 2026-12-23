@@ -1,4 +1,5 @@
-import { INestApplication } from '@nestjs/common';
+import { INestApplication, Logger } from '@nestjs/common';
+import { EMPTY_MEMORY, evaluateLicense } from '@platform/licensing';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,7 +14,8 @@ import { KeysService } from '../src/keys/keys.service';
 import { createTestApp, loginToken, seedOperator } from './app-harness';
 import { resetDb, testDatabaseUrl } from './db-harness';
 import { activatedInstallation } from './installation-fixtures';
-import { seedSubscription } from './license-fixtures';
+import { publishedKeySet, seedSubscription } from './license-fixtures';
+import { InstallationsReadService } from '../src/installations/installations-read.service';
 
 const SYSTEM_ACTOR = { id: '00000000-0000-4000-8000-000000000001', ip: '10.0.0.1' };
 const ROLES = ['owner', 'sales', 'support', 'finance', 'readonly'];
@@ -370,6 +372,145 @@ describe('GET /admin/v1/installations (e2e)', () => {
       expect(text).not.toContain(a.privateKeyPem.slice(30, 60));
     }
     expect(list).not.toContain('publicKey');
+  });
+
+  // The licence verdict is the verifier's rule applied to the newest stored licence (licence-state.ts). Time is moved
+  // through the subscription period like the state matrix does; the boundary test fixes the clock itself.
+  // Mutations (each makes the named case fail): drop the revoked branch -> "revoked"; drop the subscription_status
+  // branches -> both "suspended" cases; `<` for `<=` on valid_until or grace_until -> "boundaries"; drop the
+  // expiry_mode branch -> "expired (safe_mode)" or "locked (hard_lock)"; read the oldest instead of the newest
+  // revision -> "uses the newest revision"; skip the filter -> "filters by licenceState".
+  describe('licence state', () => {
+    type Case = { name: string; status: string; endInDays: number; expiryMode?: string; installationStatus?: string; state: string; verdict: string };
+    const CASES: Case[] = [
+      { name: 'valid', status: 'active', endInDays: 30, state: 'valid', verdict: 'VALID' },
+      { name: 'grace', status: 'active', endInDays: -3, state: 'grace', verdict: 'GRACE' },
+      { name: 'expired (safe_mode, past grace)', status: 'past_due', endInDays: -10, expiryMode: 'safe_mode', state: 'expired', verdict: 'EXPIRED' },
+      { name: 'locked (hard_lock, past grace)', status: 'past_due', endInDays: -10, state: 'locked', verdict: 'EXPIRED' },
+      { name: 'locked (suspended)', status: 'suspended', endInDays: 30, state: 'locked', verdict: 'EXPIRED' },
+      { name: 'locked (cancelled)', status: 'cancelled', endInDays: 30, state: 'locked', verdict: 'EXPIRED' },
+      { name: 'locked (installation revoked)', status: 'active', endInDays: 30, installationStatus: 'revoked', state: 'locked', verdict: 'VALID' },
+    ];
+    const make = (c: Case) =>
+      seedSubscription(db, { now: new Date(), status: c.status, periodEndInDays: c.endInDays, expiryMode: c.expiryMode }).then((seed) =>
+        activatedInstallation(db, keys, { seed, installationStatus: c.installationStatus }),
+      );
+    const detail = async (id: string) => (await http().get(`/admin/v1/installations/${id}`).set(H).expect(200)).body;
+    beforeEach(() => {
+      // The issuer warns on every licence it issues for an already lapsed period.
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    it.each(CASES)('$name: detail says $state, with one cause sentence, and equals evaluateLicense', async (c) => {
+      const a = await make(c);
+      const body = await detail(a.installationId);
+      expect(body.licenceState).toBe(c.state);
+      expect(body.licenceCause).toEqual(expect.stringMatching(/\.$/));
+      // The consumer's own verdict on the same stored envelope: VALID/GRACE map one to one, EXPIRED is expired or locked.
+      const [row] = await db.select().from(schema.license).where(eq(schema.license.installationId, a.installationId));
+      const ev = evaluateLicense({ envelope: row.envelope, installationId: a.installationId, keySet: await publishedKeySet(db), memory: EMPTY_MEMORY, now: new Date() });
+      expect(ev.state).toBe(c.verdict);
+      // A revoked installation is the one case the verifier cannot see (the gateway gets 403 instead of a licence).
+      if (c.installationStatus === undefined) {
+        expect(ev.state === 'VALID' ? ['valid'] : ev.state === 'GRACE' ? ['grace'] : ['expired', 'locked']).toContain(body.licenceState);
+      }
+    });
+
+    it('carries the dates and the newest revision: valid_until, grace_until, issued_at, revision', async () => {
+      const a = await make(CASES[1]);
+      await db.transaction((tx) => issueLicense(tx, a.installationId, keys, new Date()));
+      const body = await detail(a.installationId);
+      const rows = await db.select().from(schema.license).where(eq(schema.license.installationId, a.installationId)).orderBy(schema.license.revision);
+      const newest = rows[rows.length - 1];
+      expect(body.latestRevision).toBe(newest.revision);
+      expect(body.latestIssuedAt).toBe(newest.issuedAt.toISOString());
+      expect(body.latestValidUntil).toBe(newest.validUntil.toISOString());
+      expect(body.latestGraceUntil).toBe(new Date((newest.payload as { grace_until: string }).grace_until).toISOString());
+    });
+
+    it('uses the newest revision: a lapsed first licence followed by a paid renewal is valid', async () => {
+      const a = await make(CASES[3]);
+      expect((await detail(a.installationId)).licenceState).toBe('locked');
+      await db.update(schema.subscription).set({ status: 'active', currentPeriodEnd: new Date(Date.now() + 30 * 86_400_000) }).where(eq(schema.subscription.id, a.subscriptionId));
+      await db.transaction((tx) => issueLicense(tx, a.installationId, keys, new Date()));
+      expect((await detail(a.installationId)).licenceState).toBe('valid');
+    });
+
+    it('a subscription suspended AFTER the licence was issued is locked at once, with the subscription as the cause', async () => {
+      const a = await make(CASES[0]);
+      expect((await detail(a.installationId)).licenceState).toBe('valid');
+      await db.update(schema.subscription).set({ status: 'suspended' }).where(eq(schema.subscription.id, a.subscriptionId));
+      const body = await detail(a.installationId);
+      expect(body.licenceState).toBe('locked');
+      expect(body.licenceCause).toContain('suspendovana');
+    });
+
+    // Mutation: deleting the stored-licence branch in licenceReasonSql (the `->>'subscription_status'` WHEN) turns this
+    // into "valid" and fails exactly these two cases.
+    it.each([
+      ['suspended', 'suspendovana'],
+      ['cancelled', 'otkazana'],
+    ])('a licence issued as %s with the subscription active again stays locked, and says so', async (status, word) => {
+      const a = await make({ ...CASES[0], status });
+      const [row] = await db.select().from(schema.license).where(eq(schema.license.installationId, a.installationId));
+      expect((row.payload as { subscription_status: string }).subscription_status).toBe(status);
+      // Live row active again; no new revision issued yet, so the gateway still holds the lapsed licence.
+      await db.update(schema.subscription).set({ status: 'active' }).where(eq(schema.subscription.id, a.subscriptionId));
+      const body = await detail(a.installationId);
+      expect(body.licenceState).toBe('locked');
+      expect(body.licenceCause).toMatch(new RegExp(`^Izdata licenca je označena kao ${word}, a pretplata`));
+      expect(body.licenceCause).not.toMatch(/^Pretplata je/);
+      const ev = evaluateLicense({ envelope: row.envelope, installationId: a.installationId, keySet: await publishedKeySet(db), memory: EMPTY_MEMORY, now: new Date() });
+      expect(ev.state).toBe('EXPIRED');
+      // The list agrees and the locked filter finds it.
+      const ids = (await http().get('/admin/v1/installations?licenceState=locked').set(H).expect(200)).body.items.map((i: { id: string }) => i.id);
+      expect(ids).toContain(a.installationId);
+    });
+
+    it('an installation without a licence has no state', async () => {
+      const bare = await activatedInstallation(db, keys, { withLicense: false });
+      const body = await detail(bare.installationId);
+      expect(body).toMatchObject({ licenceState: null, licenceCause: null, latestRevision: null });
+    });
+
+    it('boundaries on a fixed clock: valid_until and grace_until themselves are still inside, one ms later is not', async () => {
+      const a = await make(CASES[3]);
+      const reads = app.get(InstallationsReadService);
+      const [row] = await db.select().from(schema.license).where(eq(schema.license.installationId, a.installationId));
+      const v = row.validUntil.getTime();
+      const g = Date.parse((row.payload as { grace_until: string }).grace_until);
+      const at = async (ms: number) => (await reads.get(a.installationId, new Date(ms))).licenceState;
+      expect([await at(v), await at(v + 1), await at(g), await at(g + 1)]).toEqual(['valid', 'grace', 'grace', 'locked']);
+    });
+
+    it('filters by licenceState (list), and rejects an unknown value', async () => {
+      const made = new Map<string, string>();
+      for (const c of CASES) made.set(c.name, (await make(c)).installationId);
+      const bare = await activatedInstallation(db, keys, { withLicense: false });
+      const ids = async (q: string) => (await http().get(`/admin/v1/installations?licenceState=${q}`).set(H).expect(200)).body.items.map((i: { id: string }) => i.id).sort();
+      const of = (...names: string[]) => names.map((n) => made.get(n)!).sort();
+      expect(await ids('valid')).toEqual(of('valid'));
+      expect(await ids('grace')).toEqual(of('grace'));
+      expect(await ids('expired')).toEqual(of('expired (safe_mode, past grace)'));
+      expect(await ids('locked')).toEqual(of('locked (hard_lock, past grace)', 'locked (suspended)', 'locked (cancelled)', 'locked (installation revoked)'));
+      expect(await ids('none')).toEqual([bare.installationId]);
+      const bad = await http().get('/admin/v1/installations?licenceState=zakljucana').set(H).expect(400);
+      expect(bad.body.code).toBe('validation_error');
+      // The list rows carry the same verdict as the detail.
+      const all = (await http().get('/admin/v1/installations').set(H).expect(200)).body.items as { id: string; licenceState: string | null }[];
+      expect(all.find((i) => i.id === made.get('grace'))?.licenceState).toBe('grace');
+    });
+
+    it('licenceState combines with the other filters and with the cursor without skipping rows', async () => {
+      const lockedIds: string[] = [];
+      for (let n = 0; n < 3; n++) lockedIds.push((await make(CASES[4])).installationId);
+      await make(CASES[0]);
+      const first = await http().get('/admin/v1/installations?licenceState=locked&status=active&limit=2').set(H).expect(200);
+      const second = await http().get(`/admin/v1/installations?licenceState=locked&status=active&limit=2&cursor=${first.body.nextCursor}`).set(H).expect(200);
+      expect([...first.body.items, ...second.body.items].map((i: { id: string }) => i.id)).toEqual([...lockedIds].reverse());
+      expect(second.body.nextCursor).toBeNull();
+    });
   });
 
   it('does not clash with POST /:id/revoke (same prefix, different verb)', async () => {
