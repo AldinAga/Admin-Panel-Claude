@@ -109,6 +109,19 @@ Pretplata koja nije više probna ili aktivna, ili joj je period istekao, daje 40
 Više od 10 pokušaja u minuti sa iste adrese daje 429 `rate_limited`.
 Ako ništa od toga nije uzrok, a lokal ne vidi Centralni admin, proverite mrežu. Na lokalnoj mreži Pi-hole može blokirati domen; tada javite vlasniku mreže tačnu domenu za dozvolu.
 
+### Gde se vidi stanje licence
+
+Stanje licence se vidi na dva mesta. U glavnom meniju kliknite „Instalacije“ (isto dugme je na kontrolnoj tabli, u gornjem redu). Lista pokazuje sve instalacije, a može se filtrirati po statusu, proizvodu i stanju licence; klijent se bira linkom sa stranice klijenta, a „Prikaži sve klijente“ skida taj filter. Klik na naziv instalacije otvara njenu stranicu.
+
+Na stranici instalacije kartica „Stanje licence“ pokazuje značku sa stanjem, jednu rečenicu o uzroku i datume: poslednja izdata revizija, kada je izdata, „Licenca važi do“ i „Odlaganje traje do“. Stanje računa server iz poslednje izdate licence i pretplate, istim pravilom kao program na lokalu. Značenje:
+
+- Važi: rok licence nije prošao, program radi normalno.
+- Odlaganje: rok je prošao, ali odlaganje još traje; program i dalje radi. Produžite pretplatu pre kraja odlaganja.
+- Istekla: odlaganje je prošlo na proizvodu sa sigurnim režimom; program dozvoljava samo bezbedne radnje (pregled, izvoz).
+- Zaključana: program odbija poslovne akcije. Uzrok je jedan od četiri: pretplata je suspendovana, pretplata je otkazana, instalacija je opozvana, ili je odlaganje prošlo na proizvodu sa zaključavanjem. Suspenzija se skida vraćanjem pretplate, istek produženjem; otkazivanje i opoziv su konačni.
+
+Kartica pokazuje „poslednju izdatu reviziju“, ne onu koju gateway drži: server to ne zna (nalaz 9).
+
 ## 4. Produženje
 
 ### Šta se dešava samo
@@ -212,9 +225,9 @@ Ovo su rupe između postupka iz ovog vodiča i onoga što ekran danas nudi. Nije
 
 3. „Produži“ na suspendovanoj pretplati kojoj period još traje dodaje ceo period od postojećeg kraja (`SubscriptionForm.tsx:257-265`, linija 260 uzima postojeći kraj kad je u budućnosti). Za samo vraćanje treba izabrati status „Aktivna“ (`SubscriptionForm.tsx:251` i `:303-321`), što ekran ne objašnjava.
 
-4. Ekran ne kaže u kom je stanju licenca koju gateway drži. Tabela „Licence“ (`installations/[id]/page.tsx:136-173`) pokazuje reviziju, „Važi do“, „Status pretplate“ i module. Nema datuma kraja odlaganja (šema `apps/admin-web/lib/schemas.ts:259-269` ga ne nosi), nema ocene „važi / odlaganje / istekla / zaključana“ i nema podatka koju reviziju je gateway preuzeo. Okvir „Licenca ne važi“ se pojavljuje samo kad je problem u pretplati (`installations/[id]/page.tsx:41` i `:100-117`), ne kad je istekao samo zakup (owner-daily-flow.md, otvorena stavka 1). Ruta koja daje podatke: `GET /admin/v1/installations/:id` (`apps/admin-api/src/installations/installations-read.controller.ts:19-20`).
+4. ~~Ekran ne kaže u kom je stanju licenca.~~ Rešeno: stranica instalacije ima karticu „Stanje licence“ (vidi „Gde se vidi stanje licence“ iznad). Ostaje samo to što server ne zna koju reviziju gateway drži, vidi nalaz 9.
 
-5. Nema liste svih instalacija. Ne postoji `apps/admin-web/app/(dashboard)/installations/page.tsx`; instalacije se nalaze kroz klijenta, pretplatu, ekran Flota (`apps/admin-web/app/(dashboard)/fleet/page.tsx`) i kontrolnu tablu. Ruta liste postoji: `GET /admin/v1/installations` (`installations-read.controller.ts:13-14`).
+5. ~~Nema liste svih instalacija.~~ Rešeno: meni „Instalacije“ otvara listu sa filterima (vidi „Gde se vidi stanje licence“ iznad).
 
 6. Opoziv se ne može poništiti. Ekran nudi samo „Opozovi“ (`installations/[id]/page.tsx:88-92`) i prozor to otvoreno kaže (`apps/admin-web/components/RevokeDialog.tsx:16-21`). U API-ju nema rute za vraćanje: kontroler ima samo `POST /admin/v1/installations/:id/revoke` (`installations.controller.ts:27-33`). Isto kaže matrica stanja (license-state-matrix.md, red „installation revoked“).
 
