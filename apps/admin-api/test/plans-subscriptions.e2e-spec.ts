@@ -3,7 +3,7 @@ import { eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { Db } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
-import { createTestApp, loginToken, seedOperator } from './app-harness';
+import { createTestApp, loginToken, nonLoginAudit, seedOperator } from './app-harness';
 import { resetDb } from './db-harness';
 
 describe('plans and subscriptions (e2e)', () => {
@@ -26,7 +26,7 @@ describe('plans and subscriptions (e2e)', () => {
     return loginToken(app, op);
   }
   const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
-  const audits = () => db.select().from(schema.auditEvent).orderBy(schema.auditEvent.seq);
+  const audits = () => nonLoginAudit(db);
   const outbox = () => db.select().from(schema.outboxEvent).orderBy(schema.outboxEvent.seq);
   const changes = () => db.select().from(schema.subscriptionChange).orderBy(schema.subscriptionChange.seq);
   const counts = async () => ({

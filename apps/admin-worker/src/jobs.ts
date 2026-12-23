@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import { safeErrorText } from '../../admin-api/src/common/errors';
 import { WORKER_JOBS_LOCK } from '../../admin-api/src/common/worker-locks';
 import { Db, Tx, withTransaction } from '../../admin-api/src/db/database.module';
-import { runExpiryAlerts, runStaleLicenseAlerts, runStuckOutboxAlerts } from '../../admin-api/src/alerts/alerts-run';
+import { runExpiryAlerts, runLoginFailureAlerts, runStaleLicenseAlerts, runStuckOutboxAlerts } from '../../admin-api/src/alerts/alerts-run';
 import { heartbeatPingIntervalMs, runExternalHeartbeatPing } from '../../admin-api/src/alerts/external-heartbeat';
 import { sweepCrashReportRetention } from './jobs/crash-report-retention';
 import { sweepHeartbeatRetention } from './jobs/heartbeat-retention';
@@ -38,6 +38,7 @@ export const JOBS: Job[] = [
   { name: 'stale-license-alerts', everyMs: 60_000, run: async () => ({ changed: 0, afterCommit: runStaleLicenseAlerts }) },
   { name: 'stuck-outbox-alerts', everyMs: 60_000, run: async () => ({ changed: 0, afterCommit: runStuckOutboxAlerts }) },
   { name: 'expiry-alerts', everyMs: 3_600_000, run: async () => ({ changed: 0, afterCommit: runExpiryAlerts }) },
+  { name: 'login-failure-alerts', everyMs: 60_000, run: async () => ({ changed: 0, afterCommit: runLoginFailureAlerts }) },
   { name: 'heartbeat-retention', everyMs: 3_600_000, run: sweepHeartbeatRetention },
   { name: 'crash-report-retention', everyMs: 3_600_000, run: sweepCrashReportRetention },
   { name: 'invoice-generation', everyMs: 3_600_000, run: sweepInvoiceGeneration },

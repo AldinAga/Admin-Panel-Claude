@@ -135,7 +135,7 @@ Stara i nova adresa moraju da rade istovremeno. Razlog: klijenti u polju ne prel
 4. Cloudflare: dodati public hostname novog imena u tunel `admin-prod` (isti servisi i pravila). Proveriti DNS zapis.
 5. Cloudflare Access: ne postoji, preskočiti.
 6. Probe sa spoljne mreže: `GET /v1/keys` (200 ili 503 `no_key_set`), `/admin/v1/dashboard` (404 sa Next-a), `/` (stranica admin-weba, ne Access). Proveriti `Host` i CSRF: prijava operatera i jedna izmena u UI-ju moraju da prođu.
-7. Proveriti u audit zapisu prve izmene posle prijave (na primer `operator.update` ili `key.rotate`) da je `ip` javna adresa vlasnika, ne `172.30.98.x`. Prijava se ne upisuje u audit (`docs/go-live.md`, korak 2).
+7. Proveriti u audit zapisu prve izmene posle prijave (na primer `operator.update` ili `key.rotate`) da je `ip` javna adresa vlasnika, ne `172.30.98.x`. Isto pokazuje i red `operator.login` same prijave.
 8. Redom prebaciti klijente (hub, POS gateway, POS cloud-api, hotelski API, POS admin-web). Posle svakog: restart, status licence `active`, jedan uspešan `heartbeat` ili `licenses/check`.
 9. Proveriti da klijentima ostaje isti pin ključeva (skup iz `GET /v1/keys`, goli oblik `{issued_at, keys}`), bez ponovnog pinovanja.
 10. Ispraviti dokumente iz tačke 1.2 (redovi 15 do 23) i primere `curl`.

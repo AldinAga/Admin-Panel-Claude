@@ -4,7 +4,7 @@ import { DB, Db, DatabaseModule } from '../db/database.module';
 import { alertChannelFromEnv, createAlertChannel, parseAlertConfig } from './alert-config';
 import { PgAlertStore } from './alert-store';
 import type { AlertChannel } from './telegram';
-import { findExpiringSubscriptions, findStaleInstallations, findStuckOutboxEvents, readWorkerAge, sweepExpiringSubscriptionAlerts, sweepStaleLicenseAlerts, sweepStuckOutboxAlerts, sweepWorkerHeartbeatAlert, warnIfDisabled } from './alerts';
+import { findExpiringSubscriptions, findLoginFailures, findStaleInstallations, findStuckOutboxEvents, readWorkerAge, sweepExpiringSubscriptionAlerts, sweepLoginFailureAlerts, sweepStaleLicenseAlerts, sweepStuckOutboxAlerts, sweepWorkerHeartbeatAlert, warnIfDisabled } from './alerts';
 
 const logger = new Logger('Alerts');
 const retryOpts = (cfg: { retryMaxMinutes: number }) => ({ retryMaxMs: cfg.retryMaxMinutes * 60_000 });
@@ -39,6 +39,16 @@ export async function runExpiryAlerts(db: Db, env: NodeJS.ProcessEnv, channel?: 
   const rows = await findExpiringSubscriptions(db, cfg.expiryDays);
   const r = await sweepExpiringSubscriptionAlerts(rows, channel, new PgAlertStore(db), Date.now(), retryOpts(cfg));
   if (r.sent + r.failed > 0) logger.log(`Expiry alerts: ${r.sent} sent, ${r.failed} failed, ${r.gaveUp} given up`);
+}
+
+export async function runLoginFailureAlerts(db: Db, env: NodeJS.ProcessEnv, channel?: AlertChannel): Promise<void> {
+  const cfg = parseAlertConfig(env);
+  channel ??= createAlertChannel(cfg);
+  warnIfDisabled(channel);
+  if (!channel.enabled) return;
+  const found = await findLoginFailures(db, cfg.loginFailuresWindowMinutes);
+  const r = await sweepLoginFailureAlerts(found, channel, new PgAlertStore(db), cfg, Date.now(), retryOpts(cfg));
+  if (r.sent + r.failed > 0) logger.log(`Login failure alerts: ${r.sent} sent, ${r.failed} failed, ${r.gaveUp} given up`);
 }
 
 export async function runWorkerHeartbeatAlert(db: Db, env: NodeJS.ProcessEnv): Promise<void> {

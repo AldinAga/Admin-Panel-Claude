@@ -1,7 +1,7 @@
 import { INestApplication, ModuleMetadata } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
-import { eq } from 'drizzle-orm';
+import { eq, notLike } from 'drizzle-orm';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
@@ -108,6 +108,11 @@ export async function totpFor(secret: string): Promise<string> {
   await harnessDb!.update(schema.operator).set({ totpLastStep: null }).where(eq(schema.operator.totpSecret, secret));
   return generateTotp(secret, new Date());
 }
+
+// Every login writes an operator.login row (and a refused one operator.login_failed), so a spec that counts the
+// audit rows of the changes it makes reads the trail through this instead of the whole table.
+export const nonLoginAudit = (db: Db) =>
+  db.select().from(schema.auditEvent).where(notLike(schema.auditEvent.action, 'operator.login%')).orderBy(schema.auditEvent.seq);
 
 export async function loginToken(
   app: INestApplication,

@@ -67,7 +67,7 @@ describe('final-review fixes (e2e)', () => {
     currentPeriodEnd: new Date(Date.now() + 30 * DAY).toISOString(),
   });
   // The key rotation in beforeEach is audited too; everything else is what a test caused.
-  const audits = async () => (await db.select().from(schema.auditEvent)).filter((a) => a.action !== 'key.rotate');
+  const audits = async () => (await db.select().from(schema.auditEvent)).filter((a) => a.action !== 'key.rotate' && !a.action.startsWith('operator.login'));
   const archiveProduct = (id: string) => db.update(schema.product).set({ status: 'archived' }).where(eq(schema.product.id, id));
   const archiveClient = (id: string) => db.update(schema.client).set({ status: 'archived' }).where(eq(schema.client.id, id));
 

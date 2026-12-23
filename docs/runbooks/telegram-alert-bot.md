@@ -79,7 +79,7 @@ Cooldown od jednog minuta broji `Date.now()` u jednom procesu API-ja, pa važi p
 
 ## 5. Šta treba da vidiš u Telegramu
 
-U čet stiže jedna poruka: `Probni alarm Centralni admin 2026-12-22T10:15:00.000Z` (vreme je UTC). Ako je stigla, isporuka radi. Ostali alarmi (worker, zaglavljen outbox, utihnula instalacija) šalju se istim putem. Korak 8 u go-live listi i dalje traži pravi test sa zaustavljenim workerom.
+U čet stiže jedna poruka: `Probni alarm Centralni admin 2026-12-22T10:15:00.000Z` (vreme je UTC). Ako je stigla, isporuka radi. Ostali alarmi (worker, zaglavljen outbox, utihnula instalacija, učestale odbijene prijave operatera) šalju se istim putem. Alarm za prijave se podešava sa `ALERT_LOGIN_FAILURES_THRESHOLD` (podrazumevano 10) i `ALERT_LOGIN_FAILURES_WINDOW_MINUTES` (podrazumevano 15); poruka nosi samo broj pokušaja i broj različitih adresa, nikad email ni adresu. Korak 8 u go-live listi i dalje traži pravi test sa zaustavljenim workerom.
 
 ## 6. Ako poruka ne stigne
 

@@ -16,6 +16,18 @@ export interface AlertConfig {
   expiryDays: number;
   // An alert that failed MAX_ATTEMPTS times is retried at most this often, in minutes (1 to 1440).
   retryMaxMinutes: number;
+  // This many refused operator logins inside the window raise one alert (integer, 1 to 1000).
+  loginFailuresThreshold: number;
+  // The window those refused logins are counted in, in minutes (1 to 1440).
+  loginFailuresWindowMinutes: number;
+}
+
+function threshold(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+  const raw = env[name];
+  if (raw === undefined) return fallback;
+  const v = Number(raw.trim());
+  if (!/^\d+$/.test(raw.trim()) || v < 1 || v > 1000) throw new Error(`Environment variable ${name} must be an integer between 1 and 1000`);
+  return v;
 }
 
 function minutes(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
@@ -75,6 +87,8 @@ export function parseAlertConfig(env: NodeJS.ProcessEnv): Readonly<AlertConfig> 
     stuckOutboxAfterAttempts: attempts(env, 'STUCK_OUTBOX_AFTER_ATTEMPTS', STUCK_AFTER_ATTEMPTS),
     expiryDays: days(env, 'ALERT_EXPIRY_DAYS', 7),
     retryMaxMinutes: minutes(env, 'ALERT_RETRY_MAX_MINUTES', 60),
+    loginFailuresThreshold: threshold(env, 'ALERT_LOGIN_FAILURES_THRESHOLD', 10),
+    loginFailuresWindowMinutes: minutes(env, 'ALERT_LOGIN_FAILURES_WINDOW_MINUTES', 15),
   });
 }
 

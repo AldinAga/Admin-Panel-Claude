@@ -6,7 +6,7 @@ import * as schema from '../src/db/schema';
 import { OperatorAuthGuard } from '../src/operators/operator-auth.guard';
 import { OperatorsModule } from '../src/operators/operators.module';
 import { PermissionKey, RequirePermission } from '../src/operators/permissions';
-import { createTestApp, loginToken, seedOperator, totpFor } from './app-harness';
+import { createTestApp, loginToken, nonLoginAudit, seedOperator, totpFor } from './app-harness';
 import { resetDb } from './db-harness';
 import { seedInstallation, seedSubscription } from './license-fixtures';
 
@@ -114,7 +114,7 @@ describe('permissions (e2e)', () => {
       const token = await loginToken(app, op);
       const res = await http().post(path).set('Authorization', `Bearer ${token}`).send(body);
       const rows = await db.select().from(table);
-      const audits = await db.select().from(schema.auditEvent);
+      const audits = await nonLoginAudit(db);
       if (TABLE[role].includes(perm)) {
         expect(res.status).toBe(201);
         expect(rows).toHaveLength(1);
@@ -174,7 +174,7 @@ describe('permissions (e2e)', () => {
         .set('X-TOTP', await totpFor(op.totpSecret))
         .send({ role: 'product_publisher', name: 'ci' });
       const rows = await db.select().from(schema.serviceToken);
-      const audits = await db.select().from(schema.auditEvent);
+      const audits = await nonLoginAudit(db);
       if (TABLE[role].includes('service_token.manage')) {
         expect(res.status).toBe(201);
         expect(rows).toHaveLength(1);
@@ -206,7 +206,7 @@ describe('permissions (e2e)', () => {
       } else {
         expect(res.status).toBe(403);
         expect(after.revokedAt).toBeNull();
-        expect(await db.select().from(schema.auditEvent)).toHaveLength(0);
+        expect(await nonLoginAudit(db)).toHaveLength(0);
       }
     });
   });
@@ -223,7 +223,7 @@ describe('permissions (e2e)', () => {
         .set('X-TOTP', await totpFor(op.totpSecret))
         .send({ reason: 'Test' });
       const [after] = await db.select().from(schema.installation);
-      const audits = await db.select().from(schema.auditEvent);
+      const audits = await nonLoginAudit(db);
       const outbox = await db.select().from(schema.outboxEvent);
       if (TABLE[role].includes('installation.revoke')) {
         expect(res.status).toBe(200);

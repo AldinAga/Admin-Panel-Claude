@@ -2,7 +2,7 @@ import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { Db } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
-import { createTestApp, loginToken, seedOperator } from './app-harness';
+import { createTestApp, loginToken, nonLoginAudit, seedOperator } from './app-harness';
 import { resetDb } from './db-harness';
 
 describe('clients and products (e2e)', () => {
@@ -25,7 +25,7 @@ describe('clients and products (e2e)', () => {
     return { op, token: await loginToken(app, op) };
   }
   const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
-  const audits = () => db.select().from(schema.auditEvent).orderBy(schema.auditEvent.seq);
+  const audits = () => nonLoginAudit(db);
   const clientBody = { name: 'Kafe Centar', pib: '123456789', contactEmail: 'kafe@example.rs' };
   const productBody = { key: 'hotel', name: 'Hotelski sistem' };
 

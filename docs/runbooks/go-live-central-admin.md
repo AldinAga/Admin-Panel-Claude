@@ -46,7 +46,7 @@ Vlasnik, tek posle koraka 3. Bez Access-a je prijava jedina zaštita, pa lozinka
 
 Gotovo kad: prijava radi (lozinka, šestocifreni kod), a drugi uređaj ili drugi vlasnik-operater postoji, jer put oporavka TOTP-a ne postoji (otvorena odluka 5).
 
-Provera: prijava se ne upisuje u audit (u kodu nema akcije `operator.login`). Adresa klijenta se proverava u koraku 5: audit `key.rotate` mora da pokaže javnu adresu vlasnika, ne `172.30.98.x`. Ako pokazuje adresu kontejnera, stati i popraviti lanac adrese (plan, sekcija 4).
+Provera: prijava se upisuje u audit kao `operator.login` (sa adresom klijenta). Adresa klijenta se proverava i u koraku 5: audit `key.rotate` mora da pokaže javnu adresu vlasnika, ne `172.30.98.x`. Ako pokazuje adresu kontejnera, stati i popraviti lanac adrese (plan, sekcija 4).
 
 ### 5. Prvi potpisni ključ
 

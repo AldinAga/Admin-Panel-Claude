@@ -2,8 +2,9 @@ import { createHash, randomBytes } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, gt, isNull, lt, or, sql } from 'drizzle-orm';
 import { DomainError } from '../common/errors';
-import { DB, Db } from '../db/database.module';
+import { DB, Db, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
+import { LoginAuditService, LoginFailureReason } from './login-audit';
 import { DUMMY_PASSWORD_HASH, verifyPassword } from './password';
 import { verifyTotp } from './totp';
 
@@ -37,9 +38,13 @@ function invalidCredentials(): DomainError {
 
 @Injectable()
 export class SessionsService {
-  constructor(@Inject(DB) private readonly db: Db) {}
+  constructor(
+    @Inject(DB) private readonly db: Db,
+    private readonly loginAudit: LoginAuditService,
+  ) {}
 
-  async login(email: unknown, password: unknown, totp: unknown): Promise<IssuedSession> {
+  // ip is the client address the app already derives (req.ip, trusted-proxy aware); audit only.
+  async login(email: unknown, password: unknown, totp: unknown, ip?: string): Promise<IssuedSession> {
     const emailText = typeof email === 'string' ? email.trim() : '';
     // Bound the input: scrypt cost does not grow with length, but a megabyte
     // password still costs memory to receive and normalise.
@@ -56,21 +61,35 @@ export class SessionsService {
     const passwordOk = await verifyPassword(passwordText, op?.passwordHash ?? DUMMY_PASSWORD_HASH);
     const totpStep = verifyTotp(op?.totpSecret ?? DUMMY_TOTP_SECRET, totpText);
     if (!op || !op.totpSecret || op.status !== 'active' || !passwordOk || totpStep === null) {
+      const reason: LoginFailureReason = !op
+        ? 'unknown_email'
+        : !op.totpSecret || op.status !== 'active'
+          ? 'inactive'
+          : !passwordOk
+            ? 'bad_password'
+            : 'bad_totp';
+      await this.loginAudit.failure(op?.id ?? null, reason, ip);
       throw invalidCredentials();
     }
     // Claimed only after every other factor passed, so a wrong password cannot
     // burn the real owner's current code.
-    if (!(await this.consumeTotpStep(op.id, totpStep))) throw invalidCredentials();
+    if (!(await this.consumeTotpStep(op.id, totpStep))) {
+      await this.loginAudit.failure(op.id, 'totp_replay', ip);
+      throw invalidCredentials();
+    }
 
     const token = randomBytes(32).toString('base64url');
     const now = Date.now();
     const expiresAt = new Date(now + SESSION_TTL_MS);
     const absoluteExpiresAt = new Date(now + SESSION_ABSOLUTE_TTL_MS);
-    await this.db.insert(schema.operatorSession).values({
-      operatorId: op.id,
-      tokenHash: hashToken(token),
-      expiresAt,
-      absoluteExpiresAt,
+    await withTransaction(this.db, async (tx) => {
+      await tx.insert(schema.operatorSession).values({
+        operatorId: op.id,
+        tokenHash: hashToken(token),
+        expiresAt,
+        absoluteExpiresAt,
+      });
+      await this.loginAudit.success(tx, op.id, ip);
     });
     return { token, expiresAt, absoluteExpiresAt };
   }

@@ -11,7 +11,7 @@ import * as schema from '../src/db/schema';
 import { hashCode } from '../src/installations/activation-code';
 import { KEY_ROTATION_LOCK, KeysService } from '../src/keys/keys.service';
 import { activationLapsedExpr } from '../src/subscriptions/period-ended';
-import { createTestApp, loginToken, seedOperator } from './app-harness';
+import { createTestApp, loginToken, nonLoginAudit, seedOperator } from './app-harness';
 import { resetDb, testDatabaseUrl } from './db-harness';
 import { seedSubscription, type Seed } from './license-fixtures';
 
@@ -74,7 +74,7 @@ describe('installations and activation (e2e)', () => {
   const activate = (body: unknown) => http().post('/v1/installations/activate').send(body as object);
   const installations = () => db.select().from(schema.installation);
   const codes = () => db.select().from(schema.activationCode);
-  const audits = () => db.select().from(schema.auditEvent);
+  const audits = () => nonLoginAudit(db);
   const licenses = () => db.select().from(schema.license);
 
   async function pendingInstallation(subscriptionId?: string) {

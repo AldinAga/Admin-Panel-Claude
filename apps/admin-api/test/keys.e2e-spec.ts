@@ -9,7 +9,7 @@ import { Db } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
 import { KeysService } from '../src/keys/keys.service';
 import { activatedInstallation } from './installation-fixtures';
-import { createTestApp, loginToken, seedOperator, totpFor } from './app-harness';
+import { createTestApp, loginToken, nonLoginAudit, seedOperator, totpFor } from './app-harness';
 import { resetDb, testDatabaseUrl } from './db-harness';
 
 describe('signing keys (e2e)', () => {
@@ -50,7 +50,7 @@ describe('signing keys (e2e)', () => {
       .set(bearer(who.token))
       .set('X-TOTP', await totpFor(who.op.totpSecret));
   }
-  const audits = () => db.select().from(schema.auditEvent);
+  const audits = () => nonLoginAudit(db);
   // The wire contract the POS gateway reads (literal on purpose, not derived from the DB row):
   // exact key names at every level, so a rename, a drop or an extra field fails here.
   const sorted = (o: object) => Object.keys(o).sort();
