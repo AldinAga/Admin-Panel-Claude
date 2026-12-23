@@ -14,6 +14,16 @@ export interface AlertConfig {
   stuckOutboxAfterAttempts: number;
   // A trial or active subscription whose period ends within this many days is reported once per period (1 to 60).
   expiryDays: number;
+  // An alert that failed MAX_ATTEMPTS times is retried at most this often, in minutes (1 to 1440).
+  retryMaxMinutes: number;
+}
+
+function minutes(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+  const raw = env[name];
+  if (raw === undefined) return fallback;
+  const v = Number(raw.trim());
+  if (!/^\d+$/.test(raw.trim()) || v < 1 || v > 1440) throw new Error(`Environment variable ${name} must be an integer between 1 and 1440`);
+  return v;
 }
 
 function days(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
@@ -64,6 +74,7 @@ export function parseAlertConfig(env: NodeJS.ProcessEnv): Readonly<AlertConfig> 
     repeatHours: hours(env, 'ALERT_REPEAT_HOURS', 24),
     stuckOutboxAfterAttempts: attempts(env, 'STUCK_OUTBOX_AFTER_ATTEMPTS', STUCK_AFTER_ATTEMPTS),
     expiryDays: days(env, 'ALERT_EXPIRY_DAYS', 7),
+    retryMaxMinutes: minutes(env, 'ALERT_RETRY_MAX_MINUTES', 60),
   });
 }
 

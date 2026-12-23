@@ -221,6 +221,8 @@ Opoziv starog ključa, sa drugim svežim kodom (sačekaj sledeći kod od 30 seku
 
 `GET /v1/keys` pre i posle, ukratko: pre rotacije jedan ključ (`KEY_A`, `active_until: null`). Posle rotacije dva (`KEY_A` sa datumom, `KEY_B` aktivan). Posle opoziva jedan (`KEY_B`). Server ne beleži koji potrošač je primio koji skup (nije nađeno u `apps/admin-api/src`), pa se prijem potvrđuje samo `key_id` u novoj licenci.
 
+Pin korena (`CENTRAL_ADMIN_ROOT_KEYSET`) gateway prihvata i kao goli `{issued_at, keys}` i kao potpisanu omotnicu, ali ono što od centra PRIMA (`/v1/keys` sa `{keySets:[...]}` i `keySet` u odgovoru pri aktivaciji) mora biti potpisana omotnica; goli oblik se odbija.
+
 Prijava operatera i TOTP kod su samo tvoji. Nepotvrđeno: tačan oblik poziva `POST /admin/v1/auth/login` za token (vidi [go-live.md](../go-live.md), korak 3). Opoziv na produkciji radi se samo kad postoji sumnja na curenje.
 
 ## 3. Backup posle prvog ključa i posle svake rotacije (stavka 7)

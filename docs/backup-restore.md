@@ -12,7 +12,7 @@
 Šta je tim već uradio:
 
 - Dve odvojene šifrovane kopije (baza i potpisni ključevi), svaka za svog primaoca; `backup.sh` odbija zajedničkog primaoca i privatni ključ u recipient fajlu. Čuva se 14 dnevnih i 8 nedeljnih, i na NAS-u i na Drive-u.
-- Alarm pri neuspehu (Telegram, kad su token i chat id upisani). Noć u kojoj se backup uopšte ne pokrene ne daje alarm; spoljna provera "mrtvačkog prekidača" je preporuka vlasniku, nije ugrađena. Prvu isporuku alarma proverava vlasnik.
+- Alarm pri neuspehu (Telegram, kad su token i chat id upisani). Noć u kojoj se backup uopšte ne pokrene hvata mrtvački prekidač: `backup.sh` zove `PING_URL` (healthchecks.io ili sličan; `/start`, posle proverenog uploada, `/fail` pri grešci), a servis javlja kad ping izostane. Vlasnik pravi nalog i proveru (period 1 dan, grace 6 sati) i upisuje URL u `backup.env` (`chmod 600`, URL je tajna i nikad se ne ispisuje); tim ništa ne pravi. Bez `PING_URL` backup radi uz upozorenje, a ping koji ne stigne ne obara backup nego se javlja kao `ping failed`. Detalji u README backupa. Prvu isporuku alarma i prvi ping proverava vlasnik.
 - Fake-tools testovi skripti (`infra/production/backup/test.sh`), uz job `backup-scripts` koji vlasnik dodaje (tekst u README backupa).
 - Dokaz u CI-ju (`apps/admin-api/test/backup-restore-proof.e2e-spec.ts`): ključevi se kopiraju kroz tar tok u raspored `keys/<key_id>.pem`, baza se vraća u praznu bazu (SQL-nivo uvek, `pg_dump`/`pg_restore` kad alati rade), pa se proverava da licenca potpisana pre backupa i lanac skupa ključeva važe, da vraćeni ključevi potpisuju novu licencu i novu rotaciju, i da restore bez aktivnog `.pem`, sa praznim folderom, sa tuđim ključem ili bez `key_set` pada. Ne koristi age, Drive ni NAS.
 

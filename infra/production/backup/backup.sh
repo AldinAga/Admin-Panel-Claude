@@ -55,7 +55,9 @@ finish() {
   release_lock
   if [ "$rc" -ne 0 ]; then
     log "BACKUP FAILED (exit $rc)" >&2
-    notify "Admin Central backup FAILED on $(hostname), exit $rc"
+    _pn=
+    ping_url /fail || { log "warning: ping failed" >&2; _pn=", ping failed"; }
+    notify "Admin Central backup FAILED on $(hostname), exit $rc$_pn"
   fi
   exit "$rc"
 }
@@ -64,6 +66,7 @@ trap_signals
 fail() { log "ERROR: $*" >&2; exit 1; }
 
 load_env "${BACKUP_ENV:-/volume1/docker/admin-prod/backup.env}"
+check_ping_url || fail "PING_URL must be an http(s) URL without spaces, quotes, ? or # (the value is not shown)"
 : "${PG_CONTAINER:?set PG_CONTAINER in backup.env}" "${PG_DB:?set PG_DB in backup.env}" "${PG_USER:?set PG_USER in backup.env}"
 : "${AGE_RECIPIENTS_FILE:?set AGE_RECIPIENTS_FILE in backup.env}" "${RCLONE_REMOTE:?set RCLONE_REMOTE in backup.env}"
 : "${KEYS_AGE_RECIPIENTS_FILE:?set KEYS_AGE_RECIPIENTS_FILE in backup.env}" "${KEYS_CONTAINER:?set KEYS_CONTAINER in backup.env}"
@@ -83,6 +86,7 @@ case $KEYS_REMOTE_SUBDIR in '' | .* | daily | weekly | */* | *[!A-Za-z0-9_.-]*) 
 acquire_lock "$BACKUP_DIR" || fail "another backup or restore test is running (lock in $BACKUP_DIR)"
 sweep_stale "$BACKUP_DIR"
 TMP=$(mktemp -d "$BACKUP_DIR/.work.XXXXXX")
+ping_url /start || :   # samo meri trajanje; ako ne stigne, pravi ping na kraju odlucuje
 
 # Primaoci: samo age1... linije (bez komentara, CR i razmaka); sve ostalo, ukljucujuci ssh-... primaoce i privatne
 # kljuceve, se odbija. Skripta sifruje fajlovima koje je sama normalizovala, pa je proveren upravo onaj koji se koristi.
@@ -190,4 +194,9 @@ prune() { # lokalni folder, remote folder, prefiks, ekstenzija (regex)
 }
 prune "$BACKUP_DIR" "$RCLONE_REMOTE" admin-central 'dump\.age'
 prune "$KDIR" "$RCLONE_REMOTE/$KEYS_REMOTE_SUBDIR" admin-central-keys 'tar\.age'
+# Mrtvacki prekidac: ping tek posle proverenog uploada obe kopije. Neuspeo ping ne obara backup, ali se javlja.
+if ! ping_url ""; then
+  log "warning: ping failed" >&2
+  notify "Admin Central backup OK on $(hostname), but ping failed: the dead man switch was not told"
+fi
 log "BACKUP OK $TS"

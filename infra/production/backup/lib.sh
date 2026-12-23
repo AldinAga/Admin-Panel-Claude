@@ -85,6 +85,10 @@ load_env() {
   if [ -n "${TELEGRAM_BOT_TOKEN:-}" ] && ! mode_private "$_m"; then
     log "config $1 holds TELEGRAM_BOT_TOKEN and must not be readable by group or others (chmod 600)" >&2; exit 1
   fi
+  # PING_URL nosi tajni token mrtvackog prekidaca: isto pravilo (chmod 600).
+  if [ -n "${PING_URL:-}" ] && ! mode_private "$_m"; then
+    log "config $1 holds PING_URL and must not be readable by group or others (chmod 600)" >&2; exit 1
+  fi
   # Kao root i rclone konfiguracija (token za Drive; sftp/ssh= u njoj bi pokrenuo komandu kao root) mora da pripada rootu i da je 600.
   # RCLONE_CONFIG iz backup.env, inace podrazumevana putanja rclone-a za HOME procesa.
   if is_root; then
@@ -100,6 +104,22 @@ notify() {
       curl -fsS -m 10 -K - -o /dev/null --data-urlencode "chat_id=$TELEGRAM_CHAT_ID" --data-urlencode "text=$1" 2> /dev/null ||
       log "warning: telegram alarm was not delivered" >&2
   fi
+}
+
+# Mrtvacki prekidac (healthchecks.io: GET na PING_URL, /start i /fail). URL je tajna: ne ide u log, poruku ni argumente
+# (kroz stdin, curl -K -), a stdout i stderr curl-a se odbacuju jer greske curl-a navode URL.
+# check_ping_url: prazan PING_URL je upozorenje (kod 0), nevazeci (nije http(s), razmak, navodnik, ? ili #) vraca 1 i brise vrednost.
+check_ping_url() {
+  if [ -z "${PING_URL:-}" ]; then
+    log "WARNING: PING_URL is not set: dead man switch disabled, a job that never starts is not detected (see README)" >&2
+    return 0
+  fi
+  printf '%s' "$PING_URL" | grep -Eq '^https?://[A-Za-z0-9._~:/%@+-]+$' || { PING_URL=; return 1; }
+}
+# ping_url SUFIKS ("", /start ili /fail). Bez PING_URL-a ne radi nista (kod 0). Kod != 0: ping nije stigao.
+ping_url() {
+  [ -n "${PING_URL:-}" ] || return 0
+  printf 'url = "%s%s"\n' "${PING_URL%/}" "$1" | curl -fsS -m 10 --retry 2 -K - -o /dev/null > /dev/null 2>&1
 }
 
 # Obrisi sve pod $1. Plaintext privatnih kljuceva i dump-a nikad ne stoji na disku (ide kroz cevi), pa u radnom folderu

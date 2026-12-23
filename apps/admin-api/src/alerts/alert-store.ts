@@ -8,7 +8,7 @@ export interface AlertRecord {
   sentAt: number | null;
   attempts: number;
   nextTryAt: number | null;
-  // Stopped after too many failures; nothing more is sent for this key until the problem clears.
+  // Failed MAX_ATTEMPTS times or more; still retried, on a capped backoff. Marks the next delivery as delayed.
   gaveUp: boolean;
   // Another sweep is sending this one right now (until this time).
   claimedUntil: number | null;
@@ -17,7 +17,7 @@ export interface AlertRecord {
 export interface AlertStore {
   list(prefix: string): Promise<AlertRecord[]>;
   // Atomic, and decided on the stored state at the moment of the call, not on what the caller read earlier: true for exactly
-  // one caller while the alert is still due (not given up, not sent within repeatMs, not waiting for a retry, not claimed).
+  // one caller while the alert is still due (not sent within repeatMs, not waiting for a retry, not claimed).
   // A problem claim creates the record if missing. A recovery claim only takes an existing record whose stored sent_at equals
   // the one the caller read ({ sentAt }), so "Oporavljeno" is never announced for a newer episode of the same key.
   claim(key: string, now: number, ttlMs: number, repeatMs: number, recovery: false | { sentAt: number }): Promise<boolean>;
@@ -35,7 +35,8 @@ export class MemoryAlertStore implements AlertStore {
     const old = this.rows.get(key);
     if (recovery && (!old || old.sentAt !== recovery.sentAt)) return false;
     const r = old ?? { key, sentAt: null, attempts: 0, nextTryAt: null, gaveUp: false, claimedUntil: null };
-    if (r.gaveUp || (r.nextTryAt !== null && r.nextTryAt > now)) return false;
+    // gaveUp does not block: the backoff in nextTryAt paces the retries after the give-up.
+    if (r.nextTryAt !== null && r.nextTryAt > now) return false;
     if (!recovery && r.sentAt !== null && r.sentAt + repeatMs > now) return false;
     if (r.claimedUntil !== null && r.claimedUntil >= now) return false;
     this.rows.set(key, { ...r, claimedUntil: now + ttlMs });
@@ -69,8 +70,8 @@ export class PgAlertStore implements AlertStore {
   }
   async claim(key: string, now: number, ttlMs: number, repeatMs: number, recovery: false | { sentAt: number }) {
     // The conditions are in the statement so a sweep that read the state earlier cannot send what another already sent.
-    const due = sql`NOT alert_state.gave_up
-      AND (alert_state.next_try_at_ms IS NULL OR alert_state.next_try_at_ms <= ${now})
+    // gave_up does not block: the backoff in next_try_at_ms paces the retries after the give-up.
+    const due = sql`(alert_state.next_try_at_ms IS NULL OR alert_state.next_try_at_ms <= ${now})
       AND (alert_state.claimed_until_ms IS NULL OR alert_state.claimed_until_ms < ${now})`;
     const res = recovery
       ? await this.db.execute(sql`UPDATE alert_state SET claimed_until_ms = ${now + ttlMs}
