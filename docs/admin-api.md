@@ -263,6 +263,15 @@ are described under "Operator read endpoints" and below each write.
   An optional `expectedPlanId` (uuid) is checked the same way, under the same row lock: when the stored `planId` differs the request is
   `409 period_changed` and nothing is written, so a stale tab cannot add 12 months after the plan was changed to monthly.
   A malformed `expectedPlanId` is `422`. Neither expected field is stored or audited, and neither changes anything alone.
+  The expectations apply to every PATCH that carries them, not only to the extension button: the web form's ordinary "Sačuvaj" sends
+  the end and plan it loaded, so an old tab cannot put an older end or plan back (it gets `409 period_changed`, nothing written).
+  They are required when the PATCH really moves the value: a request that changes `currentPeriodEnd` without `expectedPeriodEnd`, or
+  `planId` without `expectedPlanId`, is `422 precondition_required` and nothing is written. Re-sending the stored value, and any
+  change of modules or limits alone, needs no expectation. Scripts that move an end or a plan must send what they read first.
+  The same holds for the status: an optional `expectedStatus` (one of the status values) is compared with the stored `status` under the same
+  row lock, and a mismatch is `409 status_changed` with nothing written (a stale form cannot silently undo someone else's suspension).
+  A PATCH that changes `status` without `expectedStatus` is `422 precondition_required`; re-sending the stored status needs none.
+  The web form freezes all three expectations (end, plan, status) when it is opened, not when the page is refetched.
   Known limitation: periods are added with end-of-month clamping, in "Produži" as well as "Produži za period", and the clamped day is not
   remembered. A subscription ending 31.01. becomes 28.02. after one monthly extension and 28.03. after the next, not 31.03.; the days are lost.
   Set the date by hand in "Kraj perioda" when the exact day matters.

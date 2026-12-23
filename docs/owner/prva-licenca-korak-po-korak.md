@@ -144,6 +144,8 @@ Ako je pretplata „Aktivna“ i period još traje, iznad forme stoji dugme „P
 
 Ako je kraj perioda u međuvremenu promenjen (drugi administrator ili drugi klik), server odbija zahtev sa 409 `period_changed`. Osvežite stranicu, pogledajte „Sada“ i ponovite. Tako se isti period ne dodaje dvaput.
 
+Isto važi za obično „Sačuvaj“: forma šalje kraj perioda, plan i status koje je učitala, onakve kakvi su bili kad je otvorena. Ako je u međuvremenu neko drugi (drugi tab, uplata, brzo produženje, suspenzija) promenio kraj perioda, plan ili status, server ništa ne upisuje i forma prikazuje „Pretplata je u međuvremenu izmenjena. Učitajte stranicu ponovo.“ sa dugmetom „Učitaj ponovo“. Ono što ste kucali ostaje na ekranu dok ne učitate stranicu, pa ga možete pročitati i ponoviti.
+
 Za drugačiji datum ručno promenite polje „Kraj perioda“ i kliknite „Sačuvaj“. Datum mora biti posle početka, inače piše „Kraj perioda mora biti posle početka perioda.“ Dok je pretplata suspendovana ili kasni a period joj još traje, server ne dozvoljava pomeranje kraja unapred (409 `extend_requires_active`); prvo je vratite (odeljak 5).
 
 Šta ekran pokaže: zelena poruka „Pretplata je sačuvana.“, novi „Period“ i status „Aktivna“. Izmena se upisuje u Audit.

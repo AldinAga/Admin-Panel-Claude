@@ -49,6 +49,13 @@ describe('subscription.changed: which events carry change "status" (e2e)', () =>
   const events = async () => (await db.select().from(schema.outboxEvent).orderBy(schema.outboxEvent.seq)).map((e) => [e.kind, e.payload]);
   const patch = (b: Billable, body: object) =>
     http().patch(`/admin/v1/clients/${b.clientId}/subscriptions/${b.subscriptionId}`).set('Authorization', `Bearer ${owner}`).send(body);
+  // What an operator's form would have loaded: a PATCH that moves the end, the plan or the status must carry it.
+  async function seen(b: Billable): Promise<{ expectedPeriodEnd: string; expectedPlanId: string; expectedStatus: string }> {
+    const { rows } = await db.execute<{ e: string; p: string; s: string }>(
+      sql`SELECT to_char(current_period_end AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS e, plan_id AS p, status AS s FROM subscription WHERE id = ${b.subscriptionId}`,
+    );
+    return { expectedPeriodEnd: rows[0].e, expectedPlanId: rows[0].p, expectedStatus: rows[0].s };
+  }
   async function otherPlan(b: Billable): Promise<string> {
     const { rows } = await db.execute<{ id: string }>(
       sql`INSERT INTO plan (product_id, name, price_minor, currency, period) VALUES (${b.productId}, 'Pro', 2000000, 'RSD', 'month') RETURNING id`,
@@ -76,21 +83,21 @@ describe('subscription.changed: which events carry change "status" (e2e)', () =>
 
   type Row = [string, NonNullable<Parameters<typeof seedBillable>[1]>, (b: Billable) => Promise<unknown>, (b: Billable) => unknown[]];
   const rows: Row[] = [
-    ['suspend (status only)', {}, async (b) => patch(b, { status: 'suspended' }).expect(200), status],
-    ['reactivate (status only)', { status: 'suspended' }, async (b) => patch(b, { status: 'active' }).expect(200), status],
-    ['cancel (status only)', {}, async (b) => patch(b, { status: 'cancelled' }).expect(200), status],
-    ['status + planId in one PATCH', {}, async (b) => patch(b, { status: 'suspended', planId: await otherPlan(b) }).expect(200), plain],
+    ['suspend (status only)', {}, async (b) => patch(b, { status: 'suspended', expectedStatus: (await seen(b)).expectedStatus }).expect(200), status],
+    ['reactivate (status only)', { status: 'suspended' }, async (b) => patch(b, { status: 'active', expectedStatus: (await seen(b)).expectedStatus }).expect(200), status],
+    ['cancel (status only)', {}, async (b) => patch(b, { status: 'cancelled', expectedStatus: (await seen(b)).expectedStatus }).expect(200), status],
+    ['status + planId in one PATCH', {}, async (b) => patch(b, { status: 'suspended', planId: await otherPlan(b), ...(await seen(b)) }).expect(200), plain],
     [
       'status + currentPeriodEnd in one PATCH',
       {},
-      async (b) => patch(b, { status: 'past_due', currentPeriodEnd: new Date(Date.now() + 60 * DAY).toISOString() }).expect(200),
+      async (b) => patch(b, { status: 'past_due', currentPeriodEnd: new Date(Date.now() + 60 * DAY).toISOString(), ...(await seen(b)) }).expect(200),
       plain,
     ],
-    ['planId alone', {}, async (b) => patch(b, { planId: await otherPlan(b) }).expect(200), plain],
+    ['planId alone', {}, async (b) => patch(b, { planId: await otherPlan(b), ...(await seen(b)) }).expect(200), plain],
     [
       'currentPeriodEnd alone',
       {},
-      async (b) => patch(b, { currentPeriodEnd: new Date(Date.now() + 60 * DAY).toISOString() }).expect(200),
+      async (b) => patch(b, { currentPeriodEnd: new Date(Date.now() + 60 * DAY).toISOString(), ...(await seen(b)) }).expect(200),
       plain,
     ],
     ['product lease/grace edit', {}, async (b) => http().patch(`/admin/v1/products/${b.productId}`).set('Authorization', `Bearer ${owner}`).send({ graceDays: 10 }).expect(200), plain],

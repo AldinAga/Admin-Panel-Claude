@@ -17,6 +17,8 @@ export interface SubscriptionInput {
   expectedPeriodEnd?: string;
   /** PATCH only: the plan the operator saw; checked together with expectedPeriodEnd (409 period_changed). */
   expectedPlanId?: string;
+  /** PATCH only: the status the operator saw; required when the PATCH changes status (409 status_changed when it has moved). */
+  expectedStatus?: string;
 }
 
 export function useSubscription(id: string) {

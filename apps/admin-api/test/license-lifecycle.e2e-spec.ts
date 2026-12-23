@@ -98,7 +98,8 @@ describe('licence life: client to revoked installation (e2e)', () => {
         })
         .expect(201)
     ).body;
-    const patchStatus = (status: string) => http().patch(`/admin/v1/clients/${client.id}/subscriptions/${sub.id}`).set(bearer).send({ status });
+    const patchStatus = (status: string, seen: string) =>
+      http().patch(`/admin/v1/clients/${client.id}/subscriptions/${sub.id}`).set(bearer).send({ status, expectedStatus: seen });
     const seed = { clientId: client.id as string, productId: product.id, productKey: 'kasa', planId: plan.id as string, subscriptionId: sub.id as string };
 
     // --- 2. installation requested, then activated with the installation's own key ---
@@ -203,7 +204,7 @@ describe('licence life: client to revoked installation (e2e)', () => {
     expect((await getLicense(sibling).expect(200)).body.payload.revision).toBe(2); // no second re-sign inside the hour
 
     // --- 7. suspend: heartbeat sees the new revision, the licence is signed 'suspended' with no modules ---
-    await patchStatus('suspended').expect(200);
+    await patchStatus('suspended', 'active').expect(200);
     expect((await heartbeat(inst, { version: '1.2.4' }).expect(200)).body.latestRevision).toBe(2);
     const suspended = await getLicense(inst, { 'If-None-Match': '"1"' }).expect(200); // old tag: a new licence, not a 304
     expect(suspended.headers.etag).toBe('"2"');
@@ -213,7 +214,7 @@ describe('licence life: client to revoked installation (e2e)', () => {
 
     // --- 8. reactivate: a new revision, active again, fresh issued_at, modules and limits back ---
     const beforeReactivate = Date.now();
-    await patchStatus('active').expect(200);
+    await patchStatus('active', 'suspended').expect(200);
     const reactivated = await getLicense(inst).expect(200);
     expect(reactivated.body.payload).toMatchObject({ ...identity, revision: 3, subscription_status: 'active', limits: { sms: 100 } });
     expect(sorted(reactivated.body.payload.modules)).toEqual(active.modules);
@@ -222,12 +223,12 @@ describe('licence life: client to revoked installation (e2e)', () => {
     remember(reactivated.body.payload);
 
     // --- 9. cancel: signed 'cancelled', terminal (PATCH back to active is 409) ---
-    await patchStatus('cancelled').expect(200);
+    await patchStatus('cancelled', 'active').expect(200);
     const cancelled = await getLicense(inst).expect(200);
     expect(cancelled.body.payload).toMatchObject({ ...identity, revision: 4, subscription_status: 'cancelled', modules: [], limits: {} });
     await rate(cancelled.body, inst.installationId, 'EXPIRED');
     remember(cancelled.body.payload);
-    const refused = await patchStatus('active').expect(409);
+    const refused = await patchStatus('active', 'cancelled').expect(409);
     expect(refused.body.code).toBe('subscription_cancelled');
     expect((await getLicense(inst).expect(200)).body.payload).toMatchObject({ revision: 4, subscription_status: 'cancelled' });
 
