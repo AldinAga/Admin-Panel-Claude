@@ -62,8 +62,8 @@ describe('licence cause per consumer, through the operator endpoints (e2e)', () 
     return { op, token: await loginToken(app, op) };
   }
   const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
-  const patchStatus = (who: { token: string }, clientId: string, subscriptionId: string, status: string) =>
-    http().patch(`/admin/v1/clients/${clientId}/subscriptions/${subscriptionId}`).set(bearer(who.token)).send({ status, reason: 'test' });
+  const patchStatus = (who: { token: string }, clientId: string, subscriptionId: string, status: string, seen: string) =>
+    http().patch(`/admin/v1/clients/${clientId}/subscriptions/${subscriptionId}`).set(bearer(who.token)).send({ status, reason: 'test', expectedStatus: seen });
   async function revoke(who: Awaited<ReturnType<typeof operator>>, installationId: string) {
     return http()
       .post(`/admin/v1/installations/${installationId}/revoke`)
@@ -106,7 +106,7 @@ describe('licence cause per consumer, through the operator endpoints (e2e)', () 
     expect(Date.now() - Date.parse(rev1.payload.issued_at)).toBeLessThan(LICENSE_FRESHNESS_MS);
 
     // --- suspend ---
-    await patchStatus(who, sd.clientId, sd.subscriptionId, 'suspended').expect(200);
+    await patchStatus(who, sd.clientId, sd.subscriptionId, 'suspended', 'active').expect(200);
     // Consumer 3: the feed says "something changed" (kind updated) and nothing about the cause.
     const afterSuspend = await feed(hosted, sd.productKey);
     expect(afterSuspend.map((c) => c.kind)).toEqual(['updated']);
@@ -124,7 +124,7 @@ describe('licence cause per consumer, through the operator endpoints (e2e)', () 
 
     // --- reactivate ---
     const beforeReactivate = Date.now();
-    await patchStatus(who, sd.clientId, sd.subscriptionId, 'active').expect(200);
+    await patchStatus(who, sd.clientId, sd.subscriptionId, 'active', 'suspended').expect(200);
     expect((await feed(hosted, sd.productKey)).map((c) => c.kind)).toEqual(['updated', 'updated']);
     const hostedActive = await check(hosted, both).expect(200);
     expect(hostedActive.body.status).toBe('active');
@@ -148,7 +148,7 @@ describe('licence cause per consumer, through the operator endpoints (e2e)', () 
     const who = await operator('sales');
     const hosted = await hostedToken(sd.productId);
 
-    await patchStatus(who, sd.clientId, sd.subscriptionId, 'cancelled').expect(200);
+    await patchStatus(who, sd.clientId, sd.subscriptionId, 'cancelled', 'active').expect(200);
     expect((await feed(hosted, sd.productKey)).map((c) => c.kind)).toEqual(['cancelled']);
     // The hosted answer for cancelled is "none", the same as a client that never subscribed (F6): only the
     // installation licence names the cause.
@@ -162,7 +162,7 @@ describe('licence cause per consumer, through the operator endpoints (e2e)', () 
     expect((await rate(cancelled, inst.installationId)).state).toBe('EXPIRED');
 
     // Terminal: no reactivation of the same subscription, the installation licence does not move.
-    expect((await patchStatus(who, sd.clientId, sd.subscriptionId, 'active').expect(409)).body.code).toBe('subscription_cancelled');
+    expect((await patchStatus(who, sd.clientId, sd.subscriptionId, 'active', 'cancelled').expect(409)).body.code).toBe('subscription_cancelled');
     expect((await getLicense(inst).expect(200)).body.payload).toMatchObject({ revision: 2, subscription_status: 'cancelled' });
 
     // "Cancelled -> new subscription": the client subscribes again (a second row; the unique index only
@@ -220,8 +220,8 @@ describe('licence cause per consumer, through the operator endpoints (e2e)', () 
 
     // No way back through the subscription: suspend and reactivate it, the installation stays refused and
     // nothing is issued for it. (A second revoke is 409 already_revoked; there is no un-revoke endpoint.)
-    await patchStatus(sales, sd.clientId, sd.subscriptionId, 'suspended').expect(200);
-    await patchStatus(sales, sd.clientId, sd.subscriptionId, 'active').expect(200);
+    await patchStatus(sales, sd.clientId, sd.subscriptionId, 'suspended', 'active').expect(200);
+    await patchStatus(sales, sd.clientId, sd.subscriptionId, 'active', 'suspended').expect(200);
     expect((await getLicense(inst).expect(403)).body.code).toBe('installation_revoked');
     expect(await revisionsOf(inst.installationId)).toEqual([1]);
     const again = await revoke(owner, inst.installationId);

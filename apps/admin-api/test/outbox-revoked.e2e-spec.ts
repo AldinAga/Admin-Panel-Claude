@@ -68,8 +68,11 @@ describe('outbox: installation.revoked and a later subscription change (e2e)', (
     const owner = await operator('owner');
     const sales = await operator('sales');
     const worker = () => processOutboxBatch(db, issueForOutbox(keys));
-    const patchStatus = (status: string) =>
-      http().patch(`/admin/v1/clients/${sd.clientId}/subscriptions/${sd.subscriptionId}`).set('Authorization', `Bearer ${sales.token}`).send({ status, reason: 'test' });
+    const patchStatus = (status: string, seen: string) =>
+      http()
+        .patch(`/admin/v1/clients/${sd.clientId}/subscriptions/${sd.subscriptionId}`)
+        .set('Authorization', `Bearer ${sales.token}`)
+        .send({ status, reason: 'test', expectedStatus: seen });
 
     // 1. The endpoint writes exactly one installation.revoked event, still pending.
     await http()
@@ -90,13 +93,13 @@ describe('outbox: installation.revoked and a later subscription change (e2e)', (
     expect(await revisionsOf(liveInst.installationId)).toEqual([1]);
 
     // 3. Suspend: the event is processed, the live sibling gets revision 2, the revoked one gets nothing.
-    await patchStatus('suspended').expect(200);
+    await patchStatus('suspended', 'active').expect(200);
     expect(await worker()).toEqual({ processed: 1, failed: 0 });
     expect(await revisionsOf(liveInst.installationId)).toEqual([1, 2]);
     expect(await revisionsOf(revokedInst.installationId)).toEqual([1]);
 
     // 4. Reactivate: same again.
-    await patchStatus('active').expect(200);
+    await patchStatus('active', 'suspended').expect(200);
     expect(await worker()).toEqual({ processed: 1, failed: 0 });
     expect(await revisionsOf(liveInst.installationId)).toEqual([1, 2, 3]);
     expect(await revisionsOf(revokedInst.installationId)).toEqual([1]);

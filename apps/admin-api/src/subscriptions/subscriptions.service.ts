@@ -436,9 +436,10 @@ export class SubscriptionsService {
 
   async patch(clientId: string, id: string, body: unknown, actor: Actor): Promise<SubscriptionView> {
     const b = asRecord(body);
-    rejectUnknownFields(b, [...FIELDS, 'reason', 'expectedPeriodEnd', 'expectedPlanId']);
+    rejectUnknownFields(b, [...FIELDS, 'reason', 'expectedPeriodEnd', 'expectedPlanId', 'expectedStatus']);
     // Audit only: never part of the stored row, the outbox payload or the signed licence (it can hold personal data).
     const reason = reasonOf(b.reason);
+    const expectedStatus = b.expectedStatus === undefined ? undefined : statusOf(b.expectedStatus);
     // Optimistic concurrency for a period extension: the end and the plan the operator saw. Not stored fields.
     const expectedEnd = b.expectedPeriodEnd === undefined ? undefined : timestampOf('expectedPeriodEnd', b.expectedPeriodEnd);
     if (b.expectedPlanId !== undefined && (typeof b.expectedPlanId !== 'string' || !UUID.test(b.expectedPlanId))) {
@@ -472,11 +473,24 @@ export class SubscriptionsService {
         ) {
           throw new DomainError('period_changed', 'Kraj perioda je u međuvremenu izmenjen. Osvežite stranicu i pokušajte ponovo.', 409);
         }
+        if (expectedStatus !== undefined && expectedStatus !== current.status) {
+          throw new DomainError('status_changed', 'Status pretplate je u međuvremenu izmenjen. Osvežite stranicu i pokušajte ponovo.', 409);
+        }
         const decision = await evaluateSubscriptionChange(tx, { kind: 'patch', current, changes }, { lock: true });
         if (!decision.ok) return throwRefusal(decision);
         if (decision.kind !== 'patch') throw new Error('unreachable');
         if (decision.noop) return view(current);
         const after = decision.after;
+        // A stale writer must not put an old end or plan back: a PATCH that really moves one of them has to say what it saw.
+        if (after.currentPeriodEnd.getTime() !== current.currentPeriodEnd.getTime() && expectedEnd === undefined) {
+          throw new DomainError('precondition_required', 'Uz izmenu kraja perioda navedite "expectedPeriodEnd" (kraj perioda koji ste videli).', 422);
+        }
+        if (after.planId.toLowerCase() !== current.planId.toLowerCase() && expectedPlan === undefined) {
+          throw new DomainError('precondition_required', 'Uz izmenu plana navedite "expectedPlanId" (plan koji ste videli).', 422);
+        }
+        if (after.status !== current.status && expectedStatus === undefined) {
+          throw new DomainError('precondition_required', 'Uz izmenu statusa navedite "expectedStatus" (status koji ste videli).', 422);
+        }
         // Taking a subscription away is explained; bringing it back (or any other change) may be.
         if ((after.status === 'suspended' || after.status === 'cancelled') && after.status !== current.status && reason === null) {
           throw new DomainError('reason_required', 'Razlog je obavezan za suspenziju i otkazivanje pretplate.', 422);

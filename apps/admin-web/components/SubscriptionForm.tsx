@@ -106,6 +106,7 @@ export function SubscriptionForm({
   const offeredPlans = plans.filter((p) => p.active || p.id === subscription?.planId);
 
   const today = localDate(new Date());
+  const [loaded] = useState(subscription);
   const [planId, setPlanId] = useState(subscription?.planId ?? '');
   const [status, setStatus] = useState(subscription?.status ?? 'active');
   const [reason, setReason] = useState('');
@@ -147,6 +148,7 @@ export function SubscriptionForm({
   const [fieldError, setFieldError] = useState<{ field: string; message: string } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [stale, setStale] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState<SubscriptionInput | null>(null);
   // A ref, not state: a second click can arrive before React has rendered the disabled button.
   const inFlight = useRef(false);
@@ -219,7 +221,11 @@ export function SubscriptionForm({
       const message = err instanceof Error ? err.message : 'Došlo je do greške.';
       const field = code ? ERROR_CODE_FIELD[code] : undefined;
       if (code === 'reason_required') setServerWantsReason(true);
-      if (field) setFieldError({ field, message });
+      if (code === 'period_changed' || code === 'status_changed') {
+        // The form stays as typed; saving again would only be refused again, so it waits for the reload.
+        setStale(true);
+        setFormError(null);
+      } else if (field) setFieldError({ field, message });
       else setFormError(message);
     } finally {
       inFlight.current = false;
@@ -260,6 +266,9 @@ export function SubscriptionForm({
       currentPeriodStart:
         subscription && start === dateOf(subscription.currentPeriodStart) ? subscription.currentPeriodStart : toIso(start),
       currentPeriodEnd: subscription && end === dateOf(subscription.currentPeriodEnd) ? subscription.currentPeriodEnd : toIso(end),
+      // What was loaded: the server refuses (409 period_changed) when a newer end or plan has been saved since.
+      // Frozen at mount like the editable state above: a newer refetched prop must not make a stale save look fresh.
+      ...(loaded && { expectedPeriodEnd: loaded.currentPeriodEnd, expectedPlanId: loaded.planId, expectedStatus: loaded.status }),
     };
     if (askReason && reason.trim()) values.reason = reason.trim();
     // Cancelling is terminal (the API refuses every later change), so it is confirmed first.
@@ -271,7 +280,7 @@ export function SubscriptionForm({
   }
 
   const statusOptions = STATUSES.filter((s) => s !== 'cancelled' || subscription);
-  const canSave = !locked && !pending && preview.kind === 'ok';
+  const canSave = !locked && !pending && !stale && preview.kind === 'ok';
 
   // A saved subscription that has run out (period over, or the sweep / an operator moved it to past_due or
   // suspended) must say so and offer the way back: "Produži" fills the form, Sačuvaj makes it real.
@@ -344,11 +353,19 @@ export function SubscriptionForm({
           <button
             type="button"
             onClick={() => setConfirmExtend(true)}
-            disabled={pending || dirty}
+            disabled={pending || dirty || stale}
             aria-describedby={dirty ? 'quick-extend-hint' : undefined}
             className="btn-glass btn-sm"
           >
             Produži za period
+          </button>
+        </div>
+      )}
+      {stale && (
+        <div role="alert" className="notice notice-danger space-y-2">
+          <p>Pretplata je u međuvremenu izmenjena. Učitajte stranicu ponovo.</p>
+          <button type="button" onClick={() => window.location.reload()} className="btn-glass-primary btn-sm">
+            Učitaj ponovo
           </button>
         </div>
       )}
