@@ -31,6 +31,7 @@ const SECTIONS: { prefix: string; title: string; subtitle: string }[] = [
 
 function sectionFor(pathname: string | null) {
   const path = pathname ?? '';
+  if (path === '/installations') return { title: 'Instalacije', subtitle: 'Sve instalacije i stanje njihovih licenci' };
   return SECTIONS.find((s) => path === s.prefix || path.startsWith(s.prefix + '/')) ?? { title: 'Centralni admin', subtitle: '' };
 }
 

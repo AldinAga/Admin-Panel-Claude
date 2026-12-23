@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Activity, Bug, FileUp, FlaskConical, KeyRound, LayoutDashboard, Package, Receipt, Rocket, ScrollText, Send, ShieldCheck, Users, Wallet, type LucideIcon } from 'lucide-react';
+import { Activity, Bug, FileUp, FlaskConical, KeyRound, LayoutDashboard, Package, Receipt, Rocket, ScrollText, Send, Server, ShieldCheck, Users, Wallet, type LucideIcon } from 'lucide-react';
 import { useNavDrawer } from '@/components/NavDrawerContext';
 import { cn } from '@/lib/utils';
 
@@ -26,6 +26,7 @@ export const navigationItems: NavItem[] = [
   { label: 'Uplate', href: '/payments', icon: Wallet, permission: 'client.read' },
   { label: 'Uvoz izvoda', href: '/bank-imports', icon: FileUp, permission: 'invoice.write' },
   { label: 'Proizvodi', href: '/products', icon: Package },
+  { label: 'Instalacije', href: '/installations', icon: Server, permission: 'installation.read' },
   { label: 'Flota', href: '/fleet', icon: Activity, permission: 'installation.read' },
   { label: 'Izdanja', href: '/releases', icon: Rocket, permission: 'product.read' },
   { label: 'Prijave rušenja', href: '/crash-reports', icon: Bug, permission: 'installation.read' },
