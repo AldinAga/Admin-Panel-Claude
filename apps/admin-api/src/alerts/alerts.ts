@@ -10,8 +10,14 @@ const logger = new Logger('Alerts');
 const HOUR = 3_600_000;
 // After a failed send the next try waits this long times the number of failures (or what Telegram asked for).
 export const FAILED_RETRY_MS = 10 * 60_000;
-// An alert that failed this many times is given up until the problem clears.
+// An alert that failed this many times switches from the linear wait to a capped exponential one; it is never abandoned.
 export const MAX_ATTEMPTS = 5;
+// First wait after the MAX_ATTEMPTS-th failure; doubles with every further failure up to retryMaxMs.
+export const GIVEUP_RETRY_MS = 15 * 60_000;
+// Default for ALERT_RETRY_MAX_MINUTES.
+export const RETRY_MAX_MS = 60 * 60_000;
+// Sent once, after the alert that finally went through following a give-up. No ids, no names.
+export const DELAYED_NOTE = 'Alarm kasni: isporučen sa zakašnjenjem.';
 // Bounds a first run against a large stale fleet; the rest follow on later sweeps.
 export const MAX_PER_SWEEP = 20;
 // A claim ("sending now") lapses by itself if the process dies mid-send.
@@ -25,6 +31,15 @@ interface Opts {
   pauseMs?: number;
   // Wall clock for the claim time (tests inject one); `now` stays the sweep's start used for sent_at and the retry times.
   tick?: () => number;
+  // Longest wait between tries once an alert has failed MAX_ATTEMPTS times (ALERT_RETRY_MAX_MINUTES).
+  retryMaxMs?: number;
+}
+
+// Wait after the `attempts`-th failure. Telegram's own Retry-After replaces the linear wait, but after the give-up it can only lengthen the backoff.
+export function retryWaitMs(attempts: number, retryAfterMs: number | undefined, retryMaxMs = RETRY_MAX_MS): number {
+  if (attempts < MAX_ATTEMPTS) return retryAfterMs ?? FAILED_RETRY_MS * attempts;
+  const backoff = Math.min(GIVEUP_RETRY_MS * 2 ** Math.min(attempts - MAX_ATTEMPTS, 20), retryMaxMs);
+  return Math.max(backoff, retryAfterMs ?? 0);
 }
 
 // Only ids and a reason leave the system: a client name can be a private person's name.
@@ -93,12 +108,12 @@ async function sweep(
       const code = err instanceof AlertDeliveryError ? err.code : 'unknown_error';
       const attempts = (rec?.attempts ?? 0) + 1;
       const gaveUp = attempts >= MAX_ATTEMPTS;
-      const wait = err instanceof AlertDeliveryError && err.retryAfterMs !== undefined ? err.retryAfterMs : FAILED_RETRY_MS * attempts;
+      const wait = retryWaitMs(attempts, err instanceof AlertDeliveryError ? err.retryAfterMs : undefined, opts.retryMaxMs);
       await store.markFailed(key, attempts, now + wait, gaveUp);
       res.failed++;
-      if (gaveUp) {
+      if (attempts === MAX_ATTEMPTS) {
         res.gaveUp++;
-        logger.warn(`Alert ${key.split(':')[0]} given up after ${attempts} failed attempts (${code}); nothing more is sent for it until the problem clears`);
+        logger.warn(`Alert ${key.split(':')[0]} failed ${attempts} times (${code}); retrying on a slower schedule`);
       } else {
         logger.warn(`Alert ${key.split(':')[0]} not delivered: ${code}`);
       }
@@ -106,12 +121,25 @@ async function sweep(
     }
   }
 
+  // One try, no state: if it fails the alert itself was still delivered, so a lost note costs nothing.
+  async function sendDelayedNote(): Promise<void> {
+    await sleep(opts.pauseMs ?? SEND_PAUSE_MS);
+    try {
+      await channel.send(DELAYED_NOTE);
+    } catch (err) {
+      logger.warn(`Delayed-alert note not delivered: ${err instanceof AlertDeliveryError ? err.code : 'unknown_error'}`);
+    }
+  }
+
   for (const item of live) {
     if (budget <= 0) break;
     const rec = records.get(item.key);
-    if (rec?.gaveUp || !retryDue(rec, now)) continue;
+    if (!retryDue(rec, now)) continue;
     if (rec?.sentAt != null && now - rec.sentAt < repeatHours * HOUR) continue;
-    if (await send(item.key, item.text, rec, false)) await store.markSent(item.key, now);
+    if (await send(item.key, item.text, rec, false)) {
+      await store.markSent(item.key, now);
+      if (rec?.gaveUp) await sendDelayedNote();
+    }
   }
 
   for (const rec of records.values()) {
