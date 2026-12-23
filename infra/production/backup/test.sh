@@ -133,8 +133,10 @@ exit 0
 EOF
 cat > "$T/bin/curl" <<'EOF'
 #!/bin/sh
-echo "$*" >> "$FAKE/curl.args"; cat >> "$FAKE/curl.stdin"
+in=$(cat); echo "$*" >> "$FAKE/curl.args"; echo "$in" >> "$FAKE/curl.stdin"
 [ -z "${FAKE_CURL_FAIL:-}" ] || exit 22
+# Pravi curl -S pominje URL u gresci: lazni to radi samo za ping, da test vidi da skripta tu gresku odbacuje.
+case $in in *ping.example.invalid*) [ -z "${FAKE_PING_FAIL:-}" ] || { echo "curl: (22) The requested URL returned error: $in"; echo "curl: (22) $in" >&2; exit 22; } ;; esac
 EOF
 # Omotac oko pravog tara: posle svakog tar poziva (potrosac dekriptovanog toka) opet trazi plaintext, jer pisac ispred njega
 # (tee) upise tek dok tar cita, posle skeniranja koje radi age. FAKE_HANG=tar daje tacku za HUP test restore-test-keys.sh.
@@ -176,7 +178,11 @@ export FAKE="$T" BACKUP_ENV="$T/backup.env" PATH="$TP/bin:$PATH" ALLOW_LOCAL_REM
 cd "$T/cwd" || exit 1
 touch "$TP/marker"
 outside_scan() {
+  # Preskace se (1) fajl u folderu drugog pokretanja ovog testa (ima svoj scan.sh, a njegovi lazni kljucevi i identity su namerno
+  # plaintext) i (2) kopija ovog izvora ili njegovog ispisa (sadrzi sam regularni izraz). Pravi plaintext ne sadrzi ni jedno ni drugo.
   { find /tmp /dev/shm "$HOME/.cache" -maxdepth 2 -type f -newer "$TP/marker" 2> /dev/null | grep -v "^$TP/" | while read -r f; do
+    [ ! -e "$(dirname "$f")/scan.sh" ] || continue
+    ! grep -qF 'PRIVATE-KEY-SECRET|AGE-SECRET-KEY' "$f" 2> /dev/null || continue
     grep -lE 'PRIVATE-KEY-SECRET|AGE-SECRET-KEY-(db|keys)recipient|x{64}' "$f" 2> /dev/null || true
   done; } > "$T/outside.seen"
   wc -c < "$T/outside.seen" | tr -d ' '
@@ -889,6 +895,78 @@ if command -v tar > /dev/null 2>&1 && command -v sha256sum > /dev/null 2>&1; the
   t "a failing Telegram delivery keeps the original exit code" "$rc" 1
   t "a failing Telegram delivery is only a warning" "$(grep -c 'telegram alarm was not delivered' "$T/o")" 1
   t "the real failure is still reported" "$(grep -c 'BACKUP FAILED' "$T/o")" 1
+
+  # 9. Mrtvacki prekidac (PING_URL). Token iz URL-a (UUID) se trazi svuda: log, argumenti curl-a (tu je i tekst Telegram poruke).
+  PTOK=00000000-aaaa-bbbb-cccc-000000000001
+  PU="https://ping.example.invalid/$PTOK"
+  pingenv() { cp "$T/backup.env" "$T/$2"; printf 'PING_URL="%s"\n' "$1" >> "$T/$2"; }
+  pingenv "$PU" ping.env
+  pcount() { grep -cxF "url = \"$1\"" "$T/curl.stdin"; }   # koliko puta je pozvan tacno taj URL
+  leaks() { cat "$T/o" "$T/curl.args" | grep -c "$PTOK"; }
+  resetlogs; sleep 1
+  BACKUP_ENV="$T/ping.env" sh "$HERE/backup.sh" > "$T/o" 2>&1; rc=$?; [ "$rc" -eq 0 ] || cat "$T/o"; t "success with PING_URL exits 0" "$rc" 0
+  t "success pings the URL exactly once" "$(pcount "$PU")" 1
+  t "success also sent the start ping" "$(pcount "$PU/start")" 1
+  t "success sent no fail ping" "$(pcount "$PU/fail")" 0
+  t "the ping has a timeout and 2 retries" "$(grep -c -e '-m 10' "$T/curl.args")$(grep -c -e '--retry 2' "$T/curl.args")" 22
+  t "the ping URL is not on the curl command line (it goes through stdin)" "$(grep -c ping.example "$T/curl.args")" 0
+  t "success sends no Telegram message" "$(grep -c api.telegram.org "$T/curl.stdin")" 0
+  t "the ping token is not in the log or in any curl argument" "$(leaks)" 0
+  resetlogs
+  FAKE_DUMP_FAIL=1 BACKUP_ENV="$T/ping.env" sh "$HERE/backup.sh" > "$T/o" 2>&1; rc=$?; t "failure with PING_URL exits non-zero" "$(nz "$rc")" yes
+  t "failure pings the /fail URL once" "$(pcount "$PU/fail")" 1
+  t "failure never pings the success URL" "$(pcount "$PU")" 0
+  t "failure still sends the Telegram alarm" "$(grep -c api.telegram.org "$T/curl.stdin")" 1
+  t "failure: the ping token is not in the log or in the Telegram text" "$(leaks)" 0
+  resetlogs; sleep 1
+  FAKE_PING_FAIL=1 BACKUP_ENV="$T/ping.env" sh "$HERE/backup.sh" > "$T/o" 2>&1; rc=$?; [ "$rc" -eq 0 ] || cat "$T/o"; t "a failing ping does not fail the backup" "$rc" 0
+  t "a failing ping still ends with BACKUP OK" "$(grep -c 'BACKUP OK' "$T/o")" 1
+  t "a failing ping is logged as ping failed" "$(grep -c 'warning: ping failed' "$T/o")" 1
+  t "a failing ping is reported in the Telegram text" "$(grep -c 'ping failed' "$T/curl.args")" 1
+  t "a failing ping never leaks the URL even though curl printed it" "$(leaks)" 0
+  resetlogs
+  FAKE_PING_FAIL=1 FAKE_DUMP_FAIL=1 BACKUP_ENV="$T/ping.env" sh "$HERE/backup.sh" > "$T/o" 2>&1; rc=$?; t "a failing /fail ping keeps the exit code 1" "$rc" 1
+  t "a failing /fail ping is reported in the Telegram alarm" "$(grep -c 'FAILED.*ping failed' "$T/curl.args")" 1
+  t "a failing /fail ping never leaks the URL" "$(leaks)" 0
+  # Bez PING_URL: upozorenje, nijedan ping, backup prolazi.
+  resetlogs; sleep 1
+  sh "$HERE/backup.sh" > "$T/o" 2>&1; rc=$?; [ "$rc" -eq 0 ] || cat "$T/o"; t "without PING_URL the backup still succeeds" "$rc" 0
+  t "without PING_URL there is a dead man switch warning" "$(grep -c 'dead man switch disabled' "$T/o")" 1
+  t "without PING_URL nothing is pinged" "$(grep -c ping.example "$T/curl.stdin")" 0
+  # Nevazeci URL se odbija pre svega, bez ikakvog poziva na njega i bez ispisa vrednosti.
+  for v in 'ftp://ping.example.invalid/x' 'ping.example.invalid/x' 'https://ping.example.invalid/a b' 'https://ping.example.invalid/x?y=1' 'https://ping.example.invalid/x#f' 'https://' 'javascript:alert(1)'; do
+    resetlogs; pingenv "$v" bad.env
+    BACKUP_ENV="$T/bad.env" sh "$HERE/backup.sh" > "$T/o" 2>&1; rc=$?
+    t "PING_URL '$v' is refused" "$(grep -c 'PING_URL must be an http(s) URL' "$T/o")$(nz "$rc")" 1yes
+    t "the refused value is not printed and never pinged" "$(cat "$T/o" "$T/curl.stdin" | grep -c 'ping.example')$(wc -c < "$T/docker.log" | tr -d ' ')" 00
+  done
+  # PING_URL je tajna: fajl citljiv grupi ili svetu se odbija (samo gde chmod zaista postavlja bit; bez Telegram tokena, koji ima svoju proveru).
+  grep -v '^TELEGRAM_' "$T/backup.env" > "$T/pingperm.env"; printf 'PING_URL="%s"\n' "$PU" >> "$T/pingperm.env"; chmod 644 "$T/pingperm.env"
+  if [ "$(ls -ld "$T/pingperm.env" | cut -c5)" = r ] && [ "$(ls -ld "$T/pingperm.env" | cut -c8)" = r ]; then
+    resetlogs; BACKUP_ENV="$T/pingperm.env" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a readable backup.env that holds PING_URL is refused" "$(grep -c 'holds PING_URL' "$T/o")" 1
+    mutant '/^  if \[ -n "\${PING_URL:-}" \] && ! mode_private/,/^  fi$/d' lib.sh
+    sleep 1; BACKUP_ENV="$T/pingperm.env" sh "$T/mut/backup.sh" > "$T/o" 2>&1; t "mutant without the PING_URL permission check accepts a 644 backup.env (test is live)" "$(grep -c 'holds PING_URL' "$T/o")" 0
+  else
+    [ -z "${CI:-}" ] || { bad=$((bad + 1)); echo "FAIL chmod has no effect and CI is set: the backup.env PING_URL permission test cannot run"; }
+    echo "skip backup.env PING_URL permission test: chmod has no effect on this file system"
+  fi
+  # Mutanti: svaki mora da obori odgovarajuci test iznad.
+  mutant 's/^if ! ping_url "";.*$/if false; then/' backup.sh
+  resetlogs; sleep 1; BACKUP_ENV="$T/ping.env" sh "$T/mut/backup.sh" > "$T/o" 2>&1
+  t "mutant without the success ping sends none (test is live)" "$(pcount "$PU")" 0
+  mutant 's#ping_url /fail#ping_url ""#' backup.sh
+  resetlogs; FAKE_DUMP_FAIL=1 BACKUP_ENV="$T/ping.env" sh "$T/mut/backup.sh" > "$T/o" 2>&1
+  t "mutant that pings success on failure is caught (test is live)" "$(pcount "$PU")" 1
+  mutant 's# > /dev/null 2>&1$##' lib.sh
+  resetlogs; sleep 1; FAKE_PING_FAIL=1 BACKUP_ENV="$T/ping.env" sh "$T/mut/backup.sh" > "$T/o" 2>&1
+  t "mutant that shows curl's output leaks the URL (test is live)" "$([ "$(leaks)" -gt 0 ] && echo yes)" yes
+  mutant 's#^  printf .%s. "\$PING_URL" | grep -Eq.*$#  :#' lib.sh
+  resetlogs; pingenv 'ftp://ping.example.invalid/x' bad.env; BACKUP_ENV="$T/bad.env" sh "$T/mut/backup.sh" > "$T/o" 2>&1
+  t "mutant without the URL validation accepts an ftp URL (test is live)" "$(grep -c 'PING_URL must be' "$T/o")" 0
+  mutant 's/^ping_url \/start.*$//' backup.sh
+  resetlogs; sleep 1; BACKUP_ENV="$T/ping.env" sh "$T/mut/backup.sh" > "$T/o" 2>&1
+  t "mutant without the start ping sends none (test is live)" "$(pcount "$PU/start")" 0
+  resetlogs
 else
   # U CI-ju preskakanje nije dozvoljeno: bez tar-a i sha256sum-a odeljci 5 do 8 se ne izvrsavaju, a to mora da bude greska.
   if [ -n "${CI:-}" ]; then bad=$((bad + 1)); echo "FAIL tar or sha256sum is missing and CI is set: sections 5 to 8 would be skipped"; else echo "skip backup.sh flow: tar or sha256sum missing"; fi
