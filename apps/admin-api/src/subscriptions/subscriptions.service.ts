@@ -251,6 +251,21 @@ export async function evaluateSubscriptionChange(
   if (current.status === 'cancelled') {
     return refuse('subscription_cancelled', 'Otkazana pretplata se ne može menjati.', 409);
   }
+  // A suspended / past-due subscription whose paid period is still running is brought back with a status change
+  // only. Moving its end later at the same time would hand out a free period on top of the remaining time, so
+  // the extension is a separate, deliberate step on an active subscription (lapsed ones may be extended here).
+  if (
+    (current.status === 'suspended' || current.status === 'past_due') &&
+    current.currentPeriodEnd.getTime() > Date.now() &&
+    changes.currentPeriodEnd !== undefined &&
+    changes.currentPeriodEnd > current.currentPeriodEnd
+  ) {
+    return refuse(
+      'extend_requires_active',
+      'Pretplata nije aktivna, a period još traje. Prvo je vratite (status „Aktivna“, bez izmene kraja perioda), pa tek onda produžite.',
+      409,
+    );
+  }
   const before = fieldsOf(current);
   const after: Fields = { ...before, ...changes };
   if (after.currentPeriodEnd <= after.currentPeriodStart) return refusalOf(invalidPeriod());

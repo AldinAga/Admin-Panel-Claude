@@ -553,6 +553,49 @@ describe('plans and subscriptions (e2e)', () => {
       expect(await counts()).toEqual(before);
     });
 
+    it.each(['suspended', 'past_due'])(
+      'a %s subscription whose period still runs cannot have its end moved later (409 extend_requires_active); Vrati alone works, a lapsed one may be extended',
+      async (status) => {
+        const token = await login('sales');
+        const p = await seedProduct();
+        const c = await seedClient();
+        const plan = await seedPlan(p.id);
+        const day = 864e5;
+        const end = new Date(Date.now() + 30 * day);
+        const created = await http()
+          .post(subsUrl(c.id))
+          .set(auth(token))
+          .send(subBody(plan.id, { currentPeriodStart: new Date(Date.now() - day).toISOString(), currentPeriodEnd: end.toISOString() }))
+          .expect(201);
+        const url = `${subsUrl(c.id)}/${created.body.id}`;
+        await http().patch(url).set(auth(token)).send({ status }).expect(200);
+
+        const before = await counts();
+        const later = new Date(end.getTime() + 30 * day).toISOString();
+        for (const body of [{ status: 'active', currentPeriodEnd: later }, { currentPeriodEnd: later }]) {
+          const res = await http().patch(url).set(auth(token)).send(body).expect(409);
+          expect(res.body.code).toBe('extend_requires_active');
+        }
+        expect(await counts()).toEqual(before);
+
+        // Shortening the end is not an extension.
+        const shorter = new Date(end.getTime() - day).toISOString();
+        await http().patch(url).set(auth(token)).send({ currentPeriodEnd: shorter }).expect(200);
+
+        // Vrati: status only, the end stays exactly where it was.
+        const back = await http().patch(url).set(auth(token)).send({ status: 'active' }).expect(200);
+        expect(back.body.currentPeriodEnd).toBe(shorter);
+        // ... and now the extension is a separate, allowed step.
+        await http().patch(url).set(auth(token)).send({ currentPeriodEnd: later }).expect(200);
+
+        // A lapsed subscription is extended in one step, as before.
+        await http().patch(url).set(auth(token)).send({ status }).expect(200);
+        await db.update(schema.subscription).set({ currentPeriodEnd: new Date(Date.now() - day) }).where(eq(schema.subscription.id, created.body.id));
+        const lapsed = await http().patch(url).set(auth(token)).send({ status: 'active', currentPeriodEnd: later }).expect(200);
+        expect(lapsed.body).toMatchObject({ status: 'active', currentPeriodEnd: later });
+      },
+    );
+
     it('unknown client -> 404; another client\'s subscription id is not reachable through this client', async () => {
       const token = await login('sales');
       const p = await seedProduct();

@@ -283,6 +283,52 @@ describe('SubscriptionForm', () => {
     expect(within(screen.getByLabelText('Status')).queryByRole('option', { name: 'Otkazana' })).toBeNull();
   });
 
+  describe('Vrati vs Produži', () => {
+    const DAY = 864e5;
+    const running = new Date(Date.now() + 20 * DAY).toISOString();
+    const lapsed = new Date(Date.now() - 3 * DAY).toISOString();
+
+    it.each(['suspended', 'past_due'])(
+      'a %s subscription with time left offers Vrati (status only, end untouched) and no Produži',
+      async (status) => {
+        const onSubmit = renderEdit(undefined, detail({ status, currentPeriodEnd: running }));
+        expect(screen.queryByRole('button', { name: 'Produži' })).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'Vrati' }));
+        expect(screen.getByLabelText('Status')).toHaveValue('active');
+        await previewSettled();
+        fireEvent.click(save());
+        await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+        expect(onSubmit.mock.calls[0][0]).toMatchObject({ status: 'active', currentPeriodEnd: running });
+      },
+    );
+
+    it('a lapsed suspended subscription still offers Produži (a new period from today) and no Vrati', async () => {
+      const onSubmit = renderEdit(undefined, detail({ status: 'suspended', currentPeriodEnd: lapsed }));
+      expect(screen.queryByRole('button', { name: 'Vrati' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Produži' }));
+      expect(screen.getByLabelText('Status')).toHaveValue('active');
+      await previewSettled();
+      fireEvent.click(save());
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      expect(onSubmit.mock.calls[0][0].currentPeriodEnd > new Date().toISOString()).toBe(true);
+    });
+
+    it('an active subscription in good standing offers neither', () => {
+      renderEdit(undefined, detail({ status: 'active', currentPeriodEnd: running }));
+      expect(screen.queryByRole('button', { name: 'Vrati' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Produži' })).toBeNull();
+    });
+
+    it('shows the server refusal extend_requires_active on the end-of-period field', async () => {
+      const onSubmit = vi.fn().mockRejectedValue(new ApiError(409, 'extend_requires_active', 'Prvo vratite pretplatu.'));
+      renderEdit(onSubmit, detail({ status: 'suspended', currentPeriodEnd: running }));
+      await previewSettled();
+      fireEvent.change(screen.getByLabelText('Kraj perioda'), { target: { value: '2099-01-01' } });
+      fireEvent.click(save());
+      await waitFor(() => expect(screen.getByLabelText('Kraj perioda')).toHaveAttribute('aria-invalid', 'true'));
+    });
+  });
+
   it('sends the client for a new subscription and defaults the end of the period from the plan', async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined);
     render(<SubscriptionForm catalogue={catalogue} plans={plans} clientId="c-9" submitLabel="Sačuvaj" onSubmit={onSubmit} />);
