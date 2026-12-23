@@ -30,7 +30,7 @@ vi.mock('@/hooks/useClients', () => ({
 }));
 vi.mock('@/components/ClientForm', () => ({ default: () => <div data-testid="client-form" /> }));
 
-const detail = { id: 'sub-1', clientId: 'c-1', productId: 'p-1', planId: 'pl-1', status: 'active' };
+const detail = { id: 'sub-1', clientId: 'c-1', productId: 'p-1', planId: 'pl-1', status: 'active', effective: { modules: [], limits: {}, grantDrifted: false } };
 vi.mock('@/hooks/useSubscriptions', () => ({
   useSubscription: () => ({ ...idle, data: detail }),
   useUpdateSubscription: () => ({ mutateAsync: vi.fn() }),
