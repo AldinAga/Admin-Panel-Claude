@@ -104,7 +104,25 @@ describe('alerts (real Postgres)', () => {
     expect(await st.claim('stale:y', 200, 1000, day, false)).toBe(false);
     expect(await st.claim('stale:y', 150 + day, 1000, day, false)).toBe(true);
     await st.markFailed('stale:y', 5, 0, true);
-    expect(await st.claim('stale:y', 150 + 3 * day, 1000, day, false)).toBe(false);
+    // gave_up does not block: the backoff in next_try_at_ms paces the retries.
+    expect(await st.claim('stale:y', 150 + 3 * day, 1000, day, false)).toBe(true);
+  });
+
+  it('a gave_up row is claimed again once its next_try_at_ms has passed, not before (problem and recovery)', async () => {
+    const st = new PgAlertStore(db);
+    const day = 86_400_000;
+    // Problem never delivered (sent_at NULL), failed MAX_ATTEMPTS times, next try at 5000.
+    await st.claim('stale:g', 0, 10, day, false);
+    await st.markFailed('stale:g', 5, 5000, true);
+    expect(await st.claim('stale:g', 4999, 10, day, false)).toBe(false);
+    expect(await st.claim('stale:g', 5000, 10, day, false)).toBe(true);
+    // Recovery of a delivered problem that then gave up: same rule.
+    await st.claim('stale:h', 0, 10, day, false);
+    await st.markSent('stale:h', 1);
+    await st.markFailed('stale:h', 5, 9000, true);
+    expect(await st.claim('stale:h', 8999, 10, day, { sentAt: 1 })).toBe(false);
+    expect(await st.claim('stale:h', 9000, 10, day, { sentAt: 1 })).toBe(true);
+    expect((await pool.query(`select gave_up from alert_state where key = 'stale:h'`)).rows).toEqual([{ gave_up: true }]);
   });
 
   it('a retry wait is kept by the claim as well', async () => {

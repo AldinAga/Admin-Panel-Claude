@@ -37,9 +37,9 @@ Poruka nosi samo id instalacije i razlog. Ime klijenta i naziv instalacije se ne
 
 - Greska Telegrama, istek vremena (5 s) ili mrezna greska bacaju `AlertDeliveryError` sa kodom (`telegram_http_<status>`, `telegram_timeout`, `telegram_network`). Nikad se ne belezi kao poslato.
 - Unutar jednog slanja do tri pokusaja (ponavlja se samo istek, mrezna greska, 429 i 5xx; 401 i ostale 4xx ne). Na 429 se poštuje `retry_after`.
-- Posle neuspeha sledeci pokusaj za isto upozorenje je za 10 min puta broj neuspeha (ili koliko je Telegram trazio). Posle 5 neuspeha (`gave_up = true`) upozorenje se ne napusta: pokusaji idu sa udvostrucenim razmakom 15, 30, 60 min, pa na svakih `ALERT_RETRY_MAX_MINUTES` (podrazumevano 60, 1 do 1440), uz jedan zapis u logu. `retry_after` sa 429 poštuje se i tada (nikad krace od razmaka). Kad poruka konacno prodje, brojac se vraca na 0 i stize jedna dodatna poruka "Alarm kasni: isporučen sa zakašnjenjem." (bez ida i imena; ako ona padne, ne ponavlja se). Upozorenje cije se stanje reseno dok je kasnilo brise se bez "Oporavljeno".
+- Posle neuspeha sledeci pokusaj za isto upozorenje je za 10 min puta broj neuspeha (ili koliko je Telegram trazio). Posle 5 neuspeha (`gave_up = true`) upozorenje se ne napusta: pokusaji idu sa udvostrucenim razmakom 15, 30, 60 min, pa na svakih `ALERT_RETRY_MAX_MINUTES` (podrazumevano 60, 1 do 1440), uz jedan zapis u logu. `retry_after` sa 429 poštuje se i tada (nikad krace od razmaka). Kad poruka konacno prodje, brojac se vraca na 0 i stize jedna dodatna poruka "Alarm kasni: isporučen sa zakašnjenjem." po prolazu, ma koliko upozorenja kasni (bez ida i imena; ako ona padne, ne ponavlja se). Isto vazi za "Oporavljeno": ako je problem prosao, a ta poruka je pala 5 puta, red ostaje i poruka se salje sa istim razmakom dok ne prodje, jednom po upozorenju. Upozorenje koje nikad nije stiglo, a cije se stanje reseno, brise se bez "Oporavljeno".
 - U log ide samo kod. Tekst greske transporta se odbacuje jer moze citirati adresu sa tokenom. Kanal i konfiguracija se ne mogu ispisati sa tokenom (`JSON.stringify`, `String`, `inspect`).
-- Najvise 20 poruka po prolazu, sa pauzom od 1,1 s izmedju poruka.
+- Najvise 20 poruka po prolazu (plus jedna napomena "Alarm kasni", ako je neko kasnio), sa pauzom od 1,1 s izmedju poruka.
 
 ## Stanje i preklapanje
 

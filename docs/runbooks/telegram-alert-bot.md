@@ -111,7 +111,7 @@ Ako slika nema `nslookup`, probaj `docker exec <kontejner admin-api> getent host
 
 Ako odgovor je `0.0.0.0`, `::` ili greška, a javni DNS (`nslookup api.telegram.org 1.1.1.1`) daje pravu adresu, Pi-hole blokira. Ne menjaj DNS, hosts fajl ni mrežna podešavanja. Javi tačnu domenu `api.telegram.org` da se doda na whitelist, pa ponovi korak 4.
 
-Ako je prvi token bio pogrešan, upozorenja se i dalje pokušavaju (najređe na svakih `ALERT_RETRY_MAX_MINUTES`, 60 min) pa stižu sama sa porukom "Alarm kasni". Za odmah brisanje stanja je u [alerts.md, Rucno brisanje stanja](../alerts.md#rucno-brisanje-stanja).
+Ako je prvi token bio pogrešan, upozorenja se i dalje pokušavaju (najređe na svakih `ALERT_RETRY_MAX_MINUTES`, 60 min) pa stižu sama, uz jednu poruku "Alarm kasni" po prolazu. Isto važi za "Oporavljeno": ako nije stiglo, šalje se dalje na istom razmaku. Za odmah brisanje stanja je u [alerts.md, Rucno brisanje stanja](../alerts.md#rucno-brisanje-stanja).
 
 ## 7. Šta je nepotvrđeno
 

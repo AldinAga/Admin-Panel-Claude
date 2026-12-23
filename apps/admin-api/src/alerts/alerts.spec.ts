@@ -9,6 +9,7 @@ import {
   SEND_PAUSE_MS,
   stuckOutboxOverflowMessage,
   staleLicenseMessage,
+  staleLicenseRecovered,
   stuckOutboxMessage,
   stuckOutboxRecovered,
   sweepStaleLicenseAlerts,
@@ -241,6 +242,40 @@ describe('stale licence alerts', () => {
     await stale([], ch, st, gave + 15 * MIN);
     expect(ch.sent).toEqual([]);
     expect(st.rows.size).toBe(0);
+  });
+
+  it('20 delayed alerts delivered in one sweep send 20 alerts and exactly one note', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    const rows = Array.from({ length: MAX_PER_SWEEP }, (_, i) => row(`a${i}`));
+    for (const r of rows) st.rows.set(`stale:${r.id}`, { key: `stale:${r.id}`, sentAt: null, attempts: 5, nextTryAt: 0, gaveUp: true, claimedUntil: null });
+    const res = await stale(rows, ch, st, 1000);
+    expect(res.sent).toBe(MAX_PER_SWEEP);
+    expect(ch.sent).toHaveLength(MAX_PER_SWEEP + 1);
+    expect(ch.sent.filter((t) => t === DELAYED_NOTE)).toHaveLength(1);
+    expect(ch.sent[MAX_PER_SWEEP]).toBe(DELAYED_NOTE);
+  });
+
+  it('a recovery that failed MAX_ATTEMPTS times is retried on the backoff and delivered once, with one delayed note', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    // Problem delivered at 0, now cleared; four recovery sends have already failed.
+    st.rows.set('stale:a', { key: 'stale:a', sentAt: 0, attempts: 4, nextTryAt: 0, gaveUp: false, claimedUntil: null });
+    ch.fail = new AlertDeliveryError('telegram_http_500');
+    expect(await stale([], ch, st, 1000)).toMatchObject({ failed: 1, gaveUp: 1 });
+    expect(st.rows.get('stale:a')).toMatchObject({ gaveUp: true, attempts: 5, nextTryAt: 1000 + 15 * MIN });
+    ch.fail = null;
+    // Inside the backoff window nothing is sent and the row is kept.
+    await stale([], ch, st, 1000 + 15 * MIN - 1);
+    expect(ch.sent).toEqual([]);
+    expect(st.rows.has('stale:a')).toBe(true);
+    const r = await stale([], ch, st, 1000 + 15 * MIN);
+    expect(r).toMatchObject({ sent: 1, failed: 0 });
+    expect(ch.sent).toEqual([staleLicenseRecovered('a'), DELAYED_NOTE]);
+    expect(st.rows.size).toBe(0);
+    // Delivered once: a later sweep sends nothing more.
+    await stale([], ch, st, 1000 + 16 * MIN);
+    expect(ch.sent).toHaveLength(2);
   });
 
   it('waits what Telegram asked for after a 429', async () => {

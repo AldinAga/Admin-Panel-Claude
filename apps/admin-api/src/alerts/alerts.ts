@@ -131,6 +131,8 @@ async function sweep(
     }
   }
 
+  // Set when an alert (or its recovery) got through after a give-up; announced once at the end of the sweep.
+  let delayed = false;
   for (const item of live) {
     if (budget <= 0) break;
     const rec = records.get(item.key);
@@ -138,20 +140,26 @@ async function sweep(
     if (rec?.sentAt != null && now - rec.sentAt < repeatHours * HOUR) continue;
     if (await send(item.key, item.text, rec, false)) {
       await store.markSent(item.key, now);
-      if (rec?.gaveUp) await sendDelayedNote();
+      if (rec?.gaveUp) delayed = true;
     }
   }
 
   for (const rec of records.values()) {
     if (liveKeys.has(rec.key)) continue;
-    // Nobody was told about it, or the alert was abandoned: nothing to announce as over.
-    if (rec.sentAt === null || rec.gaveUp || !recoveredText) {
+    // Nobody was told about it: nothing to announce as over. A recovery that failed MAX_ATTEMPTS times keeps its row (sentAt set)
+    // and is retried on the same capped backoff, still one message per alert.
+    if (rec.sentAt === null || !recoveredText) {
       await store.remove(rec.key);
       continue;
     }
     if (budget <= 0 || !retryDue(rec, now)) continue;
-    if (await send(rec.key, recoveredText(rec.key), rec, true)) await store.remove(rec.key);
+    if (await send(rec.key, recoveredText(rec.key), rec, true)) {
+      await store.remove(rec.key);
+      if (rec.gaveUp) delayed = true;
+    }
   }
+  // One note per sweep however many alerts were delayed; at most MAX_PER_SWEEP alert sends plus this one.
+  if (delayed) await sendDelayedNote();
   return res;
 }
 
