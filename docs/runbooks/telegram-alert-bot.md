@@ -113,7 +113,7 @@ Ako slika nema `nslookup`, probaj `docker exec <kontejner admin-api> getent host
 
 Ako odgovor je `0.0.0.0`, `::` ili greška, a javni DNS (`nslookup api.telegram.org 1.1.1.1`) daje pravu adresu, Pi-hole blokira. Ne menjaj DNS, hosts fajl ni mrežna podešavanja. Javi tačnu domenu `api.telegram.org` da se doda na whitelist, pa ponovi korak 4.
 
-Ako je prvi token bio pogrešan, upozorenja koja su već odustala ne bude se sama. Brisanje stanja je u [alerts.md, Rucno brisanje stanja](../alerts.md#rucno-brisanje-stanja).
+Ako je prvi token bio pogrešan, upozorenja se i dalje pokušavaju (najređe na svakih `ALERT_RETRY_MAX_MINUTES`, 60 min) pa stižu sama, uz jednu poruku "Alarm kasni" po prolazu. Isto važi za "Oporavljeno": ako nije stiglo, šalje se dalje na istom razmaku. Za odmah brisanje stanja je u [alerts.md, Rucno brisanje stanja](../alerts.md#rucno-brisanje-stanja).
 
 ## 7. Šta je nepotvrđeno
 
@@ -128,4 +128,4 @@ Rotiraj kad god je token bio vidljiv bilo gde van `app.env`, kad neko ko je imao
 3. Ponovo pokreni API i worker.
 4. Okini probni alarm (korak 4).
 
-Dok traje razmak između koraka 1 i 3, upozorenja ne stižu. Neuspeli pokušaji se ponavljaju, ali posle 5 neuspeha upozorenje odustaje; ako se to desi, obriši stanje kao u koraku 6.
+Dok traje razmak između koraka 1 i 3, upozorenja ne stižu. Neuspeli pokušaji se ponavljaju, a posle 5 neuspeha razmak raste do 60 min; upozorenja stižu sama kad Telegram proradi (uz poruku "Alarm kasni"), ili obriši stanje kao u koraku 6 da stignu odmah.

@@ -7,6 +7,7 @@ import type { AlertChannel } from './telegram';
 import { findExpiringSubscriptions, findStaleInstallations, findStuckOutboxEvents, readWorkerAge, sweepExpiringSubscriptionAlerts, sweepStaleLicenseAlerts, sweepStuckOutboxAlerts, sweepWorkerHeartbeatAlert, warnIfDisabled } from './alerts';
 
 const logger = new Logger('Alerts');
+const retryOpts = (cfg: { retryMaxMinutes: number }) => ({ retryMaxMs: cfg.retryMaxMinutes * 60_000 });
 
 // Worker side: called by the worker's job table after the job transaction has committed (no lock, no open
 // transaction while Telegram is called). Reads once, then sends; state lives in alert_state.
@@ -16,7 +17,7 @@ export async function runStaleLicenseAlerts(db: Db, env: NodeJS.ProcessEnv, chan
   warnIfDisabled(channel);
   if (!channel.enabled) return;
   const rows = await findStaleInstallations(db, cfg.staleLicenseHours);
-  const r = await sweepStaleLicenseAlerts(rows, channel, new PgAlertStore(db), cfg);
+  const r = await sweepStaleLicenseAlerts(rows, channel, new PgAlertStore(db), cfg, Date.now(), retryOpts(cfg));
   if (r.sent + r.failed > 0) logger.log(`Stale licence alerts: ${r.sent} sent, ${r.failed} failed, ${r.gaveUp} given up`);
 }
 
@@ -26,7 +27,7 @@ export async function runStuckOutboxAlerts(db: Db, env: NodeJS.ProcessEnv, chann
   warnIfDisabled(channel);
   if (!channel.enabled) return;
   const rows = await findStuckOutboxEvents(db, cfg.stuckOutboxAfterAttempts);
-  const r = await sweepStuckOutboxAlerts(rows, channel, new PgAlertStore(db), cfg);
+  const r = await sweepStuckOutboxAlerts(rows, channel, new PgAlertStore(db), cfg, Date.now(), retryOpts(cfg));
   if (r.sent + r.failed > 0) logger.log(`Stuck outbox alerts: ${r.sent} sent, ${r.failed} failed, ${r.gaveUp} given up`);
 }
 
@@ -36,7 +37,7 @@ export async function runExpiryAlerts(db: Db, env: NodeJS.ProcessEnv, channel?: 
   warnIfDisabled(channel);
   if (!channel.enabled) return;
   const rows = await findExpiringSubscriptions(db, cfg.expiryDays);
-  const r = await sweepExpiringSubscriptionAlerts(rows, channel, new PgAlertStore(db));
+  const r = await sweepExpiringSubscriptionAlerts(rows, channel, new PgAlertStore(db), Date.now(), retryOpts(cfg));
   if (r.sent + r.failed > 0) logger.log(`Expiry alerts: ${r.sent} sent, ${r.failed} failed, ${r.gaveUp} given up`);
 }
 
@@ -44,7 +45,7 @@ export async function runWorkerHeartbeatAlert(db: Db, env: NodeJS.ProcessEnv): P
   const cfg = parseAlertConfig(env);
   const channel = createAlertChannel(cfg);
   if (!channel.enabled) return;
-  const r = await sweepWorkerHeartbeatAlert(await readWorkerAge(db), channel, new PgAlertStore(db), cfg);
+  const r = await sweepWorkerHeartbeatAlert(await readWorkerAge(db), channel, new PgAlertStore(db), cfg, Date.now(), retryOpts(cfg));
   if (r.sent + r.failed > 0) logger.log(`Worker heartbeat alert: ${r.sent} sent, ${r.failed} failed, ${r.gaveUp} given up`);
 }
 

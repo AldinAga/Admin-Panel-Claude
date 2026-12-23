@@ -2,12 +2,14 @@ import { Logger } from '@nestjs/common';
 import { MemoryAlertStore } from './alert-store';
 import {
   CLAIM_TTL_MS,
+  DELAYED_NOTE,
   FAILED_RETRY_MS,
   MAX_PER_SWEEP,
   MAX_STUCK_LISTED,
   SEND_PAUSE_MS,
   stuckOutboxOverflowMessage,
   staleLicenseMessage,
+  staleLicenseRecovered,
   stuckOutboxMessage,
   stuckOutboxRecovered,
   sweepStaleLicenseAlerts,
@@ -25,7 +27,9 @@ class FakeChannel implements AlertChannel {
   readonly enabled = true;
   sent: string[] = [];
   fail: AlertDeliveryError | Error | null = null;
+  calls = 0;
   async send(text: string) {
+    this.calls++;
     if (this.fail) throw this.fail;
     this.sent.push(text);
   }
@@ -100,13 +104,12 @@ describe('stale licence alerts', () => {
     expect(logs.join('\n')).toContain('telegram_http_500');
   });
 
-  it('gives up after MAX_ATTEMPTS with one clear log line, then stays quiet until the problem clears', async () => {
-    const ch = new FakeChannel();
-    const st = new MemoryAlertStore();
-    ch.fail = new AlertDeliveryError('telegram_http_401');
+  const MIN = 60_000;
+  // Fails five times (literal 5, not MAX_ATTEMPTS: the test must not move with the constant it checks); returns the time of the 5th failure.
+  async function failFiveTimes(ch: FakeChannel, st: MemoryAlertStore, code = 'telegram_http_401') {
+    ch.fail = new AlertDeliveryError(code);
     let now = 0;
     let last = await stale([row('a')], ch, st, now);
-    // Literal 5, not MAX_ATTEMPTS: the test must not move with the constant it checks.
     for (let i = 1; i < 4; i++) {
       now += FAILED_RETRY_MS * i;
       last = await stale([row('a')], ch, st, now);
@@ -115,14 +118,164 @@ describe('stale licence alerts', () => {
     now += FAILED_RETRY_MS * 4;
     last = await stale([row('a')], ch, st, now);
     expect(last.gaveUp).toBe(1);
-    expect(logs.filter((l) => l.includes('given up'))).toHaveLength(1);
-    const before = logs.length;
+    expect(ch.calls).toBe(5);
+    return now;
+  }
+
+  it('after MAX_ATTEMPTS it logs once, makes no attempt inside the backoff window and tries again after it', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    const gave = await failFiveTimes(ch, st);
+    expect(logs.filter((l) => l.includes('slower schedule'))).toHaveLength(1);
+    expect(await stale([row('a')], ch, st, gave + 15 * MIN - 1)).toMatchObject({ sent: 0, failed: 0 });
+    expect(ch.calls).toBe(5);
+    // Still failing: the 6th attempt is made, but it is not a second give-up.
+    expect(await stale([row('a')], ch, st, gave + 15 * MIN)).toMatchObject({ failed: 1, gaveUp: 0 });
+    expect(ch.calls).toBe(6);
+    expect(logs.filter((l) => l.includes('slower schedule'))).toHaveLength(1);
+  });
+
+  it('the backoff doubles 15, 30, 60 minutes and stops growing at ALERT_RETRY_MAX_MINUTES', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    let now = await failFiveTimes(ch, st);
+    for (const wait of [15, 30, 60, 60, 60]) {
+      const before = ch.calls;
+      await stale([row('a')], ch, st, now + wait * MIN - 1);
+      expect(ch.calls).toBe(before);
+      now += wait * MIN;
+      await stale([row('a')], ch, st, now);
+      expect(ch.calls).toBe(before + 1);
+    }
+  });
+
+  it('a smaller retryMaxMs caps the backoff lower', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    const gave = await failFiveTimes(ch, st);
+    const o = { ...opts, retryMaxMs: 20 * MIN };
+    await stale([row('a')], ch, st, gave + 15 * MIN, o);
+    expect(ch.calls).toBe(6);
+    await stale([row('a')], ch, st, gave + 15 * MIN + 20 * MIN - 1, o);
+    expect(ch.calls).toBe(6);
+    await stale([row('a')], ch, st, gave + 15 * MIN + 20 * MIN, o);
+    expect(ch.calls).toBe(7);
+  });
+
+  it('a 429 Retry-After longer than the backoff is respected after the give-up as well', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    const gave = await failFiveTimes(ch, st);
+    ch.fail = new AlertDeliveryError('telegram_http_429', 3 * HOUR);
+    await stale([row('a')], ch, st, gave + 15 * MIN);
+    expect(ch.calls).toBe(6);
+    // Backoff alone would be 30 min; Telegram asked for 3 h.
+    await stale([row('a')], ch, st, gave + 15 * MIN + 3 * HOUR - 1);
+    expect(ch.calls).toBe(6);
+    await stale([row('a')], ch, st, gave + 15 * MIN + 3 * HOUR);
+    expect(ch.calls).toBe(7);
+  });
+
+  it('a short Retry-After does not shorten the backoff after the give-up', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    const gave = await failFiveTimes(ch, st);
+    ch.fail = new AlertDeliveryError('telegram_http_429', 1000);
+    await stale([row('a')], ch, st, gave + 15 * MIN);
+    await stale([row('a')], ch, st, gave + 15 * MIN + 30 * MIN - 1);
+    expect(ch.calls).toBe(6);
+  });
+
+  it('success after the give-up delivers once, resets the counter and sends one delayed note without ids or names', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    const gave = await failFiveTimes(ch, st);
     ch.fail = null;
-    expect(await stale([row('a')], ch, st, now + 1000 * HOUR)).toMatchObject({ sent: 0, failed: 0 });
-    expect(logs).toHaveLength(before);
-    await stale([], ch, st, now + 1001 * HOUR);
+    const r = await stale([row('a')], ch, st, gave + 15 * MIN);
+    expect(r).toMatchObject({ sent: 1, failed: 0 });
+    expect(ch.sent).toEqual([staleLicenseMessage('a', 50), DELAYED_NOTE]);
+    expect(DELAYED_NOTE).toBe('Alarm kasni: isporučen sa zakašnjenjem.');
+    expect(DELAYED_NOTE).not.toMatch(/\d|instalacij/);
+    expect(st.rows.get('stale:a')).toMatchObject({ attempts: 0, nextTryAt: null, gaveUp: false, sentAt: gave + 15 * MIN });
+    // No second note and no repeat inside the repeat interval.
+    await stale([row('a')], ch, st, gave + 16 * MIN);
+    await stale([row('a')], ch, st, gave + 15 * MIN + 24 * HOUR - 1);
+    expect(ch.sent).toHaveLength(2);
+    // The next repeat is an ordinary alert: no note.
+    await stale([row('a')], ch, st, gave + 15 * MIN + 24 * HOUR);
+    expect(ch.sent).toHaveLength(3);
+    expect(ch.sent[2]).toBe(staleLicenseMessage('a', 50));
+  });
+
+  it('an alert delivered without ever giving up gets no delayed note', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    ch.fail = new AlertDeliveryError('telegram_http_500');
+    await stale([row('a')], ch, st, 0);
+    ch.fail = null;
+    await stale([row('a')], ch, st, FAILED_RETRY_MS);
+    expect(ch.sent).toEqual([staleLicenseMessage('a', 50)]);
+  });
+
+  it('a failing delayed note does not undo the delivered alert or retry it', async () => {
+    const st = new MemoryAlertStore();
+    const gaveCh = new FakeChannel();
+    const gave = await failFiveTimes(gaveCh, st);
+    const sent: string[] = [];
+    const ch: AlertChannel = {
+      enabled: true,
+      send: async (t) => {
+        if (t === DELAYED_NOTE) throw new AlertDeliveryError('telegram_http_500');
+        sent.push(t);
+      },
+    };
+    expect(await stale([row('a')], ch, st, gave + 15 * MIN)).toMatchObject({ sent: 1, failed: 0 });
+    expect(sent).toEqual([staleLicenseMessage('a', 50)]);
+    expect(st.rows.get('stale:a')?.gaveUp).toBe(false);
+  });
+
+  it('a given-up alert whose problem clears is dropped without "oporavljeno"', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    const gave = await failFiveTimes(ch, st);
+    ch.fail = null;
+    await stale([], ch, st, gave + 15 * MIN);
     expect(ch.sent).toEqual([]);
     expect(st.rows.size).toBe(0);
+  });
+
+  it('20 delayed alerts delivered in one sweep send 20 alerts and exactly one note', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    const rows = Array.from({ length: MAX_PER_SWEEP }, (_, i) => row(`a${i}`));
+    for (const r of rows) st.rows.set(`stale:${r.id}`, { key: `stale:${r.id}`, sentAt: null, attempts: 5, nextTryAt: 0, gaveUp: true, claimedUntil: null });
+    const res = await stale(rows, ch, st, 1000);
+    expect(res.sent).toBe(MAX_PER_SWEEP);
+    expect(ch.sent).toHaveLength(MAX_PER_SWEEP + 1);
+    expect(ch.sent.filter((t) => t === DELAYED_NOTE)).toHaveLength(1);
+    expect(ch.sent[MAX_PER_SWEEP]).toBe(DELAYED_NOTE);
+  });
+
+  it('a recovery that failed MAX_ATTEMPTS times is retried on the backoff and delivered once, with one delayed note', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    // Problem delivered at 0, now cleared; four recovery sends have already failed.
+    st.rows.set('stale:a', { key: 'stale:a', sentAt: 0, attempts: 4, nextTryAt: 0, gaveUp: false, claimedUntil: null });
+    ch.fail = new AlertDeliveryError('telegram_http_500');
+    expect(await stale([], ch, st, 1000)).toMatchObject({ failed: 1, gaveUp: 1 });
+    expect(st.rows.get('stale:a')).toMatchObject({ gaveUp: true, attempts: 5, nextTryAt: 1000 + 15 * MIN });
+    ch.fail = null;
+    // Inside the backoff window nothing is sent and the row is kept.
+    await stale([], ch, st, 1000 + 15 * MIN - 1);
+    expect(ch.sent).toEqual([]);
+    expect(st.rows.has('stale:a')).toBe(true);
+    const r = await stale([], ch, st, 1000 + 15 * MIN);
+    expect(r).toMatchObject({ sent: 1, failed: 0 });
+    expect(ch.sent).toEqual([staleLicenseRecovered('a'), DELAYED_NOTE]);
+    expect(st.rows.size).toBe(0);
+    // Delivered once: a later sweep sends nothing more.
+    await stale([], ch, st, 1000 + 16 * MIN);
+    expect(ch.sent).toHaveLength(2);
   });
 
   it('waits what Telegram asked for after a 429', async () => {
@@ -297,7 +450,7 @@ describe('stuck outbox alerts', () => {
     expect(st.rows.size).toBe(0);
   });
 
-  it('a Telegram failure reuses the give-up path: retried with a wait, abandoned after MAX_ATTEMPTS, then quiet', async () => {
+  it('a Telegram failure reuses the give-up path: retried with a wait, slower schedule after MAX_ATTEMPTS, delivered later with one note', async () => {
     const ch = new FakeChannel();
     const st = new MemoryAlertStore();
     ch.fail = new AlertDeliveryError('telegram_http_401');
@@ -313,8 +466,9 @@ describe('stuck outbox alerts', () => {
     last = await stuck([ev('e1')], ch, st, now);
     expect(last.gaveUp).toBe(1);
     ch.fail = null;
-    expect(await stuck([ev('e1')], ch, st, now + 1000 * HOUR)).toMatchObject({ sent: 0, failed: 0 });
-    expect(ch.sent).toEqual([]);
+    expect(await stuck([ev('e1')], ch, st, now + 14 * 60_000)).toMatchObject({ sent: 0, failed: 0 });
+    expect(await stuck([ev('e1')], ch, st, now + 15 * 60_000)).toMatchObject({ sent: 1, failed: 0 });
+    expect(ch.sent).toEqual([stuckOutboxMessage('e1', 'subscription.changed', 10), DELAYED_NOTE]);
   });
 
   it('noop is disabled and leaves no state', async () => {

@@ -239,7 +239,7 @@ $C start admin-worker
 Expected: one worker-stale message in the chat, then one "Oporavljeno: worker ponovo javlja signal." after the worker restarts. Verify in `docker logs`
 for `admin-api` (line `Worker heartbeat alert: 1 sent`) and in the chat. The stale-installation alert needs 48 hours of silence, so it cannot be tested on day one.
 
-If the first token was wrong, the alert gives up (`gave_up`) and a corrected token does not wake it. Clear the state as described in alerts.md,
+If the first token was wrong, the alert is retried on a slower schedule (15, 30, 60 min, then every `ALERT_RETRY_MAX_MINUTES`) and a corrected token delivers it by itself, with a "Alarm kasni" note. To resend at once, clear the state as described in alerts.md,
 "Rucno brisanje stanja" (`DELETE FROM alert_state;`, which resends every alert for problems that still exist). Rollback: `ALERT_PROVIDER=noop` and `$C up -d`.
 Real Telegram delivery has never been tried in this repo (alerts.md, "Nije pokriveno"), so this is its first live run.
 

@@ -44,6 +44,13 @@ describe('parseAlertConfig', () => {
     expect(err({ ALERT_REPEAT_HOURS: '169' })).toContain('ALERT_REPEAT_HOURS');
     expect(err({ ALERT_REPEAT_HOURS: '1.5' })).toContain('ALERT_REPEAT_HOURS');
   });
+
+  it('ALERT_RETRY_MAX_MINUTES defaults to 60 and accepts 1 to 1440', () => {
+    expect(parseAlertConfig({}).retryMaxMinutes).toBe(60);
+    expect(parseAlertConfig({ ALERT_RETRY_MAX_MINUTES: '1' }).retryMaxMinutes).toBe(1);
+    expect(parseAlertConfig({ ALERT_RETRY_MAX_MINUTES: '1440' }).retryMaxMinutes).toBe(1440);
+    for (const bad of ['0', '1441', '1.5', '', 'x']) expect(err({ ALERT_RETRY_MAX_MINUTES: bad })).toContain('ALERT_RETRY_MAX_MINUTES');
+  });
 });
 
 describe('STUCK_OUTBOX_AFTER_ATTEMPTS', () => {
