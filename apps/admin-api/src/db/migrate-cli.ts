@@ -1,4 +1,5 @@
 import { Pool } from 'pg';
+import { assertProductionConfig } from '../production-gate';
 import { migrate } from './migrate';
 
 // Command-line entry for applying the hand-written migrations (`pnpm migrate`).
@@ -6,6 +7,8 @@ import { migrate } from './migrate';
 // which a database-only step has no use for. Safe to run repeatedly and
 // concurrently; migrate() records applied files and serialises on an advisory lock.
 async function main(): Promise<void> {
+  // The container runs this before main.js; without the gate here a weak database would be migrated before the refusal.
+  assertProductionConfig(process.env);
   const url = process.env.DATABASE_URL;
   if (url === undefined || url.trim() === '') {
     throw new Error('Nedostaje promenljiva okruženja DATABASE_URL.');

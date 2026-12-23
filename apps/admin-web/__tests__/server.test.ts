@@ -69,3 +69,56 @@ describe('server.js trusted proxies', () => {
     }
   });
 });
+
+// Production start gate of admin-web (the web half of apps/admin-api/src/production-gate.ts).
+const gate = createRequire(import.meta.url)('../server.js') as {
+  productionWebProblems: (env: Record<string, string | undefined>) => string[];
+  assertProductionWeb: (env: Record<string, string | undefined>) => void;
+};
+// What infra/production/docker-compose.yml gives admin-web. The token is a filler of 40 characters, not a real value.
+const goodWebEnv = (): Record<string, string | undefined> => ({
+  NODE_ENV: 'production',
+  ADMIN_DEPLOY_ENV: 'production',
+  ADMIN_API_URL: 'http://admin-api:4100',
+  TRUSTED_PROXY_ADDRESSES: '172.30.98.10',
+  DEMO_API_URL: 'http://cloud-api:3000/api/v1',
+  DEMO_ADMIN_TOKEN: 'k'.repeat(40),
+});
+// [rule, overrides, variable named, value that must not appear]. Each row is a mutant: delete its check in server.js and it goes red.
+const WEB_RULES: Array<[string, Record<string, string | undefined>, string, string]> = [
+  ['ADMIN_WEB_INSECURE_COOKIES set', { ADMIN_WEB_INSECURE_COOKIES: '1' }, 'ADMIN_WEB_INSECURE_COOKIES', '=1'],
+  ['ADMIN_API_URL missing (BFF falls back to localhost)', { ADMIN_API_URL: undefined }, 'ADMIN_API_URL', 'undefined'],
+  ['ADMIN_API_URL localhost', { ADMIN_API_URL: 'http://localhost:4100' }, 'ADMIN_API_URL', 'localhost:4100'],
+  ['ADMIN_API_URL not a URL', { ADMIN_API_URL: 'not-a-url-secretish' }, 'ADMIN_API_URL', 'secretish'],
+  ['DEMO_ADMIN_TOKEN too short', { DEMO_ADMIN_TOKEN: 'short-token-value' }, 'DEMO_ADMIN_TOKEN', 'short-token-value'],
+  ['TRUSTED_PROXY_ADDRESSES hop count', { TRUSTED_PROXY_ADDRESSES: '2' }, 'TRUSTED_PROXY_ADDRESSES', '"2"'],
+  ['TRUSTED_PROXY_ADDRESSES network', { TRUSTED_PROXY_ADDRESSES: '172.30.98.0/24' }, 'TRUSTED_PROXY_ADDRESSES', '172.30.98.0/24'],
+];
+
+describe('server.js production start gate', () => {
+  it('passes a complete production configuration, with or without the demo pair', () => {
+    expect(gate.productionWebProblems(goodWebEnv())).toEqual([]);
+    expect(gate.productionWebProblems({ ...goodWebEnv(), DEMO_API_URL: '', DEMO_ADMIN_TOKEN: '', TRUSTED_PROXY_ADDRESSES: '' })).toEqual([]);
+    expect(() => gate.assertProductionWeb(goodWebEnv())).not.toThrow();
+  });
+
+  it.each(WEB_RULES)('refuses in production: %s', (_rule, overrides, name, secret) => {
+    const env = { ...goodWebEnv(), ...overrides };
+    const problems = gate.productionWebProblems(env);
+    expect(problems.some((p) => p.startsWith(name))).toBe(true);
+    expect(() => gate.assertProductionWeb(env)).toThrow(name);
+    expect(problems.join('\n')).not.toContain(secret);
+  });
+
+  it.each(WEB_RULES)('does not touch a non-production start or staging with the same bad value: %s', (_rule, overrides) => {
+    for (const nodeEnv of ['test', 'development', undefined]) {
+      expect(gate.productionWebProblems({ ...goodWebEnv(), ...overrides, NODE_ENV: nodeEnv })).toEqual([]);
+    }
+    expect(gate.productionWebProblems({ ...goodWebEnv(), ...overrides, ADMIN_DEPLOY_ENV: 'staging' })).toEqual([]);
+  });
+
+  it('reports every problem at once', () => {
+    const problems = gate.productionWebProblems({ ...goodWebEnv(), ADMIN_WEB_INSECURE_COOKIES: '1', ADMIN_API_URL: undefined, DEMO_ADMIN_TOKEN: 'x', TRUSTED_PROXY_ADDRESSES: '1' });
+    expect(problems).toHaveLength(4);
+  });
+});

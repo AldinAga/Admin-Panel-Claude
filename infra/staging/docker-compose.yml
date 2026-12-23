@@ -10,6 +10,8 @@ x-app: &app
   image: admin-panel-claude:staging
   restart: unless-stopped
   environment: &app-env
+    # The image has NODE_ENV=production; "staging" tells the production start gate this is not the live server.
+    ADMIN_DEPLOY_ENV: staging
     DATABASE_URL: postgres://admin_panel:${POSTGRES_PASSWORD:?set in staging.env}@postgres-claude:5432/admin_panel
     # API and worker must see the same absolute key directory (Ruling R15).
     SIGNING_KEYS_DIR: /var/lib/admin-panel/keys
@@ -74,6 +76,7 @@ services:
     working_dir: /app/apps/admin-web
     command: ['node', 'server.js']
     environment:
+      ADMIN_DEPLOY_ENV: staging
       PORT: '3100'
       ADMIN_API_URL: http://admin-api-claude:4100
       ADMIN_WEB_INSECURE_COOKIES: '1'

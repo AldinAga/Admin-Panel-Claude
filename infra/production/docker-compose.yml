@@ -31,6 +31,8 @@ x-app: &app
   env_file: ${APP_ENV_FILE:?postavi u prod.env, putanja do app.env na serveru}
   environment: &app-env
     NODE_ENV: production
+    # Pinned here, over anything in app.env: the production start gate (apps/admin-api/src/production-gate.ts) is skipped only for "staging".
+    ADMIN_DEPLOY_ENV: production
     # POSTGRES_PASSWORD generisi kao hex (head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'): znakovi @ / : kvare URL.
     DATABASE_URL: postgres://admin_panel:${POSTGRES_PASSWORD:?}@postgres:5432/admin_panel
     SIGNING_KEYS_DIR: /var/lib/admin-panel/keys # apsolutna putanja, ista u API-ju i workeru
@@ -85,6 +87,7 @@ services:
     working_dir: /app/apps/admin-web
     command: ['node', 'server.js']
     environment:
+      ADMIN_DEPLOY_ENV: production # see x-app; server.js refuses to start on dev or test values (assertProductionWeb)
       PORT: '3100'
       ADMIN_API_URL: http://admin-api:4100
       # server.js uzima adresu iz X-Forwarded-For (Cloudflare dopisuje adresu posetioca) samo kad zahtev dolazi od cloudflared.

@@ -230,6 +230,7 @@ komentari. Token tunela postavlja VLASNIK na serveru u `prod.env`, nikad u repo.
 | `DATABASE_URL`, `SIGNING_KEYS_DIR` | iz compose-a | API, worker | obavezne; putanja apsolutna i ista u oba |
 | `TRUST_PROXY` | `172.30.98.10,172.30.98.11` | API | obavezno; tačne adrese (sa `TRUST_CF_CONNECTING_IP` bez broja skokova i mreža); pogrešna vrednost spaja sve klijente u jednu korpu |
 | `TRUST_CF_CONNECTING_IP` | `true` | API | novo; traži `TRUST_PROXY` |
+| `ADMIN_DEPLOY_ENV` | `production` | API, worker, web | postavlja compose iznad `app.env`; uz `NODE_ENV=production` uključuje produkcionu kapiju (razvojna lozinka baze, `THROTTLE_MULTIPLIER`, `ADMIN_WEB_INSECURE_COOKIES`, `BILLING_EUR_CASH=true`, široka `TRUST_PROXY`, kratak `DEMO_ADMIN_TOKEN` i ostalo iz go-live-checklist.md odeljak 5 zaustavljaju start, uz imena promenljivih u poruci). Samo `staging` je preskače |
 | `TRUSTED_PROXY_ADDRESSES` | `172.30.98.10` | web | adresa cloudflared-a |
 | `ADMIN_API_URL`, `PORT` | `http://admin-api:4100`, `3100` | web | |
 | `THROTTLE_MULTIPLIER` | **nikad** | API | samo E2E |
