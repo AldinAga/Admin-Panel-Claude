@@ -23,6 +23,7 @@ import { KeysService } from '../src/keys/keys.service';
 import { issueLicense } from '../src/licenses/license-issuer';
 import { activatedInstallation } from './installation-fixtures';
 import { resetDb, setupTestDb, testDatabaseUrl } from './db-harness';
+import { pickPgTools, type PgTools } from './pg-tools';
 
 // End-to-end proof of the backup claim: a licence signed BEFORE the backup, and the key set, still verify
 // AFTER a restore from the backup artefacts alone, and the restored keys can sign again.
@@ -32,7 +33,8 @@ import { resetDb, setupTestDb, testDatabaseUrl } from './db-harness';
 //    so members are `keys/<key_id>.pem` (lib.sh keys_member_re) and modes travel in the archive;
 //  - the database is a full dump restored into an empty database (pg_dump -Fc / pg_restore). pg_dump needs a client
 //    on the runner, so the always-on variant copies the rows the licence depends on at SQL level (json round trip).
-//    The pg_dump variant runs when the tools work (set REQUIRE_PG_DUMP=1 to make their absence a failure).
+//    The pg_dump variant runs when pg_dump/pg_restore of the SERVER's major version exist (PATH, then
+//    /usr/lib/postgresql/<major>/bin); otherwise it logs one SKIPPED line, or fails with REQUIRE_PG_DUMP=1.
 // Not covered here: age encryption (infra/production/backup/test.sh, with a fake age), Drive upload, the NAS.
 //
 // Everything is generated at test time in temp dirs and thrown away; no key in the repo.
@@ -137,6 +139,7 @@ describe('backup and restore: a licence signed before the backup verifies after 
   let listing: string[];
   let rowDump: RowDump;
   let pgDumpFile: string | null = null;
+  let pgTools: PgTools | null = null;
   let pgDumpProblem: string | null = null;
 
   const mkTmp = async (prefix: string) => {
@@ -236,13 +239,21 @@ describe('backup and restore: a licence signed before the backup verifies after 
     archive = await run('tar', ['-cf', '-', 'keys'], { cwd: origParent });
     listing = (await run('tar', ['-tf', '-'], { input: archive })).toString().split(/\r?\n/).filter(Boolean);
     rowDump = await dumpRows(pool);
-    try {
+    // Client and server must share a major version (pg 17 client against a 16 server writes SQL 16 rejects).
+    const serverMajor = Math.floor(Number((await pool.query('SHOW server_version_num')).rows[0].server_version_num) / 10000);
+    const picked = pickPgTools(serverMajor, (bin) => {
+      try {
+        return execFileSync(bin, ['--version'], { stdio: 'pipe' }).toString();
+      } catch {
+        return null;
+      }
+    });
+    pgTools = picked.tools;
+    if (!pgTools) pgDumpProblem = picked.message;
+    else {
+      // The tools match the server, so a failure here is a real failure of the dump, not a skip.
       pgDumpFile = join(await mkTmp('pgdump-'), 'admin.dump');
-      execFileSync('pg_dump', ['--format=custom', '--no-owner', '--no-privileges', '--file', pgDumpFile, testDatabaseUrl()], { stdio: 'pipe' });
-      execFileSync('pg_restore', ['--version'], { stdio: 'pipe' });
-    } catch (e) {
-      pgDumpFile = null;
-      pgDumpProblem = String((e as Error).message).slice(0, 300);
+      execFileSync(pgTools.dump, ['--format=custom', '--no-owner', '--no-privileges', '--file', pgDumpFile, testDatabaseUrl()], { stdio: 'pipe' });
     }
 
     // --- disaster: the live database is emptied and the live keys directory is gone ---
@@ -385,15 +396,16 @@ describe('backup and restore: a licence signed before the backup verifies after 
   }, 60_000);
 
   it('pg_dump / pg_restore of the whole database + tar-restored keys: same proof', async () => {
-    if (!pgDumpFile) {
-      if (process.env.REQUIRE_PG_DUMP === '1') throw new Error(`pg_dump/pg_restore not usable: ${pgDumpProblem}`);
-      console.warn(`pg_dump variant skipped (set REQUIRE_PG_DUMP=1 to require it): ${pgDumpProblem}`);
+    if (!pgDumpFile || !pgTools) {
+      if (process.env.REQUIRE_PG_DUMP === '1') throw new Error(`pg_dump variant required but not runnable: ${pgDumpProblem}`);
+      // One visible line in the CI log; the SQL-level variant above still ran.
+      console.warn(`pg_dump variant SKIPPED (REQUIRE_PG_DUMP=1 makes this a failure): ${pgDumpProblem}`);
       return;
     }
     const name = `${stem}_rppg_test`;
     scratchDbs.push(name);
     await recreateDb(name);
-    execFileSync('pg_restore', ['--no-owner', '--no-privileges', '--exit-on-error', '--dbname', urlFor(name), pgDumpFile], { stdio: 'pipe' });
+    execFileSync(pgTools.restore, ['--no-owner', '--no-privileges', '--exit-on-error', '--dbname', urlFor(name), pgDumpFile], { stdio: 'pipe' });
     const p = createPool(urlFor(name));
     openPools.push(p);
     await proveRestore(p, drizzle(p, { schema }));
