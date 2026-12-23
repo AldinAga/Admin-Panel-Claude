@@ -1,5 +1,7 @@
 # Plan produkcije: NAS + Cloudflare Tunnel (admin.ald1n.com)
 
+Aktuelna lista je [docs/go-live-checklist.md](go-live-checklist.md).
+
 Status: samo plan. Ništa ovde nije pokrenuto. Nije dirnut DNS, NAS, Cloudflare nalog ni deploy.
 Datum: 2026-12-20. Zamenjuje plan od 2026-12-18 (VPS + Caddy + ACME DNS-01).
 

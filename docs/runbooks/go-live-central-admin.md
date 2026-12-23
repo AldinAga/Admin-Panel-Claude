@@ -1,5 +1,7 @@
 # Go-live Centralnog admina do prvog restorana
 
+Aktuelna lista je [docs/go-live-checklist.md](../go-live-checklist.md).
+
 Ovo je lista za vlasnika i za Claude-a, od praznog NAS-a do prvog restorana na `pos.ald1n.com`. Ništa ovde nije pokrenuto. Svaki korak ima vlasnika, uslov "gotovo kad" i proveru.
 
 Ne ponavljamo detalje koji već postoje. Komande, tabele i povratak po koraku su u [go-live.md](../go-live.md) (engleski), plan i obrazloženja u [production-deploy-plan.md](../production-deploy-plan.md). Rotacija ključa: [signing-key-rotation.md](signing-key-rotation.md). Ovde je redosled i kapija pre produkcije.
