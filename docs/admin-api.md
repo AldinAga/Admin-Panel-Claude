@@ -255,6 +255,8 @@ are described under "Operator read endpoints" and below each write.
 - `PATCH /admin/v1/clients/:clientId/subscriptions/:id`: any of `planId`, `extraModules`, `removedModules`, `limitOverrides`,
   `status`, `currentPeriodStart`, `currentPeriodEnd`. Setting `status` to `cancelled` is final: a cancelled subscription is
   `409 subscription_cancelled` for every later change, and the audit action is `subscription.cancel`.
+  A `suspended` or `past_due` subscription whose period has not ended cannot have `currentPeriodEnd` moved later:
+  `409 extend_requires_active`. Reactivate it first (status only), then extend. A lapsed one is extended in one request.
   The rights are recomputed and a `subscription.changed` event is queued, so the worker re-issues the licences. Status-only or period-only edits do not
   recompute rights, so a catalogue drift cannot block a suspend or cancel.
 - `GET /admin/v1/clients/:clientId/subscriptions` (`status`, `limit`, `cursor`) and `.../:id`: `404 subscription_not_found`.
