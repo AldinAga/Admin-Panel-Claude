@@ -119,6 +119,11 @@ export default function DashboardPage() {
               </Link>
             )}
             {can(me, 'installation.read') && (
+              <Link href="/installations" className="btn-glass">
+                Instalacije
+              </Link>
+            )}
+            {can(me, 'installation.read') && (
               <Link href="/fleet" className="btn-glass">
                 Flota
               </Link>

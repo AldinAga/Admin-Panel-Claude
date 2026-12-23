@@ -1,6 +1,6 @@
 'use client';
 
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { api } from '@/lib/api';
 import {
@@ -19,6 +19,25 @@ export function useInstallation(id: string) {
   return useQuery({
     queryKey: ['installations', 'detail', id],
     queryFn: () => api('GET', `installations/${encodeURIComponent(id)}`, { schema: installationDetailSchema }),
+  });
+}
+
+export interface InstallationFilters {
+  status: string;
+  productId: string;
+  clientId: string;
+  licenceState: string;
+}
+
+export function useInstallationList(filters: InstallationFilters, cursor?: string) {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value);
+  if (cursor) params.set('cursor', cursor);
+  const qs = params.toString();
+  return useQuery({
+    queryKey: ['installations', 'list', filters, cursor ?? null],
+    queryFn: () => api('GET', `installations${qs ? `?${qs}` : ''}`, { schema: installationPageSchema }),
+    placeholderData: keepPreviousData,
   });
 }
 

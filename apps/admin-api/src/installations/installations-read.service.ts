@@ -7,6 +7,7 @@ import { DB, Db } from '../db/database.module';
 import * as schema from '../db/schema';
 import { parseSilentAfterMinutes } from '../config';
 import { silentPredicate } from '../fleet/silent';
+import { describeReason, LICENCE_STATE_FILTERS, licenceReasonSql, reasonsOfFilter, type LicenceState } from './licence-state';
 
 export const INSTALLATION_STATUSES = ['pending', 'active', 'revoked'] as const;
 const DETAIL_LICENSES = 50;
@@ -26,6 +27,11 @@ export interface InstallationListItem {
   createdAt: string;
   latestRevision: number | null;
   latestValidUntil: string | null;
+  latestGraceUntil: string | null;
+  latestIssuedAt: string | null;
+  // The newest licence judged by the verifier's rule (licence-state.ts); null while no licence exists.
+  licenceState: LicenceState | null;
+  licenceCause: string | null;
   // The shared D1 rule (fleet/silent.ts), so no screen recomputes it.
   silent: boolean;
 }
@@ -59,6 +65,15 @@ function uuidFilter(name: string, raw: unknown): string | undefined {
   return v;
 }
 
+function licenceStateFilter(raw: unknown): (typeof LICENCE_STATE_FILTERS)[number] | undefined {
+  const v = single('licenceState', raw);
+  if (v === undefined) return undefined;
+  if (!(LICENCE_STATE_FILTERS as readonly string[]).includes(v)) {
+    throw invalid('Stanje licence mora biti "valid", "grace", "expired", "locked" ili "none".');
+  }
+  return v as (typeof LICENCE_STATE_FILTERS)[number];
+}
+
 function statusFilter(raw: unknown): string | undefined {
   const v = single('status', raw);
   if (v === undefined) return undefined;
@@ -77,7 +92,7 @@ const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
 export class InstallationsReadService {
   constructor(@Inject(DB) private readonly db: Db) {}
 
-  private select() {
+  private select(now: Date) {
     const i = schema.installation;
     return this.db
       .select({
@@ -99,6 +114,9 @@ export class InstallationsReadService {
         latestRevision: sql<number | null>`(SELECT max(l.revision) FROM license l WHERE l.installation_id = ${i.id})`,
         silent: sql<boolean>`${silentPredicate(sql`installation`, parseSilentAfterMinutes(process.env))}`,
         latestValidUntil: sql<string | null>`(SELECT l.valid_until::text FROM license l WHERE l.installation_id = ${i.id} ORDER BY l.revision DESC LIMIT 1)`,
+        latestIssuedAt: sql<string | null>`(SELECT l.issued_at::text FROM license l WHERE l.installation_id = ${i.id} ORDER BY l.revision DESC LIMIT 1)`,
+        latestGraceUntil: sql<string | null>`(SELECT l.payload->>'grace_until' FROM license l WHERE l.installation_id = ${i.id} ORDER BY l.revision DESC LIMIT 1)`,
+        licenceReason: sql<string | null>`${licenceReasonSql(now)}`,
       })
       .from(i)
       .innerJoin(schema.subscription, eq(schema.subscription.id, i.subscriptionId))
@@ -107,7 +125,12 @@ export class InstallationsReadService {
   }
 
   private item(r: Awaited<ReturnType<InstallationsReadService['select']>>[number]): InstallationListItem {
+    const verdict = describeReason(r.licenceReason);
     return {
+      licenceState: verdict.state,
+      licenceCause: verdict.cause,
+      latestIssuedAt: r.latestIssuedAt === null ? null : new Date(r.latestIssuedAt).toISOString(),
+      latestGraceUntil: r.latestGraceUntil === null ? null : new Date(r.latestGraceUntil).toISOString(),
       id: r.id,
       subscriptionId: r.subscriptionId,
       clientId: r.clientId,
@@ -127,17 +150,23 @@ export class InstallationsReadService {
     };
   }
 
-  async list(query: Record<string, unknown>): Promise<{ items: InstallationListItem[]; nextCursor: string | null }> {
+  // `now` is a parameter so a test can fix the clock; the controller never passes it.
+  async list(query: Record<string, unknown>, now = new Date()): Promise<{ items: InstallationListItem[]; nextCursor: string | null }> {
     const limit = parseLimit(query.limit);
     const cursor = parseCursor(query.cursor);
     const clientId = uuidFilter('clientId', query.clientId);
     const subscriptionId = uuidFilter('subscriptionId', query.subscriptionId);
     const productId = uuidFilter('productId', query.productId);
     const status = statusFilter(query.status);
+    const licenceFilter = licenceStateFilter(query.licenceState);
+    const wanted = licenceFilter ? reasonsOfFilter(licenceFilter) : undefined;
+    const reason = licenceReasonSql(now);
     const i = schema.installation;
-    const rows = await this.select()
+    const rows = await this.select(now)
       .where(
         and(
+          wanted === 'none' ? sql`${reason} IS NULL` : undefined,
+          Array.isArray(wanted) ? sql`${reason} IN (${sql.join(wanted.map((w) => sql`${w}`), sql`, `)})` : undefined,
           clientId ? eq(schema.subscription.clientId, clientId) : undefined,
           subscriptionId ? eq(i.subscriptionId, subscriptionId) : undefined,
           productId ? eq(schema.subscription.productId, productId) : undefined,
@@ -153,10 +182,10 @@ export class InstallationsReadService {
     );
   }
 
-  async get(id: string): Promise<InstallationDetail> {
+  async get(id: string, now = new Date()): Promise<InstallationDetail> {
     const notFound = () => new DomainError('installation_not_found', 'Instalacija nije pronađena.', 404);
     if (!UUID.test(id)) throw notFound();
-    const [row] = await this.select().where(eq(schema.installation.id, id));
+    const [row] = await this.select(now).where(eq(schema.installation.id, id));
     if (!row) throw notFound();
     // Rights changes only: a revision that differs from the previous one in modules, limits, status,
     // expiry_mode, valid_until, grace_until or signing key (a rotation is a change, not a re-sign; the first

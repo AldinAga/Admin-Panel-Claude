@@ -20,6 +20,7 @@ vi.mock('next/link', () => ({
 
 import InstallationPage from '@/app/(dashboard)/installations/[id]/page';
 import SubscriptionPage from '@/app/(dashboard)/subscriptions/[id]/page';
+import { formatDateTime } from '@/lib/format';
 
 const CODE = 'ABCDEFGHJK';
 const TOTP_LABEL = 'Kod iz aplikacije za autentifikaciju';
@@ -419,5 +420,38 @@ describe('InstallationPage health panel', () => {
     await screen.findByRole('heading', { name: 'Restoran Centar' });
     expect(screen.queryByRole('region', { name: 'Zdravlje instalacije' })).toBeNull();
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/heartbeats'))).toBe(false);
+  });
+});
+
+// The verdict itself is the server's (admin-api e2e); the page must show it as sent, name the cause, and never
+// decide a state of its own. Mutation: render the badge from `status` or from latestValidUntil, and these fail.
+describe('InstallationPage licence state', () => {
+  it.each([
+    ['valid', 'Važi'],
+    ['grace', 'Odlaganje'],
+    ['expired', 'Istekla'],
+    ['locked', 'Zaključana'],
+  ])('shows %s as "%s" with the server\'s cause sentence and the licence dates', async (state, label) => {
+    current = detail({
+      licenceState: state,
+      licenceCause: `Rečenica uzroka za ${state}.`,
+      latestIssuedAt: '2026-10-10T08:00:00.000Z',
+      latestGraceUntil: '2026-11-08T00:00:00.000Z',
+    });
+    renderWith(<InstallationPage />);
+    const card = await screen.findByRole('region', { name: 'Stanje licence' });
+    expect(within(card).getByText(label)).toHaveAttribute('data-licence-state', state);
+    expect(within(card).getByText(`Rečenica uzroka za ${state}.`)).toBeInTheDocument();
+    expect(within(card).getByText('Poslednja izdata revizija').nextSibling).toHaveTextContent('5');
+    expect(within(card).getByText('Odlaganje traje do').nextSibling).toHaveTextContent(formatDateTime('2026-11-08T00:00:00.000Z'));
+    expect(within(card).getByText(/ne zna koju reviziju gateway/)).toBeInTheDocument();
+  });
+
+  it('says so when no licence has been issued, instead of inventing a state', async () => {
+    current = detail({ licenceState: null, licenceCause: null, latestRevision: null, latestValidUntil: null, licenses: [] });
+    renderWith(<InstallationPage />);
+    const card = await screen.findByRole('region', { name: 'Stanje licence' });
+    expect(within(card).getByText('Bez licence')).toBeInTheDocument();
+    expect(within(card).getByText('Instalacija još nema izdatu licencu.')).toBeInTheDocument();
   });
 });
