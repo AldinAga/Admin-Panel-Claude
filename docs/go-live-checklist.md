@@ -190,6 +190,8 @@ Prva faktura i računovođini odgovori na pitanja 1 do 8. Fakturu za prvi restor
 
 Hotel hub i pitanja 9 do 11 ([go-live.md, korak 9](go-live.md#step-9-hotel-hub); aktivacija i produženje: [owner/prva-licenca-korak-po-korak.md](owner/prva-licenca-korak-po-korak.md)).
 
+Ponovno izdavanje aktivacionog koda, zamena opozvane instalacije i prikaz revizije koju gateway drži: predlozi i odluke u [proposals/ekran-nalazi-1-6-9.md](proposals/ekran-nalazi-1-6-9.md).
+
 Alarm za tihe instalacije već radi kroz aplikaciju. Dodatni alarm kad se backup ne pokrene i spoljna provera dostupnosti.
 
 HSTS na 31536000 posle sedam mirnih dana. CI job za skripte backupa.

@@ -224,6 +224,8 @@ Ovo su rupe između postupka iz ovog vodiča i onoga što ekran danas nudi. Nije
 
 9. Vlasnik ne može na ekranu da potvrdi da je nova licenca stigla do gateway-a. Panel „Zdravlje“ (`apps/admin-web/components/HeartbeatPanel.tsx`) pokazuje verziju, backup i dostupnost. Heartbeat ne nosi reviziju licence koju instalacija drži (`docs/installation-api.md`, tabela polja heartbeata), pa server to i ne zna. Jedini nagoveštaj je upozorenje „Ističe zakup“ na ekranu Flota. Rute koje postoje: `GET /admin/v1/fleet/:installationId` i `GET /admin/v1/installations/:id/heartbeats` (`apps/admin-api/src/fleet/fleet.controller.ts:18` i `:24`).
 
+Predlozi za nalaze 1, 6 i 9, sa pretnjama, opcijama i tabelom odluka: [proposals/ekran-nalazi-1-6-9.md](../proposals/ekran-nalazi-1-6-9.md).
+
 ## Šta nije proveravano
 
 Ekrani nisu pokretani, a snimci nisu pravljeni, jer je disk zakrčen i CI na GitHub-u je dokaz da kod radi. Nazivi dugmadi i polja su čitani iz izvornog koda.
