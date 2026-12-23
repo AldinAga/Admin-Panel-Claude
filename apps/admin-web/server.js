@@ -65,10 +65,53 @@ function stripClientAddressHeaders(req, trust = () => false) {
     req.headers['x-forwarded-for'] = resolveClientAddress(socketAddress, Array.isArray(forwarded) ? forwarded.join(',') : forwarded, trust);
   }
 }
-module.exports = { stripClientAddressHeaders, parseTrustedProxies, resolveClientAddress };
+// Production start gate of admin-web: the web half of apps/admin-api/src/production-gate.ts (same rules for the same
+// variables, plain JS because the runtime image copies only this file). Only the ORIGINAL NODE_ENV counts: this file
+// forces production below, so a developer's `node server.js` or the e2e run (NODE_ENV unset) is not affected.
+// Staging sets ADMIN_DEPLOY_ENV=staging. All problems come in one error; messages name the variable, never its value.
+function productionWebProblems(env) {
+  if (env.NODE_ENV !== 'production' || env.ADMIN_DEPLOY_ENV === 'staging') return [];
+  const problems = [];
+  const isSet = (v) => v !== undefined && v.trim() !== '';
+  if ((env.ADMIN_WEB_INSECURE_COOKIES ?? '').trim() !== '') {
+    problems.push('ADMIN_WEB_INSECURE_COOKIES drops Secure from the session cookies (staging only; leave it unset)');
+  }
+  if (!isSet(env.ADMIN_API_URL)) {
+    problems.push('ADMIN_API_URL is not set (the BFF would fall back to http://localhost:4100)');
+  } else {
+    let host = '';
+    try {
+      host = new URL(env.ADMIN_API_URL.trim()).hostname;
+    } catch {
+      problems.push('ADMIN_API_URL is not a valid URL');
+    }
+    if (['localhost', '127.0.0.1', '[::1]'].includes(host)) problems.push('ADMIN_API_URL points at localhost, the development default');
+  }
+  if (isSet(env.DEMO_ADMIN_TOKEN) && env.DEMO_ADMIN_TOKEN.trim().length < 32) {
+    problems.push('DEMO_ADMIN_TOKEN is shorter than 32 characters (.env.example: at least 32, generated)');
+  }
+  // Same rule as TRUST_PROXY in the API: a hop count or a network trusts every container on it to choose the client address.
+  const proxies = (env.TRUSTED_PROXY_ADDRESSES ?? '').trim();
+  if (proxies !== '' && proxies.toLowerCase() !== 'off') {
+    const exact = proxies.split(',').every((entry) => {
+      const [addr, prefix, ...rest] = entry.trim().split('/');
+      const family = isIP(addr);
+      return family !== 0 && rest.length === 0 && (prefix === undefined || prefix === (family === 4 ? '32' : '128'));
+    });
+    if (!exact) problems.push('TRUSTED_PROXY_ADDRESSES must list exact proxy addresses, not a hop count or a network');
+  }
+  return problems;
+}
+
+function assertProductionWeb(env) {
+  const problems = productionWebProblems(env);
+  if (problems.length > 0) throw new Error(`Production start refused (NODE_ENV=production):\n- ${problems.join('\n- ')}`);
+}
+module.exports = { stripClientAddressHeaders, parseTrustedProxies, resolveClientAddress, productionWebProblems, assertProductionWeb };
 
 if (require.main === module) {
   const dev = process.argv.includes('--dev');
+  assertProductionWeb(process.env);
   if (!dev) process.env.NODE_ENV = 'production';
   const next = require('next');
   const port = Number(process.env.PORT) || 3100;

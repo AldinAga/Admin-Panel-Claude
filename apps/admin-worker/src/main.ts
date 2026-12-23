@@ -12,6 +12,7 @@ import { logLevels } from '../../admin-api/src/common/log-levels';
 import { loadConfig } from '../../admin-api/src/config';
 import { createPool } from '../../admin-api/src/db/pool';
 import * as schema from '../../admin-api/src/db/schema';
+import { assertProductionConfig } from '../../admin-api/src/production-gate';
 import { KeyStore } from '../../admin-api/src/keys/key-store';
 import { KeysService } from '../../admin-api/src/keys/keys.service';
 import { issueForOutbox, warnStuckEvents } from './process-outbox';
@@ -31,6 +32,7 @@ export function pollMs(env: NodeJS.ProcessEnv): number {
 }
 
 async function main(): Promise<void> {
+  assertProductionConfig(process.env);
   Logger.overrideLogger(logLevels(process.env));
   const config = loadConfig(process.env);
   const interval = pollMs(process.env);
