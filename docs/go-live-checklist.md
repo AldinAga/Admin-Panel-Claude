@@ -72,7 +72,7 @@ Postavljena a prazna promenljiva zaustavlja start. Neiskorišćenu promenljivu i
 | `BILLING_SELLER_VAT_STATUS`, `BILLING_VAT_RATE_BP`, `BILLING_VAT_NOTE` | od računovođe | Neobveznik ili stopa 0 traži tekst u `BILLING_VAT_NOTE`. |
 | `BILLING_PAYMENT_CODE` | podrazumevana `221` | Predlog dok računovođa ne potvrdi. |
 | `ALERT_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | `telegram`, tajne samo na serveru | Redovi nisu u `app.env.example`, dodaju se rukom. Pogrešan provajder ili prazan token zaustavlja API i worker. |
-| `ALERT_STALE_LICENSE_HOURS`, `ALERT_REPEAT_HOURS`, `STUCK_OUTBOX_AFTER_ATTEMPTS` | podrazumevane (48, 24, 10) | Prag tihe instalacije, razmak ponavljanja i prag zaglavljenog događaja. |
+| `ALERT_STALE_LICENSE_HOURS`, `ALERT_REPEAT_HOURS`, `STUCK_OUTBOX_AFTER_ATTEMPTS`, `ALERT_EXPIRY_DAYS` | podrazumevane (48, 24, 10, 7) | Prag tihe instalacije, razmak ponavljanja, prag zaglavljenog događaja i broj dana pre isteka pretplate. |
 | `DATABASE_URL`, `SIGNING_KEYS_DIR` | iz `docker-compose.yml` | Obavezne. `SIGNING_KEYS_DIR` je apsolutna putanja, ista u API-ju i workeru. |
 | `POSTGRES_PASSWORD`, `IMAGE_TAG`, `APP_ENV_FILE`, `TUNNEL_TOKEN` | u `prod.env` | `POSTGRES_PASSWORD` mora biti hex, znakovi `@ / :` kvare `DATABASE_URL`. |
 | `THROTTLE_MULTIPLIER`, `ADMIN_WEB_INSECURE_COOKIES` | nikad | Samo za testove i staging. Prvi olabavljuje sva ograničenja, drugi skida `Secure` sa kolačića. |
@@ -86,6 +86,7 @@ Stanje: primeri `app.env.example` i `prod.env.example` GOTOVO (PR #83). Popunjav
 | Bot kod `@BotFather`, token i chat id upisani u `app.env` na serveru (mod 600) | VLASNIK | ČEKA VLASNIKA ([runbooks/telegram-alert-bot.md](runbooks/telegram-alert-bot.md)). |
 | Probni alarm: `POST /admin/v1/alerts/test`, samo vlasnik, jednom u minuti, iz konzole admin-web stranice | VLASNIK | Endpoint GOTOVO, PR #81 i #85. Živa isporuka na Telegram nikad nije probana. |
 | Alarmi workera, zaglavljenog outbox-a i tihe instalacije (`ALERT_STALE_LICENSE_HOURS`) | TIM | GOTOVO, PR #78 i raniji. |
+| Alarm za pretplatu koja uskoro ističe (`ALERT_EXPIRY_DAYS`, jedna poruka po periodu) | TIM | GOTOVO u kodu, hosted CI je dokaz. Živa isporuka nije probana. |
 | Pravi test: zaustaviti `admin-worker` oko 4 minuta, pa ga pokrenuti. Očekuje se jedna poruka da worker ćuti i jedno "Oporavljeno" | TIM | NE POSTOJI, čeka produkciju. Obavezno pre prvog restorana. |
 | Pi-hole: `api.telegram.org` i `*.argotunnel.com` na whitelist. TIM uporedi `Resolve-DnsName <host> -Server 192.168.1.199` sa `-Server 1.1.1.1` i javi tačne domene, ništa ne menja sam | VLASNIK | ČEKA VLASNIKA. Nepotvrđeno. |
 | Alarm za neuspeo backup: `backup.sh` šalje poruku ako su token i chat id u `backup.env` | TIM | GOTOVO u skripti, PR #84. Nikad probano. Prvi put se proba jednim pokretanjem sa pogrešnim `PG_CONTAINER`. |
