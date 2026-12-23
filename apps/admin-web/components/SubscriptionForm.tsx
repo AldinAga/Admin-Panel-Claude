@@ -7,6 +7,7 @@ import { ModuleSwitches } from '@/components/ModuleSwitches';
 import { RightsPreview, formatLimit, type PreviewRequest, type PreviewState } from '@/components/RightsPreview';
 import { ApiError } from '@/lib/api';
 import { formatDate } from '@/lib/format';
+import { StatusReasonField, reasonIssue, reasonRequired } from '@/components/StatusReasonField';
 import { statusLabel } from '@/lib/status-labels';
 import type { SubscriptionInput } from '@/hooks/useSubscriptions';
 import type { Catalogue, LimitValue, Plan, SubscriptionDetail } from '@/lib/schemas';
@@ -17,6 +18,8 @@ import { inputClass } from '@/components/ModalShell';
 const ERROR_CODE_FIELD: Record<string, string> = {
   invalid_period: 'end',
   invalid_status: 'status',
+  reason_required: 'reason',
+  invalid_reason: 'reason',
   plan_not_found: 'plan',
   plan_inactive: 'plan',
   plan_product_mismatch: 'plan',
@@ -106,6 +109,12 @@ export function SubscriptionForm({
   const [loaded] = useState(subscription);
   const [planId, setPlanId] = useState(subscription?.planId ?? '');
   const [status, setStatus] = useState(subscription?.status ?? 'active');
+  const [reason, setReason] = useState('');
+  // Only a saved subscription whose status the operator is changing is asked why.
+  // The server can know better than this (possibly stale) form: once it answers reason_required, ask regardless.
+  const [serverWantsReason, setServerWantsReason] = useState(false);
+  const askReason = !!subscription && (serverWantsReason || status !== subscription.status);
+  const reasonNeeded = serverWantsReason || reasonRequired(status, subscription?.status);
   const [start, setStart] = useState(subscription ? dateOf(subscription.currentPeriodStart) : today);
   const [end, setEnd] = useState(subscription ? dateOf(subscription.currentPeriodEnd) : '');
   // Until the operator types an end date themselves, a new subscription's end follows the plan period.
@@ -211,6 +220,7 @@ export function SubscriptionForm({
       const code = err instanceof ApiError ? err.code : undefined;
       const message = err instanceof Error ? err.message : 'Došlo je do greške.';
       const field = code ? ERROR_CODE_FIELD[code] : undefined;
+      if (code === 'reason_required') setServerWantsReason(true);
       if (code === 'period_changed' || code === 'status_changed') {
         // The form stays as typed; saving again would only be refused again, so it waits for the reload.
         setStale(true);
@@ -241,6 +251,11 @@ export function SubscriptionForm({
       return setFieldError({ field: `limit:${draftOverrides.badKey}`, message: LIMIT_MESSAGE });
     }
 
+    if (askReason) {
+      const issue = reasonIssue(reason) ?? (reasonNeeded && !reason.trim() ? 'Unesite razlog.' : null);
+      if (issue) return setFieldError({ field: 'reason', message: issue });
+    }
+
     const values: SubscriptionInput = {
       planId,
       extraModules,
@@ -255,6 +270,7 @@ export function SubscriptionForm({
       // Frozen at mount like the editable state above: a newer refetched prop must not make a stale save look fresh.
       ...(loaded && { expectedPeriodEnd: loaded.currentPeriodEnd, expectedPlanId: loaded.planId, expectedStatus: loaded.status }),
     };
+    if (askReason && reason.trim()) values.reason = reason.trim();
     // Cancelling is terminal (the API refuses every later change), so it is confirmed first.
     if (status === 'cancelled' && subscription?.status !== 'cancelled') {
       setConfirmCancel(values);
@@ -411,6 +427,8 @@ export function SubscriptionForm({
             )}
           </FormField>
         </div>
+
+        {askReason && <StatusReasonField value={reason} onChange={(v) => { setReason(v); clear('reason'); }} required={reasonNeeded} error={errorFor('reason')} />}
 
         <ModuleSwitches
           catalogue={catalogue}
