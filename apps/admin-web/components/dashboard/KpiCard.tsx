@@ -28,6 +28,9 @@ export interface KpiCardProps {
   /** A link or button shown under the figure (e.g. a way into the queue). */
   action?: ReactNode;
   testId?: string;
+  className?: string;
+  /** Extra content under the figures (the large card's breakdown and buttons). */
+  children?: ReactNode;
 }
 
 // Literal class names on purpose: Tailwind drops @layer component classes it cannot find as whole strings.
@@ -74,10 +77,10 @@ function useCountUp(target: number): number {
 }
 
 /** One headline figure: label, counted-up value, trend line, warning badge and a sparkline in the corner. */
-export function KpiCard({ label, value, trend, trendPending, spark, sparkColor, tone = 'normal', badge, action, testId }: KpiCardProps) {
+export function KpiCard({ label, value, trend, trendPending, spark, sparkColor, tone = 'normal', badge, action, testId, className, children }: KpiCardProps) {
   const shown = useCountUp(value);
   return (
-    <GlassCard interactive className="kpi" data-testid={testId} data-tone={tone}>
+    <GlassCard interactive className={className ? `kpi ${className}` : 'kpi'} data-testid={testId} data-tone={tone}>
       <div className="kpi-label">
         {label}
         {badge}
@@ -93,6 +96,7 @@ export function KpiCard({ label, value, trend, trendPending, spark, sparkColor, 
       {!trend && trendPending && <div className="kpi-trend kpi-trend-pending" data-testid="kpi-trend-pending" aria-hidden="true" />}
       {action && <div className="kpi-action">{action}</div>}
       {spark && <Sparkline values={spark} color={sparkColor} />}
+      {children}
     </GlassCard>
   );
 }
