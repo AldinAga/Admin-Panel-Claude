@@ -96,7 +96,7 @@ describe('read tools', () => {
 });
 
 describe('key probe at session start', () => {
-  it.each([
+  it.each<[number, string]>([
     [200, 'ok'],
     [403, 'ok'],
     [429, 'ok'],
@@ -116,7 +116,9 @@ describe('key probe at session start', () => {
 
 describe('upstream errors', () => {
   it.each([401, 403, 429, 404, 500])('pass status %i on with code and message', async (status) => {
-    upstream.reply(() => ({ status, body: { code: 'some_code', message: 'Poruka' }, headers: status === 429 ? { 'retry-after': '12' } : {} }));
+    const headers: Record<string, string> = {};
+    if (status === 429) headers['retry-after'] = '12';
+    upstream.reply(() => ({ status, body: { code: 'some_code', message: 'Poruka' }, headers }));
     const r = await d.call('get_client', { id: PLAN }, { apiKey: TEST_KEY });
     expect(r.isError).toBe(true);
     const e = parse(r.text).error;

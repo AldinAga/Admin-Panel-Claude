@@ -145,7 +145,7 @@ describe('over the MCP protocol', () => {
     const { tools } = await c.listTools();
     expect(tools).toHaveLength(TOOLS.length);
     for (const t of tools) {
-      const a = t.annotations ?? {};
+      const a: { readOnlyHint?: boolean; destructiveHint?: boolean } = t.annotations ?? {};
       const hints = [a.readOnlyHint, a.destructiveHint].filter((h) => h === true);
       expect({ name: t.name, title: Boolean(t.title), hints: hints.length }).toEqual({ name: t.name, title: true, hints: 1 });
     }
