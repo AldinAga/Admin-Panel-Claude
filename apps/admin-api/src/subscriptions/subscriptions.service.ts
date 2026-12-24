@@ -35,6 +35,9 @@ export interface SubscriptionView {
   currentPeriodStart: string;
   currentPeriodEnd: string;
   cancelAt: string | null;
+  // 0 to 100. Data only while billing is off: no invoice reads it yet (docs/admin-api.md, "Subscription discount").
+  discountPercent: number;
+  discountUntil: string | null;
 }
 
 type Row = typeof schema.subscription.$inferSelect;
@@ -47,6 +50,8 @@ interface Fields {
   status: Status;
   currentPeriodStart: Date;
   currentPeriodEnd: Date;
+  discountPercent: number;
+  discountUntil: Date | null;
 }
 
 const FIELDS = [
@@ -57,6 +62,8 @@ const FIELDS = [
   'status',
   'currentPeriodStart',
   'currentPeriodEnd',
+  'discountPercent',
+  'discountUntil',
 ] as const;
 
 const fieldsOf = (r: Row): Fields => ({
@@ -67,6 +74,9 @@ const fieldsOf = (r: Row): Fields => ({
   status: r.status as Status,
   currentPeriodStart: r.currentPeriodStart,
   currentPeriodEnd: r.currentPeriodEnd,
+  // numeric(5,2) comes back as text ("12.50").
+  discountPercent: Number(r.discountPercent),
+  discountUntil: r.discountUntil,
 });
 
 // Audit snapshot: explicit allow-list, ISO timestamps, limit overrides as pairs
@@ -78,7 +88,26 @@ const auditFrom = (clientId: string, productId: string, f: Fields) => ({
   limitOverrides: limitPairs(f.limitOverrides),
   currentPeriodStart: f.currentPeriodStart.toISOString(),
   currentPeriodEnd: f.currentPeriodEnd.toISOString(),
+  discountUntil: f.discountUntil ? f.discountUntil.toISOString() : null,
 });
+
+// The stored form of the discount columns (numeric takes text).
+const storedDiscount = (f: Pick<Fields, 'discountPercent'>) => ({ discountPercent: f.discountPercent.toFixed(2) });
+
+// A percentage from 0 to 100 with at most two decimals. Strings are refused: "10" is not a number a client meant.
+export function discountPercentOf(v: unknown): number {
+  // toFixed(2) round-trips exactly for a value with at most two decimals, so 12.345 and 1e-12 are refused.
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 100 || Number(v.toFixed(2)) !== v) {
+    throw unprocessable('Polje "discountPercent" mora biti broj od 0 do 100 sa najviše dve decimale.', 'invalid_discount');
+  }
+  return v;
+}
+
+// null clears the end date (the discount then has no end).
+export const discountUntilOf = (v: unknown): Date | null => (v === null ? null : timestampOf('discountUntil', v));
+
+// Longest single extension; a longer one is a deliberate PATCH of currentPeriodEnd.
+export const MAX_EXTEND_DAYS = 366;
 const auditView = (r: Row) => auditFrom(r.clientId, r.productId, fieldsOf(r));
 
 const view = (r: Row): SubscriptionView => ({
@@ -90,6 +119,7 @@ const view = (r: Row): SubscriptionView => ({
   currentPeriodStart: r.currentPeriodStart.toISOString(),
   currentPeriodEnd: r.currentPeriodEnd.toISOString(),
   cancelAt: r.cancelAt ? r.cancelAt.toISOString() : null,
+  discountUntil: r.discountUntil ? r.discountUntil.toISOString() : null,
 });
 
 export function statusOf(v: unknown): Status {
@@ -354,6 +384,8 @@ export class SubscriptionsService {
       status: statusOf(b.status),
       currentPeriodStart: timestampOf('currentPeriodStart', b.currentPeriodStart),
       currentPeriodEnd: timestampOf('currentPeriodEnd', b.currentPeriodEnd),
+      discountPercent: b.discountPercent === undefined ? 0 : discountPercentOf(b.discountPercent),
+      discountUntil: b.discountUntil === undefined ? null : discountUntilOf(b.discountUntil),
     };
     if (values.currentPeriodEnd <= values.currentPeriodStart) throw invalidPeriod();
     try {
@@ -367,7 +399,7 @@ export class SubscriptionsService {
         // client and product"; a duplicate surfaces as 23505 below.
         const [row] = await tx
           .insert(schema.subscription)
-          .values({ clientId, productId: plan.productId, ...values })
+          .values({ clientId, productId: plan.productId, ...values, ...storedDiscount(values) })
           .returning();
         await this.audit.record(tx, {
           actorType: 'operator',
@@ -454,6 +486,8 @@ export class SubscriptionsService {
     if (b.status !== undefined) changes.status = statusOf(b.status);
     if (b.currentPeriodStart !== undefined) changes.currentPeriodStart = timestampOf('currentPeriodStart', b.currentPeriodStart);
     if (b.currentPeriodEnd !== undefined) changes.currentPeriodEnd = timestampOf('currentPeriodEnd', b.currentPeriodEnd);
+    if (b.discountPercent !== undefined) changes.discountPercent = discountPercentOf(b.discountPercent);
+    if (b.discountUntil !== undefined) changes.discountUntil = discountUntilOf(b.discountUntil);
     if (Object.keys(changes).length === 0) throw unprocessable('Navedite bar jedno polje za izmenu.');
     if (!UUID.test(clientId) || !UUID.test(id)) throw this.notFound();
 
@@ -499,7 +533,7 @@ export class SubscriptionsService {
         const cancelling = after.status === 'cancelled';
         const [row] = await tx
           .update(schema.subscription)
-          .set(after)
+          .set({ ...after, ...storedDiscount(after) })
           .where(and(eq(schema.subscription.id, id), eq(schema.subscription.clientId, clientId)))
           .returning();
         await this.audit.record(tx, {
@@ -526,6 +560,40 @@ export class SubscriptionsService {
     } catch (err) {
       return rethrowConstraintViolation(err);
     }
+  }
+
+  // "Add N days to the period I am looking at." Not a second code path: it turns the request into the PATCH of
+  // currentPeriodEnd that an operator would make and runs patch(), so the stale-end check (period_changed),
+  // extend_requires_active, the cancelled refusal, the audit row and the outbox event are exactly the PATCH's.
+  // The new end is counted from `expectedPeriodEnd` (what the caller saw), never from "now" or a fresh read.
+  async extend(id: string, body: unknown, actor: Actor): Promise<SubscriptionView> {
+    const b = asRecord(body);
+    rejectUnknownFields(b, ['days', 'expectedPeriodEnd', 'reason']);
+    const days = b.days;
+    if (typeof days !== 'number' || !Number.isInteger(days) || days < 1 || days > MAX_EXTEND_DAYS) {
+      throw unprocessable(`Polje "days" mora biti ceo broj od 1 do ${MAX_EXTEND_DAYS}.`, 'invalid_days');
+    }
+    if (b.expectedPeriodEnd === undefined) {
+      throw new DomainError('precondition_required', 'Navedite "expectedPeriodEnd" (kraj perioda koji ste videli).', 422);
+    }
+    const expectedEnd = timestampOf('expectedPeriodEnd', b.expectedPeriodEnd);
+    if (!UUID.test(id)) throw this.notFound();
+    const [found] = await this.db
+      .select({ clientId: schema.subscription.clientId })
+      .from(schema.subscription)
+      .where(eq(schema.subscription.id, id));
+    if (!found) throw this.notFound();
+    const newEnd = new Date(expectedEnd.getTime() + days * 24 * 60 * 60 * 1000);
+    // An extension that still ends in the past would "succeed" and change nothing the customer can use.
+    if (newEnd.getTime() <= Date.now()) {
+      throw new DomainError('extend_period_in_past', 'Produženi period bi i dalje završio u prošlosti. Povećajte "days".', 422);
+    }
+    return this.patch(
+      found.clientId,
+      id,
+      { currentPeriodEnd: newEnd.toISOString(), expectedPeriodEnd: expectedEnd.toISOString(), reason: b.reason },
+      actor,
+    );
   }
 
   private async requireClient(db: Pick<Db, 'select'>, clientId: string): Promise<{ status: string }> {

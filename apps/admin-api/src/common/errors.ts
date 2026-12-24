@@ -8,6 +8,8 @@ export class DomainError extends Error {
     readonly code: string,
     message: string,
     readonly status: number,
+    // Seconds until the caller may try again; sent as the Retry-After header and as retryAfterSeconds in the body.
+    readonly retryAfterSeconds?: number,
   ) {
     super(message);
     this.name = 'DomainError';
@@ -31,6 +33,11 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
     if (error instanceof DomainError) {
       if (error.status < 500) this.logRejection(host, error.status, error.code);
+      if (error.retryAfterSeconds !== undefined) {
+        res.setHeader('Retry-After', String(error.retryAfterSeconds));
+        res.status(error.status).json({ code: error.code, message: error.message, retryAfterSeconds: error.retryAfterSeconds });
+        return;
+      }
       res.status(error.status).json({ code: error.code, message: error.message });
       return;
     }
