@@ -61,9 +61,6 @@ function LoginForm() {
           <p className="login-headline">Licence za POS i hotelski sistem.</p>
           <p className="login-lead">Instalacije, rokovi i naplata na jednom mestu.</p>
           <p className="login-note">Nalog otvara vlasnik sistema.</p>
-          <p className="login-note">
-            Autor: <a href="https://ald1n.com" rel="noopener">Ald1n</a>
-          </p>
         </div>
         <GlassCard className="login-card">
         <h1 className="mb-6">Prijava</h1>

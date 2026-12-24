@@ -34,4 +34,16 @@ describe('auth route group', () => {
     expect(container.ownerDocument.querySelectorAll('.back-to-top')).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Nazad na vrh' })).toBeInTheDocument();
   });
+
+  it('ends the login page with the copyright line, linking Ald1n', () => {
+    render(
+      <AuthLayout>
+        <LoginPage />
+      </AuthLayout>
+    );
+    const footer = screen.getByRole('contentinfo');
+    expect(footer.textContent).toBe('Copyright © 2026 Centralni Admin. Webmaster: Ald1n');
+    expect(screen.getByRole('link', { name: 'Ald1n' })).toHaveAttribute('href', 'https://ald1n.com/');
+    expect(screen.queryByText(/Autor/)).not.toBeInTheDocument();
+  });
 });

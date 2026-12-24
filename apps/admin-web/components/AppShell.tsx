@@ -8,6 +8,7 @@ import DashboardHeader from '@/components/DashboardHeader';
 import { NavDrawerProvider } from '@/components/NavDrawerContext';
 import PermittedSidebar from '@/components/PermittedSidebar';
 import QuickActionsDock from '@/components/QuickActionsDock';
+import SiteFooter from '@/components/SiteFooter';
 import { usePrefs } from '@/hooks/usePrefs';
 
 /** The width below which globals.css turns the sidebar into an off-canvas drawer; keep the two in step. */
@@ -97,6 +98,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
           <main className="shell-content" id="main-content">
             <div className="page-enter">{children}</div>
           </main>
+          <SiteFooter />
         </div>
       </div>
       {dock && <QuickActionsDock inert={navOpen && phone} />}
