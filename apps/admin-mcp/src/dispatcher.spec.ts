@@ -267,13 +267,14 @@ describe('secrets never reach the model', () => {
     name: 'ok',
     totpSecret: 'JBSWY3DPEHPK3PXP',
     otpauthUri: 'otpauth://totp/Admin:a@b.rs?secret=JBSWY3DPEHPK3PXP',
-    passwordHash: 'x',
+    passwordHash: 'x-hash-value',
     privateKeyPem: '-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----',
     token: 'long-lived-secret-token',
     nested: { apiKey: 'zzz', note: 'see mk_AbCdEfGhIjKlMnOpQrStUv and pk_AbCdEfGhIjKlMnOpQrStUv' },
     code: 'ACT-1234-ABCD',
   };
-  const LEAKS = ['JBSWY3DPEHPK3PXP', 'otpauth', 'PRIVATE KEY', 'long-lived-secret-token', 'mk_AbCd', 'pk_AbCd', 'zzz'];
+  // Values, not field names: the key otpauthUri stays in the answer with the value replaced.
+  const LEAKS = ['JBSWY3DPEHPK3PXP', 'otpauth://', 'BEGIN PRIVATE', 'AAAA', 'long-lived-secret-token', 'mk_AbCd', 'pk_AbCd', 'zzz', 'x-hash-value'];
   const SUB = '0b7e6a3c-3333-4222-8333-444455556666';
   const cases: Array<[string, Record<string, unknown>]> = [
     ['get_operator', { id: PLAN }],
@@ -293,7 +294,10 @@ describe('secrets never reach the model', () => {
     const r = await d.call(name, args, { apiKey: TEST_KEY, elicit: async (): Promise<'accept'> => 'accept' });
     expect(r.isError).toBe(false);
     for (const secret of LEAKS) expect({ name, secret, leaked: r.text.includes(secret) }).toEqual({ name, secret, leaked: false });
-    expect(parse(r.text).name).toBe('ok');
+    const out = parse(r.text);
+    expect(out.name).toBe('ok');
+    for (const k of ['totpSecret', 'otpauthUri', 'passwordHash', 'privateKeyPem', 'token']) expect({ name, k, v: out[k] }).toEqual({ name, k, v: '[removed]' });
+    expect(out.nested.apiKey).toBe('[removed]');
   });
 
   it('keeps the one-time code meant for the customer', async () => {
