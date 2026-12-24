@@ -53,7 +53,7 @@ describe('subscription discount and extend (e2e)', () => {
         productId: seed.product.id,
         planId: seed.plan.id,
         status: 'active',
-        currentPeriodStart: new Date(START),
+        currentPeriodStart: new Date((o.currentPeriodEnd?.getTime() ?? START + 30 * DAY) - 30 * DAY),
         currentPeriodEnd: new Date(START + 30 * DAY),
         ...o,
       })
