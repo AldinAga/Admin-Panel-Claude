@@ -1,6 +1,14 @@
 import { ExecutionContext, Inject, Injectable } from '@nestjs/common';
 import { ThrottlerLimitDetail, ThrottlerOptions } from '@nestjs/throttler';
 import { LoginAuditService } from './login-audit';
+import {
+  ACTIVATION_IP_LIMIT,
+  ACTIVATION_IP_TTL_MS,
+  LOGIN_EMAIL_LIMIT,
+  LOGIN_EMAIL_TTL_MS,
+  LOGIN_IP_LIMIT,
+  LOGIN_IP_TTL_MS,
+} from './login-limits';
 import { ipBucket } from '../common/client-ip';
 import {
   CRASH_REPORT_LIMIT,
@@ -16,12 +24,15 @@ import {
   V1_TTL_MS,
 } from '../common/rate-limit';
 
-export const LOGIN_IP_LIMIT = 5;
-export const LOGIN_IP_TTL_MS = 60_000;
-export const LOGIN_EMAIL_LIMIT = 10;
-export const LOGIN_EMAIL_TTL_MS = 15 * 60_000;
-export const ACTIVATION_IP_LIMIT = 10;
-export const ACTIVATION_IP_TTL_MS = 60_000;
+// The numbers live in login-limits.ts (no framework imports, so the worker can use them); re-exported here for the API.
+export {
+  ACTIVATION_IP_LIMIT,
+  ACTIVATION_IP_TTL_MS,
+  LOGIN_EMAIL_LIMIT,
+  LOGIN_EMAIL_TTL_MS,
+  LOGIN_IP_LIMIT,
+  LOGIN_IP_TTL_MS,
+};
 
 // The bucket key for the email limit: trimmed and lower-cased so that
 // "Ana@x.rs" and " ana@x.rs" share a bucket (the column is citext). A request

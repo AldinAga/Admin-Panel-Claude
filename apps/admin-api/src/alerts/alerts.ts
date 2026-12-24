@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import type { Db } from '../db/database.module';
 import { silentPredicate } from '../fleet/silent';
 import { WORKER_STALE_AFTER_S } from '../health.controller';
-import { LOGIN_EMAIL_LIMIT } from '../operators/login-throttle';
+import { LOGIN_EMAIL_LIMIT } from '../operators/login-limits';
 import { AlertRecord, AlertStore } from './alert-store';
 import { AlertChannel, AlertDeliveryError } from './telegram';
 
