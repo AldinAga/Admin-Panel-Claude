@@ -397,8 +397,8 @@ A new route therefore cannot ship until someone classifies it. A route missing f
 | Class | Routes |
 | ----- | ------ |
 | `read` | Every `GET`; `POST /subscriptions/preview` (computes, stores nothing); `GET /auth/me`. |
-| `write` | Clients create/patch (a client's PIB, legal name and SEF id feed invoices: review if that ever matters); products create; installation channel; release targets set/clear; bank import upload; `POST /alerts/test`. |
-| `sensitive` | Plans create/patch (price, modules); subscriptions create, PATCH and `extend` (status, period, plan, discount); product PATCH (lease, grace and expiry mode re-issue every licence); owner invite; installation activation code and revoke; service tokens create/revoke; signing keys rotate/revoke; operators create/patch; outbox discard; invoice create/void and delivery retry (re-sends to SEF); credit note create; payment post/allocate/reverse; bank line ignore, post and post-exact. |
+| `write` | Products create; installation channel; release targets set/clear; bank import upload; `POST /alerts/test`. |
+| `sensitive` | Clients create/patch (PIB, legal name and SEF id go on invoices and to SEF); plans create/patch (price, modules); subscriptions create, PATCH and `extend` (status, period, plan, discount); product PATCH (lease, grace and expiry mode re-issue every licence); owner invite; installation activation code and revoke; service tokens create/revoke; signing keys rotate/revoke; operators create/patch; outbox discard; invoice create/void and delivery retry (re-sends to SEF); credit note create; payment post/allocate/reverse; bank line ignore, post and post-exact. |
 | `session_only` | `POST /auth/refresh`, `POST /auth/logout`, and the three `/api-keys` routes. `POST /auth/login` has no guard at all. |
 
 Contract for the MCP server: send the key in `Authorization`, send the operator's `X-TOTP` on routes that need it

@@ -238,12 +238,20 @@ describe('automation keys (e2e)', () => {
       expect((await audits()).filter((a) => a.action.startsWith('client.'))).toHaveLength(0);
     });
 
-    it('a write key changes clients but cannot do a sensitive thing (plan, subscription, operator)', async () => {
+    it('a write key changes a product but cannot do a sensitive thing (client, plan, subscription, operator)', async () => {
       const who = await operator('owner');
       const key = await keyOf(who, ['read', 'write']);
-      const made = await http().post('/admin/v1/clients').set(bearer(key)).send({ name: 'Hotel' }).expect(201);
-      await http().patch(`/admin/v1/clients/${made.body.id}`).set(bearer(key)).send({ name: 'Hotel 2' }).expect(200);
+      await http().post('/admin/v1/products').set(bearer(key)).send({ key: 'motel', name: 'Motel' }).expect(201);
       const [p] = await db.insert(schema.product).values({ key: 'hotel', name: 'Hotel' }).returning();
+      // A client's PIB, legal name and SEF id feed invoices, so creating and changing one is sensitive.
+      const [c] = await db.insert(schema.client).values({ name: 'Hotel' }).returning();
+      expect((await http().post('/admin/v1/clients').set(bearer(key)).send({ name: 'Novi' }).expect(403)).body.code).toBe('scope_insufficient');
+      expect((await http().patch(`/admin/v1/clients/${c.id}`).set(bearer(key)).send({ pib: '123456789' }).expect(403)).body.code).toBe('scope_insufficient');
+      expect(await db.select().from(schema.client)).toHaveLength(1);
+      expect((await db.select().from(schema.client))[0].pib).toBeNull();
+      const sens = await keyOf(who, ['sensitive']);
+      await http().patch(`/admin/v1/clients/${c.id}`).set(bearer(sens)).send({ pib: '123456789' }).expect(200);
+      await http().post('/admin/v1/clients').set(bearer(sens)).send({ name: 'Novi' }).expect(201);
       const plan = await http().post(`/admin/v1/products/${p.id}/plans`).set(bearer(key)).send({ name: 'S', modules: [], limits: {}, priceMinor: 1, currency: 'RSD', period: 'month' }).expect(403);
       expect(plan.body.code).toBe('scope_insufficient');
       expect(await db.select().from(schema.plan)).toHaveLength(0);

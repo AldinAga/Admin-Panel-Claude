@@ -117,6 +117,8 @@ describe('every operator route is classified for automation keys (central scan o
       'OperatorsController.patch',
       'OutboxController.discard',
       'ProductsController.patch',
+      'ClientsController.create',
+      'ClientsController.patch',
       'InvoiceDeliveryController.retry',
       'BankImportsController.ignore',
       'InvoicesController.create',

@@ -36,10 +36,11 @@ export const ROUTE_SCOPES: Readonly<Record<string, RouteClass>> = {
   'CrashReportsAdminController.get': 'read',
   'CatalogueController.get': 'read',
 
-  'ClientsController.create': 'write',
+  // PIB, legal name and SEF id are printed on invoices and sent to SEF; creating a client sets them too.
+  'ClientsController.create': 'sensitive',
   'ClientsController.list': 'read',
   'ClientsController.get': 'read',
-  'ClientsController.patch': 'write',
+  'ClientsController.patch': 'sensitive',
   'ClientBillingController.summary': 'read',
 
   'ProductsController.create': 'write',

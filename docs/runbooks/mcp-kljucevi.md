@@ -20,8 +20,8 @@ Ključ ne upisujemo u repo, u čet ni u log. Unosi ga vlasnik, ne asistent.
 | Opseg | Šta dozvoljava |
 | ----- | -------------- |
 | `read` | Čitanje: klijenti, proizvodi, planovi, pretplate, instalacije, flota, audit, dashboard, računi, uplate. |
-| `write` | Obične izmene: klijenti, novi proizvodi, kanal instalacije, ciljevi izdanja, otpremanje izvoda. |
-| `sensitive` | Sve što menja cenu, status ili period pretplate, popust, kod za aktivaciju, opoziv instalacije, izmenu proizvoda (trajanje zakupa i odlaganje ponovo izdaju sve licence), servisne tokene, ključeve za potpis, operatere, brisanje iz outbox-a i svaku radnju sa novcem (račun, ponovno slanje računa u SEF, storno, uplata, knjiženje i ignorisanje stavke izvoda). |
+| `write` | Obične izmene: novi proizvodi, kanal instalacije, ciljevi izdanja, otpremanje izvoda. |
+| `sensitive` | Pravljenje i izmenu klijenta (PIB, naziv i SEF id idu na fakture), sve što menja cenu, status ili period pretplate, popust, kod za aktivaciju, opoziv instalacije, izmenu proizvoda (trajanje zakupa i odlaganje ponovo izdaju sve licence), servisne tokene, ključeve za potpis, operatere, brisanje iz outbox-a i svaku radnju sa novcem (račun, ponovno slanje računa u SEF, storno, uplata, knjiženje i ignorisanje stavke izvoda). |
 
 Opsezi su odvojeni. `sensitive` ne uključuje `read` ni `write`, pa za MCP koji i čita i menja treba navesti sva tri. Preporuka: počnite sa `["read"]`, a `write` i `sensitive` dodajte tek kad zatrebaju.
 
