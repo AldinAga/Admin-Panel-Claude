@@ -48,11 +48,6 @@ interface Contract {
   required: string[];
   // Of those, the ones only needed in some situations (the tool may still demand them always).
   conditional?: string[];
-  // Allowed fields that exist only in the pending admin-api change (PR #137). While absent from the source they
-  // are not checked against it; once they appear there, this spec tells you to delete them from this list.
-  pending?: string[];
-  // The whole route is pending in #137 (no controller or service in this repository yet).
-  routePending?: boolean;
   // A minimal valid call: path parameters and body fields.
   minimal: Record<string, unknown>;
   // Allowed values of enum fields.
@@ -122,10 +117,10 @@ const CONTRACT: Record<string, Contract> = {
   },
   set_subscription_discount: {
     ...SUBS, verb: 'Patch', sub: ':id', allowed: [...SUB_FIELDS, 'reason', 'expectedPeriodEnd', 'expectedPlanId', 'expectedStatus', 'discountPercent', 'discountUntil'],
-    pending: ['discountPercent', 'discountUntil'], required: ['discountPercent'], minimal: { clientId: ID, id: ID2, discountPercent: 10 },
+    required: ['discountPercent'], minimal: { clientId: ID, id: ID2, discountPercent: 10 },
   },
   extend_period: {
-    controller: 'subscriptions/subscriptions-extend.controller.ts', prefix: 'admin/v1/subscriptions', verb: 'Post', sub: ':id/extend', routePending: true,
+    controller: 'subscriptions/subscriptions-extend.controller.ts', service: 'subscriptions/subscriptions.service.ts', prefix: 'admin/v1/subscriptions', verb: 'Post', sub: ':id/extend',
     allowed: ['days', 'expectedPeriodEnd', 'reason'], required: ['days', 'expectedPeriodEnd'], minimal: { id: ID, days: 30, expectedPeriodEnd: WHEN }, integers: ['days'],
   },
   issue_owner_invite: {
@@ -294,28 +289,15 @@ describe('the contract still matches the admin-api source in this repository', (
 
   it.each(changing.map((t) => [t.name] as [string]))('%s: route decorators, field names and enum values exist in the source', (name) => {
     const c = CONTRACT[name];
-    if (c.routePending) {
-      // Once the route exists in the source, drop routePending and give the entry its real controller and service.
-      expect({ name, routeNowInSource: all.includes(`@${c.verb}('${c.sub}')`) }).toEqual({ name, routeNowInSource: false });
-      return;
-    }
     const ctrl = read(c.controller);
     expect({ name, prefix: ctrl.includes(`@Controller('${c.prefix}')`) }).toEqual({ name, prefix: true });
     expect({ name, verb: ctrl.includes(`@${c.verb}(${c.sub ? `'${c.sub}'` : ''})`) }).toEqual({ name, verb: true });
     if (c.service) {
       const src = read(c.service);
-      for (const f of c.allowed.filter((x) => !(c.pending ?? []).includes(x))) expect({ name, field: f, inSource: quoted(src, f) }).toEqual({ name, field: f, inSource: true });
+      for (const f of c.allowed) expect({ name, field: f, inSource: quoted(src, f) }).toEqual({ name, field: f, inSource: true });
     }
     for (const [f, values] of Object.entries(c.enums ?? {})) {
       for (const v of values) expect({ name, f, v, inSource: all.includes(`'${v}'`) }).toEqual({ name, f, v, inSource: true });
-    }
-  });
-
-  it('a field marked pending is really not in the source yet (otherwise delete it from pending)', () => {
-    for (const [name, c] of Object.entries(CONTRACT)) {
-      if (!c.service) continue;
-      const src = read(c.service);
-      for (const f of c.pending ?? []) expect({ name, field: f, nowInSource: quoted(src, f) }).toEqual({ name, field: f, nowInSource: false });
     }
   });
 

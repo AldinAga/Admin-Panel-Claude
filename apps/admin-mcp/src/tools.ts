@@ -437,7 +437,7 @@ const SPECS: Record<string, Spec> = {
     fields: {
       releaseId: s('Release identifier.', 64),
       installationId: s('Target installation (or give channel).', 64),
-      channel: s('Target channel, stable or beta (or give installationId).', 10),
+      channel: z.enum(['stable', 'beta']).describe('Target channel (or give installationId; exactly one of the two).'),
       windowStart: s('Window start.', 40),
       windowEnd: s('Window end.', 40),
       windowTz: s('Window time zone.', 64),
