@@ -7,7 +7,8 @@ import { createTestApp, loginToken, nonLoginAudit, seedOperator } from './app-ha
 import { resetDb } from './db-harness';
 
 const DAY = 864e5;
-const START = Date.UTC(2026, 0, 1);
+// Relative to now: an extension that still ends in the past is refused (extend_period_in_past).
+const START = Date.now();
 
 describe('subscription discount and extend (e2e)', () => {
   let app: INestApplication;
@@ -74,6 +75,18 @@ describe('subscription discount and extend (e2e)', () => {
         .send({ planId: seed.plan.id, status: 'active', currentPeriodStart: new Date(START).toISOString(), currentPeriodEnd: new Date(START + 30 * DAY).toISOString() })
         .expect(201);
       expect(res.body).toMatchObject({ discountPercent: 0, discountUntil: null });
+    });
+
+    it('the list carries discountPercent as a number and discountUntil as an ISO date or null', async () => {
+      const token = await login('owner');
+      const seed = await seedPlan();
+      const plain = await seedSub(seed);
+      const until = new Date(START + 60 * DAY);
+      const discounted = await seedSub(seed, { discountPercent: '12.50', discountUntil: until });
+      const res = await http().get('/admin/v1/subscriptions').set(auth(token)).expect(200);
+      const byId = (id: string) => res.body.items.find((i: { id: string }) => i.id === id);
+      expect(byId(plain.id)).toMatchObject({ discountPercent: 0, discountUntil: null });
+      expect(byId(discounted.id)).toMatchObject({ discountPercent: 12.5, discountUntil: until.toISOString() });
     });
 
     it('can be given on creation', async () => {
@@ -237,6 +250,18 @@ describe('subscription discount and extend (e2e)', () => {
       const res = await http().post(extendUrl(sub.id)).set(auth(token)).send({ days, expectedPeriodEnd: end(sub) }).expect(422);
       expect(res.body.code).toBe('invalid_days');
       expect((await reload(sub.id)).currentPeriodEnd.toISOString()).toBe(end(sub));
+    });
+
+    it('an extension that still ends in the past -> 422 extend_period_in_past, nothing written; one that ends in the future passes', async () => {
+      const token = await login('owner');
+      const seed = await seedPlan();
+      const old = await seedSub(seed, { status: 'suspended', currentPeriodEnd: new Date(Date.now() - 60 * DAY) });
+      const res = await http().post(extendUrl(old.id)).set(auth(token)).send({ days: 10, expectedPeriodEnd: end(old) }).expect(422);
+      expect(res.body.code).toBe('extend_period_in_past');
+      expect((await reload(old.id)).currentPeriodEnd.toISOString()).toBe(end(old));
+      expect(await nonLoginAudit(db)).toHaveLength(0);
+      expect(await outbox()).toHaveLength(0);
+      await http().post(extendUrl(old.id)).set(auth(token)).send({ days: 90, expectedPeriodEnd: end(old) }).expect(200);
     });
 
     it('takes 1 and 366 days; an unknown field is refused', async () => {

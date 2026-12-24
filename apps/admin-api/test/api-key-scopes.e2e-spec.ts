@@ -129,6 +129,10 @@ describe('every operator route is classified for automation keys (central scan o
       'PaymentsController.reverse',
       'BankLinePostingController.postLine',
       'BankLinePostingController.postExact',
+      // They decide which software version runs at the customer.
+      'ReleasesAdminController.setTarget',
+      'ReleasesAdminController.clearTarget',
+      'InstallationChannelController.setChannel',
     ]) {
       expect({ id, scope: ROUTE_SCOPES[id] }).toEqual({ id, scope: 'sensitive' });
     }

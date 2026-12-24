@@ -68,6 +68,12 @@ export const parseThrottleMultiplier = (env: NodeJS.ProcessEnv): number => intIn
 // Requests per minute one automation key (mk_...) may make; read by the key service, outside loadConfig.
 export const parseApiKeyRateLimit = (env: NodeJS.ProcessEnv): number => intInRange(env, 'API_KEY_RATE_LIMIT_PER_MINUTE', 120, 1, 100_000);
 
+// Wrong X-TOTP codes one operator may send before further TOTP checks are refused for lockMinutes (also the counting window).
+export const parseTotpLockout = (env: NodeJS.ProcessEnv): { failures: number; lockMinutes: number } => ({
+  failures: intInRange(env, 'TOTP_MAX_FAILURES', 5, 1, 100),
+  lockMinutes: intInRange(env, 'TOTP_LOCK_MINUTES', 15, 1, 1440),
+});
+
 // Read by the dashboard, the fleet filter and the worker's silent sweep, none of which go through loadConfig.
 export const parseSilentAfterMinutes = (env: NodeJS.ProcessEnv): number => intInRange(env, 'SILENT_AFTER_MINUTES', 30, 5, 10080);
 

@@ -52,6 +52,8 @@ export class SubscriptionsReadController {
         status: s.status,
         currentPeriodStart: s.currentPeriodStart,
         currentPeriodEnd: s.currentPeriodEnd,
+        discountPercent: s.discountPercent,
+        discountUntil: s.discountUntil,
         // Active installations only - the same count the rights preview reports as
         // "affected", so the two numbers an operator sees agree.
         installationCount: sql<number>`(select count(*)::int from ${schema.installation} where ${schema.installation.subscriptionId} = ${s.id} and ${schema.installation.status} = 'active')`,
@@ -77,6 +79,8 @@ export class SubscriptionsReadController {
           ...r,
           currentPeriodStart: r.currentPeriodStart.toISOString(),
           currentPeriodEnd: r.currentPeriodEnd.toISOString(),
+          discountPercent: Number(r.discountPercent),
+          discountUntil: r.discountUntil ? r.discountUntil.toISOString() : null,
         },
         ts,
         id: r.id,

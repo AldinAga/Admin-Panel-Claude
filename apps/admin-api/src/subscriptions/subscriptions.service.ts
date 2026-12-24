@@ -584,6 +584,10 @@ export class SubscriptionsService {
       .where(eq(schema.subscription.id, id));
     if (!found) throw this.notFound();
     const newEnd = new Date(expectedEnd.getTime() + days * 24 * 60 * 60 * 1000);
+    // An extension that still ends in the past would "succeed" and change nothing the customer can use.
+    if (newEnd.getTime() <= Date.now()) {
+      throw new DomainError('extend_period_in_past', 'Produženi period bi i dalje završio u prošlosti. Povećajte "days".', 422);
+    }
     return this.patch(
       found.clientId,
       id,

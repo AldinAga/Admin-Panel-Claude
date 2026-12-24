@@ -4,7 +4,7 @@
 //
 //   read          GET and HEAD. Changes nothing.
 //   write         a change that is neither money, access, a licence nor a customer's entitlement.
-//   sensitive     price or plan, subscription status/period/discount, product lease/grace (re-issues licences),
+//   sensitive     price or plan, subscription status/period/discount, product lease/grace (re-issues licences), release targets and channels,
 //                 revoking an installation, activation and owner-invite codes, service tokens, signing keys,
 //                 operators, outbox discard, and anything that books, reverses, voids, credits or sends money
 //                 documents (invoices to SEF).
@@ -71,12 +71,13 @@ export const ROUTE_SCOPES: Readonly<Record<string, RouteClass>> = {
   'InstallationsReadController.get': 'read',
   'InstallationsAdminController.create': 'sensitive',
   'InstallationsRevokeController.revoke': 'sensitive',
-  'InstallationChannelController.setChannel': 'write',
+  // Release channel and targets decide which software version runs at the customer.
+  'InstallationChannelController.setChannel': 'sensitive',
 
   'ReleasesAdminController.listReleases': 'read',
   'ReleasesAdminController.listTargets': 'read',
-  'ReleasesAdminController.setTarget': 'write',
-  'ReleasesAdminController.clearTarget': 'write',
+  'ReleasesAdminController.setTarget': 'sensitive',
+  'ReleasesAdminController.clearTarget': 'sensitive',
 
   'KeysAdminController.list': 'read',
   'KeysAdminController.rotate': 'sensitive',

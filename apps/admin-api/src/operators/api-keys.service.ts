@@ -109,7 +109,10 @@ export class ApiKeysService {
     const expiresAt = new Date(Date.now() + days * DAY_MS);
     const row = await withTransaction(this.db, async (tx) => {
       // Serialises two simultaneous creations by one operator, so the cap below cannot be passed by a race.
-      await tx.execute(sql`SELECT 1 FROM operator WHERE id = ${actor.id} FOR UPDATE`);
+      // Disabling an operator takes the same lock before it revokes their keys, so a key is either made first (and
+      // then revoked by the disable) or refused here: never left live on a disabled operator.
+      const { rows: locked } = await tx.execute<{ status: string }>(sql`SELECT status FROM operator WHERE id = ${actor.id} FOR UPDATE`);
+      if (locked[0]?.status !== 'active') throw new DomainError('operator_inactive', 'Operater nije aktivan.', 403);
       const [{ n }] = await tx
         .select({ n: sql<number>`count(*)::int` })
         .from(schema.apiKey)

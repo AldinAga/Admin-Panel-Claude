@@ -299,7 +299,8 @@ are described under "Operator read endpoints" and below each write.
   `expectedPeriodEnd` as the precondition) and runs `SubscriptionsService.patch`, so there is one set of rules: `409 period_changed`
   for a stale end (a repeated call therefore cannot extend twice), `409 extend_requires_active`, `409 subscription_cancelled`, the same
   audit row (`subscription.update`) and the same `subscription.changed` event. `expectedPeriodEnd` is required
-  (`422 precondition_required`); `days` outside 1 to 366 is `422 invalid_days`. `404 subscription_not_found` for an unknown id.
+  (`422 precondition_required`); `days` outside 1 to 366 is `422 invalid_days`. `422 extend_period_in_past` when `expectedPeriodEnd` + `days` is still not in the future. `404 subscription_not_found` for an unknown id.
+- `GET /admin/v1/subscriptions` (the fleet-wide list) also carries `discountPercent` (number) and `discountUntil` (ISO or `null`).
 - `GET /admin/v1/clients/:clientId/subscriptions` (`status`, `limit`, `cursor`) and `.../:id`: `404 subscription_not_found`.
 - Refusals shared by both writes (and by `POST /admin/v1/subscriptions/preview`, which names the same code): `404 client_not_found`;
   `409 client_archived`; `409 product_archived`; `422` with `plan_not_found`, `plan_inactive` (only when moving onto it),
@@ -378,9 +379,23 @@ on all three (`403 api_key_not_allowed`), so a key can never make, list or revok
 | `403 scope_insufficient` | The key's scope does not include the route's class (the scopes are separate: `sensitive` does not imply `read` or `write`). |
 | `403 forbidden` | The operator's roles lack the route's permission. |
 | `401 totp_required` | The route needs `X-TOTP` and the header is missing, wrong or already used. A key does not relax this: the operator supplies the code. |
+| `429 totp_locked` | The operator sent 5 wrong `X-TOTP` codes within 15 minutes (see "TOTP lockout"). Body `{ code, message, retryAfterSeconds }` and the `Retry-After` header (seconds). |
+| `403 operator_inactive` | Making a key for an operator that is not `active` (session route). |
 | `429 rate_limited` | Over the per-key allowance (counted for every request of a valid key, refused ones included). |
 
-Order of checks: key (401), rate limit (429), classification and scope (403), permission (403), TOTP (401).
+Order of checks: key (401), rate limit (429), classification and scope (403), permission (403), TOTP (401, or 429 `totp_locked`).
+
+#### TOTP lockout
+
+Applies to every route that asks for `X-TOTP`, for a session and a key alike, because both use `SessionsService.checkFreshTotp`.
+A wrong or malformed code is counted per operator in `operator.totp_fail_count` (migration 0024), so the count is shared by every
+process and survives a restart. The 5th miss within the window sets `totp_locked_until` (15 minutes ahead). While it is set, every
+TOTP check of that operator answers `429 totp_locked` with `Retry-After`, a correct code included: there is no way to find the right
+code by trying. Routes that need no code, and other operators, are not affected. The lock ends by itself; there is no unlock call.
+A missing header and a reused (already consumed) code are not guesses and are not counted. A correct code does not reset the count,
+so it cannot be used to buy more guesses. The 5th miss writes one audit row `operator.totp_locked` (actor `system`, entity the
+operator, `after` `{ failures, lockMinutes }`; the code is never recorded). Env: `TOTP_MAX_FAILURES` (default 5, 1 to 100),
+`TOTP_LOCK_MINUTES` (default 15, 1 to 1440; also the counting window).
 
 Audit: a request through a key that is not a `GET` and has passed every check writes an `api_key.use` row before the route runs
 (actor: the operator, `entityType` `api_key`, `entityId` the key id, `after` `{ channel: "mcp", apiKeyId, route, method, path }`; `path` is the URL path without the query string, so it names the subscription, payment or client the request touched), next to the
@@ -397,8 +412,8 @@ A new route therefore cannot ship until someone classifies it. A route missing f
 | Class | Routes |
 | ----- | ------ |
 | `read` | Every `GET`; `POST /subscriptions/preview` (computes, stores nothing); `GET /auth/me`. |
-| `write` | Products create; installation channel; release targets set/clear; bank import upload; `POST /alerts/test`. |
-| `sensitive` | Clients create/patch (PIB, legal name and SEF id go on invoices and to SEF); plans create/patch (price, modules); subscriptions create, PATCH and `extend` (status, period, plan, discount); product PATCH (lease, grace and expiry mode re-issue every licence); owner invite; installation activation code and revoke; service tokens create/revoke; signing keys rotate/revoke; operators create/patch; outbox discard; invoice create/void and delivery retry (re-sends to SEF); credit note create; payment post/allocate/reverse; bank line ignore, post and post-exact. |
+| `write` | Products create; bank import upload; `POST /alerts/test`. |
+| `sensitive` | Clients create/patch (PIB, legal name and SEF id go on invoices and to SEF); plans create/patch (price, modules); subscriptions create, PATCH and `extend` (status, period, plan, discount); product PATCH (lease, grace and expiry mode re-issue every licence); owner invite; installation activation code and revoke; service tokens create/revoke; signing keys rotate/revoke; release targets set/clear and the installation channel switch (they decide which software runs at the customer); operators create/patch; outbox discard; invoice create/void and delivery retry (re-sends to SEF); credit note create; payment post/allocate/reverse; bank line ignore, post and post-exact. |
 | `session_only` | `POST /auth/refresh`, `POST /auth/logout`, and the three `/api-keys` routes. `POST /auth/login` has no guard at all. |
 
 Contract for the MCP server: send the key in `Authorization`, send the operator's `X-TOTP` on routes that need it
@@ -711,6 +726,7 @@ agree.
 | `subscription.cancel`           | system   | The worker cancels a subscription whose `cancelAt` has passed (an operator cancel carries the same action with the operator as actor). |
 | `api_key.create`, `api_key.revoke` | operator | An automation key is made or revoked (`entityType` `api_key`; no key text, no hash). |
 | `api_key.use`                   | operator | A non-`GET` request through a key passed every check (`after.channel` is `mcp`, with the key id, route and method). |
+| `operator.totp_locked`           | system   | An operator's 5th wrong `X-TOTP` within the window; TOTP checks are refused until it ends (no code recorded). |
 
 Heartbeats and crash reports are never audited.
 

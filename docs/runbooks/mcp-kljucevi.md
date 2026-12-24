@@ -20,8 +20,8 @@ Ključ ne upisujemo u repo, u čet ni u log. Unosi ga vlasnik, ne asistent.
 | Opseg | Šta dozvoljava |
 | ----- | -------------- |
 | `read` | Čitanje: klijenti, proizvodi, planovi, pretplate, instalacije, flota, audit, dashboard, računi, uplate. |
-| `write` | Obične izmene: novi proizvodi, kanal instalacije, ciljevi izdanja, otpremanje izvoda. |
-| `sensitive` | Pravljenje i izmenu klijenta (PIB, naziv i SEF id idu na fakture), sve što menja cenu, status ili period pretplate, popust, kod za aktivaciju, opoziv instalacije, izmenu proizvoda (trajanje zakupa i odlaganje ponovo izdaju sve licence), servisne tokene, ključeve za potpis, operatere, brisanje iz outbox-a i svaku radnju sa novcem (račun, ponovno slanje računa u SEF, storno, uplata, knjiženje i ignorisanje stavke izvoda). |
+| `write` | Obične izmene: novi proizvodi, otpremanje izvoda, probno alarmiranje. |
+| `sensitive` | Pravljenje i izmenu klijenta (PIB, naziv i SEF id idu na fakture), sve što menja cenu, status ili period pretplate, popust, kod za aktivaciju, opoziv instalacije, ciljeve izdanja i kanal instalacije (menjaju koji softver radi kod klijenta), izmenu proizvoda (trajanje zakupa i odlaganje ponovo izdaju sve licence), servisne tokene, ključeve za potpis, operatere, brisanje iz outbox-a i svaku radnju sa novcem (račun, ponovno slanje računa u SEF, storno, uplata, knjiženje i ignorisanje stavke izvoda). |
 
 Opsezi su odvojeni. `sensitive` ne uključuje `read` ni `write`, pa za MCP koji i čita i menja treba navesti sva tri. Preporuka: počnite sa `["read"]`, a `write` i `sensitive` dodajte tek kad zatrebaju.
 
@@ -30,6 +30,8 @@ Potpuna tabela ruta je u `apps/admin-api/src/operators/api-key-scopes.ts`. Ruta 
 ## TOTP
 
 Rute koje danas traže `X-TOTP` traže ga i za ključ: kod unosi čovek, ne ključ. To su operateri, servisni tokeni, ključevi za potpis, opoziv instalacije, outbox discard, poziv vlasniku, storno, poništenje računa i povraćaj uplate, kao i sve tri rute za ključeve. Kod važi jednom: isti kod drugi put daje `401 totp_required`.
+
+Zaštita od pogađanja: 5 pogrešnih kodova u 15 minuta zaključavaju proveru koda tog operatera (`429 totp_locked`, zaglavlje `Retry-After` u sekundama). Dok traje zaključavanje ne prolazi ni tačan kod, ni preko sesije ni preko ključa. Prođe samo od sebe posle 15 minuta; ne postoji ručno otključavanje. Rute bez koda rade. Audit ima red `operator.totp_locked` (bez koda): ako ga vidite a niste vi pogrešili, neko pogađa kod, pa opozovite ključeve i promenite lozinku. Prag i trajanje se podešavaju promenljivama `TOTP_MAX_FAILURES` i `TOTP_LOCK_MINUTES`.
 
 ## Rok
 

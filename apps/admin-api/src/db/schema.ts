@@ -38,6 +38,10 @@ export const operator = pgTable('operator', {
   totpSecret: text('totp_secret'),
   // Newest TOTP time step already used (replay guard, see 0002_totp_last_step.sql).
   totpLastStep: bigint('totp_last_step', { mode: 'number' }),
+  // Wrong X-TOTP codes in the current window, and until when TOTP checks are refused (migration 0024).
+  totpFailCount: integer('totp_fail_count').notNull().default(0),
+  totpFailWindowStart: ts('totp_fail_window_start'),
+  totpLockedUntil: ts('totp_locked_until'),
   status: text('status').notNull().default('active'),
 });
 

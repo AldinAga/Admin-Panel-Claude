@@ -261,6 +261,25 @@ describe('automation keys (e2e)', () => {
       await http().post('/admin/v1/installations/00000000-0000-4000-8000-000000000000/revoke').set(bearer(key)).expect(403);
     });
 
+    it('release targets and the installation channel are sensitive: a write key gets 403, a sensitive key gets past the scope', async () => {
+      const who = await operator('owner');
+      const write = await keyOf(who, ['read', 'write']);
+      const sens = await keyOf(who, ['sensitive']);
+      const id = '00000000-0000-4000-8000-000000000000';
+      const calls = [
+        (t: string) => http().post('/admin/v1/release-targets').set(bearer(t)).send({}),
+        (t: string) => http().delete(`/admin/v1/release-targets/${id}`).set(bearer(t)),
+        (t: string) => http().patch(`/admin/v1/installations/${id}/channel`).set(bearer(t)).send({}),
+      ];
+      for (const call of calls) {
+        const refused = await call(write);
+        expect({ status: refused.status, code: refused.body.code }).toEqual({ status: 403, code: 'scope_insufficient' });
+        const passed = await call(sens);
+        expect(passed.body.code).not.toBe('scope_insufficient');
+        expect(passed.status).not.toBe(403);
+      }
+    });
+
     it('a sensitive key gets past the scope check (and meets the next rule)', async () => {
       const who = await operator('owner');
       const key = await keyOf(who, ['sensitive']);
@@ -379,10 +398,10 @@ describe('automation keys (e2e)', () => {
         .values({ productId: product.id, name: 'S', modules: [], limits: {}, priceMinor: 1, currency: 'RSD', period: 'month' })
         .returning();
       const [client] = await db.insert(schema.client).values({ name: 'Hotel Dunav' }).returning();
-      const end = new Date(Date.UTC(2026, 5, 1));
+      const end = new Date(Date.now() + 30 * DAY);
       const [sub] = await db
         .insert(schema.subscription)
-        .values({ clientId: client.id, productId: product.id, planId: plan.id, status: 'active', currentPeriodStart: new Date(Date.UTC(2026, 4, 1)), currentPeriodEnd: end })
+        .values({ clientId: client.id, productId: product.id, planId: plan.id, status: 'active', currentPeriodStart: new Date(end.getTime() - 30 * DAY), currentPeriodEnd: end })
         .returning();
       const weak = (await makeKey(who, { scope: ['read', 'write'] }).expect(201)).body;
       const strong = (await makeKey(who, { scope: ['read', 'sensitive'] }).expect(201)).body;

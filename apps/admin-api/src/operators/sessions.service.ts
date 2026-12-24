@@ -1,7 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, gt, isNull, lt, or, sql } from 'drizzle-orm';
+import { AuditService } from '../audit/audit.service';
 import { DomainError } from '../common/errors';
+import { parseTotpLockout } from '../config';
 import { DB, Db, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
 import { LoginAuditService, LoginFailureReason } from './login-audit';
@@ -28,6 +30,9 @@ export interface AuthenticatedSession {
   permissions: Set<string>;
 }
 
+const totpLocked = (seconds: number) =>
+  new DomainError('totp_locked', 'Previše pogrešnih TOTP kodova. Provera koda je privremeno zaključana.', 429, seconds);
+
 const hashToken = (token: string): Buffer => createHash('sha256').update(token).digest();
 
 function invalidCredentials(): DomainError {
@@ -38,9 +43,12 @@ function invalidCredentials(): DomainError {
 
 @Injectable()
 export class SessionsService {
+  private readonly lockout = parseTotpLockout(process.env);
+
   constructor(
     @Inject(DB) private readonly db: Db,
     private readonly loginAudit: LoginAuditService,
+    private readonly audit: AuditService,
   ) {}
 
   // ip is the client address the app already derives (req.ip, trusted-proxy aware); audit only.
@@ -187,9 +195,59 @@ export class SessionsService {
   }
 
   // Shared by the session guard path and the key path so the second-factor rule has one implementation.
+  //
+  // Wrong codes are counted per operator in the database (so the count survives a restart and is shared by every
+  // process, session and key of that operator): after `failures` misses within the window the operator's TOTP checks
+  // are refused for `lockMinutes`, a correct code included, with 429 totp_locked. A missing header is not a guess and
+  // is not counted; a repeated (already used) code is not a guess either. A correct code does NOT reset the count,
+  // so it cannot be used to buy more guesses; the window ending does.
   async checkFreshTotp(operatorId: string, totpSecret: string | null, header: unknown): Promise<boolean> {
+    const locked = await this.totpLockedSeconds(operatorId);
+    if (locked > 0) throw totpLocked(locked);
     const step = typeof header === 'string' && totpSecret ? verifyTotp(totpSecret, header) : null;
-    return step !== null && (await this.consumeTotpStep(operatorId, step));
+    if (step === null) {
+      if (typeof header === 'string') await this.recordTotpMiss(operatorId);
+      return false;
+    }
+    return this.consumeTotpStep(operatorId, step);
+  }
+
+  private async totpLockedSeconds(operatorId: string): Promise<number> {
+    const { rows } = await this.db.execute<{ s: number }>(
+      sql`SELECT COALESCE(CEIL(GREATEST(EXTRACT(EPOCH FROM (totp_locked_until - now())), 0)), 0)::int AS s FROM operator WHERE id = ${operatorId}`,
+    );
+    return rows[0]?.s ?? 0;
+  }
+
+  // One atomic statement: every SET expression reads the row as locked by this UPDATE, so simultaneous misses count one after the other.
+  // Exactly the miss that reaches the limit writes the audit row (the code itself is never recorded).
+  private async recordTotpMiss(operatorId: string): Promise<void> {
+    const { failures, lockMinutes } = this.lockout;
+    const windowSecs = lockMinutes * 60;
+    const { rows } = await this.db.execute<{ cnt: number }>(sql`
+      UPDATE operator SET
+        totp_fail_count = CASE WHEN totp_fail_window_start IS NULL OR totp_fail_window_start < now() - (${windowSecs}::int * interval '1 second')
+                               THEN 1 ELSE totp_fail_count + 1 END,
+        totp_locked_until = CASE WHEN (CASE WHEN totp_fail_window_start IS NULL OR totp_fail_window_start < now() - (${windowSecs}::int * interval '1 second')
+                                            THEN 1 ELSE totp_fail_count + 1 END) >= ${failures}::int
+                                 THEN now() + (${windowSecs}::int * interval '1 second') ELSE totp_locked_until END,
+        totp_fail_window_start = CASE WHEN totp_fail_window_start IS NULL OR totp_fail_window_start < now() - (${windowSecs}::int * interval '1 second')
+                                      THEN now() ELSE totp_fail_window_start END
+      WHERE id = ${operatorId}
+      RETURNING totp_fail_count AS cnt`);
+    if (rows[0]?.cnt === failures) {
+      await withTransaction(this.db, (tx) =>
+        this.audit.record(tx, {
+          actorType: 'system',
+          actorId: null,
+          action: 'operator.totp_locked',
+          entityType: 'operator',
+          entityId: operatorId,
+          before: null,
+          after: { failures, lockMinutes },
+        }),
+      );
+    }
   }
 
   // Replay guard: the UPDATE itself is the check. It succeeds only if this
