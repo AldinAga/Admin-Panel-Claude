@@ -105,6 +105,29 @@ services:
     networks:
       edge: { ipv4_address: 172.30.98.11 }
 
+  # MCP server (Claude Code / claude.ai konektor). Namerno BEZ *app: nema DATABASE_URL, nema keys volume, nema app.env.
+  # Tajne su samo u mcp.env na serveru (chmod 600): TELEGRAM_BOT_TOKEN i TELEGRAM_CHAT_ID (neobavezno). Kljuc operatera
+  # ne stoji nigde: stize u zaglavlju svakog zahteva i prosledjuje se admin-api-ju. Nema objavljenih portova, na mrezi edge
+  # (do admin-api i do Telegrama; cloudflared ga dosize). Fajl mcp.env mora postojati pre `up` (docs/runbooks/mcp-server-deploy.md).
+  admin-mcp:
+    <<: [*hardening, *logging]
+    image: admin-mcp:${IMAGE_TAG:?postavi u prod.env}
+    restart: unless-stopped
+    user: '1000:1000'
+    env_file: ${MCP_ENV_FILE:-/volume1/docker/admin-prod/mcp.env}
+    environment:
+      NODE_ENV: production
+      ADMIN_API_URL: http://admin-api:4100
+      ADMIN_MCP_PORT: '4200'
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:4200/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    depends_on: { admin-api: { condition: service_healthy } }
+    networks:
+      edge: { ipv4_address: 172.30.98.13 }
+
   admin-worker:
     <<: *app
     working_dir: /app/apps/admin-worker
@@ -118,6 +141,7 @@ services:
   # Tunel. Pravila (public hostname) se podesavaju u Cloudflare nalogu, ne ovde:
   #   ^/v1/  ->  http://admin-api:4100
   #   ostalo ->  http://admin-web:3100
+  # Poseban hostname (mcp.ald1n.com) ->  http://admin-mcp:4200  (jedino pravilo koje cloudflared dodaje za MCP)
   cloudflared:
     <<: [*hardening, *logging]
     # Verzija i digest procitani 2026-12-20 (GitHub releases i Docker Hub). PROVERITI PRI DEPLOYU da su i dalje aktuelni.

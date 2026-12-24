@@ -36,7 +36,14 @@ Zaštita od pogađanja ima dva dela.
 - Sesija: 5 pogrešnih kodova u 15 minuta zaključavaju proveru koda tog operatera (`429 totp_locked`, zaglavlje `Retry-After` u sekundama). Dok traje zaključavanje ne prolazi ni tačan kod, a odgovor je isti kao za pogrešan. Prođe samo od sebe posle 15 minuta; ne postoji ručno otključavanje. Audit ima red `operator.totp_locked`.
 - Ključ: svaki pogrešan kod poslat sa ključem broji se na tom ključu, za čitav njegov život (ne resetuje ga ni vreme ni tačan kod). Peti pogrešan kod opoziva ključ i ostavlja audit red `api_key.revoked_totp_failures`. Taj zahtev dobija `401 totp_required`, a svaki sledeći sa tim ključem `401 api_key_invalid`, i sa tačnim kodom. Ključ ne zaključava operatera, pa vlasnik uvek može sesijom da opozove ostale ključeve.
 
-Ako vidite jedan od ta dva audit reda a niste vi pogrešili, neko pogađa kod: opozovite ključeve, promenite lozinku i napravite novi ključ. Prag i trajanje se podešavaju promenljivama `TOTP_MAX_FAILURES` i `TOTP_LOCK_MINUTES`.
+Ako vidite jedan od ta dva audit reda a niste vi pogrešili, neko pogađa kod ili drži vašu sesiju. Lozinka se ne menja kroz API ni komandom, pa postupak je ovaj:
+
+1. Prijavite se i iz sesije sa svežim TOTP kodom opozovite sve ključeve operatera (`DELETE /admin/v1/api-keys/<id>` za svaki, id-jevi su u `GET /admin/v1/api-keys`). Ako je sesija zaključana (`totp_locked`), sačekajte do 15 minuta ili zamolite drugog owner-a.
+2. Drugi owner može da ugasi vaš nalog: `PATCH /admin/v1/operators/:id { "status": "disabled" }` (traži TOTP). Time se u istoj transakciji opozivaju sve vaše sesije i svi vaši ključevi.
+3. Novi ključ pravi samo sesija sa svežim TOTP kodom (`POST /admin/v1/api-keys`). Stari, opozvani ključ se ne može oživeti.
+
+Prag i trajanje se podešavaju promenljivama `TOTP_MAX_FAILURES` i `TOTP_LOCK_MINUTES`.
+
 ## Rok
 
 Podrazumevano 90 dana, najviše 365. Posle roka ključ vraća `401 api_key_invalid`. Zamena je novi ključ, pa opoziv starog. Aktivnih ključeva može biti najviše 20 po operateru.
@@ -62,6 +69,16 @@ Kad ključ procuri: opozovite ga, pogledajte audit (`api_key.use`, vidi niže) z
 Svaki zahtev preko ključa koji nije `GET` i prošao je sve provere ostavlja red `api_key.use` pre izvršenja rute: kanal `mcp`, id ključa, ruta, metoda i putanja (iz putanje se vidi koja je pretplata, uplata ili klijent u pitanju). Pored njega stoji obični red radnje (na primer `client.update`). Čitanja ne ostavljaju red; `lastUsedAt` na ključu se pomera najviše jednom u minutu. Pravljenje i opoziv ostavljaju `api_key.create` i `api_key.revoke`. U audit-u nema ni ključa ni njegovog heša.
 
 Pregled: `GET /admin/v1/audit?entityType=api_key&entityId=<id ključa>` daje sve što je taj ključ radio.
+
+## Poznata ograničenja
+
+- Ukradena sesija može slanjem pogrešnih kodova da drži vlasnika zaključanog sve dok sesija traje (do 24 h). Preporuka: imati bar još jedan owner nalog, koji ugasi zaključani nalog i opozove sesije.
+- Opoziv ključa i trošenje TOTP koda nisu pod istim zaključavanjem u bazi. Zahtev koji stigne u istom trenutku kad se ključ opoziva može još jednom da prođe; posledica je zanemarljiva.
+- `extend` produžava period, ne menja status: suspendovana pretplata ostaje suspendovana dok se status ne promeni posebno.
+- Popust je zasad samo podatak (naplata je isključena) i nema `expected...` preduslov: dva istovremena pisca se ne otkrivaju, važi poslednji upis. Audit čuva pre i posle.
+- Ograničenje zahteva po ključu (120 u minutu) broji se u memoriji jednog procesa API-ja; restart ga briše, a više procesa ima svaki svoj broj.
+- Uvoz izvoda (`create_bank_import`) je `write`, bez potvrde u MCP-u. Ignorisanje reda izvoda je `sensitive` jer se red posle ne može proknjižiti.
+- `confirm_token` i sesije MCP servera su u memoriji procesa. Restart `admin-mcp` ih briše: pregled se traži ponovo, a klijent otvara novu sesiju.
 
 ## Provera posle uvođenja
 

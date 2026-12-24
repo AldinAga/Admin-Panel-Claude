@@ -21,6 +21,8 @@ COPY vendor ./vendor
 COPY apps/admin-api/package.json apps/admin-api/
 COPY apps/admin-worker/package.json apps/admin-worker/
 COPY apps/admin-web/package.json apps/admin-web/
+# admin-mcp ima svoju sliku (apps/admin-mcp/Dockerfile); manifest je ovde samo da frozen instalacija nadje svakog uvoznika iz lockfile-a.
+COPY apps/admin-mcp/package.json apps/admin-mcp/
 
 FROM base AS build
 RUN pnpm install --frozen-lockfile
