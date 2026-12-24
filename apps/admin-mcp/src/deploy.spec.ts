@@ -30,7 +30,7 @@ describe('admin-mcp in the production compose', () => {
 
   it('does not inherit the shared app settings: no database, no signing keys volume, no app.env', () => {
     expect(block).not.toMatch(/<<:\s*\*app\b/);
-    expect(block).not.toMatch(/DATABASE_URL|SIGNING_KEYS_DIR|APP_ENV_FILE|volumes:/);
+    expect(block).not.toMatch(/DATABASE_URL|SIGNING_KEYS_DIR|APP_ENV_FILE/);
     expect(block).toMatch(/<<: \[\*hardening, \*logging\]/);
   });
 
@@ -38,6 +38,15 @@ describe('admin-mcp in the production compose', () => {
     expect(block).toMatch(/ADMIN_API_URL: http:\/\/admin-api:4100/);
     expect(block).toMatch(/env_file: \$\{MCP_ENV_FILE:-\/volume1\/docker\/admin-prod\/mcp\.env\}/);
     expect(block).toMatch(/user: '1000:1000'/);
+  });
+
+  it('mounts only the read-only directory of the POS restaurant list, and no secret value goes in the block', () => {
+    const mounts = block.split('\n').filter((l) => /^\s+- .*:\/.*/.test(l) && !/\bnetworks\b/.test(l));
+    expect(block).toMatch(/volumes:/);
+    expect(mounts).toHaveLength(1);
+    expect(mounts[0]).toMatch(/:\/run\/pos:ro\s*$/);
+    expect(block).not.toMatch(/MCP_POS_UPSTREAMS_FILE|pos-upstreams\.json:/);
+    expect(block).not.toMatch(/mk_|"key"/);
   });
 
   it('holds no secret value', () => {

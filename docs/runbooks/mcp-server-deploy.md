@@ -104,6 +104,17 @@ Granica koju treba reći vlasniku: server ne može da zna da li je „da“ reka
 - Ne vraća tajne. Pre odgovora se iz svake poruke brišu polja i vrednosti koje liče na tajnu: `secret`, `otpauth://` adresa, `password`, privatni ključ (PEM), `token`, `apiKey`, `mk_`, `pk_` i `sk_` ključevi. Brišu se i ako ih admin-api jednom vrati. Jednokratni kodovi koji idu kupcu (aktivacioni kod instalacije, kod pozivnice vlasnika) ostaju.
 - Ne odlučuje o pravima: to radi admin-api po opsegu ključa.
 
+## POS restorani (neobavezno)
+
+Isti server može da vodi i restoranske POS-ove (meni, zalihe, prostor, raspored, popust, moduli, zaposleni). Bez podešavanja ništa od toga ne postoji: alati se ne registruju i pri startu piše „POS tools are off“.
+
+- Spisak restorana je JSON fajl na NAS-u, `/volume1/docker/admin-prod/pos/pos-upstreams.json`, mod 600, vlasnik `1000:1000`. Compose montira direktorijum `pos` kao `/run/pos` samo za čitanje (direktorijum, da servis ne padne ako ga nema).
+- U `mcp.env` se doda `MCP_POS_UPSTREAMS_FILE=/run/pos/pos-upstreams.json`, pa `docker compose ... up -d admin-mcp`.
+- Neispravan fajl zaustavlja start sa porukom koja kaže koji unos i koje polje (nikad vrednost). To je namerno: bolje da se vidi nego da restoran tiho nestane.
+- Provera: u logu `POS restaurants configured: N`, a `list_pos_restaurants` vraća nazive.
+
+Ceo postupak, zabrane i ograničenja: `docs/runbooks/mcp-pos-restorani.md`.
+
 ## Za chat 13: adresa koju vidi admin-api
 
 admin-api vidi sve MCP zahteve sa `172.30.98.13` (adresa servisa `admin-mcp` na mreži `edge`). Ta adresa nije u `TRUST_PROXY`, pa audit (polje `ip`) i ograničenje broja zahteva po adresi grupišu sve MCP pozive pod njom. Ograničenje po ključu ostaje po ključu.

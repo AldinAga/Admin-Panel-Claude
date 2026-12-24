@@ -1,5 +1,6 @@
 import { ConfirmStore } from './confirm';
 import { Dispatcher } from './dispatcher';
+import { PosConfigError, PosRegistry, loadPosUpstreams } from './pos-upstreams';
 import { createHttpServer } from './server';
 import { notifierFromEnv } from './telegram';
 
@@ -7,6 +8,7 @@ import { notifierFromEnv } from './telegram';
 //   ADMIN_API_URL       base URL of admin-api inside the Docker network, for example http://admin-api:4100
 //   ADMIN_MCP_PORT      listening port, default 4200
 //   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID   same bot and chat as admin-api's alerts (optional; without them no notice)
+//   MCP_POS_UPSTREAMS_FILE   path of the JSON list of restaurant POS servers (optional; without it no POS tools)
 const log = (line: string): void => {
   console.log(`${new Date().toISOString()} ${line}`);
 };
@@ -34,11 +36,29 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
   process.exit(1);
 }
 
+// Restaurant POS tools exist only when a list of restaurants is given: a JSON file on the server (mode 600),
+// [{"name":"...","url":"https://...","key":"mk_..."}]. It is validated here; an invalid file stops the start,
+// and nothing from it is ever printed.
+let pos: PosRegistry | undefined;
+const posFile = process.env.MCP_POS_UPSTREAMS_FILE?.trim();
+if (posFile) {
+  try {
+    pos = new PosRegistry(loadPosUpstreams(posFile, { warn: log }));
+    log(`POS restaurants configured: ${pos.names().length}`);
+  } catch (err) {
+    console.error(err instanceof PosConfigError ? err.message : 'POS upstreams: the file could not be loaded');
+    process.exit(1);
+  }
+} else {
+  log('POS tools are off: MCP_POS_UPSTREAMS_FILE is not set');
+}
+
 const dispatcher = new Dispatcher({
   upstreamUrl: upstream,
   store: new ConfirmStore(),
   notifier: notifierFromEnv(process.env, log),
   log,
+  pos,
 });
 const app = createHttpServer({ dispatcher, log });
 app.server.listen(port, '0.0.0.0', () => log(`admin-mcp listening on ${port}`));

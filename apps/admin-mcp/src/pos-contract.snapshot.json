@@ -1,0 +1,1129 @@
+{
+ "source": {
+  "repo": "AldinAga/Ugostiteljski-POS-Claude",
+  "branch": "feat/mcp-api-keys",
+  "commit": "2e0772b443d2333a05181f11d7a92a5df7848485"
+ },
+ "mutations": {
+  "DELETE /areas/:id": {
+   "body": null
+  },
+  "DELETE /catalog/categories/:id": {
+   "body": null
+  },
+  "DELETE /catalog/modifier-groups/:id": {
+   "body": null
+  },
+  "DELETE /catalog/modifiers/:id": {
+   "body": null
+  },
+  "DELETE /catalog/products/:id": {
+   "body": null
+  },
+  "DELETE /catalog/products/:id/modifier-groups/:groupId": {
+   "body": null
+  },
+  "DELETE /employees/:id": {
+   "body": null
+  },
+  "DELETE /inventory/products/:id": {
+   "body": null
+  },
+  "DELETE /inventory/purchase-orders/:id": {
+   "body": null
+  },
+  "DELETE /inventory/suppliers/:id": {
+   "body": null
+  },
+  "DELETE /inventory/units-of-measure/:id": {
+   "body": null
+  },
+  "DELETE /inventory/warehouses/:id": {
+   "body": null
+  },
+  "DELETE /roster/:id": {
+   "body": null
+  },
+  "DELETE /tables/:id": {
+   "body": null
+  },
+  "PATCH /catalog/categories/:id": {
+   "body": {
+    "from": "dto:UpdateCategoryDto",
+    "fields": {
+     "name": {
+      "optional": true
+     },
+     "parentId": {
+      "optional": true
+     },
+     "description": {
+      "optional": true
+     },
+     "displayOrder": {
+      "optional": true,
+      "int": true
+     },
+     "color": {
+      "optional": true
+     },
+     "icon": {
+      "optional": true
+     },
+     "imageUrl": {
+      "optional": true
+     },
+     "isActive": {
+      "optional": true
+     }
+    }
+   }
+  },
+  "PATCH /catalog/modifier-groups/:id": {
+   "body": {
+    "from": "dto:UpdateModifierGroupDto",
+    "fields": {
+     "code": {
+      "optional": true
+     },
+     "name": {
+      "optional": true
+     },
+     "minSelect": {
+      "optional": true,
+      "int": true
+     },
+     "maxSelect": {
+      "optional": true,
+      "int": true
+     },
+     "isRequired": {
+      "optional": true
+     },
+     "displayOrder": {
+      "optional": true,
+      "int": true
+     },
+     "isActive": {
+      "optional": true
+     }
+    }
+   }
+  },
+  "PATCH /catalog/modifiers/:id": {
+   "body": {
+    "from": "dto:UpdateModifierDto",
+    "fields": {
+     "name": {
+      "optional": true
+     },
+     "priceDeltaMinor": {
+      "optional": true,
+      "int": true
+     },
+     "isDefault": {
+      "optional": true
+     },
+     "displayOrder": {
+      "optional": true,
+      "int": true
+     },
+     "isActive": {
+      "optional": true
+     }
+    }
+   }
+  },
+  "PATCH /inventory/products/:id": {
+   "body": {
+    "from": "inline",
+    "fields": {
+     "name": {
+      "optional": true
+     },
+     "sku": {
+      "optional": true
+     },
+     "barcode": {
+      "optional": true
+     },
+     "category": {
+      "optional": true
+     },
+     "description": {
+      "optional": true
+     },
+     "purchasePriceMinor": {
+      "optional": true
+     },
+     "defaultCostMinor": {
+      "optional": true
+     },
+     "reorderLevel": {
+      "optional": true
+     },
+     "unitOfMeasureId": {
+      "optional": true
+     },
+     "isActive": {
+      "optional": true
+     },
+     "isPerishable": {
+      "optional": true
+     },
+     "isTracked": {
+      "optional": true
+     }
+    }
+   }
+  },
+  "PATCH /inventory/purchase-orders/:id": {
+   "body": {
+    "from": "dto:UpdatePurchaseOrderDto",
+    "fields": {
+     "supplierId": {
+      "optional": true
+     },
+     "warehouseId": {
+      "optional": true
+     },
+     "expectedDeliveryDate": {
+      "optional": true
+     },
+     "note": {
+      "optional": true
+     }
+    }
+   }
+  },
+  "PATCH /inventory/purchase-orders/:id/cancel": {
+   "body": null
+  },
+  "PATCH /inventory/purchase-orders/:id/receive": {
+   "body": {
+    "from": "inline",
+    "fields": {
+     "warehouseId": {
+      "optional": false
+     },
+     "receivedByLine": {
+      "optional": false
+     }
+    }
+   }
+  },
+  "PATCH /inventory/purchase-orders/:id/submit": {
+   "body": null
+  },
+  "PATCH /inventory/stock-counts/:id/complete": {
+   "body": null
+  },
+  "PATCH /inventory/stock-counts/:id/post": {
+   "body": null
+  },
+  "PATCH /inventory/stock-counts/:id/set-line": {
+   "body": {
+    "from": "dto:SetStockCountLineDto",
+    "fields": {
+     "inventoryProductId": {
+      "optional": false
+     },
+     "countedQuantity": {
+      "optional": false
+     },
+     "note": {
+      "optional": true
+     }
+    }
+   }
+  },
+  "PATCH /inventory/stock-counts/:id/start": {
+   "body": null
+  },
+  "PATCH /inventory/stock-receipts/:id/post": {
+   "body": null
+  },
+  "PATCH /inventory/suppliers/:id": {
+   "body": {
+    "from": "inline",
+    "fields": {
+     "name": {
+      "optional": true
+     },
+     "code": {
+      "optional": true
+     },
+     "contactEmail": {
+      "optional": true
+     },
+     "phone": {
+      "optional": true
+     },
+     "address": {
+      "optional": true
+     }
+    }
+   }
+  },
+  "PATCH /inventory/units-of-measure/:id": {
+   "body": {
+    "from": "inline",
+    "fields": {
+     "name": {
+      "optional": true
+     },
+     "abbreviation": {
+      "optional": true
+     },
+     "conversionFactorToBase": {
+      "optional": true
+     },
+     "isBaseUnit": {
+      "optional": true
+     },
+     "isActive": {
+      "optional": true
+     }
+    }
+   }
+  },
+  "PATCH /inventory/warehouses/:id": {
+   "body": {
+    "from": "inline",
+    "fields": {
+     "name": {
+      "optional": true
+     },
+     "code": {
+      "optional": true
+     },
+     "locationId": {
+      "optional": true
+     },
+     "isActive": {
+      "optional": true
+     }
+    }
+   }
+  },
+  "PATCH /modules/:moduleKey": {
+   "body": {
+    "from": "dto:SetTenantModuleLocalDisableDto",
+    "fields": {
+     "enabled": {
+      "optional": false
+     },
+     "reason": {
+      "optional": true
+     }
+    }
+   }
+  },
+  "POST /areas": {
+   "body": {
+    "from": "dto:CreateAreaDto",
+    "fields": {
+     "locationId": {
+      "optional": false
+     },
+     "name": {
+      "optional": false
+     },
+     "code": {
+      "optional": false
+     },
+     "type": {
+      "optional": true
+     },
+     "displayOrder": {
+      "optional": true,
+      "int": true
+     },
+     "settings": {
+      "optional": true
+     }
+    }
+   }
+  },
+  "POST /catalog/categories": {
+   "body": {
+    "from": "dto:CreateCategoryDto",
+    "fields": {
+     "code": {
+      "optional": false
+     },
+     "name": {
+      "optional": false
+     },
+     "parentId": {
+      "optional": true
+     },
+     "description": {
+      "optional": true
+     },
+     "displayOrder": {
+      "optional": true,
+      "int": true
+     },
+     "color": {
+      "optional": true
+     },
+     "icon": {
+      "optional": true
+     },
+     "imageUrl": {
+      "optional": true
+     }
+    }
+   }
+  },
+  "POST /catalog/categories/:id/deactivate": {
+   "body": null
+  },
+  "POST /catalog/categories/:id/image": {
+   "body": null
+  },
+  "POST /catalog/modifier-groups": {
+   "body": {
+    "from": "dto:CreateModifierGroupDto",
+    "fields": {
+     "code": {
+      "optional": false
+     },
+     "name": {
+      "optional": false
+     },
+     "minSelect": {
+      "optional": true,
+      "int": true
+     },
+     "maxSelect": {
+      "optional": true,
+      "int": true
+     },
+     "isRequired": {
+      "optional": true
+     },
+     "modifiers": {
+      "optional": true,
+      "nested": {
+       "name": {
+        "optional": false
+       },
+       "priceDeltaMinor": {
+        "optional": true,
+        "int": true
+       },
+       "isDefault": {
+        "optional": true
+       },
+       "displayOrder": {
+        "optional": true,
+        "int": true
+       }
+      }
+     }
+    }
+   }
+  },
+  "POST /catalog/modifier-groups/:id/modifiers": {
+   "body": {
+    "from": "dto:ModifierDto",
+    "fields": {
+     "name": {
+      "optional": false
+     },
+     "priceDeltaMinor": {
+      "optional": true,
+      "int": true
+     },
+     "isDefault": {
+      "optional": true
+     },
+     "displayOrder": {
+      "optional": true,
+      "int": true
+     }
+    }
+   }
+  },
+  "POST /catalog/price-lists": {
+   "body": {
+    "from": "dto:UpsertPriceListDto",
+    "fields": {
+     "locationId": {
+      "optional": true
+     },
+     "code": {
+      "optional": false
+     },
+     "name": {
+      "optional": false
+     },
+     "scope": {
+      "optional": true
+     },
+     "currency": {
+      "optional": true
+     },
+     "items": {
+      "optional": true,
+      "nested": {
+       "productId": {
+        "optional": false
+       },
+       "variantId": {
+        "optional": true
+       },
+       "priceMinor": {
+        "optional": false
+       }
+      }
+     }
+    }
+   }
+  },
+  "POST /catalog/products": {
+   "body": {
+    "from": "dto:CreateProductDto",
+    "fields": {
+     "categoryId": {
+      "optional": true
+     },
+     "taxProfileId": {
+      "optional": true
+     },
+     "sku": {
+      "optional": true
+     },
+     "barcode": {
+      "optional": true
+     },
+     "name": {
+      "optional": false
+     },
+     "description": {
+      "optional": true
+     },
+     "basePriceMinor": {
+      "optional": false,
+      "int": true
+     },
+     "currency": {
+      "optional": true
+     },
+     "isSoldByWeight": {
+      "optional": true
+     },
+     "refundDisposition": {
+      "optional": true,
+      "enum": [
+       "written_off",
+       "restocked"
+      ]
+     },
+     "kitchenStation": {
+      "optional": true
+     },
+     "preparationMinutes": {
+      "optional": true,
+      "int": true
+     },
+     "allergens": {
+      "optional": true
+     },
+     "tags": {
+      "optional": true
+     },
+     "imageUrl": {
+      "optional": true
+     },
+     "displayOrder": {
+      "optional": true,
+      "int": true
+     },
+     "metadata": {
+      "optional": true
+     }
+    }
+   }
+  },
+  "POST /catalog/products/:id/image": {
+   "body": null
+  },
+  "POST /catalog/products/:id/modifier-groups/:groupId": {
+   "body": null
+  },
+  "POST /catalog/products/:id/variants": {
+   "body": {
+    "from": "dto:AddVariantDto",
+    "fields": {
+     "name": {
+      "optional": false
+     },
+     "sku": {
+      "optional": true
+     },
+     "priceDeltaMinor": {
+      "optional": true,
+      "int": true
+     },
+     "isDefault": {
+      "optional": true
+     },
+     "displayOrder": {
+      "optional": true,
+      "int": true
+     }
+    }
+   }
+  },
+  "POST /inventory/movements/adjustment": {
+   "body": {
+    "from": "inline",
+    "fields": {
+     "inventoryProductId": {
+      "optional": false
+     },
+     "warehouseId": {
+      "optional": false
+     },
+     "quantityDelta": {
+      "optional": false
+     },
+     "reason": {
+      "optional": false
+     }
+    }
+   }
+  },
+  "POST /inventory/movements/transfer": {
+   "body": {
+    "from": "inline",
+    "fields": {
+     "inventoryProductId": {
+      "optional": false
+     },
+     "quantity": {
+      "optional": false
+     },
+     "fromWarehouseId": {
+      "optional": false
+     },
+     "toWarehouseId": {
+      "optional": false
+     }
+    }
+   }
+  },
+  "POST /inventory/movements/wastage": {
+   "body": {
+    "from": "inline",
+    "fields": {
+     "inventoryProductId": {
+      "optional": false
+     },
+     "warehouseId": {
+      "optional": false
+     },
+     "quantityWasted": {
+      "optional": false
+     },
+     "reason": {
+      "optional": false
+     }
+    }
+   }
+  },
+  "POST /inventory/products": {
+   "body": {
+    "from": "inline",
+    "fields": {
+     "name": {
+      "optional": false
+     },
+     "sku": {
+      "optional": true
+     },
+     "barcode": {
+      "optional": true
+     },
+     "category": {
+      "optional": true
+     },
+     "description": {
+      "optional": true
+     },
+     "purchasePriceMinor": {
+      "optional": false
+     },
+     "defaultCostMinor": {
+      "optional": false
+     },
+     "reorderLevel": {
+      "optional": true
+     },
+     "unitOfMeasureId": {
+      "optional": false
+     },
+     "isActive": {
+      "optional": true
+     },
+     "isPerishable": {
+      "optional": true
+     },
+     "isTracked": {
+      "optional": true
+     }
+    }
+   }
+  },
+  "POST /inventory/products/:id/opening-balance": {
+   "body": {
+    "from": "inline",
+    "fields": {
+     "warehouseId": {
+      "optional": false
+     },
+     "quantityOnHand": {
+      "optional": false
+     },
+     "costMinor": {
+      "optional": true
+     }
+    }
+   }
+  },
+  "POST /inventory/purchase-orders": {
+   "body": {
+    "from": "inline",
+    "fields": {
+     "supplierId": {
+      "optional": true
+     },
+     "warehouseId": {
+      "optional": true
+     },
+     "expectedDeliveryDate": {
+      "optional": true
+     },
+     "note": {
+      "optional": true
+     },
+     "lines": {
+      "optional": false,
+      "nested": {
+       "inventoryProductId": {
+        "optional": false
+       },
+       "quantity": {
+        "optional": false
+       },
+       "unitCostMinor": {
+        "optional": false
+       }
+      }
+     }
+    }
+   }
+  },
+  "POST /inventory/stock-counts": {
+   "body": {
+    "from": "inline",
+    "fields": {
+     "warehouseId": {
+      "optional": false
+     },
+     "note": {
+      "optional": true
+     }
+    }
+   }
+  },
+  "POST /inventory/stock-receipts": {
+   "body": {
+    "from": "inline",
+    "fields": {
+     "warehouseId": {
+      "optional": false
+     },
+     "purchaseOrderId": {
+      "optional": true
+     },
+     "supplierId": {
+      "optional": true
+     },
+     "totalMinor": {
+      "optional": false
+     }
+    }
+   }
+  },
+  "POST /inventory/suppliers": {
+   "body": {
+    "from": "inline",
+    "fields": {
+     "name": {
+      "optional": false
+     },
+     "code": {
+      "optional": false
+     },
+     "contactEmail": {
+      "optional": true
+     },
+     "phone": {
+      "optional": true
+     },
+     "address": {
+      "optional": true
+     }
+    }
+   }
+  },
+  "POST /inventory/units-of-measure": {
+   "body": {
+    "from": "inline",
+    "fields": {
+     "code": {
+      "optional": false
+     },
+     "name": {
+      "optional": false
+     },
+     "abbreviation": {
+      "optional": false
+     },
+     "type": {
+      "optional": true
+     },
+     "baseUnitId": {
+      "optional": true
+     },
+     "conversionFactorToBase": {
+      "optional": true
+     },
+     "isBaseUnit": {
+      "optional": true
+     }
+    }
+   }
+  },
+  "POST /inventory/warehouses": {
+   "body": {
+    "from": "inline",
+    "fields": {
+     "name": {
+      "optional": false
+     },
+     "code": {
+      "optional": false
+     },
+     "locationId": {
+      "optional": true
+     },
+     "isActive": {
+      "optional": true
+     }
+    }
+   }
+  },
+  "POST /payments/discounts": {
+   "body": {
+    "from": "dto:ApplyDiscountDto",
+    "fields": {
+     "tenantId": {
+      "optional": false
+     },
+     "orderId": {
+      "optional": true
+     },
+     "orderItemId": {
+      "optional": true
+     },
+     "code": {
+      "optional": true
+     },
+     "name": {
+      "optional": false
+     },
+     "percentBps": {
+      "optional": true,
+      "int": true
+     },
+     "amountMinor": {
+      "optional": true,
+      "int": true
+     },
+     "employeeId": {
+      "optional": true
+     },
+     "reason": {
+      "optional": true
+     }
+    }
+   }
+  },
+  "POST /roster": {
+   "body": {
+    "from": "dto:CreateRosterEntryDto",
+    "fields": {
+     "locationId": {
+      "optional": false
+     },
+     "employeeId": {
+      "optional": false
+     },
+     "roleId": {
+      "optional": true
+     },
+     "scheduledStart": {
+      "optional": false
+     },
+     "scheduledEnd": {
+      "optional": false
+     },
+     "note": {
+      "optional": true
+     }
+    }
+   }
+  },
+  "POST /tables": {
+   "body": {
+    "from": "dto:CreateTableDto",
+    "fields": {
+     "areaId": {
+      "optional": false
+     },
+     "number": {
+      "optional": false,
+      "int": true
+     },
+     "name": {
+      "optional": true
+     },
+     "capacity": {
+      "optional": true,
+      "int": true
+     },
+     "status": {
+      "optional": true
+     },
+     "position": {
+      "optional": true
+     },
+     "settings": {
+      "optional": true
+     }
+    }
+   }
+  },
+  "PUT /areas/:id": {
+   "body": {
+    "from": "dto:UpdateAreaDto",
+    "fields": {
+     "name": {
+      "optional": true
+     },
+     "code": {
+      "optional": true
+     },
+     "type": {
+      "optional": true
+     },
+     "displayOrder": {
+      "optional": true,
+      "int": true
+     },
+     "settings": {
+      "optional": true
+     },
+     "isActive": {
+      "optional": true
+     }
+    }
+   }
+  },
+  "PUT /catalog/products/:id": {
+   "body": {
+    "from": "dto:UpdateProductDto",
+    "fields": {
+     "name": {
+      "optional": true
+     },
+     "description": {
+      "optional": true
+     },
+     "basePriceMinor": {
+      "optional": true,
+      "int": true
+     },
+     "categoryId": {
+      "optional": true
+     },
+     "taxProfileId": {
+      "optional": true
+     },
+     "isSoldByWeight": {
+      "optional": true
+     },
+     "refundDisposition": {
+      "optional": true,
+      "enum": [
+       "written_off",
+       "restocked"
+      ]
+     },
+     "kitchenStation": {
+      "optional": true
+     },
+     "preparationMinutes": {
+      "optional": true,
+      "int": true
+     },
+     "allergens": {
+      "optional": true
+     },
+     "tags": {
+      "optional": true
+     },
+     "imageUrl": {
+      "optional": true
+     },
+     "displayOrder": {
+      "optional": true,
+      "int": true
+     },
+     "metadata": {
+      "optional": true
+     },
+     "isActive": {
+      "optional": true
+     }
+    }
+   }
+  },
+  "PUT /employees/:id": {
+   "body": {
+    "from": "dto:UpdateEmployeeDto",
+    "fields": {
+     "email": {
+      "optional": true
+     },
+     "firstName": {
+      "optional": true
+     },
+     "lastName": {
+      "optional": true
+     },
+     "phone": {
+      "optional": true
+     },
+     "isActive": {
+      "optional": true
+     },
+     "locationId": {
+      "optional": true
+     }
+    }
+   }
+  },
+  "PUT /inventory/products/:id/ingredients": {
+   "body": {
+    "from": "dto:UpsertProductIngredientsBodyDto",
+    "fields": {
+     "ingredients": {
+      "optional": false,
+      "nested": {
+       "ingredientId": {
+        "optional": false
+       },
+       "quantity": {
+        "optional": false
+       }
+      }
+     }
+    }
+   }
+  },
+  "PUT /inventory/warehouses/:id/default": {
+   "body": null
+  },
+  "PUT /tables/:id": {
+   "body": {
+    "from": "dto:UpdateTableDto",
+    "fields": {
+     "number": {
+      "optional": true,
+      "int": true
+     },
+     "name": {
+      "optional": true
+     },
+     "capacity": {
+      "optional": true,
+      "int": true
+     },
+     "position": {
+      "optional": true
+     },
+     "settings": {
+      "optional": true
+     },
+     "isActive": {
+      "optional": true
+     }
+    }
+   }
+  },
+  "PUT /tables/:id/status": {
+   "body": {
+    "from": "dto:UpdateTableStatusDto",
+    "fields": {
+     "status": {
+      "optional": false
+     }
+    }
+   }
+  }
+ },
+ "gets": [
+  "GET /areas",
+  "GET /areas/:id",
+  "GET /catalog/categories",
+  "GET /catalog/modifier-groups",
+  "GET /catalog/products",
+  "GET /catalog/products/:id",
+  "GET /catalog/tax-profiles",
+  "GET /employees",
+  "GET /employees/:id",
+  "GET /employees/:id/roles",
+  "GET /inventory/movements",
+  "GET /inventory/products",
+  "GET /inventory/products/:id",
+  "GET /inventory/purchase-orders",
+  "GET /inventory/purchase-orders/:id",
+  "GET /inventory/reorder-report",
+  "GET /inventory/stock-counts",
+  "GET /inventory/stock-counts/:id",
+  "GET /inventory/stock-levels",
+  "GET /inventory/stock-receipts",
+  "GET /inventory/suppliers",
+  "GET /inventory/suppliers/:id",
+  "GET /inventory/units-of-measure",
+  "GET /inventory/units-of-measure/:id",
+  "GET /inventory/warehouses",
+  "GET /inventory/warehouses/:id",
+  "GET /locations",
+  "GET /locations/:id",
+  "GET /modules",
+  "GET /modules/:moduleKey/audit",
+  "GET /orders",
+  "GET /orders/:id",
+  "GET /orders/:id/item-balances",
+  "GET /roster",
+  "GET /tables",
+  "GET /tables/:id"
+ ]
+}

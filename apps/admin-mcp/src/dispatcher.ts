@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { ConfirmStore, keyHashOf } from './confirm';
 import { scrubString, scrubText, scrubValue } from './redact';
+import { posToolByName } from './pos-tools';
+import { PosRegistry, PosUpstream } from './pos-upstreams';
 import { Notifier, noticeText, unknownOutcomeText } from './telegram';
 import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, PATH_PARAM_RE, ToolDef, shapeOf, toolByName } from './tools';
 
@@ -26,6 +28,8 @@ export interface DispatcherOptions {
   log: (line: string) => void;
   now?: () => number;
   fetchFn?: typeof fetch;
+  // The restaurants whose POS this server may act on. Without it the POS tools are not registered.
+  pos?: PosRegistry;
   // Upper bound of one answer, in characters (about 4 per token): well under the 25,000 token client limit.
   maxChars?: number;
   timeoutMs?: number;
@@ -39,6 +43,8 @@ interface UpstreamResult {
 }
 
 const MAX_CHARS = 60_000;
+// A client id that cannot exist: the target of the scope probe for POS changes (see requireScope).
+const NIL_CLIENT = '00000000-0000-4000-8000-000000000000';
 const PREVIEW_BEFORE_CHARS = 6000;
 const FORBIDDEN_PATH = /\/(api-keys|auth)(\/|$)/i;
 
@@ -47,6 +53,19 @@ const fail = (code: string, message: string, status?: number): ToolResult => ({
   isError: true,
 });
 
+// Whatever comes back from an upstream: the caller's key, the restaurant's POS key and its address are replaced
+// even if the upstream echoes them (redact.ts then removes anything else that looks like a key).
+function cleanseText(text: string, ctx: CallContext, target?: PosUpstream): string {
+  let out = text.split(ctx.apiKey).join('[key]');
+  if (target) out = out.split(target.key).join('[key]').split(target.url).join('[url]');
+  return out;
+}
+
+function cleanse(v: unknown, ctx: CallContext, target?: PosUpstream): unknown {
+  const text = JSON.stringify(v);
+  return text === undefined ? v : JSON.parse(cleanseText(text, ctx, target));
+}
+
 // True when the failure happened before any byte of the request could have reached admin-api.
 function neverSent(err: unknown): boolean {
   if (err instanceof Error && (err.message === 'bad_path_param' || err.message === 'path_not_allowed')) return true;
@@ -54,17 +73,27 @@ function neverSent(err: unknown): boolean {
   return code === 'ECONNREFUSED' || code === 'ENOTFOUND' || code === 'EAI_AGAIN';
 }
 
+const POS_PREFIX = '/api/v1';
+// The parts of a POS API this server may touch at all (a second line behind the tool table, which only holds
+// routes a POS key may change). Payments: the discount route only. No auth, devices, roles, fiscal, sync, keys.
+const POS_AREAS = new Set(['catalog', 'inventory', 'areas', 'tables', 'roster', 'payments', 'modules', 'employees', 'orders', 'locations']);
+
 // Everything an operator route lives under; keys and sign-in never. Checked on the final path, after encoding.
+// A POS path must be under /api/v1 and in one of the POS areas above.
 export function assertSafePath(path: string): void {
   const segments = path.split('/');
-  if (!path.startsWith('/admin/v1/') || segments.some((p) => p === '.' || p === '..') || FORBIDDEN_PATH.test(path)) {
-    throw new Error('path_not_allowed');
-  }
+  const dots = segments.some((p) => p === '.' || p === '..');
+  const admin = path.startsWith('/admin/v1/') && !FORBIDDEN_PATH.test(path);
+  const pos =
+    path.startsWith(`${POS_PREFIX}/`) &&
+    POS_AREAS.has(segments[3] ?? '') &&
+    (segments[3] !== 'payments' || (segments[4] === 'discounts' && segments.length === 5));
+  if (dots || !(admin || pos)) throw new Error('path_not_allowed');
 }
 
 export function buildPath(tool: ToolDef, args: Record<string, unknown>, template = tool.path): string {
   const path =
-    '/admin/v1' +
+    (tool.pos ? POS_PREFIX : '/admin/v1') +
     template.replace(/:(\w+)/g, (_m, name: string) => {
       const v = args[name];
       if (typeof v !== 'string' || !PATH_PARAM_RE.test(v)) throw new Error('bad_path_param');
@@ -106,15 +135,55 @@ export class Dispatcher {
     }
   }
 
+  // True when POS tools are available (a validated list of restaurants was given).
+  get posEnabled(): boolean {
+    return this.o.pos !== undefined;
+  }
+
+  // POS tools only: the caller's own admin key must hold the scope the tool's class needs, asked of admin-api itself
+  // (its scope check runs before any handler). Read: GET /dashboard. Sensitive: a PATCH of a client that does not
+  // exist with an empty body; with the scope it ends 422 (nothing to change) before any database access, without it
+  // 403 scope_insufficient. Fails closed: anything unclear is a refusal.
+  private async requireScope(apiKey: string, cls: ToolDef['cls']): Promise<ToolResult | null> {
+    const probe = cls === 'read' ? { method: 'GET', path: '/admin/v1/dashboard', body: undefined } : { method: 'PATCH', path: `/admin/v1/clients/${NIL_CLIENT}`, body: {} };
+    let res: UpstreamResult;
+    try {
+      res = await this.upstream(probe.method, probe.path, probe.body, apiKey, undefined);
+    } catch {
+      return fail('upstream_unreachable', 'admin-api did not answer, so the key could not be checked. Nothing was sent to the POS.', 502);
+    }
+    const code = typeof (res.json as { code?: unknown } | undefined)?.code === 'string' ? (res.json as { code: string }).code : '';
+    if (res.status === 401) return fail('api_key_invalid', 'This MCP key is no longer valid (revoked or expired). Nothing was sent to the POS.', 401);
+    if (res.status === 403 && (code === 'scope_insufficient' || code === 'api_key_not_allowed')) {
+      return fail('scope_insufficient', `This MCP key does not have the ${cls === 'read' ? 'read' : 'sensitive'} scope that POS ${cls === 'read' ? 'reads need' : 'changes need'}. Nothing was sent to the POS.`, 403);
+    }
+    if (res.status === 429) return fail('rate_limited', 'This MCP key is rate limited. Try again in a minute. Nothing was sent to the POS.', 429);
+    if (res.status >= 500) return fail('upstream_unreachable', 'admin-api could not check the key. Nothing was sent to the POS.', 502);
+    return null;
+  }
+
   async call(name: string, rawArgs: unknown, ctx: CallContext): Promise<ToolResult> {
-    const tool = toolByName(name);
+    const tool = toolByName(name) ?? (this.o.pos ? posToolByName(name) : undefined);
+    if (!tool && posToolByName(name)) return fail('pos_not_configured', 'POS nije podešen: this server has no list of POS restaurants (MCP_POS_UPSTREAMS_FILE).');
     if (!tool) return fail('unknown_tool', 'No such tool.');
     const parsed = z.object(shapeOf(tool)).safeParse(rawArgs ?? {});
     if (!parsed.success) {
       return fail('invalid_arguments', parsed.error.issues.map((i) => `${i.path.join('.') || 'arguments'}: ${i.message}`).join('; '));
     }
     const args = parsed.data as Record<string, unknown>;
-    if (tool.cls !== 'sensitive') return this.run(tool, args, ctx);
+    let target: PosUpstream | undefined;
+    if (tool.pos) {
+      const pos = this.o.pos as PosRegistry;
+      const denied = Object.entries(tool.pos.denyValues ?? {}).find(([k, vs]) => vs.includes(String(args[k]).toLowerCase()));
+      if (denied) return fail('not_allowed_for_pos_key', `${denied[0]} "${String(args[denied[0]])}" cannot be changed through a POS key. Nothing was sent.`, 403);
+      const gate = await this.requireScope(ctx.apiKey, tool.cls === 'read' ? 'read' : 'sensitive');
+      if (gate) return gate;
+      if (tool.pos.local) return { text: JSON.stringify({ restaurants: pos.names() }), isError: false };
+      const pick = pos.resolve(String(args.restaurant));
+      if (!pick.ok) return fail(pick.code, pick.message);
+      target = pick.upstream;
+    }
+    if (tool.cls !== 'sensitive') return this.run(tool, args, ctx, target);
 
     // The part of the call a confirmation is bound to: everything except the one-use code and the token itself.
     const { totp, confirm_token: token, ...params } = args;
@@ -132,12 +201,12 @@ export class Dispatcher {
         };
         return fail('confirm_token_invalid', `${why[r.reason]} Nothing was changed. Call again without confirm_token to get a new preview.`);
       }
-      return this.run(tool, args, ctx);
+      return this.run(tool, args, ctx, target);
     }
 
     if (ctx.elicit) {
       if (tool.totp && !totp) return fail('totp_required', 'This action needs the current TOTP code (parameter totp). Ask the human for it and repeat the call.');
-      const preview = await this.preview(tool, params, ctx);
+      const preview = await this.preview(tool, params, ctx, target);
       let answer: 'accept' | 'decline' | 'cancel';
       try {
         answer = await ctx.elicit(preview);
@@ -145,10 +214,10 @@ export class Dispatcher {
         return fail('confirmation_failed', 'The confirmation form could not be shown or answered. Nothing was changed.');
       }
       if (answer !== 'accept') return { text: 'Not confirmed by the human. Nothing was changed.', isError: false };
-      return this.run(tool, args, ctx);
+      return this.run(tool, args, ctx, target);
     }
 
-    const preview = await this.preview(tool, params, ctx);
+    const preview = await this.preview(tool, params, ctx, target);
     const { token: issued } = this.o.store.issue(tool.name, params, keyHash);
     return {
       text: JSON.stringify({
@@ -163,15 +232,15 @@ export class Dispatcher {
 
   // Before and after of a sensitive call. "Before" is read live from the API with the caller's own key where the
   // tool has a read route; "after" is exactly what would be sent.
-  private async preview(tool: ToolDef, params: Record<string, unknown>, ctx: CallContext): Promise<string> {
+  private async preview(tool: ToolDef, params: Record<string, unknown>, ctx: CallContext, target?: PosUpstream): Promise<string> {
     const req = this.request(tool, params);
     let before: unknown = null;
     if (tool.before) {
       try {
         const path = buildPath(tool, params, tool.before);
-        const res = await this.upstream('GET', path, undefined, ctx.apiKey, undefined);
+        const res = await this.upstream('GET', path, undefined, target?.key ?? ctx.apiKey, undefined, target?.url);
         if (res.status >= 200 && res.status < 300) {
-          before = this.pickBefore(tool, scrubValue(res.json), params);
+          before = this.pickBefore(tool, scrubValue(cleanse(res.json, ctx, target)), params);
         } else {
           before = { unavailable: true, status: res.status };
         }
@@ -183,6 +252,7 @@ export class Dispatcher {
     return JSON.stringify({
       action: tool.title,
       tool: tool.name,
+      ...(target ? { restaurant: target.name } : {}),
       route: `${tool.method} ${req.path}${req.query ? `?${req.query}` : ''}`,
       before,
       after: after ?? null,
@@ -211,7 +281,7 @@ export class Dispatcher {
     let body: unknown;
     if (tool.rawBodyField) {
       body = args[tool.rawBodyField];
-    } else if (tool.method === 'POST' || tool.method === 'PATCH') {
+    } else if (tool.method === 'POST' || tool.method === 'PATCH' || tool.method === 'PUT') {
       const b: Record<string, unknown> = { ...(tool.fixedBody ?? {}) };
       for (const k of tool.body) if (args[k] !== undefined) b[k] = args[k];
       if (tool.body.length > 0 || tool.fixedBody) body = b;
@@ -225,12 +295,14 @@ export class Dispatcher {
     body: unknown,
     apiKey: string,
     totp: unknown,
+    // A POS restaurant's address; admin-api's own address when left out.
+    base: string = this.base,
   ): Promise<UpstreamResult> {
     assertSafePath(pathAndQuery.split('?')[0]);
     const headers: Record<string, string> = { authorization: `Bearer ${apiKey}`, accept: 'application/json' };
     if (body !== undefined) headers['content-type'] = 'application/json';
     if (typeof totp === 'string') headers['x-totp'] = totp;
-    const res = await this.fetchFn(`${this.base}${pathAndQuery}`, {
+    const res = await this.fetchFn(`${base}${pathAndQuery}`, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -248,28 +320,37 @@ export class Dispatcher {
   }
 
   // Sends the call to admin-api and shapes the answer. Used for read, write, and an executed sensitive call.
-  private async run(tool: ToolDef, args: Record<string, unknown>, ctx: CallContext): Promise<ToolResult> {
+  private async run(tool: ToolDef, args: Record<string, unknown>, ctx: CallContext, target?: PosUpstream): Promise<ToolResult> {
+    // The caller's own admin key prefix, for the log and the notice (the audit trail of who asked). For a POS tool
+    // the restaurant name is added; the POS key and the POS address are never logged.
     const prefix = ctx.apiKey.slice(0, 7);
+    const where = target ? { restaurant: target.name } : {};
+    const title = target ? `${tool.title} [${target.name}]` : tool.title;
     let res: UpstreamResult;
     try {
       const req = this.request(tool, args);
-      res = await this.upstream(tool.method, req.query ? `${req.path}?${req.query}` : req.path, req.body, ctx.apiKey, args.totp);
+      res = await this.upstream(tool.method, req.query ? `${req.path}?${req.query}` : req.path, req.body, target?.key ?? ctx.apiKey, args.totp, target?.url);
     } catch (err) {
-      this.o.log(JSON.stringify({ evt: 'tool', tool: tool.name, cls: tool.cls, status: 'upstream_unreachable', key: prefix }));
+      this.o.log(JSON.stringify({ evt: 'tool', tool: tool.name, cls: tool.cls, status: 'upstream_unreachable', key: prefix, ...where }));
       // A sensitive request that may have left (timeout, reset) has an unknown outcome: tell the owner to check.
-      // A refused connection or an unknown host never reached admin-api, so nothing happened and nothing is sent.
+      // A refused connection or an unknown host never reached the API, so nothing happened and nothing is sent.
       if (tool.cls === 'sensitive' && !neverSent(err)) {
-        await this.o.notifier.send(unknownOutcomeText(tool.name, tool.title, prefix, new Date(this.now())));
+        await this.o.notifier.send(unknownOutcomeText(tool.name, title, prefix, new Date(this.now())));
       }
-      return fail('upstream_unreachable', 'admin-api did not answer. Nothing may have been changed; check before repeating.', 502);
+      return fail('upstream_unreachable', `${target ? `The POS of ${target.name}` : 'admin-api'} did not answer. Nothing may have been changed; check before repeating.`, 502);
     }
-    this.o.log(JSON.stringify({ evt: 'tool', tool: tool.name, cls: tool.cls, status: res.status, key: prefix }));
+    this.o.log(JSON.stringify({ evt: 'tool', tool: tool.name, cls: tool.cls, status: res.status, key: prefix, ...where }));
 
     if (res.status < 200 || res.status >= 300) {
       const j = (res.json && typeof res.json === 'object' ? res.json : {}) as { code?: unknown; message?: unknown; retryAfterSeconds?: unknown };
       const code = typeof j.code === 'string' ? j.code : `http_${res.status}`;
-      let message = typeof j.message === 'string' ? j.message : 'The API refused the request.';
-      message = scrubString(message.split(ctx.apiKey).join('[key]')).slice(0, 500);
+      // A POS (NestJS) answers with a message that may be a list of validation problems.
+      const said = typeof j.message === 'string' ? j.message : Array.isArray(j.message) ? j.message.filter((m): m is string => typeof m === 'string').join('; ') : '';
+      let message = said || 'The API refused the request.';
+      message = scrubString(cleanseText(message, ctx, target)).slice(0, 500);
+      if (target && res.status === 401) {
+        return fail('pos_key_rejected', `The POS of ${target.name} refused its key (revoked, expired or its owner changed). The restaurant owner must create a new POS key and the server list must be updated. Nothing was changed.`, 401);
+      }
       if (res.status === 429 && code === 'totp_locked') {
         const fromHeader = Number(res.retryAfter);
         const secs = typeof j.retryAfterSeconds === 'number' ? j.retryAfterSeconds : Number.isFinite(fromHeader) && fromHeader > 0 ? fromHeader : undefined;
@@ -304,10 +385,10 @@ export class Dispatcher {
     }
 
     if (tool.cls === 'sensitive') {
-      await this.o.notifier.send(noticeText(tool.name, tool.title, prefix, new Date(this.now())));
+      await this.o.notifier.send(noticeText(tool.name, title, prefix, new Date(this.now())));
     }
 
-    let out = res.status === 204 || !res.text ? JSON.stringify({ ok: true, status: res.status }) : scrubText(res.text.split(ctx.apiKey).join('[key]'));
+    let out = res.status === 204 || !res.text ? JSON.stringify({ ok: true, status: res.status }) : scrubText(cleanseText(res.text, ctx, target));
     if (out.length > this.maxChars) {
       if (tool.method === 'GET') {
         return fail('response_too_large', `The answer has ${out.length} characters, over the ${this.maxChars} limit. Repeat with a smaller limit or a narrower filter.`);
