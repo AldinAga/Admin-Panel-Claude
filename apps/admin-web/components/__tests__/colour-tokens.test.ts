@@ -35,6 +35,12 @@ describe('stylesheet accessibility rules', () => {
     expect(block('.glass-input::placeholder')).not.toContain('--muted');
   });
 
+  // The overlap bug: `.glass-input`'s padding shorthand comes later in the file, so a single-class rule loses to it
+  // and the typed text runs under the field icon.
+  it('login inputs keep room for their icon (two classes beat the later .glass-input padding)', () => {
+    expect(block('.glass-input.login-input')).toContain('padding-left: 2.75rem');
+  });
+
   it('forced-colors gives nav links and dock actions a visible border', () => {
     const forced = css.slice(css.indexOf('@media (forced-colors: active) {'));
     expect(forced).toMatch(/\.nav-link,\s*\.dock-action \{\s*border: 1px solid ButtonText;/);

@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { ThemeProvider } from '@/components/ThemeProvider';
 
 const replace = vi.fn();
 vi.mock('next/navigation', () => ({
@@ -28,11 +27,9 @@ afterEach(() => {
 describe('auth route group', () => {
   it('shows exactly one Back to top button on the login page once scrolled', () => {
     const { container } = render(
-      <ThemeProvider>
         <AuthLayout>
           <LoginPage />
         </AuthLayout>
-      </ThemeProvider>
     );
     expect(container.ownerDocument.querySelectorAll('.back-to-top')).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Nazad na vrh' })).toBeInTheDocument();

@@ -8,7 +8,7 @@ import { apiRequest, ApiError } from '@/lib/api';
 import { safeNext } from '@/lib/safe-next';
 import { FormField } from '@/components/FormField';
 import { GlassCard } from '@/components/glass/GlassCard';
-import { ThemeModeSwitch } from '@/components/ThemeModeSwitch';
+import LoginBackdrop from '@/components/LoginBackdrop';
 
 const TOTP_FORMAT = /^\d{6}$/;
 const loginResponseSchema = z.object({ expiresAt: z.string(), absoluteExpiresAt: z.string() });
@@ -51,26 +51,22 @@ function LoginForm() {
 
   return (
     <main className="login-page">
-      <div className="login-top">
-        <ThemeModeSwitch />
-      </div>
+      <LoginBackdrop />
       <div className="login-split">
         <div className="login-brand">
           <span className="brand">
-            <span className="brand-mark" aria-hidden="true">
-              C
-            </span>
+            <span className="brand-mark" aria-hidden="true" />
             <span>Centralni admin</span>
           </span>
-          <p className="eyebrow">Siguran pristup</p>
-          <p className="login-headline">Licence i instalacije na jednom mestu.</p>
-          <p className="text-soft">Za pristup se obratite vlasniku naloga.</p>
+          <p className="login-headline">Licence za POS i hotelski sistem.</p>
+          <p className="login-lead">Instalacije, rokovi i naplata na jednom mestu.</p>
+          <p className="login-note">Nalog otvara vlasnik sistema.</p>
+          <p className="login-note">
+            Autor: <a href="https://ald1n.com" rel="noopener">Ald1n</a>
+          </p>
         </div>
         <GlassCard className="login-card">
-        <div className="mb-6 flex flex-col gap-2">
-          <h1>Prijava</h1>
-          <p className="text-soft">Prijavite se da biste upravljali licencama.</p>
-        </div>
+        <h1 className="mb-6">Prijava</h1>
 
         <form onSubmit={onSubmit} className="space-y-4" noValidate>
           <FormField label="E-pošta">
@@ -105,7 +101,7 @@ function LoginForm() {
               </div>
             )}
           </FormField>
-          <FormField label="Kod iz aplikacije" error={totpError} hint="Šestocifreni kod iz aplikacije za autentifikaciju.">
+          <FormField label="Kod iz aplikacije" error={totpError} hint="Šest cifara iz aplikacije za autentifikaciju na telefonu.">
             {(p) => (
               <div className="login-field relative">
                 <KeyRound className="login-input-icon" aria-hidden="true" />

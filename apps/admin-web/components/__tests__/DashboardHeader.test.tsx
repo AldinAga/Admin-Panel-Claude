@@ -20,16 +20,13 @@ vi.mock('@/hooks/useMe', () => ({
 }));
 
 import DashboardHeader from '@/components/DashboardHeader';
-import { ThemeProvider } from '@/components/ThemeProvider';
 
 function setup() {
   const client = new QueryClient();
   client.setQueryData(['me'], { name: 'cached' });
   render(
     <QueryClientProvider client={client}>
-      <ThemeProvider>
         <DashboardHeader />
-      </ThemeProvider>
     </QueryClientProvider>
   );
   return client;

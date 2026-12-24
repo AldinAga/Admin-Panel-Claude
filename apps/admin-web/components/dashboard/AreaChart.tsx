@@ -25,7 +25,7 @@ const H = 220;
 const TOP = 14; // headroom so the highest point does not touch the card edge
 const GRID = [0.25, 0.5, 0.75];
 
-// The palette lives in globals.css (:root / html:not(.dark)) so the colours follow the theme.
+// The palette lives in globals.css (:root, light and dark) so the colours follow the theme.
 const paletteColor = (i: number) => `var(--series-${(i % 4) + 1})`;
 
 /**

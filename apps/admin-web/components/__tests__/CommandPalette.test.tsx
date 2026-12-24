@@ -6,7 +6,6 @@ import { act, cleanup, render, screen, waitFor, within } from '@testing-library/
 import userEvent from '@testing-library/user-event';
 import AppShell from '@/components/AppShell';
 import CommandPalette, { PALETTE_DEBOUNCE_MS } from '@/components/CommandPalette';
-import { ThemeProvider } from '@/components/ThemeProvider';
 
 const push = vi.fn();
 vi.mock('next/navigation', () => ({ usePathname: () => '/dashboard', useRouter: () => ({ push }) }));
@@ -120,7 +119,7 @@ function withProviders(children: React.ReactNode) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return (
     <QueryClientProvider client={queryClient}>
-      <ThemeProvider>{children}</ThemeProvider>
+      {children}
     </QueryClientProvider>
   );
 }
