@@ -36,7 +36,7 @@ const SECTIONS: { title: string; settings: Setting[] }[] = [
   {
     title: 'Meni i ljuska',
     settings: [
-      { key: 'menu', name: 'Bočni meni', hint: 'Na širokom ekranu.', options: [['wide', 'Sa nazivima'], ['narrow', 'Samo ikone']] },
+      { key: 'menu', name: 'Bočni meni', hint: 'Na širokom ekranu.', options: [['narrow', 'Samo ikone'], ['wide', 'Sa nazivima']] },
       { key: 'dock', name: 'Brze akcije pri dnu', options: ON_OFF },
     ],
   },

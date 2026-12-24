@@ -13,8 +13,8 @@ afterEach(() => {
 describe('personal settings', () => {
   it('starts from the defaults and drops unknown or broken stored values', () => {
     expect(getPrefs()).toEqual(DEFAULT_PREFS);
-    window.localStorage.setItem('ap_prefs', '{"accent":"pink","pageSize":"9999","menu":"narrow","hiddenNav":["/audit",7]}');
-    expect(getPrefs()).toEqual({ ...DEFAULT_PREFS, menu: 'narrow', hiddenNav: ['/audit'] });
+    window.localStorage.setItem('ap_prefs', '{"accent":"pink","pageSize":"9999","menu":"wide","hiddenNav":["/audit",7]}');
+    expect(getPrefs()).toEqual({ ...DEFAULT_PREFS, menu: 'wide', hiddenNav: ['/audit'] });
     window.localStorage.setItem('ap_prefs', 'not json');
     expect(getPrefs()).toEqual(DEFAULT_PREFS);
   });
