@@ -3,7 +3,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import AppShell from '@/components/AppShell';
-import { ThemeProvider } from '@/components/ThemeProvider';
 
 let pathname = '/dashboard';
 vi.mock('next/navigation', () => ({ usePathname: () => pathname, useRouter: () => ({ push: vi.fn() }) }));
@@ -43,11 +42,9 @@ function renderShell() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <ThemeProvider>
         <AppShell>
           <p>sadržaj stranice</p>
         </AppShell>
-      </ThemeProvider>
     </QueryClientProvider>
   );
 }
@@ -93,11 +90,9 @@ describe('AppShell', () => {
     pathname = '/clients';
     rerender(
       <QueryClientProvider client={new QueryClient()}>
-        <ThemeProvider>
           <AppShell>
             <p>sadržaj stranice</p>
           </AppShell>
-        </ThemeProvider>
       </QueryClientProvider>
     );
     expect(shell(container)).not.toHaveClass('nav-open');

@@ -7,7 +7,6 @@ import { useQueryClient } from '@tanstack/react-query';
 import { LogOut, Menu, Search } from 'lucide-react';
 import { z } from 'zod';
 import { useNavDrawer } from '@/components/NavDrawerContext';
-import { ThemeModeSwitch } from '@/components/ThemeModeSwitch';
 import { useMe } from '@/hooks/useMe';
 import { apiRequest } from '@/lib/api';
 import { roleLabel } from '@/lib/role-labels';
@@ -90,9 +89,7 @@ export default function DashboardHeader({ onOpenSearch, inert = false }: { onOpe
       </button>
 
       <Link href="/dashboard" className="brand" aria-label="Centralni admin">
-        <span className="brand-mark" aria-hidden="true">
-          C
-        </span>
+        <span className="brand-mark" aria-hidden="true" />
         <span className="brand-name">Centralni admin</span>
       </Link>
 
@@ -122,8 +119,6 @@ export default function DashboardHeader({ onOpenSearch, inert = false }: { onOpe
         </button>
 
         <div className="bar-end">
-          <ThemeModeSwitch />
-
           {me && (
             <div className="flex items-center gap-2.5">
               <div className="hidden text-right leading-tight xl:block">

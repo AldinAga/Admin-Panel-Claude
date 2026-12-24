@@ -8,10 +8,7 @@
  * Calm operator console: white and cool-grey surfaces, slate text, one cobalt accent, 1px borders. No blur, no
  * gradients, no glow, no shadows. Status colours (green/amber/red) appear only where a state is real.
  *
- * The `dark` class on <html> is the ONLY thing that decides the theme, matching tailwind.config.ts's
- * `darkMode: 'class'`. The class is the RESOLVED theme: light is the default whatever the OS prefers, "system"
- * resolves through prefers-color-scheme only when the operator picks it (lib/theme.ts, theme-script.tsx and
- * ThemeProvider compute it). The light set is the base so a page with no class at all (script blocked) is light.
+ * The theme always follows the device (prefers-color-scheme); there is no in-app switch.
  *
  * Contrast (WCAG 2 ratios, measured on the token pairs; AA needs 4.5:1 for text, 3:1 for control edges and focus):
  *   text / bg 15.9 light, 16.7 dark         text-muted / surface 7.5 light, 9.3 dark
@@ -82,45 +79,44 @@
   --dock-clearance: 0px;
 }
 
-html.dark {
-  --bg: #0e1216;
-  --surface: #151c22;
-  --surface-2: #1d252d;
-  --border: #2b343c;
-  --border-strong: #46515b;
-  --input-border: #76838e;
-  --text: #eef2f5;
-  --text-muted: #b4c0ca;
-  --primary-hover: #3a4bb3;
-  --primary-soft: #252d40;
-  --link: #aec2fe;
-  --success: #8fdcb0;
-  --success-bg: #14291d;
-  --warn: #f0c56e;
-  --warn-bg: #2f2510;
-  --danger: #f2a3ab;
-  --danger-hover: #f7bcc2;
-  --danger-bg: #361b23;
-  --on-danger: #0e1216;
-  --info: #aec2fe;
-  --info-bg: #252d40;
-  --scrim: rgb(3 5 8 / 0.7);
-  --toggle-off: #76838e;
-  --series-1: #aec2fe;
-  --series-2: #5fd3c0;
-  --series-3: #f0a0cf;
-  --series-4: #f0c56e;
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e1216;
+    --surface: #151c22;
+    --surface-2: #1d252d;
+    --border: #2b343c;
+    --border-strong: #46515b;
+    --input-border: #76838e;
+    --text: #eef2f5;
+    --text-muted: #b4c0ca;
+    --primary-hover: #3a4bb3;
+    --primary-soft: #252d40;
+    --link: #aec2fe;
+    --success: #8fdcb0;
+    --success-bg: #14291d;
+    --warn: #f0c56e;
+    --warn-bg: #2f2510;
+    --danger: #f2a3ab;
+    --danger-hover: #f7bcc2;
+    --danger-bg: #361b23;
+    --on-danger: #0e1216;
+    --info: #aec2fe;
+    --info-bg: #252d40;
+    --scrim: rgb(3 5 8 / 0.7);
+    --toggle-off: #76838e;
+    --series-1: #aec2fe;
+    --series-2: #5fd3c0;
+    --series-3: #f0a0cf;
+    --series-4: #f0c56e;
+  }
 }
 
 html {
-  color-scheme: light;
+  color-scheme: light dark;
   scroll-padding-top: 120px;
   /* Keeps a focused or scrolled-to last row clear of the fixed phone dock. */
   scroll-padding-bottom: calc(var(--dock-clearance) + env(safe-area-inset-bottom));
   -webkit-text-size-adjust: 100%;
-}
-html.dark {
-  color-scheme: dark;
 }
 
 body {
@@ -200,70 +196,124 @@ body {
     color: var(--link);
   }
 
-  /* Login: a split card, brand panel on the left, the form on the right; stacked on a phone. */
+  /* Login: a living backdrop, the brand on the left and the form card on the right; stacked on a phone. Ald1n colours. */
   .login-page {
+    --bg: #f4f3ef;
+    --primary: #ffa500;
+    --primary-hover: #ee9800;
+    --on-primary: #061720;
+    --link: #8a5200;
+    --net: #0b2a3f;
+    --pulse: #d17a00;
     position: relative;
+    isolation: isolate;
     display: grid;
     place-items: center;
     min-height: 100dvh;
-    padding: 72px max(16px, env(safe-area-inset-right)) 24px max(16px, env(safe-area-inset-left));
+    overflow: hidden;
+    padding: 32px max(16px, env(safe-area-inset-right)) 32px max(16px, env(safe-area-inset-left));
+    background: var(--bg);
   }
-  .login-top {
+  @media (prefers-color-scheme: dark) {
+    .login-page {
+      --bg: #061720;
+      --surface: #0c2130;
+      --border: #1d384b;
+      --input-border: #6d8799;
+      --link: #ffc04d;
+      --net: #a9cbe2;
+      --pulse: #ffa500;
+    }
+  }
+  /* A slow warm glow behind everything; only transform moves, so it costs next to nothing. */
+  .login-page::before {
+    content: '';
     position: absolute;
-    top: max(16px, env(safe-area-inset-top));
-    right: max(16px, env(safe-area-inset-right));
-    z-index: 2;
+    z-index: -2;
+    inset: -30%;
+    background:
+      radial-gradient(36% 34% at 30% 32%, rgb(255 165 0 / 0.2), transparent 70%),
+      radial-gradient(34% 36% at 70% 70%, rgb(38 122 168 / 0.2), transparent 70%);
+    animation: login-glow 26s ease-in-out infinite alternate;
+  }
+  @keyframes login-glow {
+    to {
+      transform: translate3d(8%, -6%, 0) scale(1.08);
+    }
+  }
+  .login-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    width: 100%;
+    height: 100%;
+    color: var(--net);
+    pointer-events: none;
   }
   .login-split {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 420px);
+    align-items: center;
+    justify-content: center;
+    gap: 72px;
     width: 100%;
     max-width: 1040px;
-    overflow: hidden;
-    border: 1px solid var(--border-strong);
-    border-radius: 20px;
-    background: var(--surface);
   }
   .login-brand {
     display: grid;
-    align-content: start;
-    gap: 16px;
-    padding: 48px 56px;
-    border-right: 1px solid var(--border);
-    background: var(--surface-2);
+    gap: 14px;
+  }
+  .login-brand p {
+    margin: 0;
   }
   .login-brand .brand {
-    margin-bottom: 56px;
+    gap: 14px;
+    margin-bottom: 24px;
     font-size: 20px;
   }
   .login-brand .brand-mark {
-    width: 36px;
-    height: 36px;
-    border-radius: 10px;
-    font-size: 18px;
+    width: 52px;
+    height: 52px;
   }
   .login-headline {
-    margin: 0;
-    font-size: clamp(30px, 4vw, 44px);
-    line-height: 1.1;
-    font-weight: 700;
-    letter-spacing: -0.02em;
+    font-size: clamp(28px, 4.2vw, 48px);
+    line-height: 1.08;
+    font-weight: 800;
+    letter-spacing: -0.03em;
     text-wrap: balance;
   }
+  .login-lead {
+    font-size: 17px;
+    color: var(--text-muted);
+  }
+  .login-note {
+    color: var(--text-muted);
+  }
+  .login-note a {
+    color: var(--link);
+    font-weight: 600;
+  }
   .login-split .login-card {
-    padding: 48px 56px;
-    border: 0;
-    border-radius: 0;
+    padding: 40px;
+    border: 1px solid var(--border);
+    border-radius: 24px;
+    background: var(--surface);
+    box-shadow: 0 24px 60px -32px rgb(6 23 32 / 0.45);
   }
   .login-card h1 {
-    font-size: 30px;
+    font-size: 28px;
     font-weight: 700;
   }
   .login-logo-glow {
     display: none;
   }
-  .login-input {
-    padding-left: 2.5rem;
+  .login-submit {
+    min-height: 46px;
+    font-weight: 700;
+  }
+  /* Both classes: .glass-input comes later and its padding shorthand would otherwise put the text under the icon. */
+  .glass-input.login-input {
+    padding-left: 2.75rem;
   }
   .login-input-icon {
     @apply pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2;
@@ -307,7 +357,7 @@ body {
     transform: translateY(1px);
   }
 
-  /* Segmented control; the icon variant has fixed-width cells so the selected pill is positioned by index. */
+  /* Segmented control. */
   .seg {
     position: relative;
     display: inline-flex;
@@ -337,10 +387,6 @@ body {
   }
   .seg button.on {
     color: var(--link);
-  }
-  .seg-icons button {
-    width: 34px;
-    padding: 0;
   }
   .seg-pill {
     position: absolute;
@@ -394,15 +440,10 @@ body {
     white-space: nowrap;
   }
   .brand-mark {
-    display: grid;
-    place-items: center;
+    flex: none;
     width: 28px;
     height: 28px;
-    border-radius: 8px;
-    background: var(--primary);
-    color: var(--on-primary);
-    font-size: 14px;
-    font-weight: 700;
+    background: url('../components/brand/ald1n-mark.png') center / contain no-repeat;
   }
   /* The page's own h1 names the screen; the bar keeps the section for screen readers only. */
   .topbar-title {
@@ -856,28 +897,25 @@ body {
   .brand-name {
     display: none;
   }
-  .login-brand {
-    padding: 28px 24px;
-  }
-  .login-card {
-    padding: 28px 24px;
-  }
 }
 @media (max-width: 899px) {
   .login-split {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 420px);
+    gap: 24px;
   }
   .login-brand {
-    gap: 10px;
-    padding: 28px 24px;
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
+    justify-items: center;
+    text-align: center;
   }
   .login-brand .brand {
-    margin-bottom: 16px;
+    margin-bottom: 4px;
   }
-  .login-card {
-    padding: 28px 24px;
+  .login-lead,
+  .login-brand .login-note:first-of-type {
+    display: none;
+  }
+  .login-split .login-card {
+    padding: 28px 22px;
   }
 }
 
@@ -1875,6 +1913,9 @@ input[type='radio'] {
     scroll-behavior: auto;
   }
   .page-enter {
+    animation: none;
+  }
+  .login-page::before {
     animation: none;
   }
   .press:active:not(:disabled),

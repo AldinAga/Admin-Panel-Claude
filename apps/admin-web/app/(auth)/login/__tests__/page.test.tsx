@@ -10,16 +10,8 @@ vi.mock('next/navigation', () => ({
 }));
 
 import LoginPage from '../page';
-import { ThemeProvider } from '@/components/ThemeProvider';
 
-// The page carries the theme switch, which needs the provider the root layout supplies in the app.
-function renderLogin() {
-  return render(
-    <ThemeProvider>
-      <LoginPage />
-    </ThemeProvider>
-  );
-}
+const renderLogin = () => render(<LoginPage />);
 
 const OK = { expiresAt: 'a', absoluteExpiresAt: 'b' };
 
@@ -47,13 +39,12 @@ describe('login page', () => {
     })) as unknown as typeof window.matchMedia;
   });
 
-  it('is a split card with a brand panel, offers the theme switch and has no glass backdrop', () => {
+  it('shows the Ald1n mark over a decorative backdrop, with no manual theme switch', () => {
     const { container } = renderLogin();
-    expect(container.querySelectorAll('.glass-backdrop')).toHaveLength(0);
-    expect(container.querySelector('.login-split .login-brand')).not.toBeNull();
-    expect(container.querySelector('.login-card')).toHaveClass('glass');
-    expect(container.querySelector('.mesh-bg')).toBeNull();
-    expect(screen.getByRole('radiogroup', { name: 'Tema' })).toBeInTheDocument();
+    expect(container.querySelector('canvas.login-backdrop')).toHaveAttribute('aria-hidden', 'true');
+    expect(container.querySelector('.login-brand .brand-mark')).not.toBeNull();
+    expect(screen.queryByRole('radiogroup', { name: 'Tema' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Ald1n' })).toHaveAttribute('href', 'https://ald1n.com');
   });
 
   it('signs in and goes to /dashboard', async () => {

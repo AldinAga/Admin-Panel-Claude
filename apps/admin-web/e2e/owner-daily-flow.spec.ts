@@ -47,14 +47,8 @@ let outDir = '';
 /** One screenshot per theme of the current screen; secrets (codes, passwords, TOTP fields) are masked. */
 async function shoot(page: Page, name: string, fullPage = false): Promise<void> {
   for (const scheme of ['light', 'dark'] as const) {
-    // The panel defaults to light whatever the OS says, so the theme is applied the way ThemeProvider does (class + data-theme).
+    // The theme follows the device, so emulating the scheme is all it takes.
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
-    await page.evaluate((s) => {
-      const root = document.documentElement;
-      root.classList.toggle('dark', s === 'dark');
-      root.setAttribute('data-theme', s);
-      root.style.colorScheme = s;
-    }, scheme);
     await page.waitForTimeout(600);
     const mask: Locator[] = [
       page.locator('code, input[type="password"], input[autocomplete="one-time-code"]'),

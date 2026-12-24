@@ -84,7 +84,7 @@ describe('GlassBackdrop / SpringPress', () => {
 });
 
 describe('globals.css contract', () => {
-  it('defines the cobalt tokens for light (:root) and dark (html.dark)', () => {
+  it('defines the cobalt tokens for light (:root) and dark (the device preference)', () => {
     for (const t of [
       'bg',
       'surface',
@@ -109,10 +109,10 @@ describe('globals.css contract', () => {
     ]) {
       expect(css).toContain(`--${t}:`);
     }
-    expect(css).toMatch(/html\.dark\s*\{/);
+    expect(css).toMatch(/@media \(prefers-color-scheme: dark\) \{\s*:root \{/);
     expect(css).toContain('--primary: #4456c5');
     expect(css).toMatch(/:root \{[^}]*--link: #3446b4/);
-    expect(css).toMatch(/html\.dark \{[^}]*--link: #aec2fe/);
+    expect(css).toMatch(/prefers-color-scheme: dark\) \{\s*:root \{[^}]*--link: #aec2fe/);
   });
 
   it('the legacy token names resolve to the new tokens', () => {
@@ -121,11 +121,10 @@ describe('globals.css contract', () => {
     expect(css).toContain('--bg-1: var(--bg)');
   });
 
-  it('has no glass effects left: no blur, gradient, glow or spring curve', () => {
+  it('has no blur or blend effects (they repaint every frame) and no spring curve', () => {
     const code = css.replace(/\/\*[\s\S]*?\*\//g, '');
-    expect(code).not.toMatch(/backdrop-filter\s*:\s*blur|linear-gradient|radial-gradient|conic-gradient|mix-blend-mode|filter:\s*blur/);
+    expect(code).not.toMatch(/backdrop-filter\s*:\s*blur|mix-blend-mode|filter:\s*blur/);
     expect(code).not.toContain('cubic-bezier(0.34, 1.56');
-    expect(code).not.toMatch(/box-shadow:[^;]*rgba?\(/);
   });
 
   it('stops page and press motion under prefers-reduced-motion', () => {

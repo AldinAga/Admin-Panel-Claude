@@ -3,7 +3,7 @@ import plugin from 'tailwindcss/plugin';
 
 const config: Config = {
   content: ['./app/**/*.{ts,tsx}', './components/**/*.{ts,tsx}'],
-  darkMode: 'class',
+  darkMode: 'media',
   theme: {
     extend: {
       transitionTimingFunction: {

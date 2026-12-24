@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { Providers } from '@/components/Providers';
-import ThemeScript from './theme-script';
 
 export const metadata: Metadata = {
   title: 'Centralni admin',
@@ -14,15 +13,15 @@ export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   viewportFit: 'cover',
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: '#f4f3ef' },
+    { media: '(prefers-color-scheme: dark)', color: '#061720' },
+  ],
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    // suppressHydrationWarning: ThemeScript sets the theme class on <html> before React hydrates.
-    <html lang="sr-Latn" suppressHydrationWarning>
-      <head>
-        <ThemeScript />
-      </head>
+    <html lang="sr-Latn">
       <body className="min-h-screen">
         <Providers>{children}</Providers>
       </body>

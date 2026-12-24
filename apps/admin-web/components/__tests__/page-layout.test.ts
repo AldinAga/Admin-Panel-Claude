@@ -104,7 +104,7 @@ const hex = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16))
 /** Token value for a theme: the dark set overrides the light (:root) one. */
 function token(theme: 'light' | 'dark', name: string): string {
   const read = (sel: string) => new RegExp(`${sel} \\{[^}]*?${name}: (#[0-9a-f]{6})`, 'i').exec(css)?.[1];
-  const value = (theme === 'dark' ? read('html\\.dark') : undefined) ?? read(':root');
+  const value = (theme === 'dark' ? read('prefers-color-scheme: dark\\) \\{\\s*:root') : undefined) ?? read(':root');
   if (!value) throw new Error(`token ${name} missing for ${theme}`);
   return value;
 }

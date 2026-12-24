@@ -84,7 +84,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
   return (
     <NavDrawerProvider value={{ open: navOpen, setOpen: setNavOpen }}>
       <div className={navOpen ? 'shell nav-open' : 'shell'}>
-        {/* Sticky top app bar: brand, search, theme, account, then the pill navigation (the phone drawer). The scrim
+        {/* Sticky top app bar: brand, search, account, then the pill navigation (the phone drawer). The scrim
             lives inside it so it shares the bar's stacking context with the drawer; CSS shows it only at phone width. */}
         <div className="appbar">
           {navOpen && <div className="shell-scrim" aria-hidden="true" onClick={dismiss} />}
