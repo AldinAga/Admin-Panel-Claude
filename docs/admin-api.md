@@ -374,29 +374,38 @@ on all three (`403 api_key_not_allowed`), so a key can never make, list or revok
 
 | Answer | When |
 | ------ | ---- |
-| `401 api_key_invalid` | Unknown, malformed, expired or revoked key, or the operator is not `active`. One answer for all of them. |
+| `401 api_key_invalid` | Unknown, malformed, expired or revoked key (also one revoked for 5 wrong `X-TOTP` codes), or the operator is not `active`. One answer for all of them. |
 | `403 api_key_not_allowed` | The route is `session_only` or is missing from the classification table. |
 | `403 scope_insufficient` | The key's scope does not include the route's class (the scopes are separate: `sensitive` does not imply `read` or `write`). |
 | `403 forbidden` | The operator's roles lack the route's permission. |
 | `401 totp_required` | The route needs `X-TOTP` and the header is missing, wrong or already used. A key does not relax this: the operator supplies the code. |
-| `429 totp_locked` | The operator sent 5 wrong `X-TOTP` codes within 15 minutes (see "TOTP lockout"). Body `{ code, message, retryAfterSeconds }` and the `Retry-After` header (seconds). |
+| `429 totp_locked` | Session only: the operator sent 5 wrong `X-TOTP` codes within 15 minutes (see "TOTP lockout"). Body `{ code, message, retryAfterSeconds }` and the `Retry-After` header (seconds). A key never gets this. |
 | `403 operator_inactive` | Making a key for an operator that is not `active` (session route). |
 | `429 rate_limited` | Over the per-key allowance (counted for every request of a valid key, refused ones included). |
 
-Order of checks: key (401), rate limit (429), classification and scope (403), permission (403), TOTP (401, or 429 `totp_locked`).
+Order of checks: key (401), rate limit (429), classification and scope (403), permission (403), TOTP (401 `totp_required`).
 
 #### TOTP lockout
 
-Applies to every route that asks for `X-TOTP`, for a session and a key alike, because both use `SessionsService.checkFreshTotp`.
-A wrong or malformed code is counted per operator in `operator.totp_fail_count` (migration 0024), so the count is shared by every
-process and survives a restart. The 5th miss within the window sets `totp_locked_until` (15 minutes ahead). While it is set, every
-TOTP check of that operator answers `429 totp_locked` with `Retry-After`, a correct code included: there is no way to find the right
-code by trying. Routes that need no code, and other operators, are not affected. The lock ends by itself; there is no unlock call.
-A missing header and a reused (already consumed) code are not guesses and are not counted. A correct code does not reset the count,
-so it cannot be used to buy more guesses. The 5th miss writes one audit row `operator.totp_locked` (actor `system`, entity the
-operator, `after` `{ failures, lockMinutes }`; the code is never recorded). Env: `TOTP_MAX_FAILURES` (default 5, 1 to 100),
-`TOTP_LOCK_MINUTES` (default 15, 1 to 1440; also the counting window).
+Two counters, one per kind of caller, both in the database (they survive a restart and are shared by every process).
 
+**Session (per operator).** `SessionsService.checkFreshTotp`. A wrong or malformed `X-TOTP` is counted on the operator
+(`operator.totp_fail_count`, migration 0024). The 5th miss within 15 minutes sets `totp_locked_until` (15 minutes ahead). While it is
+set, a session's TOTP check answers `429 totp_locked` (body `{ code, message, retryAfterSeconds }`, header `Retry-After`), a correct code
+included, with the same body as for a wrong one. The count and the lock are one conditional `UPDATE ... RETURNING`, and the `UPDATE` that
+consumes a correct code also requires the lock to be absent, so parallel requests cannot get a correct code past a lock set a moment
+earlier. Login does not get this condition (it has its own throttle). A missing header and a reused code are not counted, and a correct code
+does not reset the count. The 5th miss writes one audit row `operator.totp_locked` (actor `system`, `after` `{ failures, lockMinutes }`).
+The lock ends by itself. Routes that need no code, other operators and the operator's keys are not affected.
+
+**Key (per key).** `SessionsService.checkKeyTotp`. A wrong or malformed `X-TOTP` sent with a key is counted on the key
+(`api_key.totp_fail_count`, migration 0025), for the key's whole life: neither time nor a correct code resets it. The 5th miss
+sets `revoked_at` on that key and writes the audit row `api_key.revoked_totp_failures` (actor the operator, `after` `{ failures }`, never the
+code). The request that makes the 5th miss is `401 totp_required`; every later request with that key is `401 api_key_invalid`, a correct
+code included, and a correct code is consumed only by an `UPDATE` that also requires the key not to be revoked. A key never locks the operator,
+so whoever holds a stolen key cannot stop the owner from revoking it with a session.
+
+Env (both counters): `TOTP_MAX_FAILURES` (default 5, 1 to 100); `TOTP_LOCK_MINUTES` (default 15, 1 to 1440; the session window and lock).
 Audit: a request through a key that is not a `GET` and has passed every check writes an `api_key.use` row before the route runs
 (actor: the operator, `entityType` `api_key`, `entityId` the key id, `after` `{ channel: "mcp", apiKeyId, route, method, path }`; `path` is the URL path without the query string, so it names the subscription, payment or client the request touched), next to the
 route's own row (`client.update`, ...). A `GET` writes none and only moves `lastUsedAt` (at most once a minute). Key text and hash are
@@ -727,6 +736,7 @@ agree.
 | `api_key.create`, `api_key.revoke` | operator | An automation key is made or revoked (`entityType` `api_key`; no key text, no hash). |
 | `api_key.use`                   | operator | A non-`GET` request through a key passed every check (`after.channel` is `mcp`, with the key id, route and method). |
 | `operator.totp_locked`           | system   | An operator's 5th wrong `X-TOTP` within the window; TOTP checks are refused until it ends (no code recorded). |
+| `api_key.revoked_totp_failures` | operator | A key's 5th wrong `X-TOTP`: the key is revoked (no code recorded). |
 
 Heartbeats and crash reports are never audited.
 

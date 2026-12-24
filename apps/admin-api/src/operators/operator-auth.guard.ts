@@ -85,8 +85,12 @@ export class OperatorAuthGuard implements CanActivate {
       // A code is single-use: its step is claimed in the database, so the
       // same code (also one already used to log in) is refused the second time.
       // A key meets the same rule: the operator it acts for supplies the code.
-      const operatorId = key ? key.operatorId : session!.operatorId;
-      if (!(await this.sessions.checkFreshTotp(operatorId, who.totpSecret, req.headers['x-totp']))) throw totpRequired();
+      // Misses of a session lock the operator; misses of a key revoke that key (and lock nobody).
+      const header = req.headers['x-totp'];
+      const ok = key
+        ? await this.sessions.checkKeyTotp(key.keyId, key.operatorId, who.totpSecret, header)
+        : await this.sessions.checkFreshTotp(session!.operatorId, who.totpSecret, header);
+      if (!ok) throw totpRequired();
     }
 
     if (key) await this.apiKeys.recordUse(key, route, req.method, req.originalUrl.split('?')[0].slice(0, 200), req.ip);

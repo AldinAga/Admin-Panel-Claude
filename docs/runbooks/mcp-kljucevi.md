@@ -31,8 +31,12 @@ Potpuna tabela ruta je u `apps/admin-api/src/operators/api-key-scopes.ts`. Ruta 
 
 Rute koje danas traže `X-TOTP` traže ga i za ključ: kod unosi čovek, ne ključ. To su operateri, servisni tokeni, ključevi za potpis, opoziv instalacije, outbox discard, poziv vlasniku, storno, poništenje računa i povraćaj uplate, kao i sve tri rute za ključeve. Kod važi jednom: isti kod drugi put daje `401 totp_required`.
 
-Zaštita od pogađanja: 5 pogrešnih kodova u 15 minuta zaključavaju proveru koda tog operatera (`429 totp_locked`, zaglavlje `Retry-After` u sekundama). Dok traje zaključavanje ne prolazi ni tačan kod, ni preko sesije ni preko ključa. Prođe samo od sebe posle 15 minuta; ne postoji ručno otključavanje. Rute bez koda rade. Audit ima red `operator.totp_locked` (bez koda): ako ga vidite a niste vi pogrešili, neko pogađa kod, pa opozovite ključeve i promenite lozinku. Prag i trajanje se podešavaju promenljivama `TOTP_MAX_FAILURES` i `TOTP_LOCK_MINUTES`.
+Zaštita od pogađanja ima dva dela.
 
+- Sesija: 5 pogrešnih kodova u 15 minuta zaključavaju proveru koda tog operatera (`429 totp_locked`, zaglavlje `Retry-After` u sekundama). Dok traje zaključavanje ne prolazi ni tačan kod, a odgovor je isti kao za pogrešan. Prođe samo od sebe posle 15 minuta; ne postoji ručno otključavanje. Audit ima red `operator.totp_locked`.
+- Ključ: svaki pogrešan kod poslat sa ključem broji se na tom ključu, za čitav njegov život (ne resetuje ga ni vreme ni tačan kod). Peti pogrešan kod opoziva ključ i ostavlja audit red `api_key.revoked_totp_failures`. Taj zahtev dobija `401 totp_required`, a svaki sledeći sa tim ključem `401 api_key_invalid`, i sa tačnim kodom. Ključ ne zaključava operatera, pa vlasnik uvek može sesijom da opozove ostale ključeve.
+
+Ako vidite jedan od ta dva audit reda a niste vi pogrešili, neko pogađa kod: opozovite ključeve, promenite lozinku i napravite novi ključ. Prag i trajanje se podešavaju promenljivama `TOTP_MAX_FAILURES` i `TOTP_LOCK_MINUTES`.
 ## Rok
 
 Podrazumevano 90 dana, najviše 365. Posle roka ključ vraća `401 api_key_invalid`. Zamena je novi ključ, pa opoziv starog. Aktivnih ključeva može biti najviše 20 po operateru.

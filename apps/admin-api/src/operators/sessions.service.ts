@@ -33,6 +33,8 @@ export interface AuthenticatedSession {
 const totpLocked = (seconds: number) =>
   new DomainError('totp_locked', 'Previše pogrešnih TOTP kodova. Provera koda je privremeno zaključana.', 429, seconds);
 
+const keyRevoked = () => new DomainError('api_key_invalid', 'Ključ nije važeći.', 401);
+
 const hashToken = (token: string): Buffer => createHash('sha256').update(token).digest();
 
 function invalidCredentials(): DomainError {
@@ -194,48 +196,41 @@ export class SessionsService {
     return new Set(perms.map((p) => p.key));
   }
 
-  // Shared by the session guard path and the key path so the second-factor rule has one implementation.
-  //
-  // Wrong codes are counted per operator in the database (so the count survives a restart and is shared by every
-  // process, session and key of that operator): after `failures` misses within the window the operator's TOTP checks
-  // are refused for `lockMinutes`, a correct code included, with 429 totp_locked. A missing header is not a guess and
-  // is not counted; a repeated (already used) code is not a guess either. A correct code does NOT reset the count,
-  // so it cannot be used to buy more guesses; the window ending does.
+  // Second-factor check of a SESSION. Wrong codes are counted per operator in the database (shared by every process, and
+  // it survives a restart): the `failures`-th miss within the window locks the operator's session TOTP checks for
+  // `lockMinutes`. Both the miss and the use of a correct code are ONE conditional UPDATE that also tests the lock, so a
+  // burst of parallel requests cannot slip a correct code past a lock that was set a moment earlier. A correct code that
+  // is refused because of the lock gets the same answer as a wrong one (totp_locked while locked). A missing header and
+  // a reused code are not guesses and are not counted; a correct code does not reset the count.
   async checkFreshTotp(operatorId: string, totpSecret: string | null, header: unknown): Promise<boolean> {
-    const locked = await this.totpLockedSeconds(operatorId);
-    if (locked > 0) throw totpLocked(locked);
-    const step = typeof header === 'string' && totpSecret ? verifyTotp(totpSecret, header) : null;
-    if (step === null) {
-      if (typeof header === 'string') await this.recordTotpMiss(operatorId);
+    if (typeof header !== 'string') return false;
+    const step = totpSecret ? verifyTotp(totpSecret, header) : null;
+    if (step !== null) {
+      const { rows } = await this.db.execute(sql`
+        UPDATE operator SET totp_last_step = ${step}
+        WHERE id = ${operatorId}
+          AND (totp_last_step IS NULL OR totp_last_step < ${step})
+          AND (totp_locked_until IS NULL OR totp_locked_until <= now())
+        RETURNING id`);
+      if (rows.length > 0) return true;
+      // Not consumed: either a reused code or a lock that has just been set.
+      const left = await this.totpLockedSeconds(operatorId);
+      if (left > 0) throw totpLocked(left);
       return false;
     }
-    return this.consumeTotpStep(operatorId, step);
-  }
-
-  private async totpLockedSeconds(operatorId: string): Promise<number> {
-    const { rows } = await this.db.execute<{ s: number }>(
-      sql`SELECT COALESCE(CEIL(GREATEST(EXTRACT(EPOCH FROM (totp_locked_until - now())), 0)), 0)::int AS s FROM operator WHERE id = ${operatorId}`,
-    );
-    return rows[0]?.s ?? 0;
-  }
-
-  // One atomic statement: every SET expression reads the row as locked by this UPDATE, so simultaneous misses count one after the other.
-  // Exactly the miss that reaches the limit writes the audit row (the code itself is never recorded).
-  private async recordTotpMiss(operatorId: string): Promise<void> {
     const { failures, lockMinutes } = this.lockout;
     const windowSecs = lockMinutes * 60;
+    const expired = sql`(totp_fail_window_start IS NULL OR totp_fail_window_start < now() - (${windowSecs}::int * interval '1 second'))`;
     const { rows } = await this.db.execute<{ cnt: number }>(sql`
       UPDATE operator SET
-        totp_fail_count = CASE WHEN totp_fail_window_start IS NULL OR totp_fail_window_start < now() - (${windowSecs}::int * interval '1 second')
-                               THEN 1 ELSE totp_fail_count + 1 END,
-        totp_locked_until = CASE WHEN (CASE WHEN totp_fail_window_start IS NULL OR totp_fail_window_start < now() - (${windowSecs}::int * interval '1 second')
-                                            THEN 1 ELSE totp_fail_count + 1 END) >= ${failures}::int
+        totp_fail_count = CASE WHEN ${expired} THEN 1 ELSE totp_fail_count + 1 END,
+        totp_locked_until = CASE WHEN (CASE WHEN ${expired} THEN 1 ELSE totp_fail_count + 1 END) >= ${failures}::int
                                  THEN now() + (${windowSecs}::int * interval '1 second') ELSE totp_locked_until END,
-        totp_fail_window_start = CASE WHEN totp_fail_window_start IS NULL OR totp_fail_window_start < now() - (${windowSecs}::int * interval '1 second')
-                                      THEN now() ELSE totp_fail_window_start END
-      WHERE id = ${operatorId}
+        totp_fail_window_start = CASE WHEN ${expired} THEN now() ELSE totp_fail_window_start END
+      WHERE id = ${operatorId} AND (totp_locked_until IS NULL OR totp_locked_until <= now())
       RETURNING totp_fail_count AS cnt`);
-    if (rows[0]?.cnt === failures) {
+    if (rows.length === 0) throw totpLocked(Math.max(await this.totpLockedSeconds(operatorId), 1));
+    if (rows[0].cnt === failures) {
       await withTransaction(this.db, (tx) =>
         this.audit.record(tx, {
           actorType: 'system',
@@ -248,6 +243,57 @@ export class SessionsService {
         }),
       );
     }
+    return false;
+  }
+
+  // Second-factor check of an API KEY. Misses are counted ON THE KEY (api_key.totp_fail_count, for the key's whole life:
+  // neither the window nor a correct code resets it) and the `failures`-th miss revokes the key. The operator is never
+  // locked by a key, so whoever holds a stolen key cannot keep the owner from revoking it. A correct code is consumed
+  // by one UPDATE that also requires the key not to be revoked.
+  async checkKeyTotp(keyId: string, operatorId: string, totpSecret: string | null, header: unknown): Promise<boolean> {
+    if (typeof header !== 'string') return false;
+    const step = totpSecret ? verifyTotp(totpSecret, header) : null;
+    if (step !== null) {
+      const { rows } = await this.db.execute(sql`
+        UPDATE operator SET totp_last_step = ${step}
+        WHERE id = ${operatorId}
+          AND (totp_last_step IS NULL OR totp_last_step < ${step})
+          AND EXISTS (SELECT 1 FROM api_key WHERE id = ${keyId} AND revoked_at IS NULL)
+        RETURNING id`);
+      if (rows.length > 0) return true;
+      const { rows: k } = await this.db.execute(sql`SELECT 1 FROM api_key WHERE id = ${keyId} AND revoked_at IS NULL`);
+      if (k.length === 0) throw keyRevoked();
+      return false;
+    }
+    const { failures } = this.lockout;
+    const { rows } = await this.db.execute<{ cnt: number }>(sql`
+      UPDATE api_key SET
+        totp_fail_count = totp_fail_count + 1,
+        revoked_at = CASE WHEN totp_fail_count + 1 >= ${failures}::int THEN now() ELSE revoked_at END
+      WHERE id = ${keyId} AND revoked_at IS NULL
+      RETURNING totp_fail_count AS cnt`);
+    if (rows.length === 0) throw keyRevoked();
+    if (rows[0].cnt === failures) {
+      await withTransaction(this.db, (tx) =>
+        this.audit.record(tx, {
+          actorType: 'operator',
+          actorId: operatorId,
+          action: 'api_key.revoked_totp_failures',
+          entityType: 'api_key',
+          entityId: keyId,
+          before: null,
+          after: { failures },
+        }),
+      );
+    }
+    return false;
+  }
+
+  private async totpLockedSeconds(operatorId: string): Promise<number> {
+    const { rows } = await this.db.execute<{ s: number }>(
+      sql`SELECT COALESCE(CEIL(GREATEST(EXTRACT(EPOCH FROM (totp_locked_until - now())), 0)), 0)::int AS s FROM operator WHERE id = ${operatorId}`,
+    );
+    return rows[0]?.s ?? 0;
   }
 
   // Replay guard: the UPDATE itself is the check. It succeeds only if this

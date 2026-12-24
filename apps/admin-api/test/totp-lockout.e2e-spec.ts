@@ -4,6 +4,7 @@ import request from 'supertest';
 import { Db } from '../src/db/database.module';
 import * as schema from '../src/db/schema';
 import { ApiKeysService } from '../src/operators/api-keys.service';
+import { SessionsService } from '../src/operators/sessions.service';
 import { createTestApp, loginToken, seedOperator, totpFor } from './app-harness';
 import { resetDb } from './db-harness';
 
@@ -49,32 +50,129 @@ describe('TOTP lockout (e2e)', () => {
       .send({ email: `n${++n}@example.com`, name: 'N', password: 'privremena-lozinka-2', roles: ['finance'] });
   const lockAudits = () => db.select().from(schema.auditEvent).where(eq(schema.auditEvent.action, 'operator.totp_locked'));
 
-  it.each(['session', 'key'] as const)('5 wrong codes lock TOTP checks for a %s: the 6th request is refused even with the right code', async (via) => {
-    const who = await owner();
-    const token = via === 'session' ? who.session : await keyFor(who);
-    for (let i = 0; i < 5; i++) {
-      const res = await createOperator(token, WRONG).expect(401);
-      expect(res.body.code).toBe('totp_required');
-    }
-    const locked = await createOperator(token, await totpFor(who.op.totpSecret)).expect(429);
-    expect(locked.body.code).toBe('totp_locked');
-    expect(typeof locked.body.message).toBe('string');
-    expect(locked.body.retryAfterSeconds).toBeGreaterThan(0);
-    expect(locked.body.retryAfterSeconds).toBeLessThanOrEqual(15 * 60);
-    expect(locked.headers['retry-after']).toBe(String(locked.body.retryAfterSeconds));
-    expect(await db.select().from(schema.operator).where(eq(schema.operator.email, `n${n}@example.com`))).toHaveLength(0);
+  const keyRow = async () => (await db.select().from(schema.apiKey))[0];
+  const operatorRow = async (id: string) => (await db.select().from(schema.operator).where(eq(schema.operator.id, id)))[0];
+  const keyAudits = () => db.select().from(schema.auditEvent).where(eq(schema.auditEvent.action, 'api_key.revoked_totp_failures'));
+
+  describe('a session: misses lock the operator', () => {
+    it('5 wrong codes lock TOTP checks: the 6th request is refused even with the right code', async () => {
+      const who = await owner();
+      for (let i = 0; i < 5; i++) {
+        const res = await createOperator(who.session, WRONG).expect(401);
+        expect(res.body.code).toBe('totp_required');
+      }
+      const locked = await createOperator(who.session, await totpFor(who.op.totpSecret)).expect(429);
+      expect(locked.body.code).toBe('totp_locked');
+      expect(typeof locked.body.message).toBe('string');
+      expect(locked.body.retryAfterSeconds).toBeGreaterThan(0);
+      expect(locked.body.retryAfterSeconds).toBeLessThanOrEqual(15 * 60);
+      expect(locked.headers['retry-after']).toBe(String(locked.body.retryAfterSeconds));
+      expect(await db.select().from(schema.operator).where(eq(schema.operator.email, `n${n}@example.com`))).toHaveLength(0);
+    });
+
+    it('a correct code is refused even when the lock lands after the request began: it is the UPDATE that consumes the code that tests the lock', async () => {
+      const who = await owner();
+      const sessions = app.get(SessionsService);
+      // The lock is written straight to the row, so no earlier check can have seen it.
+      await db.execute(sql`UPDATE operator SET totp_locked_until = now() + interval '10 minutes' WHERE id = ${who.op.id}`);
+      const code = await totpFor(who.op.totpSecret);
+      await expect(sessions.checkFreshTotp(who.op.id, who.op.totpSecret, code)).rejects.toMatchObject({ code: 'totp_locked', status: 429 });
+      // totpFor cleared the replay marker, so a consumed code would leave a step behind.
+      expect((await operatorRow(who.op.id)).totpLastStep).toBeNull();
+    });
+
+    it('while locked a correct code and a wrong one get the very same answer', async () => {
+      const who = await owner();
+      for (let i = 0; i < 5; i++) await createOperator(who.session, WRONG).expect(401);
+      const good = await createOperator(who.session, await totpFor(who.op.totpSecret)).expect(429);
+      const bad = await createOperator(who.session, WRONG).expect(429);
+      expect({ code: good.body.code, message: good.body.message }).toEqual({ code: bad.body.code, message: bad.body.message });
+    });
   });
 
-  it('the lock belongs to the operator: a session and a key of the same operator are both blocked, another operator is not', async () => {
-    const a = await owner('a@example.com');
-    const b = await owner('b@example.com');
-    const key = await keyFor(a);
-    for (let i = 0; i < 5; i++) await createOperator(a.session, WRONG).expect(401);
-    expect((await createOperator(key, await totpFor(a.op.totpSecret)).expect(429)).body.code).toBe('totp_locked');
-    expect((await createOperator(a.session, await totpFor(a.op.totpSecret)).expect(429)).body.code).toBe('totp_locked');
-    await createOperator(b.session, await totpFor(b.op.totpSecret)).expect(201);
-    // Routes that need no code are not affected.
-    await http().get('/admin/v1/auth/me').set(bearer(key)).expect(200);
+  describe('a key: misses revoke the key and lock nobody', () => {
+    it('the 5th wrong code revokes the key, writes an audit row without the code, and does not lock the operator', async () => {
+      const who = await owner();
+      const key = await keyFor(who);
+      for (let i = 0; i < 4; i++) expect((await createOperator(key, WRONG).expect(401)).body.code).toBe('totp_required');
+      expect(await keyAudits()).toHaveLength(0);
+      expect((await createOperator(key, WRONG).expect(401)).body.code).toBe('totp_required');
+      const row = await keyRow();
+      expect(row.revokedAt).not.toBeNull();
+      expect(row.totpFailCount).toBe(5);
+      const audit = await keyAudits();
+      expect(audit).toHaveLength(1);
+      expect(audit[0]).toMatchObject({ entityType: 'api_key', entityId: row.id, actorId: who.op.id });
+      expect(JSON.stringify(audit[0])).not.toContain(WRONG);
+      const op = await operatorRow(who.op.id);
+      expect(op.totpLockedUntil).toBeNull();
+      expect(op.totpFailCount).toBe(0);
+      // The revoked key is dead, with a correct code too.
+      const dead = await createOperator(key, await totpFor(who.op.totpSecret)).expect(401);
+      expect(dead.body.code).toBe('api_key_invalid');
+    });
+
+    it('the owner session keeps working and can still revoke the other keys', async () => {
+      const who = await owner();
+      const stolen = await keyFor(who);
+      const other = await keyFor(who);
+      for (let i = 0; i < 5; i++) await createOperator(stolen, WRONG).expect(401);
+      await createOperator(who.session, await totpFor(who.op.totpSecret)).expect(201);
+      const rows = await db.select().from(schema.apiKey);
+      const live = rows.filter((r) => r.revokedAt === null);
+      expect(live).toHaveLength(1);
+      await http()
+        .delete(`/admin/v1/api-keys/${live[0].id}`)
+        .set(bearer(who.session))
+        .set('X-TOTP', await totpFor(who.op.totpSecret))
+        .expect(204);
+      await http().get('/admin/v1/auth/me').set(bearer(other)).expect(401);
+    });
+
+    it('the count on the key is never reset: not by a correct code, not by time', async () => {
+      const who = await owner();
+      const key = await keyFor(who);
+      for (let i = 0; i < 3; i++) await createOperator(key, WRONG).expect(401);
+      await createOperator(key, await totpFor(who.op.totpSecret)).expect(201);
+      expect((await keyRow()).totpFailCount).toBe(3);
+      // Whatever the clock says, there is no window on the key: age the operator's window and the count stays.
+      await db.execute(sql`UPDATE operator SET totp_fail_window_start = now() - interval '2 days' WHERE id = ${who.op.id}`);
+      await createOperator(key, WRONG).expect(401);
+      expect((await keyRow()).totpFailCount).toBe(4);
+      await createOperator(key, await totpFor(who.op.totpSecret)).expect(201);
+      expect((await keyRow()).totpFailCount).toBe(4);
+      await createOperator(key, WRONG).expect(401);
+      expect((await keyRow()).revokedAt).not.toBeNull();
+    });
+
+    it('a correct code is not consumed for a key that is revoked: the UPDATE tests the key', async () => {
+      const who = await owner();
+      await keyFor(who);
+      const k = await keyRow();
+      await db.update(schema.apiKey).set({ revokedAt: new Date() }).where(eq(schema.apiKey.id, k.id));
+      const sessions = app.get(SessionsService);
+      const code = await totpFor(who.op.totpSecret);
+      await expect(sessions.checkKeyTotp(k.id, who.op.id, who.op.totpSecret, code)).rejects.toMatchObject({ code: 'api_key_invalid', status: 401 });
+      // totpFor cleared the replay marker, so a consumed code would leave a step behind.
+      expect((await operatorRow(who.op.id)).totpLastStep).toBeNull();
+    });
+
+    it('a locked operator session does not lock their keys, and a key does not use the operator count', async () => {
+      const who = await owner();
+      const key = await keyFor(who);
+      for (let i = 0; i < 5; i++) await createOperator(who.session, WRONG).expect(401);
+      await createOperator(who.session, await totpFor(who.op.totpSecret)).expect(429);
+      await createOperator(key, await totpFor(who.op.totpSecret)).expect(201);
+      await http().get('/admin/v1/auth/me').set(bearer(key)).expect(200);
+    });
+
+    it('operators are independent: one locked operator does not block another', async () => {
+      const a = await owner('a@example.com');
+      const b = await owner('b@example.com');
+      for (let i = 0; i < 5; i++) await createOperator(a.session, WRONG).expect(401);
+      await createOperator(a.session, await totpFor(a.op.totpSecret)).expect(429);
+      await createOperator(b.session, await totpFor(b.op.totpSecret)).expect(201);
+    });
   });
 
   it('writes one operator.totp_locked audit row when the limit is reached, never the code', async () => {
