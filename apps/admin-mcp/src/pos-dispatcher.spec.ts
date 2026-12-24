@@ -311,16 +311,27 @@ describe('the POS key and address never come out', () => {
   });
 
   it('treats a refusal on every address (Node reports an AggregateError) as never sent, and a mixed failure as unknown', async () => {
+    // The admin-api probes answer as for an owner (GET /operators 200, PATCH of the nil client 422); only the POS fails.
+    let posTries = 0;
     const failing = (errors: Array<{ code: string }>): typeof fetch =>
       (async (url: string | URL | Request) => {
-        if (String(url).includes('/dashboard') || String(url).includes('/clients/')) return new Response('{}', { status: 422 });
+        const u = String(url);
+        if (u.includes('/admin/v1/operators') || u.includes('/admin/v1/dashboard')) return new Response('{}', { status: 200 });
+        if (u.includes('/admin/v1/clients/')) return new Response('{"code":"validation_error"}', { status: 422 });
+        posTries += 1;
         throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new AggregateError(errors), { errors }) });
       }) as unknown as typeof fetch;
     const mk = (fetchFn: typeof fetch) => new Dispatcher({ upstreamUrl: admin.url, store: new ConfirmStore(), notifier: { enabled: true, send: async (t) => void telegram.push(t) }, log: () => undefined, fetchFn, pos: new PosRegistry([{ name: 'Bella Vista', url: pos.url, key: POS_KEY }]) });
     const accept = async (): Promise<'accept'> => 'accept';
-    await mk(failing([{ code: 'ECONNREFUSED' }, { code: 'ECONNREFUSED' }])).call('delete_pos_product', { restaurant: 'Bella Vista', id: ID }, { apiKey: TEST_KEY, elicit: accept });
+    const refused = await mk(failing([{ code: 'ECONNREFUSED' }, { code: 'ECONNREFUSED' }])).call('delete_pos_product', { restaurant: 'Bella Vista', id: ID }, { apiKey: TEST_KEY, elicit: accept });
+    // The call really reached the POS request (not stopped by the probes), otherwise "no notice" proves nothing.
+    expect(parse(refused.text).error.code).toBe('upstream_unreachable');
+    expect(posTries).toBeGreaterThan(0);
     expect(telegram).toHaveLength(0);
-    await mk(failing([{ code: 'ECONNREFUSED' }, { code: 'ECONNRESET' }])).call('delete_pos_product', { restaurant: 'Bella Vista', id: ID }, { apiKey: TEST_KEY, elicit: accept });
+    const before = posTries;
+    const mixed = await mk(failing([{ code: 'ECONNREFUSED' }, { code: 'ECONNRESET' }])).call('delete_pos_product', { restaurant: 'Bella Vista', id: ID }, { apiKey: TEST_KEY, elicit: accept });
+    expect(parse(mixed.text).error.code).toBe('upstream_unreachable');
+    expect(posTries).toBeGreaterThan(before);
     expect(telegram).toHaveLength(1);
   });
 
