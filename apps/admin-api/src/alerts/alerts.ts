@@ -287,22 +287,26 @@ export const loginFailuresRecovered = () => 'Oporavljeno: neuspele prijave opera
 // A type alias, not an interface: db.execute<T> needs an index signature.
 export type LoginFailures = { failures: number; throttled: number; addresses: number };
 
-// A throttle blocks for its ttl from the request that wrote the operator.login_throttled row, so the row says "still
-// blocked" for that long, whatever the configured alert window is. Not a window of its own: only a floor for throttled rows.
-export const THROTTLE_BLOCK_MINUTES = Math.ceil(Math.max(LOGIN_EMAIL_TTL_MS, LOGIN_IP_TTL_MS) / 60_000);
+// Longest block a login throttle can hold (the per-account one); the fallback for a throttled row without after.windowSeconds.
+export const THROTTLE_BLOCK_SECONDS = Math.ceil(Math.max(LOGIN_EMAIL_TTL_MS, LOGIN_IP_TTL_MS) / 1000);
+// Added to a row's own block length for clock and write delay.
+const THROTTLE_RESERVE_SECONDS = 30;
 
 // Refused logins recorded by the audit trail in the last `windowMinutes`. `throttled` counts the operator.login_throttled
 // rows (one per throttle window): they are not failures, but they prove the attack is still going on while the throttle
-// answers 429 and no new operator.login_failed row is written. They are looked up over max(windowMinutes, the block
-// duration), otherwise a short window lets the one row age out while the block (and the attack) goes on.
+// answers 429 and no new operator.login_failed row is written. The row carries after.windowSeconds, the length of its
+// block (60 s per address, 15 min per account), and counts for max(window, that + reserve), otherwise a short window lets
+// the one row age out while the block goes on; a row never counts longer than its block, so it cannot hold the alert forever.
 export async function findLoginFailures(db: Db, windowMinutes: number): Promise<LoginFailures> {
-  const throttledMinutes = Math.max(windowMinutes, THROTTLE_BLOCK_MINUTES);
+  const windowSeconds = windowMinutes * 60;
+  const lookback = sql`greatest(${windowSeconds}::int, coalesce((after->>'windowSeconds')::int, ${THROTTLE_BLOCK_SECONDS}::int) + ${THROTTLE_RESERVE_SECONDS}::int)`;
   const { rows } = await db.execute<LoginFailures>(sql`
-    SELECT count(*) FILTER (WHERE action = 'operator.login_failed' AND created_at > now() - ${windowMinutes} * interval '1 minute')::int AS failures,
-      count(*) FILTER (WHERE action = 'operator.login_throttled' AND created_at > now() - ${throttledMinutes} * interval '1 minute')::int AS throttled,
-      count(DISTINCT ip) FILTER (WHERE action = 'operator.login_failed' AND created_at > now() - ${windowMinutes} * interval '1 minute')::int AS addresses
+    SELECT count(*) FILTER (WHERE action = 'operator.login_failed' AND created_at > now() - ${windowSeconds}::int * interval '1 second')::int AS failures,
+      count(*) FILTER (WHERE action = 'operator.login_throttled' AND created_at > now() - ${lookback} * interval '1 second')::int AS throttled,
+      count(DISTINCT ip) FILTER (WHERE action = 'operator.login_failed' AND created_at > now() - ${windowSeconds}::int * interval '1 second')::int AS addresses
     FROM audit_event
-    WHERE action IN ('operator.login_failed', 'operator.login_throttled') AND created_at > now() - ${throttledMinutes} * interval '1 minute'`);
+    WHERE action IN ('operator.login_failed', 'operator.login_throttled')
+      AND created_at > now() - (${windowSeconds}::int + ${THROTTLE_BLOCK_SECONDS}::int + ${THROTTLE_RESERVE_SECONDS}::int) * interval '1 second'`);
   return rows[0] ?? { failures: 0, throttled: 0, addresses: 0 };
 }
 
