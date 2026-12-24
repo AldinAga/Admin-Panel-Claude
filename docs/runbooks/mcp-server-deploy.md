@@ -76,6 +76,26 @@ claude.ai (custom connector): dodati konektor sa adresom `https://mcp.ald1n.com/
 
 Granica koju treba reći vlasniku: server ne može da zna da li je „da“ rekao čovek ili model. Štite opseg ključa, Claude-ov upit za dozvolu (`destructiveHint`), TOTP na najopasnijim rutama i obaveštenje u Telegramu.
 
+## Šta MCP namerno ne radi
+
+- Ne pravi operatere (lozinka bi prošla kroz model) i ne izdaje servisne tokene (dugotrajna tajna bi završila u transkriptu). Oba se rade u admin UI-ju. Lista i opoziv servisnih tokena rade.
+- Ne radi sa ključevima (`/admin/v1/api-keys`) ni sa prijavom: ključ ne pravi ključeve.
+- Ne vraća tajne. Pre odgovora se iz svake poruke brišu polja i vrednosti koje liče na tajnu: `secret`, `otpauth://` adresa, `password`, privatni ključ (PEM), `token`, `apiKey`, `mk_`, `pk_` i `sk_` ključevi. Brišu se i ako ih admin-api jednom vrati. Jednokratni kodovi koji idu kupcu (aktivacioni kod instalacije, kod pozivnice vlasnika) ostaju.
+- Ne odlučuje o pravima: to radi admin-api po opsegu ključa.
+
+## Za chat 13: adresa koju vidi admin-api
+
+admin-api vidi sve MCP zahteve sa `172.30.98.13` (adresa servisa `admin-mcp` na mreži `edge`). Ta adresa nije u `TRUST_PROXY`, pa audit (polje `ip`) i ograničenje broja zahteva po adresi grupišu sve MCP pozive pod njom. Ograničenje po ključu ostaje po ključu.
+
+Provera:
+- U audit zapisu radnje izvršene preko MCP-a polje `ip` treba da bude `172.30.98.13`.
+- `docker compose ... exec admin-api printenv TRUST_PROXY` treba da pokaže samo `172.30.98.10,172.30.98.11`.
+- Ako ograničenje po adresi počne da vraća 429 pri normalnoj upotrebi, uzrok je ta zajednička adresa.
+
+Šta uraditi:
+- Podrazumevano ništa: ostaviti kako jeste i osloniti se na ograničenje po ključu.
+- Dodavanje `172.30.98.13` u `TRUST_PROXY` ima smisla samo ako admin-api treba da veruje `X-Forwarded-For` od admin-mcp i ako admin-mcp zaista prosleđuje izvornu adresu klijenta. To danas ne radi (šalje samo `Authorization`, `Accept`, `Content-Type` i `X-TOTP`), pa bi dodavanje bez te izmene ništa ne popravilo.
+
 ## Vraćanje
 
 `docker compose ... stop admin-mcp` gasi servis; ostali servisi ne zavise od njega. Uklanjanje hostname-a iz tunela zatvara javni ulaz.

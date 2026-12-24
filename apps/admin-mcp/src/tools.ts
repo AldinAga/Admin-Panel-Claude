@@ -4,6 +4,8 @@ import { z, ZodTypeAny } from 'zod';
 // The server is a thin proxy: it holds no business rule. The API (admin-api) validates every value and
 // decides who may do what; the Zod shapes here only bound the size and type of what is forwarded.
 //
+// Left out on purpose: creating operators (a password would pass through the model) and minting service tokens
+// (a long-lived secret would land in the transcript); both are done in the admin UI. Listing and revoking tokens stay.
 // Left out on purpose: sign-in (/admin/v1/auth/*) and API keys (/admin/v1/api-keys): a key never makes or
 // revokes keys. The machine-facing /v1/* routes (activation, heartbeat, manifests, releases publishing) are
 // not operator routes and are not here either.
@@ -452,16 +454,6 @@ const SPECS: Record<string, Spec> = {
 
   // ---------------------------------------------------------------- service tokens, signing keys
   list_service_tokens: { title: 'List service tokens', description: 'Service tokens of a product (no secrets).' + PAGE_NOTE, cls: 'read', method: 'GET', path: '/products/:productId/service-tokens', list: true },
-  create_service_token: {
-    title: 'Create a service token',
-    description: 'Mints a service token for a product. The secret is shown once.',
-    cls: 'sensitive',
-    method: 'POST',
-    path: '/products/:productId/service-tokens',
-    fields: { role: s('Token role.', 40), name: s('Token name.', 100) },
-    required: ['role', 'name'],
-    totp: true,
-  },
   revoke_service_token: {
     title: 'Revoke a service token',
     description: 'Revokes a service token: whoever holds it is locked out.',
@@ -493,17 +485,6 @@ const SPECS: Record<string, Spec> = {
   // ---------------------------------------------------------------- operators
   list_operators: { title: 'List operators', description: 'Operators and their roles.' + PAGE_NOTE, cls: 'read', method: 'GET', path: '/operators', list: true },
   get_operator: { title: 'Get an operator', description: 'One operator.', cls: 'read', method: 'GET', path: '/operators/:id' },
-  create_operator: {
-    title: 'Create an operator',
-    description: 'Creates an operator account with roles. The password is never shown back.',
-    cls: 'sensitive',
-    method: 'POST',
-    path: '/operators',
-    fields: { email: s('Email.', 254), name: s('Display name.', 200), password: s('Initial password.', 200), roles: strList('Role names.') },
-    required: ['email', 'name', 'password', 'roles'],
-    totp: true,
-    redact: ['password'],
-  },
   update_operator: {
     title: 'Change roles or status of an operator',
     description: 'Changes the roles or the status (for example disabled) of an operator.',

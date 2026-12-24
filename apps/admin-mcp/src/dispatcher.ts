@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ConfirmStore, keyHashOf } from './confirm';
+import { scrubString, scrubText, scrubValue } from './redact';
 import { Notifier, noticeText } from './telegram';
 import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, PATH_PARAM_RE, ToolDef, shapeOf, toolByName } from './tools';
 
@@ -163,7 +164,7 @@ export class Dispatcher {
         const path = buildPath(tool, params, tool.before);
         const res = await this.upstream('GET', path, undefined, ctx.apiKey, undefined);
         if (res.status >= 200 && res.status < 300) {
-          before = this.pickBefore(tool, res.json, params);
+          before = this.pickBefore(tool, scrubValue(res.json), params);
         } else {
           before = { unavailable: true, status: res.status };
         }
@@ -256,7 +257,7 @@ export class Dispatcher {
       const j = (res.json && typeof res.json === 'object' ? res.json : {}) as { code?: unknown; message?: unknown };
       const code = typeof j.code === 'string' ? j.code : `http_${res.status}`;
       let message = typeof j.message === 'string' ? j.message : 'The API refused the request.';
-      message = message.split(ctx.apiKey).join('[key]').slice(0, 500);
+      message = scrubString(message.split(ctx.apiKey).join('[key]')).slice(0, 500);
       const r = fail(code, message, res.status);
       if (res.status === 429 && res.retryAfter) {
         const parsed = JSON.parse(r.text) as { error: Record<string, unknown> };
@@ -270,7 +271,7 @@ export class Dispatcher {
       await this.o.notifier.send(noticeText(tool.name, tool.title, prefix, new Date(this.now())));
     }
 
-    let out = res.status === 204 || !res.text ? JSON.stringify({ ok: true, status: res.status }) : res.text.split(ctx.apiKey).join('[key]');
+    let out = res.status === 204 || !res.text ? JSON.stringify({ ok: true, status: res.status }) : scrubText(res.text.split(ctx.apiKey).join('[key]'));
     if (out.length > this.maxChars) {
       if (tool.method === 'GET') {
         return fail('response_too_large', `The answer has ${out.length} characters, over the ${this.maxChars} limit. Repeat with a smaller limit or a narrower filter.`);

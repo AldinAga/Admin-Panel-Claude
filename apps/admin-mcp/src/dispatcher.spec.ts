@@ -236,12 +236,6 @@ describe('sensitive tools: confirmation', () => {
     for (const s of upstream.seen) expect(s.headers['x-totp']).toBeUndefined();
   });
 
-  it('shows the operator password nowhere', async () => {
-    const r = await d.call('create_operator', { email: 'a@b.rs', name: 'A', password: 'Sup3rSecret-pass', roles: ['support'] }, { apiKey: TEST_KEY });
-    expect(r.text).not.toContain('Sup3rSecret-pass');
-    expect(parse(r.text).preview.after.password).toBe('[hidden]');
-  });
-
   it('extend_period posts days and the expected period end; discount is a PATCH of the subscription', async () => {
     const SUB = '0b7e6a3c-3333-4222-8333-444455556666';
     const ext = { id: SUB, days: 14, expectedPeriodEnd: '2027-01-01T00:00:00.000Z' };
@@ -265,6 +259,57 @@ function CLIENT_ID(): string {
   return '0b7e6a3c-4444-4222-8333-444455556666';
 }
 
+describe('secrets never reach the model', () => {
+  const LEAK = {
+    id: PLAN,
+    name: 'ok',
+    totpSecret: 'JBSWY3DPEHPK3PXP',
+    otpauthUri: 'otpauth://totp/Admin:a@b.rs?secret=JBSWY3DPEHPK3PXP',
+    passwordHash: 'x',
+    privateKeyPem: '-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----',
+    token: 'long-lived-secret-token',
+    nested: { apiKey: 'zzz', note: 'see mk_AbCdEfGhIjKlMnOpQrStUv and pk_AbCdEfGhIjKlMnOpQrStUv' },
+    code: 'ACT-1234-ABCD',
+  };
+  const LEAKS = ['JBSWY3DPEHPK3PXP', 'otpauth', 'PRIVATE KEY', 'long-lived-secret-token', 'mk_AbCd', 'pk_AbCd', 'zzz'];
+  const SUB = '0b7e6a3c-3333-4222-8333-444455556666';
+  const cases: Array<[string, Record<string, unknown>]> = [
+    ['get_operator', { id: PLAN }],
+    ['list_operators', {}],
+    ['list_service_tokens', { productId: PRODUCT }],
+    ['list_signing_keys', {}],
+    ['update_operator', { id: PLAN, roles: ['support'], totp: '123456' }],
+    ['rotate_signing_key', { totp: '123456' }],
+    ['revoke_signing_key', { keyId: 'k1', totp: '123456' }],
+    ['revoke_service_token', { productId: PRODUCT, tokenId: PLAN, totp: '123456' }],
+    ['issue_owner_invite', { subscriptionId: SUB, email: 'a@b.rs', totp: '123456' }],
+    ['create_installation_code', { subscriptionId: SUB, kind: 'on_prem' }],
+  ];
+
+  it.each(cases)('%s: a leaky upstream answer is cleaned', async (name, args) => {
+    upstream.reply(() => ({ status: 200, body: LEAK }));
+    const r = await d.call(name, args, { apiKey: TEST_KEY, elicit: async (): Promise<'accept'> => 'accept' });
+    expect(r.isError).toBe(false);
+    for (const secret of LEAKS) expect({ name, secret, leaked: r.text.includes(secret) }).toEqual({ name, secret, leaked: false });
+    expect(parse(r.text).name).toBe('ok');
+  });
+
+  it('keeps the one-time code meant for the customer', async () => {
+    upstream.reply(() => ({ status: 200, body: LEAK }));
+    const r = await d.call('create_installation_code', { subscriptionId: SUB, kind: 'on_prem' }, { apiKey: TEST_KEY, elicit: async (): Promise<'accept'> => 'accept' });
+    expect(parse(r.text).code).toBe('ACT-1234-ABCD');
+  });
+
+  it('cleans a non-JSON answer, an error message and the preview "before" too', async () => {
+    upstream.reply(() => ({ status: 400, body: { code: 'bad', message: 'see otpauth://totp/x?secret=ABC and mk_AbCdEfGhIjKlMnOpQrStUv' } }));
+    const e = await d.call('get_client', { id: PLAN }, { apiKey: TEST_KEY });
+    expect(e.text).not.toContain('otpauth');
+    expect(e.text).not.toContain('mk_AbCd');
+    upstream.reply(() => ({ status: 200, body: { notes: 'x', totpSecret: 'JBSWY3DPEHPK3PXP' } }));
+    const p = await d.call('update_operator', { id: PLAN, roles: ['a'] }, { apiKey: TEST_KEY });
+    expect(p.text).not.toContain('JBSWY3DPEHPK3PXP');
+  });
+});
 describe('sensitive tools: elicitation', () => {
   it('asks the human and executes on accept, without any token', async () => {
     const asked: string[] = [];

@@ -28,6 +28,16 @@ describe('tool table', () => {
     expect(TOOLS.filter((t) => t.cls === 'read' && t.method !== 'GET').map((t) => t.name)).toEqual(['preview_subscription_rights']);
   });
 
+  it('does not register tools that would hand a password or a long-lived secret to the model', () => {
+    const names = TOOLS.map((t) => t.name);
+    for (const gone of ['create_operator', 'create_service_token']) expect(names).not.toContain(gone);
+    for (const t of TOOLS) {
+      expect({ name: t.name, bad: t.method === 'POST' && /^\/operators$/.test(t.path) }).toEqual({ name: t.name, bad: false });
+      expect({ name: t.name, bad: t.method === 'POST' && /service-tokens$/.test(t.path) }).toEqual({ name: t.name, bad: false });
+      expect({ name: t.name, bad: 'password' in t.fields }).toEqual({ name: t.name, bad: false });
+    }
+  });
+
   it('has no tool for API keys or sign-in, whatever the path', () => {
     for (const t of TOOLS) {
       expect({ name: t.name, bad: /api-keys|\/auth(\/|$)/i.test(t.path) }).toEqual({ name: t.name, bad: false });
@@ -60,11 +70,9 @@ describe('tool table', () => {
       'discard_outbox_event',
       'issue_owner_invite',
       'revoke_installation',
-      'create_service_token',
       'revoke_service_token',
       'rotate_signing_key',
       'revoke_signing_key',
-      'create_operator',
       'update_operator',
       'void_invoice',
       'create_credit_note',
