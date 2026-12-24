@@ -149,12 +149,16 @@ describe('every change needs the confirmation, like the sensitive admin tools', 
   });
 
   it('executes only with the token, the same parameters and the same admin key, and says so in Telegram', async () => {
-    const out = parse((await d.call('update_pos_product', price, { apiKey: TEST_KEY })).text);
-    const wrongKey = await d.call('update_pos_product', { ...price, confirm_token: out.confirm_token }, { apiKey: 'mk_OtherKeyNotReal0123456789abcdef' });
+    // A token is spent by any attempt, right or wrong, so every refusal below uses its own token.
+    const fresh = async (): Promise<string> => parse((await d.call('update_pos_product', price, { apiKey: TEST_KEY })).text).confirm_token as string;
+    const wrongKey = await d.call('update_pos_product', { ...price, confirm_token: await fresh() }, { apiKey: 'mk_OtherKeyNotReal0123456789abcdef' });
     expect(wrongKey.isError).toBe(true);
-    const other = await d.call('update_pos_product', { ...price, basePriceMinor: 1, confirm_token: out.confirm_token }, { apiKey: TEST_KEY });
+    const other = await d.call('update_pos_product', { ...price, basePriceMinor: 1, confirm_token: await fresh() }, { apiKey: TEST_KEY });
     expect(other.isError).toBe(true);
+    const otherRestaurant = await d.call('update_pos_product', { ...price, restaurant: 'Konoba', confirm_token: await fresh() }, { apiKey: TEST_KEY });
+    expect(otherRestaurant.isError).toBe(true);
     expect(posChanges()).toHaveLength(0);
+    const out = { confirm_token: await fresh() };
     const ok = await d.call('update_pos_product', { ...price, confirm_token: out.confirm_token }, { apiKey: TEST_KEY });
     expect(ok.isError).toBe(false);
     expect(posChanges()).toHaveLength(1);
@@ -191,7 +195,11 @@ describe('modules and employees the POS key may not touch', () => {
   });
 
   it('has no tool for what the POS refuses a key: settings, fiscal, payments, devices, roles, PIN, new staff', () => {
-    const names = POS_TOOLS.map((t) => t.name).join(' ');
+    // Only the changing tools matter: the POS lets a key READ tax profiles (list_pos_tax_profiles, GET) but not change them.
+    const names = POS_TOOLS.filter((t) => t.method !== 'GET')
+      .map((t) => t.name)
+      .join(' ');
+    expect(POS_TOOLS.filter((t) => t.name.includes('tax')).map((t) => `${t.method} ${t.name}`)).toEqual(['GET list_pos_tax_profiles']);
     for (const word of ['fiscal', 'refund', 'payment', 'device', 'role', 'pin', 'tax', 'tenant', 'legal', 'delivery', 'notification', 'sync', 'qr', 'token', 'create_pos_employee']) {
       expect({ word, found: names.includes(word) }).toEqual({ word, found: false });
     }
@@ -245,6 +253,20 @@ describe('the POS key and address never come out', () => {
       expect(text).not.toContain(POS_KEY);
     }
     expect(telegram).toHaveLength(0);
+  });
+
+  it('treats a refusal on every address (Node reports an AggregateError) as never sent, and a mixed failure as unknown', async () => {
+    const failing = (errors: Array<{ code: string }>): typeof fetch =>
+      (async (url: string | URL | Request) => {
+        if (String(url).includes('/dashboard') || String(url).includes('/clients/')) return new Response('{}', { status: 422 });
+        throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new AggregateError(errors), { errors }) });
+      }) as unknown as typeof fetch;
+    const mk = (fetchFn: typeof fetch) => new Dispatcher({ upstreamUrl: admin.url, store: new ConfirmStore(), notifier: { enabled: true, send: async (t) => void telegram.push(t) }, log: () => undefined, fetchFn, pos: new PosRegistry([{ name: 'Bella Vista', url: pos.url, key: POS_KEY }]) });
+    const accept = async (): Promise<'accept'> => 'accept';
+    await mk(failing([{ code: 'ECONNREFUSED' }, { code: 'ECONNREFUSED' }])).call('delete_pos_product', { restaurant: 'Bella Vista', id: ID }, { apiKey: TEST_KEY, elicit: accept });
+    expect(telegram).toHaveLength(0);
+    await mk(failing([{ code: 'ECONNREFUSED' }, { code: 'ECONNRESET' }])).call('delete_pos_product', { restaurant: 'Bella Vista', id: ID }, { apiKey: TEST_KEY, elicit: accept });
+    expect(telegram).toHaveLength(1);
   });
 
   it('tells the owner when a POS key is refused, without echoing the POS answer, and passes other POS refusals on', async () => {

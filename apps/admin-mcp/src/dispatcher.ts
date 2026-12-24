@@ -69,8 +69,10 @@ function cleanse(v: unknown, ctx: CallContext, target?: PosUpstream): unknown {
 // True when the failure happened before any byte of the request could have reached admin-api.
 function neverSent(err: unknown): boolean {
   if (err instanceof Error && (err.message === 'bad_path_param' || err.message === 'path_not_allowed')) return true;
-  const code = (err as { cause?: { code?: unknown } } | null)?.cause?.code;
-  return code === 'ECONNREFUSED' || code === 'ENOTFOUND' || code === 'EAI_AGAIN';
+  const cause = (err as { cause?: { code?: unknown; errors?: Array<{ code?: unknown }> } } | null)?.cause;
+  // With several addresses (localhost, IPv4 and IPv6) Node reports an AggregateError: every attempt must be a refusal.
+  const codes = cause?.errors?.length ? cause.errors.map((e) => e?.code) : [cause?.code];
+  return codes.every((c) => c === 'ECONNREFUSED' || c === 'ENOTFOUND' || c === 'EAI_AGAIN');
 }
 
 const POS_PREFIX = '/api/v1';
@@ -166,7 +168,9 @@ export class Dispatcher {
     const tool = toolByName(name) ?? (this.o.pos ? posToolByName(name) : undefined);
     if (!tool && posToolByName(name)) return fail('pos_not_configured', 'POS nije podešen: this server has no list of POS restaurants (MCP_POS_UPSTREAMS_FILE).');
     if (!tool) return fail('unknown_tool', 'No such tool.');
-    const parsed = z.object(shapeOf(tool)).safeParse(rawArgs ?? {});
+    // A POS tool refuses a field it does not know (for example an e-mail on an employee) instead of dropping it silently.
+    const schema = z.object(shapeOf(tool));
+    const parsed = (tool.pos ? schema.strict() : schema).safeParse(rawArgs ?? {});
     if (!parsed.success) {
       return fail('invalid_arguments', parsed.error.issues.map((i) => `${i.path.join('.') || 'arguments'}: ${i.message}`).join('; '));
     }
