@@ -2032,6 +2032,14 @@ input[type='radio'] {
     font-size: 12px;
     text-align: center;
   }
+  /* On a short page the content stretches, so the signature still sits at the bottom of the window. */
+  .shell-main {
+    display: flex;
+    flex-direction: column;
+  }
+  .shell-content {
+    flex: 1 0 auto;
+  }
   .site-foot p {
     margin: 0;
   }
