@@ -1,0 +1,111 @@
+# MCP server za Centralni Admin: postavljanje na NAS
+
+Za koga: chat 13 (deploy). Ovo je kratko uputstvo; ništa se ne pokreće dok vlasnik ne odobri deploy.
+
+## Šta je to
+
+`apps/admin-mcp` je mali Node servis (zvanični MCP SDK, samo Streamable HTTP) koji Claude Code i claude.ai koriste da upravljaju Centralnim Adminom. Nema svoja poslovna pravila: ključ koji klijent pošalje (`Authorization: Bearer mk_...`) prosleđuje admin-api-ju, a admin-api proverava ko šta sme. Ključ se ne čuva, ne upisuje u log i ne prima u URL-u. Adresa: `https://mcp.ald1n.com/mcp`.
+
+Ključevi (`mk_...`) se prave u admin-api-ju (`/admin/v1/api-keys`, samo operator sa sesijom i TOTP-om). Kroz MCP ne postoji nijedan alat za ključeve.
+
+## Preduslov
+
+Ovaj servis radi tek kad admin-api na NAS-u zna da proveri `mk_` ključeve (druga grana, `mcp-api-keys`). Do tada svaki alat vraća 401 od admin-api-ja. Prvo deploy admin-api-ja sa ključevima, pa tek onda MCP. Alat `extend_period` zove `POST /admin/v1/subscriptions/:id/extend`, a popust ide kroz PATCH pretplate (`discountPercent`, `discountUntil`); i to dolazi iz iste grane.
+
+## Env promenljive
+
+Servis čita samo ovo (tajne u fajlu na serveru, nikad u repo ni u chat):
+
+| Promenljiva | Odakle | Obavezna | Opis |
+|---|---|---|---|
+| `ADMIN_API_URL` | compose (`http://admin-api:4100`) | da | Adresa admin-api-ja unutar Docker mreže. |
+| `ADMIN_MCP_PORT` | compose (`4200`) | ne | Port servisa, podrazumevano 4200. |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | `mcp.env` | ne | Isti bot i ista grupa kao alarmi admin-api-ja (vrednosti iz `app.env`). Bez njih servis radi bez obaveštenja i pri startu zapiše jedno upozorenje. |
+| `MCP_ENV_FILE` | `prod.env` | ne | Putanja do `mcp.env`, podrazumevano `/volume1/docker/admin-prod/mcp.env`. |
+
+Obaveštenje u Telegramu ima samo: vrstu radnje, ime alata, vreme, kanal `mcp` i prvih sedam znakova ključa. Nema imena klijenata ni parametara.
+
+## Koraci
+
+1. Napravi `/volume1/docker/admin-prod/mcp.env` po uzoru na `infra/production/mcp.env.example`, mod 600. Fajl mora da postoji pre sledećeg `docker compose up`, inače compose odbija da podigne bilo koji servis. Bez Telegrama dovoljan je prazan fajl.
+2. Izgradi sliku iz stabla izvučenog sa `git archive <ref>`, sa istom oznakom kao `admin-panel` slika (`IMAGE_TAG` u `prod.env` važi za obe):
+   `docker build -f apps/admin-mcp/Dockerfile -t admin-mcp:<sha> .`
+   Slika nije građena ni pokretana nigde dok ovo nije prvi put urađeno; ako `docker build` padne na `pnpm install --filter`, javi.
+3. Podigni servis: `docker compose --env-file /volume1/docker/admin-prod/prod.env -f <repo>/infra/production/docker-compose.yml up -d admin-mcp`.
+4. Proveri zdravlje unutar mreže: `docker compose ... ps` treba da pokaže `admin-mcp` kao healthy (ruta `GET /health`, bez ključa). Servis nema objavljen nijedan port prema internetu i stoji samo na mreži `edge`, na adresi `172.30.98.13`.
+
+## Tunel i DNS
+
+U Cloudflare Zero Trust, tunel koji već vozi admin: dodaj Public hostname.
+
+- Hostname: `mcp.ald1n.com`, putanja prazna.
+- Service: `HTTP`, `admin-mcp:4200`.
+- DNS: ako je zona `ald1n.com` na Cloudflare-u, zapis (CNAME na tunel) nastaje sam kad se doda Public hostname. Inače ga dodaj ručno.
+- Ne stavljaj Cloudflare Access ni drugu prijavu ispred ovog hostname-a: klijent šalje samo zaglavlje sa ključem, a zaštita su ključ, opseg ključa i pravila admin-api-ja.
+- Odgovori na dugom pozivu idu kao SSE tok; SDK šalje signal života na 15 sekundi, tako da tunel ne bi trebalo da prekida vezu dok čovek odgovara na potvrdu. Nije proveravano kroz pravi tunel.
+
+Redosled: admin-mcp sme da se doda u tunel tek kad je zdrav (korak 4).
+
+## Provera posle postavljanja
+
+```
+curl -s https://mcp.ald1n.com/health          # {"status":"ok"}
+curl -s -o /dev/null -w "%{http_code}\n" -X POST https://mcp.ald1n.com/mcp   # 401, bez ključa
+```
+
+Pravu probu radi vlasnik sa svojim ključem (dole). Ključ ne ide u čet.
+
+## Kako vlasnik dodaje server
+
+Ključ pravi i unosi vlasnik. Ne unosi se u chat.
+
+Claude Code:
+
+```
+claude mcp add --transport http ald1n https://mcp.ald1n.com/mcp --header "Authorization: Bearer <ključ>"
+```
+
+claude.ai (custom connector): dodati konektor sa adresom `https://mcp.ald1n.com/mcp` i statičkim zaglavljem `Authorization` vrednosti `Bearer <ključ>`. Ako dijalog konektora ne nudi polje za zaglavlje, javi pre nego što se krene na OAuth.
+
+## Kako radi potvrda
+
+- Čitanje radi odmah.
+- Osetljive radnje (cena, plan, status, period, popust, opoziv, servisni tokeni, ključevi za potpis, operateri, outbox discard, uplate i fakture) prvi put samo vraćaju pregled (pre i posle). Ako klijent prijavi formu za potvrdu (`elicitation`), pita se čovek kroz formu. Inače se vraća `confirm_token`: važi 5 minuta, jednokratan je i vezan za tačne parametre i ključ; izvršava ga drugi poziv sa istim parametrima.
+- Tokeni žive u memoriji procesa: restart servisa poništava otvorene tokene, pa se pregled traži ponovo.
+- Rute koje u admin-api-ju traže `X-TOTP` traže ga i dalje: alat ima parametar `totp` (šestocifreni kod), koji čovek daje.
+
+Potvrdu traže i postavljanje i brisanje cilja izdanja (`set_release_target`, `clear_release_target`) i promena kanala instalacije (`set_installation_channel`). Bez potvrde ostaju samo: pravljenje klijenta i proizvoda, izmena klijenta, uvoz izvoda, ignorisanje reda izvoda i probni alarm.
+
+### Zaključavanje TOTP-a
+
+Ako je kod više puta pogrešan, admin-api zaključa proveru TOTP-a za operatera (podešava se u admin-api env: `TOTP_MAX_FAILURES=5`, `TOTP_LOCK_MINUTES=15`). Zaključavanje važi za operatera, ne za jedan ključ: broje se pokušaji sa svih njegovih sesija i ključeva, pa i pogrešni kodovi iz admin UI-ja.
+
+- Pogrešan ili nedostajući kod: alat vraća grešku `totp_required` i objašnjava da je kod pogrešan ili istekao. Posle 5 pogrešnih u 15 minuta sledi zaključavanje.
+- Zaključano: alat vraća `totp_locked` sa `retryAfterSeconds` (najviše 900). Model je upućen da ne ponavlja poziv i da ne traži novi kod od čoveka dok traje zaključavanje. Vlasnik samo čeka da vreme istekne.
+- Zaključavanje ne menja ništa u podacima; radnja koja ga je naišla nije izvršena.
+
+Granica koju treba reći vlasniku: server ne može da zna da li je „da“ rekao čovek ili model. Štite opseg ključa, Claude-ov upit za dozvolu (`destructiveHint`), TOTP na najopasnijim rutama i obaveštenje u Telegramu.
+
+## Šta MCP namerno ne radi
+
+- Ne pravi operatere (lozinka bi prošla kroz model) i ne izdaje servisne tokene (dugotrajna tajna bi završila u transkriptu). Oba se rade u admin UI-ju. Lista i opoziv servisnih tokena rade.
+- Ne radi sa ključevima (`/admin/v1/api-keys`) ni sa prijavom: ključ ne pravi ključeve.
+- Ne vraća tajne. Pre odgovora se iz svake poruke brišu polja i vrednosti koje liče na tajnu: `secret`, `otpauth://` adresa, `password`, privatni ključ (PEM), `token`, `apiKey`, `mk_`, `pk_` i `sk_` ključevi. Brišu se i ako ih admin-api jednom vrati. Jednokratni kodovi koji idu kupcu (aktivacioni kod instalacije, kod pozivnice vlasnika) ostaju.
+- Ne odlučuje o pravima: to radi admin-api po opsegu ključa.
+
+## Za chat 13: adresa koju vidi admin-api
+
+admin-api vidi sve MCP zahteve sa `172.30.98.13` (adresa servisa `admin-mcp` na mreži `edge`). Ta adresa nije u `TRUST_PROXY`, pa audit (polje `ip`) i ograničenje broja zahteva po adresi grupišu sve MCP pozive pod njom. Ograničenje po ključu ostaje po ključu.
+
+Provera:
+- U audit zapisu radnje izvršene preko MCP-a polje `ip` treba da bude `172.30.98.13`.
+- `docker compose ... exec admin-api printenv TRUST_PROXY` treba da pokaže samo `172.30.98.10,172.30.98.11`.
+- Ako ograničenje po adresi počne da vraća 429 pri normalnoj upotrebi, uzrok je ta zajednička adresa.
+
+Šta uraditi:
+- Podrazumevano ništa: ostaviti kako jeste i osloniti se na ograničenje po ključu.
+- Dodavanje `172.30.98.13` u `TRUST_PROXY` ima smisla samo ako admin-api treba da veruje `X-Forwarded-For` od admin-mcp i ako admin-mcp zaista prosleđuje izvornu adresu klijenta. To danas ne radi (šalje samo `Authorization`, `Accept`, `Content-Type` i `X-TOTP`), pa bi dodavanje bez te izmene ništa ne popravilo.
+
+## Vraćanje
+
+`docker compose ... stop admin-mcp` gasi servis; ostali servisi ne zavise od njega. Uklanjanje hostname-a iz tunela zatvara javni ulaz.
