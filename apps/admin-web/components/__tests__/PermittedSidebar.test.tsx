@@ -37,14 +37,14 @@ describe('PermittedSidebar', () => {
     permissions = ['client.read', 'installation.read', 'installation.revoke'];
     renderSidebar();
     await waitFor(() => expect(labels()).toContain('Klijenti'));
-    expect(labels()).toEqual(['Kontrolna tabla', 'Klijenti', 'Proizvodi', 'Audit']);
+    expect(labels()).toEqual(['Kontrolna tabla', 'Klijenti', 'Proizvodi', 'Audit', 'Podešavanja']);
   });
 
   it('shows every section to an operator who holds all three permissions', async () => {
     permissions = ['key.rotate', 'operator.manage', 'outbox.manage'];
     renderSidebar();
     await waitFor(() => expect(labels()).toContain('Operateri'));
-    expect(labels()).toEqual(['Kontrolna tabla', 'Klijenti', 'Proizvodi', 'Ključevi', 'Operateri', 'Red događaja', 'Audit']);
+    expect(labels()).toEqual(['Kontrolna tabla', 'Klijenti', 'Proizvodi', 'Ključevi', 'Operateri', 'Red događaja', 'Audit', 'Podešavanja']);
   });
 
   it('shows Demo restorani to the owner role only, whatever permissions another role holds', async () => {

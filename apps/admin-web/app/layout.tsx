@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { Providers } from '@/components/Providers';
+import { PREPAINT_SCRIPT } from '@/lib/prefs';
 
 export const metadata: Metadata = {
   title: 'Centralni admin',
@@ -21,8 +22,10 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="sr-Latn">
+    // The script below sets data-* on <html> before React hydrates it.
+    <html lang="sr-Latn" suppressHydrationWarning>
       <body className="min-h-screen">
+        <script dangerouslySetInnerHTML={{ __html: PREPAINT_SCRIPT }} />
         <Providers>{children}</Providers>
       </body>
     </html>

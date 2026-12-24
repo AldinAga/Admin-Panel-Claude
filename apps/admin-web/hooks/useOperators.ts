@@ -3,12 +3,15 @@
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { api } from '@/lib/api';
+import { withPageSize } from '@/lib/prefs';
 import { createdOperatorSchema, operatorPageSchema, type CreatedOperator } from '@/lib/schemas';
 
 export function useOperators(cursor?: string) {
+  const params = withPageSize(new URLSearchParams(cursor ? { cursor } : {}));
+  const qs = params.toString();
   return useQuery({
     queryKey: ['operators', cursor ?? null],
-    queryFn: () => api('GET', `operators${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`, { schema: operatorPageSchema }),
+    queryFn: () => api('GET', `operators${qs ? `?${qs}` : ''}`, { schema: operatorPageSchema }),
     placeholderData: keepPreviousData,
   });
 }

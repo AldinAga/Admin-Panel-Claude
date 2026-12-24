@@ -2,6 +2,7 @@
  * Money helpers. Amounts are integer minor units (para) everywhere; strings
  * are parsed digit by digit so no float ever touches a price.
  */
+import { getPrefs } from '@/lib/prefs';
 
 const GROUPED_INTEGER = /^\d{1,3}(\.\d{3})+$/;
 
@@ -11,7 +12,8 @@ const GROUPED_INTEGER = /^\d{1,3}(\.\d{3})+$/;
  * saved silently is worse than a form error.
  */
 export function toMinor(input: string): number {
-  const raw = input.trim();
+  // A no-break space is the other thousands separator this panel can show, so a copied amount still parses.
+  const raw = input.replace(/(\d)\u00a0(?=\d{3})/g, '$1').trim();
   if (raw === '') throw new Error('Iznos je obavezan.');
   if (!/^[\d.,]+$/.test(raw)) throw new Error('Iznos sme da sadrži samo cifre, tačku i zarez.');
 
@@ -60,7 +62,7 @@ export function toMinor(input: string): number {
 export function formatMoney(minor: number, currency: 'RSD' | 'EUR'): string {
   const negative = minor < 0;
   const abs = Math.abs(Math.trunc(minor));
-  const whole = Math.floor(abs / 100).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  const whole = Math.floor(abs / 100).toString().replace(/\B(?=(\d{3})+(?!\d))/g, getPrefs().thousands === 'space' ? '\u00a0' : '.');
   const fraction = (abs % 100).toString().padStart(2, '0');
   return `${negative ? '-' : ''}${whole},${fraction} ${currency}`;
 }

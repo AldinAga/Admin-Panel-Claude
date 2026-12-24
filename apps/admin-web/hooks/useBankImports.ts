@@ -2,6 +2,7 @@
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { withPageSize } from '@/lib/prefs';
 import { invalidateBilling } from '@/lib/billing-keys';
 import type { BankLine } from '@/lib/schemas';
 import { bankImportPageSchema, bankImportSchema, bankLinePageSchema, bankLineSchema, paymentSchema, postExactResultSchema } from '@/lib/schemas';
@@ -14,7 +15,10 @@ export const MAX_IMPORT_BYTES = 524288;
 export function useBankImports(cursor?: string) {
   return useQuery({
     queryKey: ['bank-imports', 'list', cursor ?? null],
-    queryFn: () => api('GET', `bank-imports${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`, { schema: bankImportPageSchema }),
+    queryFn: () => {
+      const qs = withPageSize(new URLSearchParams(cursor ? { cursor } : {})).toString();
+      return api('GET', `bank-imports${qs ? `?${qs}` : ''}`, { schema: bankImportPageSchema });
+    },
     placeholderData: keepPreviousData,
   });
 }
@@ -31,6 +35,7 @@ export function useBankLines(importId: string, status: BankLineStatusFilter, cur
   const params = new URLSearchParams();
   if (status) params.set('status', status);
   if (cursor) params.set('cursor', cursor);
+  withPageSize(params);
   const qs = params.toString();
   return useQuery({
     queryKey: ['bank-lines', importId, status || null, cursor ?? null],

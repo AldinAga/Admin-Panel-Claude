@@ -1,13 +1,17 @@
 import { format, formatDistanceToNow, parseISO } from 'date-fns';
 import { srLatn } from 'date-fns/locale';
+import { getPrefs } from '@/lib/prefs';
 
 // Dates arrive from the API as ISO strings; null/invalid input renders as a dash
 // or the raw string rather than throwing in the middle of a table.
 
+const DATE_PATTERNS = { dmy: 'dd.MM.yyyy', long: 'd. MMM yyyy.', iso: 'yyyy-MM-dd' } as const;
+const datePattern = () => DATE_PATTERNS[getPrefs().dateFormat];
+
 export function formatDateTime(iso?: string | null): string {
   if (!iso) return '—';
   try {
-    return format(parseISO(iso), 'dd.MM.yyyy HH:mm', { locale: srLatn });
+    return format(parseISO(iso), `${datePattern()} HH:mm`, { locale: srLatn });
   } catch {
     return iso;
   }
@@ -25,7 +29,7 @@ export function formatDate(iso?: string | null): string {
   try {
     // A timestamp is shown as its Belgrade day; a bare date is already a calendar day.
     const day = iso.includes('T') ? belgradeDay(parseISO(iso)) : iso;
-    return format(parseISO(day), 'dd.MM.yyyy', { locale: srLatn });
+    return format(parseISO(day), datePattern(), { locale: srLatn });
   } catch {
     return iso;
   }

@@ -2,6 +2,7 @@
 
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { withPageSize } from '@/lib/prefs';
 import { crashReportDetailSchema, crashReportPageSchema } from '@/lib/schemas';
 
 export interface CrashReportFilters {
@@ -14,6 +15,7 @@ export function useCrashReports(filters: CrashReportFilters, cursor?: string) {
   if (filters.productId) params.set('productId', filters.productId);
   if (filters.installationId) params.set('installationId', filters.installationId);
   if (cursor) params.set('cursor', cursor);
+  withPageSize(params);
   const qs = params.toString();
   return useQuery({
     queryKey: ['crash-reports', 'list', filters.productId || null, filters.installationId || null, cursor ?? null],

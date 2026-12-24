@@ -2,6 +2,7 @@
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { withPageSize } from '@/lib/prefs';
 import { invalidateBilling } from '@/lib/billing-keys';
 import { invoicePageSchema, paymentPageSchema, paymentSchema } from '@/lib/schemas';
 
@@ -25,6 +26,7 @@ export function usePayments(clientId: string, status: PaymentStatusFilter, curso
   if (clientId) params.set('clientId', clientId);
   if (status) params.set('status', status);
   if (cursor) params.set('cursor', cursor);
+  withPageSize(params);
   const qs = params.toString();
   return useQuery({
     queryKey: ['payments', 'list', clientId || null, status || null, cursor ?? null],
