@@ -26,7 +26,7 @@ export function usePayments(clientId: string, status: PaymentStatusFilter, curso
   if (clientId) params.set('clientId', clientId);
   if (status) params.set('status', status);
   if (cursor) params.set('cursor', cursor);
-  withPageSize(params);
+  withPageSize(params, '25');
   const qs = params.toString();
   return useQuery({
     queryKey: ['payments', 'list', clientId || null, status || null, cursor ?? null],

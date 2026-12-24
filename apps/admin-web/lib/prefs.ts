@@ -14,7 +14,8 @@ export const CHOICES = {
   welcome: ['on', 'off'],
   loginBackdrop: ['on', 'off'],
   period: ['today', '7', '30'],
-  pageSize: ['50', '25', '100', '200'],
+  // Every list accepts these; the billing lists stop at 100, so nothing higher is offered.
+  pageSize: ['50', '25', '100'],
   dateFormat: ['dmy', 'long', 'iso'],
   thousands: ['dot', 'space'],
 } as const;
@@ -110,9 +111,9 @@ export function motionAllowed(): boolean {
   return getPrefs().motion !== 'off' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-/** Adds `limit` to a list request; the API's own default (50) is left unsaid. */
-export function withPageSize(params: URLSearchParams): URLSearchParams {
+/** Adds `limit` to a table's list request, unless the endpoint already defaults to it (billing lists use 25). */
+export function withPageSize(params: URLSearchParams, apiDefault: '25' | '50' = '50'): URLSearchParams {
   const size = getPrefs().pageSize;
-  if (size !== DEFAULT_PREFS.pageSize) params.set('limit', size);
+  if (size !== apiDefault) params.set('limit', size);
   return params;
 }

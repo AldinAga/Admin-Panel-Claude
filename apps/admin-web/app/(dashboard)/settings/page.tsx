@@ -43,7 +43,7 @@ const SECTIONS: { title: string; settings: Setting[] }[] = [
   {
     title: 'Tabele i formati',
     settings: [
-      { key: 'pageSize', name: 'Redova po strani', options: [['25', '25'], ['50', '50'], ['100', '100'], ['200', '200']] },
+      { key: 'pageSize', name: 'Redova po strani', options: [['25', '25'], ['50', '50'], ['100', '100']] },
       { key: 'stripes', name: 'Naizmenično senčeni redovi', options: ON_OFF },
       { key: 'dateFormat', name: 'Datum', options: [['dmy', '31.12.2026'], ['long', '31. dec 2026.'], ['iso', '2026-12-31']] },
       { key: 'thousands', name: 'Hiljade u iznosima', options: [['dot', '1.234,56'], ['space', '1 234,56']] },

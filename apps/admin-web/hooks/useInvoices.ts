@@ -33,7 +33,7 @@ export function formatReference(reference: string): string {
 }
 
 export function useInvoices(filters: InvoiceFilters, cursor?: string) {
-  const size = withPageSize(new URLSearchParams()).get('limit');
+  const size = withPageSize(new URLSearchParams(), '25').get('limit');
   const qs = invoiceQuery(filters, cursor, size ? Number(size) : undefined);
   return useQuery({
     queryKey: ['invoices', 'list', qs],
