@@ -2,7 +2,11 @@
 
 MCP server Centralnog admina može da vodi i POS pojedinačnog restorana: meni, zalihe, prostor, raspored, popust, module i zaposlene. Svaki restoran ima svoj POS ključ. Server ga drži na NAS-u, a ne u repou.
 
-Pozivalac mora da ima svoj admin ključ (`mk_...` iz Centralnog admina) sa opsegom `read` za čitanje i `sensitive` za svaku izmenu. Svaka izmena traži potvrdu (`confirm_token` ili pitanje u klijentu), isto kao ostale osetljive radnje. POS ključ pozivalac nikad ne vidi.
+Pozivalac mora da ima svoj admin ključ (`mk_...` iz Centralnog admina). Za čitanje treba opseg `read`. **POS izmene sme samo operator sa ulogom `owner`**, i njegov ključ mora imati opsege `read` i `sensitive`. Operator sa drugom ulogom (sales, support, finance, readonly) dobija `forbidden` i ništa se ne šalje POS-u. Čitanje POS-a ostaje po opsegu `read`.
+
+Server to proverava pitanjem samom admin-api-ju, ništa ne upisuje: za izmenu `GET /admin/v1/operators?limit=1` (200 samo za ulogu koja ima `operator.manage`, a to je samo owner) i `PATCH /admin/v1/clients/<nil UUID>` sa praznim telom (422 samo uz opseg `sensitive`); za čitanje `GET /admin/v1/dashboard`. Prolazi se samo na tačno očekivan odgovor, sve drugo je odbijanje. Provera se ponavlja posle „da“ u klijentu, jer se ključ ili uloga mogu promeniti dok je forma otvorena.
+
+Svaka izmena traži potvrdu (`confirm_token` ili pitanje u klijentu), isto kao ostale osetljive radnje. POS ključ pozivalac nikad ne vidi.
 
 ## 1. Vlasnik restorana pravi POS ključ
 
@@ -18,24 +22,30 @@ Nisam našao ekran za ključeve u POS aplikaciji; u kodu postoje samo te rute. A
 
 ## 2. Gde se ključ upisuje
 
-Na NAS-u, fajl `/volume1/docker/admin-prod/pos/pos-upstreams.json`:
+Na NAS-u, fajl `/volume1/docker/admin-prod/pos/pos-upstreams.json`. **Folder `pos` mora da postoji PRE deploy-a** (compose ga montira samo za čitanje):
 
 ```
+mkdir -p /volume1/docker/admin-prod/pos
+chown 1000:1000 /volume1/docker/admin-prod/pos
+chmod 700 /volume1/docker/admin-prod/pos
+# posle upisa fajla:
 chown 1000:1000 /volume1/docker/admin-prod/pos/pos-upstreams.json
 chmod 600 /volume1/docker/admin-prod/pos/pos-upstreams.json
 ```
+
+Ako folder ne postoji, Docker ga pravi kao `root` sa modom koji servis (korisnik 1000) možda ne može da čita.
 
 Sadržaj (primer sa lažnim vrednostima):
 
 ```json
 [
   { "name": "Bella Vista", "url": "https://pos.bella-vista.example", "key": "mk_PRIMERNeVaziZaIstinuNeUpisujOvde0123456789" },
-  { "name": "POS staging", "url": "http://pos-staging.example.lan:3000", "key": "mk_PRIMERDrugiLazniKljucNeVazi0123456789ab" }
+  { "name": "POS staging", "url": "http://192.168.1.50:3000", "key": "mk_PRIMERDrugiLazniKljucNeVazi0123456789ab" }
 ]
 ```
 
 Pravila koja server proverava pri startu (greška zaustavlja start i navodi unos i polje, nikad vrednost):
-- Adresa je samo `https://host[:port]`, bez putanje, korisnika i lozinke. `http` samo za LAN, loopback, jednorečni docker host ili host sa rečju `staging`.
+- Adresa je samo `https://host[:port]`, bez putanje, korisnika i lozinke. `http` samo za `localhost` i privatne IP adrese (127/8, 10/8, 172.16/12, 192.168/16, 169.254/16, `::1`, `fe80::/10`). Svako ime domena, pa i `staging` ili `.lan`, traži `https`.
 - Naziv je jedinstven (bez obzira na velika i mala slova), 1 do 100 znakova.
 - Ključ počinje sa `mk_`.
 - Nema dodatnih polja.
@@ -73,7 +83,8 @@ Server to dodatno proverava pre slanja (moduli, `isActive: true`, e-pošta), da 
 - Slike jela se ne šalju preko MCP-a (POS prima multipart); alati postavljaju `imageUrl` ako ga POS polje ima.
 - Popust: POS traži `tenantId` u telu pa ga sam prepisuje iz ključa; server šalje fiksni UUID. Popust se primenjuje na porudžbinu koju POS već poznaje.
 - Prozor `confirm_token` je 5 minuta, kao kod ostalih alata.
-- Pre svake POS radnje server jednom pita admin-api da li pozivalac ima opseg (jedan dodatni zahtev; ako admin-api ne odgovori, radnja se ne izvršava).
+- Pre svake POS radnje server pita admin-api za opseg i ulogu (čitanje: 1 dodatni zahtev, izmena: 2, i još 2 posle „da“ u klijentu); ako admin-api ne odgovori, radnja se ne izvršava.
+- Log MCP servera za POS poziv ima ključ pozivaoca (prefiks), naziv restorana i rutu u obliku šablona (`PUT /catalog/products/:id`): bez identifikatora, upita, adrese i POS ključa.
 - Naziv restorana pojavljuje se u Telegram obaveštenju i u audit zapisu MCP-a (ne adresa, ne ključ). Ostala obaveštenja ne sadrže nazive klijenata, pa ovo je svesno odstupanje.
 - Ugovor tela je snimak POS koda iz grane `feat/mcp-api-keys` (commit `2e0772b4`): `apps/admin-mcp/src/pos-contract.snapshot.json`. Kad se POS promeni, test sa POS klonom pada dok neko ne pregleda razliku i ne osveži snimak (`UPDATE_POS_SNAPSHOT=1`).
 - Ruta za PR #539 je u trenutku pisanja otvorena. Dok se ne spoji, POS bez nje odbija ključ.

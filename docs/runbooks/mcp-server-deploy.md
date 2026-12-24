@@ -108,7 +108,10 @@ Granica koju treba reći vlasniku: server ne može da zna da li je „da“ reka
 
 Isti server može da vodi i restoranske POS-ove (meni, zalihe, prostor, raspored, popust, moduli, zaposleni). Bez podešavanja ništa od toga ne postoji: alati se ne registruju i pri startu piše „POS tools are off“.
 
-- Spisak restorana je JSON fajl na NAS-u, `/volume1/docker/admin-prod/pos/pos-upstreams.json`, mod 600, vlasnik `1000:1000`. Compose montira direktorijum `pos` kao `/run/pos` samo za čitanje (direktorijum, da servis ne padne ako ga nema).
+- Spisak restorana je JSON fajl na NAS-u, `/volume1/docker/admin-prod/pos/pos-upstreams.json`, mod 600, vlasnik `1000:1000`. Compose montira direktorijum `pos` kao `/run/pos` samo za čitanje.
+- Folder `pos` mora da postoji PRE deploy-a: `mkdir -p /volume1/docker/admin-prod/pos && chown 1000:1000 /volume1/docker/admin-prod/pos && chmod 700 /volume1/docker/admin-prod/pos`, pa fajl sa `chmod 600`. Bez toga ga Docker pravi kao `root` i servis možda ne može da čita fajl.
+- POS izmene sme samo operator sa ulogom `owner` (njegov ključ treba opsege `read` i `sensitive`); čitanje ide po opsegu `read`.
+- `http` adresa restorana dozvoljena je samo za `localhost` i privatne IP adrese; ime domena traži `https`.
 - U `mcp.env` se doda `MCP_POS_UPSTREAMS_FILE=/run/pos/pos-upstreams.json`, pa `docker compose ... up -d admin-mcp`.
 - Neispravan fajl zaustavlja start sa porukom koja kaže koji unos i koje polje (nikad vrednost). To je namerno: bolje da se vidi nego da restoran tiho nestane.
 - Provera: u logu `POS restaurants configured: N`, a `list_pos_restaurants` vraća nazive.

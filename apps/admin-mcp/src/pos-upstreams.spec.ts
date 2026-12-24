@@ -15,20 +15,24 @@ const failure = (text: string): string => {
 };
 
 describe('validating the list of POS restaurants', () => {
-  it('accepts https, and http for a LAN, loopback or staging host', () => {
+  it('accepts https anywhere, and http only for localhost and private or link-local addresses', () => {
     const r = parsePosUpstreams(
       list(
         entry(),
-        entry({ name: 'Staging', url: 'http://pos-staging.example.rs', key: K2 }),
         entry({ name: 'Nas', url: 'http://192.168.1.199:3000', key: K2 }),
+        entry({ name: 'Deset', url: 'http://10.0.0.5', key: K2 }),
         entry({ name: 'Lokalni', url: 'http://localhost:3000/', key: K2 }),
-        entry({ name: 'Dockerski', url: 'http://pos-api:3000', key: K2 }),
+        entry({ name: 'Loop', url: 'http://127.0.0.1:3000', key: K2 }),
+        entry({ name: 'Dvanaest', url: 'http://172.16.4.2', key: K2 }),
+        entry({ name: 'Link', url: 'http://169.254.1.1', key: K2 }),
+        entry({ name: 'V6', url: 'http://[::1]:3000', key: K2 }),
+        entry({ name: 'V6 link', url: 'http://[fe80::1]:3000', key: K2 }),
       ),
     );
-    expect(r.map((x) => x.url)).toEqual(['https://pos.bella.example', 'http://pos-staging.example.rs', 'http://192.168.1.199:3000', 'http://localhost:3000', 'http://pos-api:3000']);
+    expect(r.map((x) => x.url)).toEqual(['https://pos.bella.example', 'http://192.168.1.199:3000', 'http://10.0.0.5', 'http://localhost:3000', 'http://127.0.0.1:3000', 'http://172.16.4.2', 'http://169.254.1.1', 'http://[::1]:3000', 'http://[fe80::1]:3000']);
   });
 
-  it.each(['pos.bella.example', '8.8.8.8', '172.32.0.1', '11.0.0.1', 'stagingpos.example.rs'])('refuses plain http for the public host %s', (host) => {
+  it.each(['pos.bella.example', 'pos-staging.example.rs', 'pos-api', 'pos.lan', 'localhost.evil.example', '8.8.8.8', '172.32.0.1', '11.0.0.1', '192.169.0.1', 'stagingpos.example.rs'])('refuses plain http for the host %s', (host) => {
     expect(isPlainHttpHost(host)).toBe(false);
     expect(failure(list(entry({ url: `http://${host}` })))).toContain('plain http');
   });

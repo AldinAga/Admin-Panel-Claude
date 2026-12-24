@@ -107,9 +107,59 @@ describe('the caller must pass their own admin key first', () => {
   it('checks the sensitive scope on a change and the read scope on a read, with the caller key', async () => {
     await d.call('list_pos_products', { restaurant: 'Konoba' }, { apiKey: TEST_KEY });
     await d.call('update_pos_product', { ...price, restaurant: 'Konoba' }, { apiKey: TEST_KEY });
-    expect(admin.seen.map((s) => `${s.method} ${s.url}`)).toEqual(['GET /admin/v1/dashboard', 'PATCH /admin/v1/clients/00000000-0000-4000-8000-000000000000']);
+    expect(admin.seen.map((s) => `${s.method} ${s.url}`)).toEqual(['GET /admin/v1/dashboard', 'GET /admin/v1/operators?limit=1', 'PATCH /admin/v1/clients/00000000-0000-4000-8000-000000000000']);
     expect(admin.seen.every((s) => s.headers.authorization === `Bearer ${TEST_KEY}`)).toBe(true);
-    expect(admin.seen[1].body).toBe('{}');
+    expect(admin.seen[2].body).toBe('{}');
+  });
+
+  // Role of the operator: only the owner holds operator.manage, so GET /operators is 200 for the owner and 403 "forbidden" for the rest.
+  const operatorsAnswer = (role: 'owner' | 'other') => (r: { method: string; url: string }) => {
+    if (r.url.startsWith('/admin/v1/operators')) return role === 'owner' ? { status: 200, body: { items: [] } } : { status: 403, body: { code: 'forbidden', message: 'x' } };
+    return r.method === 'PATCH' ? SCOPE_OK : { status: 200, body: {} };
+  };
+
+  it('lets only the owner change a POS: an operator with another role is refused with 403 forbidden, but may read', async () => {
+    admin.reply(operatorsAnswer('other'));
+    const change = await d.call('update_pos_product', price, { apiKey: TEST_KEY });
+    expect(parse(change.text).error).toMatchObject({ status: 403, code: 'forbidden' });
+    expect(change.text).toContain('owner');
+    const del = await d.call('delete_pos_product', { restaurant: 'Bella Vista', id: ID }, { apiKey: TEST_KEY, elicit: async (): Promise<'accept'> => 'accept' });
+    expect(parse(del.text).error.code).toBe('forbidden');
+    const read = await d.call('list_pos_products', { restaurant: 'Bella Vista' }, { apiKey: TEST_KEY });
+    expect(read.isError).toBe(false);
+    expect(pos.seen.filter((s) => s.method !== 'GET')).toHaveLength(0);
+    admin.reply(operatorsAnswer('owner'));
+    const owner = await d.call('update_pos_product', price, { apiKey: TEST_KEY });
+    expect(parse(owner.text).status).toBe('confirmation_required');
+  });
+
+  it('passes only on the one expected answer of each probe: a 403 forbidden, a 200 where 422 is due, or a stray 404 all refuse', async () => {
+    for (const [label, answer] of [
+      ['patch forbidden', (r: { method: string }) => (r.method === 'PATCH' ? { status: 403, body: { code: 'forbidden' } } : { status: 200, body: {} })],
+      ['patch 200', (r: { method: string }) => (r.method === 'PATCH' ? { status: 200, body: {} } : { status: 200, body: {} })],
+      ['patch 404', (r: { method: string }) => (r.method === 'PATCH' ? { status: 404, body: { code: 'not_found' } } : { status: 200, body: {} })],
+      ['operators 204', (r: { method: string }) => (r.method === 'PATCH' ? SCOPE_OK : { status: 204 })],
+    ] as const) {
+      admin.reply(answer);
+      const r = await d.call('update_pos_product', price, { apiKey: TEST_KEY });
+      expect({ label, refused: r.isError }).toEqual({ label, refused: true });
+    }
+    admin.reply(() => ({ status: 403, body: { code: 'forbidden' } }));
+    expect(parse((await d.call('list_pos_products', { restaurant: 'Bella Vista' }, { apiKey: TEST_KEY })).text).error.code).toBe('forbidden');
+    admin.reply(() => ({ status: 404, body: {} }));
+    expect((await d.call('list_pos_products', { restaurant: 'Bella Vista' }, { apiKey: TEST_KEY })).isError).toBe(true);
+    expect(pos.seen).toHaveLength(0);
+  });
+
+  it('checks the key again after the human said yes, so an approval cannot bypass the scope or role check', async () => {
+    const lose = async (): Promise<'accept'> => {
+      admin.reply(operatorsAnswer('other'));
+      return 'accept';
+    };
+    const r = await d.call('delete_pos_product', { restaurant: 'Bella Vista', id: ID }, { apiKey: TEST_KEY, elicit: lose });
+    expect(parse(r.text).error.code).toBe('forbidden');
+    expect(posChanges()).toHaveLength(0);
+    expect(telegram).toHaveLength(0);
   });
 
   it('fails closed: a revoked key, a rate limit or an admin-api that is down all refuse', async () => {
@@ -169,7 +219,8 @@ describe('every change needs the confirmation, like the sensitive admin tools', 
     expect(telegram[0]).toContain('[Bella Vista]');
     expect(telegram[0]).toContain(`${TEST_KEY.slice(0, 7)}...`);
     const audit = logs.map((l) => JSON.parse(l) as Record<string, unknown>).find((l) => l.status === 200 && l.tool === 'update_pos_product')!;
-    expect(audit).toMatchObject({ cls: 'sensitive', key: TEST_KEY.slice(0, 7), restaurant: 'Bella Vista' });
+    expect(audit).toMatchObject({ cls: 'sensitive', key: TEST_KEY.slice(0, 7), restaurant: 'Bella Vista', route: 'PUT /catalog/products/:id' });
+    for (const secret of [POS_KEY, pos.url, ID, TEST_KEY]) expect(logs.join('\n')).not.toContain(secret);
   });
 
   it('shows the discount placeholder tenant only as the POS needs it and sends the percentage as an integer', async () => {

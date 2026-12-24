@@ -144,25 +144,44 @@ export class Dispatcher {
     return this.o.pos !== undefined;
   }
 
-  // POS tools only: the caller's own admin key must hold the scope the tool's class needs, asked of admin-api itself
-  // (its scope check runs before any handler). Read: GET /dashboard. Sensitive: a PATCH of a client that does not
-  // exist with an empty body; with the scope it ends 422 (nothing to change) before any database access, without it
-  // 403 scope_insufficient. Fails closed: anything unclear is a refusal.
+  // POS tools only: the caller's own admin key must pass a probe that admin-api itself answers (its scope and role
+  // checks run before any handler, and nothing is written). A probe passes ONLY on its one expected answer; every
+  // other answer, including 403 "forbidden" (the operator's role) and anything unforeseen, is a refusal (fails closed).
+  //   read:      GET /admin/v1/dashboard -> 200 (read scope).
+  //   change:    GET /admin/v1/operators?limit=1 -> 200, then PATCH /admin/v1/clients/<nil> {} -> 422.
+  // Owner decision: POS changes are for the operator with the owner role only. Only the owner holds permission
+  // operator.manage (0001_init.sql), and GET /operators needs just that and the read scope, so it separates the owner
+  // from sales/support/finance/readonly without a TOTP code (PATCH /operators/:id demands a fresh code and a missing one
+  // counts toward revoking the key). The PATCH proves the sensitive scope: it ends 422 "nothing to change" before any
+  // database access. A key needs the read and the sensitive scope for a POS change.
   private async requireScope(apiKey: string, cls: ToolDef['cls']): Promise<ToolResult | null> {
-    const probe = cls === 'read' ? { method: 'GET', path: '/admin/v1/dashboard', body: undefined } : { method: 'PATCH', path: `/admin/v1/clients/${NIL_CLIENT}`, body: {} };
-    let res: UpstreamResult;
-    try {
-      res = await this.upstream(probe.method, probe.path, probe.body, apiKey, undefined);
-    } catch {
-      return fail('upstream_unreachable', 'admin-api did not answer, so the key could not be checked. Nothing was sent to the POS.', 502);
+    const change = cls !== 'read';
+    const probes = change
+      ? [
+          { method: 'GET', path: '/admin/v1/operators?limit=1', body: undefined, expect: 200, scope: 'read' },
+          { method: 'PATCH', path: `/admin/v1/clients/${NIL_CLIENT}`, body: {}, expect: 422, scope: 'sensitive' },
+        ]
+      : [{ method: 'GET', path: '/admin/v1/dashboard', body: undefined, expect: 200, scope: 'read' }];
+    for (const probe of probes) {
+      let res: UpstreamResult;
+      try {
+        res = await this.upstream(probe.method, probe.path, probe.body, apiKey, undefined);
+      } catch {
+        return fail('upstream_unreachable', 'admin-api did not answer, so the key could not be checked. Nothing was sent to the POS.', 502);
+      }
+      if (res.status === probe.expect) continue;
+      const code = typeof (res.json as { code?: unknown } | undefined)?.code === 'string' ? (res.json as { code: string }).code : '';
+      if (res.status === 401) return fail('api_key_invalid', 'This MCP key is no longer valid (revoked or expired). Nothing was sent to the POS.', 401);
+      if (res.status === 429) return fail('rate_limited', 'This MCP key is rate limited. Try again in a minute. Nothing was sent to the POS.', 429);
+      if (res.status >= 500) return fail('upstream_unreachable', 'admin-api could not check the key. Nothing was sent to the POS.', 502);
+      if (res.status === 403 && (code === 'scope_insufficient' || code === 'api_key_not_allowed')) {
+        return fail('scope_insufficient', `This MCP key does not have the ${probe.scope} scope that POS ${change ? 'changes (read and sensitive)' : 'reads'} need. Nothing was sent to the POS.`, 403);
+      }
+      if (res.status === 403) {
+        return fail('forbidden', change ? 'POS changes are allowed only for an operator with the owner role. Nothing was sent to the POS.' : 'The operator of this key may not read the admin data needed to use POS tools. Nothing was sent to the POS.', 403);
+      }
+      return fail('scope_check_failed', 'The key could not be checked (unexpected answer from admin-api). Nothing was sent to the POS.', 403);
     }
-    const code = typeof (res.json as { code?: unknown } | undefined)?.code === 'string' ? (res.json as { code: string }).code : '';
-    if (res.status === 401) return fail('api_key_invalid', 'This MCP key is no longer valid (revoked or expired). Nothing was sent to the POS.', 401);
-    if (res.status === 403 && (code === 'scope_insufficient' || code === 'api_key_not_allowed')) {
-      return fail('scope_insufficient', `This MCP key does not have the ${cls === 'read' ? 'read' : 'sensitive'} scope that POS ${cls === 'read' ? 'reads need' : 'changes need'}. Nothing was sent to the POS.`, 403);
-    }
-    if (res.status === 429) return fail('rate_limited', 'This MCP key is rate limited. Try again in a minute. Nothing was sent to the POS.', 429);
-    if (res.status >= 500) return fail('upstream_unreachable', 'admin-api could not check the key. Nothing was sent to the POS.', 502);
     return null;
   }
 
@@ -220,6 +239,11 @@ export class Dispatcher {
         return fail('confirmation_failed', 'The confirmation form could not be shown or answered. Nothing was changed.');
       }
       if (answer !== 'accept') return { text: 'Not confirmed by the human. Nothing was changed.', isError: false };
+      // The human's "yes" does not replace the check: the key or the operator's role may have changed while the form was open.
+      if (tool.pos) {
+        const again = await this.requireScope(ctx.apiKey, 'sensitive');
+        if (again) return again;
+      }
       return this.run(tool, args, ctx, target);
     }
 
@@ -330,7 +354,8 @@ export class Dispatcher {
     // The caller's own admin key prefix, for the log and the notice (the audit trail of who asked). For a POS tool
     // the restaurant name is added; the POS key and the POS address are never logged.
     const prefix = ctx.apiKey.slice(0, 7);
-    const where = target ? { restaurant: target.name } : {};
+    // The route is the template (/employees/:id): no ids, no query, no restaurant address.
+    const where = target ? { restaurant: target.name, route: `${tool.method} ${tool.path}` } : {};
     const title = target ? `${tool.title} [${target.name}]` : tool.title;
     let res: UpstreamResult;
     try {

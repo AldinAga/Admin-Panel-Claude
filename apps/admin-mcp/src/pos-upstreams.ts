@@ -17,19 +17,16 @@ export class PosConfigError extends Error {}
 const POS_KEY_RE = /^mk_[A-Za-z0-9_-]{16,128}$/;
 const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 
-// Plain http is for hosts that are not on the open internet: loopback, private ranges, .local/.lan/.internal,
-// a bare docker service name, or a host with "staging" as a whole word (staging.x.rs, pos-staging.x.rs). Everything else must be https.
+// Plain http only for localhost and private or link-local ADDRESSES (127/8, 10/8, 172.16/12, 192.168/16, 169.254/16,
+// ::1, fe80::/10). A domain name can be pointed anywhere, so every host with a name other than localhost needs https.
 export function isPlainHttpHost(host: string): boolean {
   const h = host.toLowerCase().replace(/^\[|\]$/g, '');
-  if (h === 'localhost' || h === '::1' || h.endsWith('.localhost')) return true;
+  if (h === 'localhost' || h === '::1' || /^fe[89ab][0-9a-f]:/.test(h)) return true;
   const m = IPV4.exec(h);
-  if (m) {
-    const [a, b] = [Number(m[1]), Number(m[2])];
-    return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
-  }
-  if (!h.includes('.')) return true;
-  if (/\.(local|lan|internal|home\.arpa)$/.test(h)) return true;
-  return /(^|[.-])staging([.-]|$)/.test(h);
+  if (!m) return false;
+  const [a, b, c, d] = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+  if ([a, b, c, d].some((n) => n > 255)) return false;
+  return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254);
 }
 
 const bad = (index: number, field: string, why: string): never => {
@@ -66,8 +63,8 @@ export function parsePosUpstreams(text: string): PosUpstream[] {
 
     const u = urlOf(o.url);
     if (!u) return bad(i, 'url', 'is not a valid URL');
-    if (u.protocol !== 'https:' && u.protocol !== 'http:') bad(i, 'url', 'must be https (or http for a LAN or staging host)');
-    if (u.protocol === 'http:' && !isPlainHttpHost(u.hostname)) bad(i, 'url', 'plain http is allowed only for a LAN, loopback or staging host');
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') bad(i, 'url', 'must be https (or http for localhost or a private IP address)');
+    if (u.protocol === 'http:' && !isPlainHttpHost(u.hostname)) bad(i, 'url', 'plain http is allowed only for localhost or a private IP address; use https');
     if (u.username || u.password) bad(i, 'url', 'must not carry a user name or password');
     if ((u.pathname !== '/' && u.pathname !== '') || u.search || u.hash) bad(i, 'url', 'must be the address only (no path, query or fragment)');
 
