@@ -84,7 +84,7 @@ describe('GlassBackdrop / SpringPress', () => {
 });
 
 describe('globals.css contract', () => {
-  it('defines the cobalt tokens for light (:root) and dark (the device preference)', () => {
+  it('defines the brand tokens for light (:root) and dark (the device preference)', () => {
     for (const t of [
       'bg',
       'surface',
@@ -110,9 +110,9 @@ describe('globals.css contract', () => {
       expect(css).toContain(`--${t}:`);
     }
     expect(css).toMatch(/@media \(prefers-color-scheme: dark\) \{\s*:root \{/);
-    expect(css).toContain('--primary: #4456c5');
-    expect(css).toMatch(/:root \{[^}]*--link: #3446b4/);
-    expect(css).toMatch(/prefers-color-scheme: dark\) \{\s*:root \{[^}]*--link: #aec2fe/);
+    expect(css).toContain('--primary: #ffa500');
+    expect(css).toMatch(/:root \{[^}]*--link: #855000/);
+    expect(css).toMatch(/prefers-color-scheme: dark\) \{\s*:root \{[^}]*--link: #ffc04d/);
   });
 
   it('the legacy token names resolve to the new tokens', () => {
