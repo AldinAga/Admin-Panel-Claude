@@ -187,6 +187,11 @@ export class OperatorsService {
             .update(schema.operatorSession)
             .set({ revokedAt: sql`now()` })
             .where(and(eq(schema.operatorSession.operatorId, id), isNull(schema.operatorSession.revokedAt)));
+          // Same for automation keys: they are closed for good, so enabling the operator again revives nothing.
+          await tx
+            .update(schema.apiKey)
+            .set({ revokedAt: sql`now()` })
+            .where(and(eq(schema.apiKey.operatorId, id), isNull(schema.apiKey.revokedAt)));
         }
       }
       const before = auditView({

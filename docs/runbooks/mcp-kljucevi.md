@@ -20,8 +20,8 @@ Ključ ne upisujemo u repo, u čet ni u log. Unosi ga vlasnik, ne asistent.
 | Opseg | Šta dozvoljava |
 | ----- | -------------- |
 | `read` | Čitanje: klijenti, proizvodi, planovi, pretplate, instalacije, flota, audit, dashboard, računi, uplate. |
-| `write` | Obične izmene: klijenti, proizvodi, kanal instalacije, ciljevi izdanja, uvoz izvoda, ponovno slanje računa. |
-| `sensitive` | Sve što menja cenu, status ili period pretplate, popust, kod za aktivaciju, opoziv instalacije, servisne tokene, ključeve za potpis, operatere, brisanje iz outbox-a i svaku radnju sa novcem (račun, storno, uplata, knjiženje izvoda). |
+| `write` | Obične izmene: klijenti, novi proizvodi, kanal instalacije, ciljevi izdanja, otpremanje izvoda. |
+| `sensitive` | Sve što menja cenu, status ili period pretplate, popust, kod za aktivaciju, opoziv instalacije, izmenu proizvoda (trajanje zakupa i odlaganje ponovo izdaju sve licence), servisne tokene, ključeve za potpis, operatere, brisanje iz outbox-a i svaku radnju sa novcem (račun, ponovno slanje računa u SEF, storno, uplata, knjiženje i ignorisanje stavke izvoda). |
 
 Opsezi su odvojeni. `sensitive` ne uključuje `read` ni `write`, pa za MCP koji i čita i menja treba navesti sva tri. Preporuka: počnite sa `["read"]`, a `write` i `sensitive` dodajte tek kad zatrebaju.
 
@@ -38,7 +38,7 @@ Podrazumevano 90 dana, najviše 365. Posle roka ključ vraća `401 api_key_inval
 ## Opoziv
 
 - Jedan ključ: `DELETE /admin/v1/api-keys/<id>` sa sesijom i `X-TOTP`. Radi odmah. `id` se vidi u `GET /admin/v1/api-keys`, uz prefiks ključa.
-- Svi ključevi jednog operatera: onemogućite operatera (`PATCH /admin/v1/operators/:id { "status": "disabled" }`, traži TOTP). Njegovi ključevi tada daju `401`. Ako se operater vrati u status `active`, ključevi opet rade, pa ih opozovite ako je razlog bio curenje.
+- Svi ključevi jednog operatera: onemogućite operatera (`PATCH /admin/v1/operators/:id { "status": "disabled" }`, traži TOTP). Njegovi ključevi se tada opozivaju u istoj transakciji, kao i sesije, pa ni povratak u status `active` ne vraća nijedan ključ. Operater posle toga pravi nove.
 - Operateru koji gubi ulogu ključ gubi iste dozvole istog trenutka, jer se dozvole čitaju iz uloga pri svakom zahtevu.
 
 Kad ključ procuri: opozovite ga, pogledajte audit (`api_key.use`, vidi niže) za period korišćenja i napravite novi.
@@ -53,7 +53,7 @@ Kad ključ procuri: opozovite ga, pogledajte audit (`api_key.use`, vidi niže) z
 
 ## Audit
 
-Svaki zahtev preko ključa koji nije `GET` i prošao je sve provere ostavlja red `api_key.use` pre izvršenja rute: kanal `mcp`, id ključa, ruta i metoda. Pored njega stoji obični red radnje (na primer `client.update`). Čitanja ne ostavljaju red; `lastUsedAt` na ključu se pomera najviše jednom u minutu. Pravljenje i opoziv ostavljaju `api_key.create` i `api_key.revoke`. U audit-u nema ni ključa ni njegovog heša.
+Svaki zahtev preko ključa koji nije `GET` i prošao je sve provere ostavlja red `api_key.use` pre izvršenja rute: kanal `mcp`, id ključa, ruta, metoda i putanja (iz putanje se vidi koja je pretplata, uplata ili klijent u pitanju). Pored njega stoji obični red radnje (na primer `client.update`). Čitanja ne ostavljaju red; `lastUsedAt` na ključu se pomera najviše jednom u minutu. Pravljenje i opoziv ostavljaju `api_key.create` i `api_key.revoke`. U audit-u nema ni ključa ni njegovog heša.
 
 Pregled: `GET /admin/v1/audit?entityType=api_key&entityId=<id ključa>` daje sve što je taj ključ radio.
 

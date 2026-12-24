@@ -96,8 +96,8 @@ const storedDiscount = (f: Pick<Fields, 'discountPercent'>) => ({ discountPercen
 
 // A percentage from 0 to 100 with at most two decimals. Strings are refused: "10" is not a number a client meant.
 export function discountPercentOf(v: unknown): number {
-  const cents = typeof v === 'number' ? v * 100 : NaN;
-  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 100 || Math.abs(cents - Math.round(cents)) > 1e-9) {
+  // toFixed(2) round-trips exactly for a value with at most two decimals, so 12.345 and 1e-12 are refused.
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 100 || Number(v.toFixed(2)) !== v) {
     throw unprocessable('Polje "discountPercent" mora biti broj od 0 do 100 sa najviše dve decimale.', 'invalid_discount');
   }
   return v;

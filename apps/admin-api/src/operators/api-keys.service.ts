@@ -142,7 +142,12 @@ export class ApiKeysService {
       .select()
       .from(schema.apiKey)
       .where(eq(schema.apiKey.operatorId, actor.id))
-      .orderBy(desc(schema.apiKey.createdAt), desc(schema.apiKey.id))
+      // Usable keys first, so churn of old revoked ones can never push a live key out of the list.
+      .orderBy(
+        sql`(${schema.apiKey.revokedAt} IS NULL AND ${schema.apiKey.expiresAt} > now()) DESC`,
+        desc(schema.apiKey.createdAt),
+        desc(schema.apiKey.id),
+      )
       .limit(100);
     return { items: rows.map((r) => view(r)) };
   }
@@ -219,7 +224,7 @@ export class ApiKeysService {
 
   // Called once a request has passed every check, before the route runs. A change leaves an audit row that names
   // the channel and the key (no hash, no key text); a read only moves last_used_at, at most once a minute.
-  async recordUse(key: AuthenticatedKey, route: string, method: string, ip: string | undefined): Promise<void> {
+  async recordUse(key: AuthenticatedKey, route: string, method: string, path: string, ip: string | undefined): Promise<void> {
     await this.db
       .update(schema.apiKey)
       .set({ lastUsedAt: sql`now()` })
@@ -238,7 +243,8 @@ export class ApiKeysService {
         entityType: 'api_key',
         entityId: key.keyId,
         before: null,
-        after: { channel: 'mcp', apiKeyId: key.keyId, route, method },
+        // path carries the ids the request names (no query string; a key is never accepted in a URL).
+        after: { channel: 'mcp', apiKeyId: key.keyId, route, method, path },
         ip,
       }),
     );

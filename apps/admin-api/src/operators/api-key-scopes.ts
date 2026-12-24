@@ -3,10 +3,11 @@
 // fails when one is missing here: a new route cannot ship without somebody deciding what a key may do on it.
 //
 //   read          GET and HEAD. Changes nothing.
-//   write         a change that is neither money, access nor a customer's entitlement.
-//   sensitive     price or plan, subscription status/period/discount, revoking an installation, activation and
-//                 owner-invite codes, service tokens, signing keys, operators, outbox discard, and anything that
-//                 books, reverses, voids or credits money.
+//   write         a change that is neither money, access, a licence nor a customer's entitlement.
+//   sensitive     price or plan, subscription status/period/discount, product lease/grace (re-issues licences),
+//                 revoking an installation, activation and owner-invite codes, service tokens, signing keys,
+//                 operators, outbox discard, and anything that books, reverses, voids, credits or sends money
+//                 documents (invoices to SEF).
 //   session_only  never reachable with a key: login, refresh, logout and the key routes themselves.
 //
 // A route that is missing here is refused to a key (fails closed) and fails the coverage test.
@@ -44,7 +45,8 @@ export const ROUTE_SCOPES: Readonly<Record<string, RouteClass>> = {
   'ProductsController.create': 'write',
   'ProductsController.list': 'read',
   'ProductsController.get': 'read',
-  'ProductsController.patch': 'write',
+  // Lease, grace and expiry mode re-issue every licence of the product; archiving stops new grants.
+  'ProductsController.patch': 'sensitive',
 
   // A plan carries the price and the modules.
   'PlansController.create': 'sensitive',
@@ -96,7 +98,8 @@ export const ROUTE_SCOPES: Readonly<Record<string, RouteClass>> = {
   'InvoicesController.get': 'read',
   'InvoicesController.create': 'sensitive',
   'InvoicesController.void': 'sensitive',
-  'InvoiceDeliveryController.retry': 'write',
+  // Re-submits the invoice to SEF and emails the customer (and can override the duplicate guard).
+  'InvoiceDeliveryController.retry': 'sensitive',
   'CreditNotesController.list': 'read',
   'CreditNotesController.get': 'read',
   'CreditNotesController.create': 'sensitive',
@@ -108,7 +111,8 @@ export const ROUTE_SCOPES: Readonly<Record<string, RouteClass>> = {
   'BankImportsController.list': 'read',
   'BankImportsController.create': 'write',
   'BankImportsController.lines': 'read',
-  'BankImportsController.ignore': 'write',
+  // An ignored line cannot be posted afterwards.
+  'BankImportsController.ignore': 'sensitive',
   'BankLinePostingController.postLine': 'sensitive',
   'BankLinePostingController.postExact': 'sensitive',
 };

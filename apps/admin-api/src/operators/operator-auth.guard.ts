@@ -61,6 +61,10 @@ export class OperatorAuthGuard implements CanActivate {
 
     const route = `${context.getClass().name}.${handler.name}`;
     if (key) {
+      // Counted before the classification, so a key hammering refused routes is throttled too.
+      if (!this.apiKeys.withinRateLimit(key.keyId)) {
+        throw new DomainError('rate_limited', 'Previše zahteva za ovaj ključ. Pokušajte ponovo za minut.', 429);
+      }
       const scope = ROUTE_SCOPES[route];
       // session_only and unlisted routes never open to a key, whatever its scope.
       if (scope === undefined || scope === 'session_only') {
@@ -68,9 +72,6 @@ export class OperatorAuthGuard implements CanActivate {
       }
       if (!key.scope.includes(scope)) {
         throw new DomainError('scope_insufficient', `Ključ nema opseg "${scope}" potreban za ovu radnju.`, 403);
-      }
-      if (!this.apiKeys.withinRateLimit(key.keyId)) {
-        throw new DomainError('rate_limited', 'Previše zahteva za ovaj ključ. Pokušajte ponovo za minut.', 429);
       }
     }
 
@@ -88,7 +89,7 @@ export class OperatorAuthGuard implements CanActivate {
       if (!(await this.sessions.checkFreshTotp(operatorId, who.totpSecret, req.headers['x-totp']))) throw totpRequired();
     }
 
-    if (key) await this.apiKeys.recordUse(key, route, req.method, req.ip);
+    if (key) await this.apiKeys.recordUse(key, route, req.method, req.originalUrl.split('?')[0].slice(0, 200), req.ip);
 
     req.operator = key
       ? { id: key.operatorId, sessionId: '', apiKeyId: key.keyId, permissions: key.permissions }

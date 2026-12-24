@@ -293,7 +293,7 @@ are described under "Operator read endpoints" and below each write.
   changes no invoice today.** It will be applied where an invoice line is priced from the plan (`billing/invoice-issuer.ts`, the price
   taken from `plan.priceMinor`): the line is reduced by `discountPercent` while `discountUntil` is empty or still ahead of the invoice's
   period start. Nothing expires the discount: after `discountUntil` it stays stored and simply stops applying. A discount-only PATCH
-  follows the rules of every PATCH (a cancelled subscription is `409 subscription_cancelled`) and queues a `subscription.changed` event.
+  follows the rules of every PATCH (a cancelled subscription is `409 subscription_cancelled`) and queues a `subscription.changed` event. Known limit: unlike the period, plan and status, the discount has no `expected...` precondition, so two writers at once are last-write-wins; the audit row keeps before and after of each.
 - `POST /admin/v1/subscriptions/:id/extend { days, expectedPeriodEnd, reason? }` (`subscription.write`, `200`, the subscription view):
   "add `days` (1 to 366) to the end I saw". It builds the PATCH of `currentPeriodEnd` (`expectedPeriodEnd` + `days`, with
   `expectedPeriodEnd` as the precondition) and runs `SubscriptionsService.patch`, so there is one set of rules: `409 period_changed`
@@ -348,7 +348,7 @@ event is queued for each subscription with an active installation holding one, s
 
 A key lets a tool (the MCP server) call the operator routes without a session. It acts for the operator who made it and never
 holds more than that operator: the permissions are read from the operator's roles on every request, so a role taken away
-takes effect on the key at once, and a disabled operator's keys answer `401`. Operator runbook (Serbian): `docs/runbooks/mcp-kljucevi.md`.
+takes effect on the key at once. A disabled operator's keys answer `401`, and disabling an operator (`PATCH /admin/v1/operators/:id { status: "disabled" }`) revokes all their keys in the same transaction, like their sessions, so enabling them again revives nothing. Operator runbook (Serbian): `docs/runbooks/mcp-kljucevi.md`.
 
 ### Managing keys (session only, TOTP on all three)
 
@@ -378,12 +378,12 @@ on all three (`403 api_key_not_allowed`), so a key can never make, list or revok
 | `403 scope_insufficient` | The key's scope does not include the route's class (the scopes are separate: `sensitive` does not imply `read` or `write`). |
 | `403 forbidden` | The operator's roles lack the route's permission. |
 | `401 totp_required` | The route needs `X-TOTP` and the header is missing, wrong or already used. A key does not relax this: the operator supplies the code. |
-| `429 rate_limited` | Over the per-key allowance. |
+| `429 rate_limited` | Over the per-key allowance (counted for every request of a valid key, refused ones included). |
 
-Order of checks: key (401), classification and scope (403), rate limit (429), permission (403), TOTP (401).
+Order of checks: key (401), rate limit (429), classification and scope (403), permission (403), TOTP (401).
 
 Audit: a request through a key that is not a `GET` and has passed every check writes an `api_key.use` row before the route runs
-(actor: the operator, `entityType` `api_key`, `entityId` the key id, `after` `{ channel: "mcp", apiKeyId, route, method }`), next to the
+(actor: the operator, `entityType` `api_key`, `entityId` the key id, `after` `{ channel: "mcp", apiKeyId, route, method, path }`; `path` is the URL path without the query string, so it names the subscription, payment or client the request touched), next to the
 route's own row (`client.update`, ...). A `GET` writes none and only moves `lastUsedAt` (at most once a minute). Key text and hash are
 in no audit row and no log line; the request log never records the `Authorization` header.
 
@@ -397,8 +397,8 @@ A new route therefore cannot ship until someone classifies it. A route missing f
 | Class | Routes |
 | ----- | ------ |
 | `read` | Every `GET`; `POST /subscriptions/preview` (computes, stores nothing); `GET /auth/me`. |
-| `write` | Clients create/patch; products create/patch; installation channel; release targets set/clear; bank import upload and ignore line; invoice delivery retry; `POST /alerts/test`. |
-| `sensitive` | Plans create/patch (price, modules); subscriptions create, PATCH and `extend` (status, period, plan, discount); owner invite; installation activation code and revoke; service tokens create/revoke; signing keys rotate/revoke; operators create/patch; outbox discard; invoice create/void; credit note create; payment post/allocate/reverse; bank line post and post-exact. |
+| `write` | Clients create/patch (a client's PIB, legal name and SEF id feed invoices: review if that ever matters); products create; installation channel; release targets set/clear; bank import upload; `POST /alerts/test`. |
+| `sensitive` | Plans create/patch (price, modules); subscriptions create, PATCH and `extend` (status, period, plan, discount); product PATCH (lease, grace and expiry mode re-issue every licence); owner invite; installation activation code and revoke; service tokens create/revoke; signing keys rotate/revoke; operators create/patch; outbox discard; invoice create/void and delivery retry (re-sends to SEF); credit note create; payment post/allocate/reverse; bank line ignore, post and post-exact. |
 | `session_only` | `POST /auth/refresh`, `POST /auth/logout`, and the three `/api-keys` routes. `POST /auth/login` has no guard at all. |
 
 Contract for the MCP server: send the key in `Authorization`, send the operator's `X-TOTP` on routes that need it

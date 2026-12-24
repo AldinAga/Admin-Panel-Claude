@@ -193,13 +193,31 @@ describe('automation keys (e2e)', () => {
       expect(res.body.code).toBe('api_key_invalid');
     });
 
-    it('a key whose operator became inactive -> 401, and works again when they are active again', async () => {
+    it('a key whose operator is not active -> 401', async () => {
       const who = await operator('owner');
       const key = await keyOf(who, ['read']);
+      await http().get('/admin/v1/auth/me').set(bearer(key)).expect(200);
       await db.update(schema.operator).set({ status: 'disabled' }).where(eq(schema.operator.id, who.op.id));
       expect((await http().get('/admin/v1/auth/me').set(bearer(key)).expect(401)).body.code).toBe('api_key_invalid');
-      await db.update(schema.operator).set({ status: 'active' }).where(eq(schema.operator.id, who.op.id));
+    });
+
+    it('disabling the operator through the API closes their keys for good: enabling them again revives nothing', async () => {
+      const boss = await operator('owner', 'boss@example.com');
+      const target = await operator('support', 'target@example.com');
+      const key = await keyOf(target, ['read']);
       await http().get('/admin/v1/auth/me').set(bearer(key)).expect(200);
+      const patch = async (status: string) =>
+        http()
+          .patch(`/admin/v1/operators/${target.op.id}`)
+          .set(bearer(boss.session))
+          .set('X-TOTP', await totpFor(boss.op.totpSecret))
+          .send({ status })
+          .expect(200);
+      await patch('disabled');
+      await http().get('/admin/v1/auth/me').set(bearer(key)).expect(401);
+      await patch('active');
+      expect((await http().get('/admin/v1/auth/me').set(bearer(key)).expect(401)).body.code).toBe('api_key_invalid');
+      expect((await db.select().from(schema.apiKey))[0].revokedAt).not.toBeNull();
     });
 
     it('a session token still works, and a bearer scheme other than Bearer is refused', async () => {
@@ -336,12 +354,38 @@ describe('automation keys (e2e)', () => {
       const use = rows.filter((a) => a.action === 'api_key.use');
       expect(use).toHaveLength(1);
       expect(use[0]).toMatchObject({ actorType: 'operator', actorId: who.op.id, entityType: 'api_key', entityId: made.id });
-      expect(use[0].after).toEqual({ channel: 'mcp', apiKeyId: made.id, route: 'ClientsController.create', method: 'POST' });
+      expect(use[0].after).toEqual({ channel: 'mcp', apiKeyId: made.id, route: 'ClientsController.create', method: 'POST', path: '/admin/v1/clients' });
       expect(rows.some((a) => a.action === 'client.create')).toBe(true);
       const trail = JSON.stringify(rows);
       expect(trail).not.toContain(made.key);
       const [row] = await db.select().from(schema.apiKey);
       expect(trail).not.toContain(row.keyHash.toString('hex'));
+    });
+
+    it('a sensitive key extends a subscription (the use row names the subscription in its path); a write key cannot', async () => {
+      const who = await operator('owner');
+      const [product] = await db.insert(schema.product).values({ key: 'hotel', name: 'Hotel' }).returning();
+      await db.insert(schema.productModule).values({ productId: product.id, key: 'hotel.core', name: 'Core', core: true });
+      const [plan] = await db
+        .insert(schema.plan)
+        .values({ productId: product.id, name: 'S', modules: [], limits: {}, priceMinor: 1, currency: 'RSD', period: 'month' })
+        .returning();
+      const [client] = await db.insert(schema.client).values({ name: 'Hotel Dunav' }).returning();
+      const end = new Date(Date.UTC(2026, 5, 1));
+      const [sub] = await db
+        .insert(schema.subscription)
+        .values({ clientId: client.id, productId: product.id, planId: plan.id, status: 'active', currentPeriodStart: new Date(Date.UTC(2026, 4, 1)), currentPeriodEnd: end })
+        .returning();
+      const weak = (await makeKey(who, { scope: ['read', 'write'] }).expect(201)).body;
+      const strong = (await makeKey(who, { scope: ['read', 'sensitive'] }).expect(201)).body;
+      const body = { days: 10, expectedPeriodEnd: end.toISOString() };
+      expect((await http().post(`/admin/v1/subscriptions/${sub.id}/extend`).set(bearer(weak.key)).send(body).expect(403)).body.code).toBe('scope_insufficient');
+      expect((await db.select().from(schema.subscription))[0].currentPeriodEnd.getTime()).toBe(end.getTime());
+      await http().post(`/admin/v1/subscriptions/${sub.id}/extend`).set(bearer(strong.key)).send(body).expect(200);
+      expect((await db.select().from(schema.subscription))[0].currentPeriodEnd.getTime()).toBe(end.getTime() + 10 * DAY);
+      const use = (await audits()).filter((a) => a.action === 'api_key.use');
+      expect(use).toHaveLength(1);
+      expect(use[0].after).toMatchObject({ channel: 'mcp', apiKeyId: strong.id, path: `/admin/v1/subscriptions/${sub.id}/extend` });
     });
 
     it('a refused request writes no use row; a read writes none either but moves last_used_at', async () => {
