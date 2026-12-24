@@ -23,6 +23,7 @@ const SECTIONS: { prefix: string; title: string; subtitle: string }[] = [
   { prefix: '/installations', title: 'Instalacija', subtitle: 'Stanje i licenca jedne instalacije' },
   { prefix: '/fleet', title: 'Flota', subtitle: 'Zdravlje i verzije svih instalacija' },
   { prefix: '/releases', title: 'Izdanja', subtitle: 'Verzije i ciljne verzije po instalaciji ili kanalu' },
+  { prefix: '/mcp-keys', title: 'MCP ključevi', subtitle: 'Ključevi za alate koji rade u vaše ime' },
   { prefix: '/crash-reports', title: 'Prijave rušenja', subtitle: 'Greške koje su instalacije poslale' },
   { prefix: '/products', title: 'Proizvodi', subtitle: 'Katalog, planovi i servisni tokeni' },
   { prefix: '/keys', title: 'Ključevi', subtitle: 'Potpisivanje licenci' },

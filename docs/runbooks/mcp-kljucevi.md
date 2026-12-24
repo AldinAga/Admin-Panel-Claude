@@ -4,6 +4,8 @@ Ključ (`mk_...`) dozvoljava alatu, na primer MCP serveru, da zove operatorske r
 
 ## Ko pravi ključ
 
+U Adminu, vlasnik: meni **MCP ključevi** → „Novi ključ“. Isto se može i preko API-ja, kao ispod.
+
 Pravi ga operator za sebe, sa sesijom i svežim TOTP kodom. Ključ ne može da napravi, izlista ni opozove drugi ključ.
 
 Redosled:

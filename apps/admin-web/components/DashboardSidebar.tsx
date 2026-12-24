@@ -3,7 +3,7 @@
 import { Fragment } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Activity, Bug, FileUp, FlaskConical, KeyRound, LayoutDashboard, Package, Receipt, Rocket, ScrollText, Send, Server, Settings, ShieldCheck, Users, Wallet, type LucideIcon } from 'lucide-react';
+import { Activity, Bug, FileUp, FlaskConical, KeyRound, LayoutDashboard, Package, Plug, Receipt, Rocket, ScrollText, Send, Server, Settings, ShieldCheck, Users, Wallet, type LucideIcon } from 'lucide-react';
 import { useNavDrawer } from '@/components/NavDrawerContext';
 import { cn } from '@/lib/utils';
 
@@ -35,6 +35,7 @@ export const navigationItems: NavItem[] = [
   { label: 'Prijave rušenja', href: '/crash-reports', group: 'Instalacije', icon: Bug, permission: 'installation.read' },
   { label: 'Ključevi', href: '/keys', group: 'Sistem', icon: KeyRound, permission: 'key.rotate' },
   { label: 'Operateri', href: '/operators', group: 'Sistem', icon: ShieldCheck, permission: 'operator.manage' },
+  { label: 'MCP ključevi', href: '/mcp-keys', group: 'Sistem', icon: Plug, role: 'owner' },
   { label: 'Red događaja', href: '/outbox', group: 'Sistem', icon: Send, permission: 'outbox.manage' },
   { label: 'Demo restorani', href: '/demo-restorani', group: 'Sistem', icon: FlaskConical, role: 'owner' },
   { label: 'Audit', href: '/audit', group: 'Sistem', icon: ScrollText },

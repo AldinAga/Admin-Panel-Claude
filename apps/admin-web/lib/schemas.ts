@@ -663,3 +663,21 @@ export const billingSummarySchema = z.object({
   lastPaymentOn: z.string().nullable(),
 });
 export type BillingSummary = z.infer<typeof billingSummarySchema>;
+
+/** An automation key for the MCP server. `key` (the secret) comes back once, on creation only. */
+export const apiKeyScopeSchema = z.enum(['read', 'write', 'sensitive']);
+export const apiKeySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  keyPrefix: z.string(),
+  scope: z.array(apiKeyScopeSchema),
+  createdAt: z.string(),
+  expiresAt: z.string(),
+  revokedAt: z.string().nullable(),
+  lastUsedAt: z.string().nullable(),
+  status: z.enum(['active', 'expired', 'revoked']),
+});
+export const apiKeyListSchema = z.object({ items: z.array(apiKeySchema) });
+export const createdApiKeySchema = apiKeySchema.extend({ key: z.string() });
+export type ApiKeyScope = z.infer<typeof apiKeyScopeSchema>;
+export type ApiKey = z.infer<typeof apiKeySchema>;

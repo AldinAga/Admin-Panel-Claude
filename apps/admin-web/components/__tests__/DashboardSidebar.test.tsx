@@ -5,7 +5,7 @@ import DashboardSidebar, { navigationItems } from '@/components/DashboardSidebar
 vi.mock('next/navigation', () => ({ usePathname: () => '/clients/abc' }));
 
 describe('DashboardSidebar', () => {
-  it('lists exactly the sixteen sections, in order, with their routes', () => {
+  it('lists exactly the seventeen sections, in order, with their routes', () => {
     render(<DashboardSidebar />);
     const links = within(screen.getByRole('navigation', { name: 'Glavna navigacija' })).getAllByRole('link');
 
@@ -22,6 +22,7 @@ describe('DashboardSidebar', () => {
       ['Prijave rušenja', '/crash-reports'],
       ['Ključevi', '/keys'],
       ['Operateri', '/operators'],
+      ['MCP ključevi', '/mcp-keys'],
       ['Red događaja', '/outbox'],
       ['Demo restorani', '/demo-restorani'],
       ['Audit', '/audit'],
