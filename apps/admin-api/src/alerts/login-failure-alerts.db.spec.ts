@@ -70,7 +70,8 @@ describe('login failure alerts (real Postgres, fake Telegram server)', () => {
     // Throttled rows are counted apart; their address (203.0.113.1) is not a failure address.
     expect(await findLoginFailures(db, 15)).toEqual({ failures: 5, throttled: 2, addresses: 2 });
     expect(await findLoginFailures(db, 20)).toEqual({ failures: 8, throttled: 2, addresses: 2 });
-    expect(await findLoginFailures(db, 1)).toEqual({ failures: 0, throttled: 0, addresses: 0 });
+    // Failures follow the window; a throttled row is looked up for the whole block duration (15 min), so it still counts here.
+    expect(await findLoginFailures(db, 1)).toEqual({ failures: 0, throttled: 2, addresses: 0 });
   });
 
   it('is empty on an empty audit table', async () => {
@@ -150,6 +151,34 @@ describe('login failure alerts (real Postgres, fake Telegram server)', () => {
     await run(4_000, 0, 0);
     await run(5_000, 0, 0);
     expect(bodies).toEqual([loginFailuresMessage(10, 15, 1), loginFailuresRecovered()]);
+  });
+
+  // The throttle keeps answering 429 for its whole block (LOGIN_EMAIL_TTL_MS = 15 min after the one throttled row), longer than a
+  // short alert window. Mutants: looking the throttled rows up over the window only makes the second sweep send "Oporavljeno"
+  // while the block lasts; dropping the max() (a lookback that never ends) leaves the third sweep without a recovery.
+  it('with a 5 minute window, no recovery while the throttle block lasts, one recovery after it ended', async () => {
+    const short = { ...env, ALERT_LOGIN_FAILURES_THRESHOLD: '10', ALERT_LOGIN_FAILURES_WINDOW_MINUTES: '5' };
+    const age = (minutes: number) => db.execute(sql`UPDATE audit_event SET created_at = created_at - ${minutes} * interval '1 minute'`);
+    await seed(10, 2);
+    await seed(1, 1, { action: 'operator.login_throttled' });
+    await runLoginFailureAlerts(db, short, channel());
+    expect(bodies).toEqual([loginFailuresMessage(10, 5, 1)]);
+    // 8 and 7 minutes old: out of the 5 minute window, the block (15 min) is still on.
+    await age(6);
+    await runLoginFailureAlerts(db, short, channel());
+    await runLoginFailureAlerts(db, short, channel());
+    expect(bodies).toEqual([loginFailuresMessage(10, 5, 1)]);
+    expect((await pool.query(`select 1 from alert_state`)).rowCount).toBe(1);
+    // 14 minutes: still blocked.
+    await age(7);
+    await runLoginFailureAlerts(db, short, channel());
+    expect(bodies).toHaveLength(1);
+    // 16 minutes: the block is over, nothing is held any more.
+    await age(2);
+    await runLoginFailureAlerts(db, short, channel());
+    await runLoginFailureAlerts(db, short, channel());
+    expect(bodies).toEqual([loginFailuresMessage(10, 5, 1), loginFailuresRecovered()]);
+    expect((await pool.query(`select 1 from alert_state`)).rowCount).toBe(0);
   });
 
   // Mutant: recovering as soon as the count is below the threshold gives alert/recovery pairs around 9/10.
