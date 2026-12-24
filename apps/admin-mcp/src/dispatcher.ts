@@ -254,10 +254,30 @@ export class Dispatcher {
     this.o.log(JSON.stringify({ evt: 'tool', tool: tool.name, cls: tool.cls, status: res.status, key: prefix }));
 
     if (res.status < 200 || res.status >= 300) {
-      const j = (res.json && typeof res.json === 'object' ? res.json : {}) as { code?: unknown; message?: unknown };
+      const j = (res.json && typeof res.json === 'object' ? res.json : {}) as { code?: unknown; message?: unknown; retryAfterSeconds?: unknown };
       const code = typeof j.code === 'string' ? j.code : `http_${res.status}`;
       let message = typeof j.message === 'string' ? j.message : 'The API refused the request.';
       message = scrubString(message.split(ctx.apiKey).join('[key]')).slice(0, 500);
+      if (res.status === 429 && code === 'totp_locked') {
+        const fromHeader = Number(res.retryAfter);
+        const secs = typeof j.retryAfterSeconds === 'number' ? j.retryAfterSeconds : Number.isFinite(fromHeader) && fromHeader > 0 ? fromHeader : undefined;
+        const lasting = secs === undefined ? '' : ` for about ${secs} seconds`;
+        return {
+          text: JSON.stringify({
+            error: {
+              status: 429,
+              code: 'totp_locked',
+              ...(secs === undefined ? {} : { retryAfterSeconds: secs }),
+              message: `TOTP checking is locked for this operator${lasting}, after too many wrong codes. Do NOT retry before the lock expires and do NOT ask the human for a new code while it lasts: every try is refused. The count and the lock belong to the operator, so they cover all of that operator's sessions and keys. Nothing was changed. Tell the human to wait.`,
+            },
+          }),
+          isError: true,
+        };
+      }
+      if (res.status === 401 && code === 'totp_required') {
+        message =
+          "The TOTP code is missing, wrong or expired. Ask the human for the current code once. After 5 wrong codes within 15 minutes TOTP checking is locked for the operator (shared by all of that operator's sessions and keys). Nothing was changed; a confirm_token used for this call is spent, so request a new preview.";
+      }
       const r = fail(code, message, res.status);
       if (res.status === 429 && res.retryAfter) {
         const parsed = JSON.parse(r.text) as { error: Record<string, unknown> };

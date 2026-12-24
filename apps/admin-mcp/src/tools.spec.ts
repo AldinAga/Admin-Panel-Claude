@@ -89,6 +89,20 @@ describe('tool table', () => {
     for (const n of sensitive) expect({ n, cls: TOOLS.find((t) => t.name === n)?.cls }).toEqual({ n, cls: 'sensitive' });
   });
 
+  it('release targets and installation channel are sensitive and carry destructiveHint through confirmation', () => {
+    for (const n of ['set_release_target', 'clear_release_target', 'set_installation_channel']) {
+      const t = TOOLS.find((x) => x.name === n)!;
+      expect({ n, cls: t.cls }).toEqual({ n, cls: 'sensitive' });
+      expect(Object.keys(shapeOf(t))).toContain('confirm_token');
+    }
+  });
+
+  it('only these tools stay write (no confirmation)', () => {
+    expect(TOOLS.filter((t) => t.cls === 'write').map((t) => t.name).sort()).toEqual(
+      ['create_bank_import', 'create_client', 'create_product', 'ignore_bank_line', 'send_test_alert', 'update_client'].sort(),
+    );
+  });
+
   it('list tools bound their page size', () => {
     for (const t of TOOLS.filter((x) => x.list)) {
       const shape = z.object(shapeOf(t));

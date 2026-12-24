@@ -114,6 +114,44 @@ describe('key probe at session start', () => {
   });
 });
 
+describe('TOTP errors from admin-api', () => {
+  const args = { id: PLAN, reason: 'x', totp: '123456' };
+
+  it('passes a lock on as an error that says: wait, do not retry, do not ask for a new code', async () => {
+    upstream.reply((req) =>
+      req.method === 'GET'
+        ? { status: 200, body: {} }
+        : { status: 429, body: { code: 'totp_locked', message: 'Previse pogresnih TOTP kodova.', retryAfterSeconds: 873 }, headers: { 'retry-after': '873' } },
+    );
+    const r = await d.call('revoke_installation', args, { apiKey: TEST_KEY, elicit: async (): Promise<'accept'> => 'accept' });
+    expect(r.isError).toBe(true);
+    const e = parse(r.text).error;
+    expect(e).toMatchObject({ status: 429, code: 'totp_locked', retryAfterSeconds: 873 });
+    expect(e.message).toContain('873');
+    expect(e.message).toContain('Do NOT retry');
+    expect(e.message).toContain('do NOT ask the human for a new code');
+    expect(e.message).toContain('operator');
+    expect(e.message).not.toMatch(/try again|retry in|ask the human for the current code/i);
+    expect(r.text).not.toContain(TEST_KEY);
+    expect(r.text).not.toContain('123456');
+  });
+
+  it('takes the wait from Retry-After when the body has none', async () => {
+    upstream.reply(() => ({ status: 429, body: { code: 'totp_locked' }, headers: { 'retry-after': '900' } }));
+    const t = await d.call('list_clients', {}, { apiKey: TEST_KEY });
+    expect(parse(t.text).error).toMatchObject({ code: 'totp_locked', retryAfterSeconds: 900 });
+  });
+
+  it('explains a wrong or missing code and the lock rule', async () => {
+    upstream.reply((req) => (req.method === 'GET' ? { status: 200, body: {} } : { status: 401, body: { code: 'totp_required', message: 'Potreban je TOTP.' } }));
+    const r = await d.call('revoke_installation', args, { apiKey: TEST_KEY, elicit: async (): Promise<'accept'> => 'accept' });
+    const e = parse(r.text).error;
+    expect(e).toMatchObject({ status: 401, code: 'totp_required' });
+    expect(e.message).toContain('wrong or expired');
+    expect(e.message).toContain('5 wrong codes within 15 minutes');
+  });
+});
+
 describe('upstream errors', () => {
   it.each([401, 403, 429, 404, 500])('pass status %i on with code and message', async (status) => {
     const headers: Record<string, string> = {};

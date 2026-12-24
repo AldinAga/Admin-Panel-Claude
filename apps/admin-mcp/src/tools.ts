@@ -393,11 +393,12 @@ const SPECS: Record<string, Spec> = {
   set_installation_channel: {
     title: 'Set the update channel of an installation',
     description: 'Moves an installation to the stable or beta release channel.',
-    cls: 'write',
+    cls: 'sensitive',
     method: 'PATCH',
     path: '/installations/:id/channel',
     fields: { channel: z.enum(['stable', 'beta']).describe('Release channel.') },
     required: ['channel'],
+    before: '/installations/:id',
   },
   list_fleet: {
     title: 'Fleet overview',
@@ -437,7 +438,7 @@ const SPECS: Record<string, Spec> = {
   set_release_target: {
     title: 'Set a release target',
     description: 'Offers a release to an installation or to a channel, optionally inside a time window.',
-    cls: 'write',
+    cls: 'sensitive',
     method: 'POST',
     path: '/release-targets',
     fields: {
@@ -450,7 +451,7 @@ const SPECS: Record<string, Spec> = {
     },
     required: ['releaseId'],
   },
-  clear_release_target: { title: 'Clear a release target', description: 'Removes a release target.', cls: 'write', method: 'DELETE', path: '/release-targets/:id' },
+  clear_release_target: { title: 'Clear a release target', description: 'Removes a release target.', cls: 'sensitive', method: 'DELETE', path: '/release-targets/:id' },
 
   // ---------------------------------------------------------------- service tokens, signing keys
   list_service_tokens: { title: 'List service tokens', description: 'Service tokens of a product (no secrets).' + PAGE_NOTE, cls: 'read', method: 'GET', path: '/products/:productId/service-tokens', list: true },

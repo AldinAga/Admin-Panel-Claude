@@ -74,6 +74,16 @@ claude.ai (custom connector): dodati konektor sa adresom `https://mcp.ald1n.com/
 - Tokeni žive u memoriji procesa: restart servisa poništava otvorene tokene, pa se pregled traži ponovo.
 - Rute koje u admin-api-ju traže `X-TOTP` traže ga i dalje: alat ima parametar `totp` (šestocifreni kod), koji čovek daje.
 
+Potvrdu traže i postavljanje i brisanje cilja izdanja (`set_release_target`, `clear_release_target`) i promena kanala instalacije (`set_installation_channel`). Bez potvrde ostaju samo: pravljenje klijenta i proizvoda, izmena klijenta, uvoz izvoda, ignorisanje reda izvoda i probni alarm.
+
+### Zaključavanje TOTP-a
+
+Ako je kod više puta pogrešan, admin-api zaključa proveru TOTP-a za operatera (podešava se u admin-api env: `TOTP_MAX_FAILURES=5`, `TOTP_LOCK_MINUTES=15`). Zaključavanje važi za operatera, ne za jedan ključ: broje se pokušaji sa svih njegovih sesija i ključeva, pa i pogrešni kodovi iz admin UI-ja.
+
+- Pogrešan ili nedostajući kod: alat vraća grešku `totp_required` i objašnjava da je kod pogrešan ili istekao. Posle 5 pogrešnih u 15 minuta sledi zaključavanje.
+- Zaključano: alat vraća `totp_locked` sa `retryAfterSeconds` (najviše 900). Model je upućen da ne ponavlja poziv i da ne traži novi kod od čoveka dok traje zaključavanje. Vlasnik samo čeka da vreme istekne.
+- Zaključavanje ne menja ništa u podacima; radnja koja ga je naišla nije izvršena.
+
 Granica koju treba reći vlasniku: server ne može da zna da li je „da“ rekao čovek ili model. Štite opseg ključa, Claude-ov upit za dozvolu (`destructiveHint`), TOTP na najopasnijim rutama i obaveštenje u Telegramu.
 
 ## Šta MCP namerno ne radi
