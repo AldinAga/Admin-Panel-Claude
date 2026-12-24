@@ -16,7 +16,7 @@ export function useBankImports(cursor?: string) {
   return useQuery({
     queryKey: ['bank-imports', 'list', cursor ?? null],
     queryFn: () => {
-      const qs = withPageSize(new URLSearchParams(cursor ? { cursor } : {})).toString();
+      const qs = withPageSize(new URLSearchParams(cursor ? { cursor } : {}), '25').toString();
       return api('GET', `bank-imports${qs ? `?${qs}` : ''}`, { schema: bankImportPageSchema });
     },
     placeholderData: keepPreviousData,
@@ -35,7 +35,7 @@ export function useBankLines(importId: string, status: BankLineStatusFilter, cur
   const params = new URLSearchParams();
   if (status) params.set('status', status);
   if (cursor) params.set('cursor', cursor);
-  withPageSize(params);
+  withPageSize(params, '25');
   const qs = params.toString();
   return useQuery({
     queryKey: ['bank-lines', importId, status || null, cursor ?? null],

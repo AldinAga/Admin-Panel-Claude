@@ -17,7 +17,7 @@ function ClientList({ status }: { status: ClientStatusFilter }) {
   // Page 1 has no cursor; the component is remounted (keyed on the filter) when the filter changes, which resets this history.
   const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
   const cursor = cursors[cursors.length - 1];
-  const { data, isLoading, error, refetch, isFetching } = useClients(status, cursor);
+  const { data, isLoading, error, refetch, isFetching } = useClients(status, cursor, { table: true });
 
   return (
     <GlassCard className="table-card">

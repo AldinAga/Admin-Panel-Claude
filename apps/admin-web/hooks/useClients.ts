@@ -23,14 +23,15 @@ export interface ClientInput {
 // The related lists on the detail page show one page at this size; the page says so when there is more.
 export const RELATED_LIMIT = 200;
 
-export function useClients(status: ClientStatusFilter, cursor?: string) {
+export function useClients(status: ClientStatusFilter, cursor?: string, { table = false }: { table?: boolean } = {}) {
   const params = new URLSearchParams();
   if (status) params.set('status', status);
   if (cursor) params.set('cursor', cursor);
-  withPageSize(params);
+  // Dropdowns use this list too, and what they offer must not depend on a table setting.
+  if (table) withPageSize(params);
   const qs = params.toString();
   return useQuery({
-    queryKey: ['clients', 'list', status || null, cursor ?? null],
+    queryKey: ['clients', 'list', status || null, cursor ?? null, params.get('limit')],
     queryFn: () => api('GET', `clients${qs ? `?${qs}` : ''}`, { schema: clientPageSchema }),
     placeholderData: keepPreviousData,
   });

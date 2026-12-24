@@ -46,14 +46,15 @@ export type ServiceTokenRole = 'product_publisher' | 'hosted_service';
 // A product has a handful of plans; the page shows one page of this size and says so when there is more.
 export const PLANS_LIMIT = 200;
 
-export function useProducts(status: ProductStatusFilter, cursor?: string) {
+export function useProducts(status: ProductStatusFilter, cursor?: string, { table = false }: { table?: boolean } = {}) {
   const params = new URLSearchParams();
   if (status) params.set('status', status);
   if (cursor) params.set('cursor', cursor);
-  withPageSize(params);
+  // Dropdowns use this list too, and what they offer must not depend on a table setting.
+  if (table) withPageSize(params);
   const qs = params.toString();
   return useQuery({
-    queryKey: ['products', 'list', status || null, cursor ?? null],
+    queryKey: ['products', 'list', status || null, cursor ?? null, params.get('limit')],
     queryFn: () => api('GET', `products${qs ? `?${qs}` : ''}`, { schema: productPageSchema }),
     placeholderData: keepPreviousData,
   });

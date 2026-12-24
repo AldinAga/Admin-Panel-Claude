@@ -13,7 +13,8 @@ const GROUPED_INTEGER = /^\d{1,3}(\.\d{3})+$/;
  */
 export function toMinor(input: string): number {
   // A no-break space is the other thousands separator this panel can show, so a copied amount still parses.
-  const raw = input.replace(/(\d)\u00a0(?=\d{3})/g, '$1').trim();
+  // Only between proper groups: anything else stays and is rejected below.
+  const raw = input.replace(/(?<=(?<!\d)\d{1,3})\u00a0(?=\d{3}(?!\d))/g, '').trim();
   if (raw === '') throw new Error('Iznos je obavezan.');
   if (!/^[\d.,]+$/.test(raw)) throw new Error('Iznos sme da sadrži samo cifre, tačku i zarez.');
 

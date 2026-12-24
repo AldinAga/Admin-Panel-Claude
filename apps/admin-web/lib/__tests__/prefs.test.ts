@@ -31,6 +31,12 @@ describe('personal settings', () => {
     expect(withPageSize(new URLSearchParams()).toString()).toBe('');
     setPrefs({ pageSize: '100' });
     expect(withPageSize(new URLSearchParams()).toString()).toBe('limit=100');
+    // The billing lists default to 25, so the chosen 50 has to be sent to them.
+    setPrefs({ pageSize: '50' });
+    expect(withPageSize(new URLSearchParams(), '25').toString()).toBe('limit=50');
+    // 200 was offered once; the billing lists cannot honour it.
+    window.localStorage.setItem('ap_prefs', '{"pageSize":"200"}');
+    expect(getPrefs().pageSize).toBe('50');
   });
 
   it('formats dates and amounts the chosen way, and a copied amount still parses', () => {
@@ -40,7 +46,7 @@ describe('personal settings', () => {
     const shown = formatMoney(123456700, 'RSD');
     expect(shown).toBe('1 234 567,00 RSD');
     expect(toMinor(shown.replace(' RSD', ''))).toBe(123456700);
-    expect(() => toMinor('12 34,00')).toThrow();
+    for (const broken of ['12\u00a034,00', '1\u00a02345', '1234\u00a0567']) expect(() => toMinor(broken)).toThrow();
   });
 });
 
