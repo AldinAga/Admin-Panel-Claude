@@ -171,14 +171,25 @@ export class SessionsService {
       )
       .limit(1);
     if (!row) return null;
+    return { ...row, permissions: await this.permissionsOf(row.operatorId) };
+  }
 
+  // What the operator's roles grant right now. Sessions and automation keys both read it per request, so a role
+  // taken away from the operator takes effect on their open sessions and on every key they made.
+  async permissionsOf(operatorId: string): Promise<Set<string>> {
     const perms = await this.db
       .selectDistinct({ key: schema.permission.key })
       .from(schema.operatorRole)
       .innerJoin(schema.rolePermission, eq(schema.rolePermission.roleId, schema.operatorRole.roleId))
       .innerJoin(schema.permission, eq(schema.permission.id, schema.rolePermission.permissionId))
-      .where(eq(schema.operatorRole.operatorId, row.operatorId));
-    return { ...row, permissions: new Set(perms.map((p) => p.key)) };
+      .where(eq(schema.operatorRole.operatorId, operatorId));
+    return new Set(perms.map((p) => p.key));
+  }
+
+  // Shared by the session guard path and the key path so the second-factor rule has one implementation.
+  async checkFreshTotp(operatorId: string, totpSecret: string | null, header: unknown): Promise<boolean> {
+    const step = typeof header === 'string' && totpSecret ? verifyTotp(totpSecret, header) : null;
+    return step !== null && (await this.consumeTotpStep(operatorId, step));
   }
 
   // Replay guard: the UPDATE itself is the check. It succeeds only if this

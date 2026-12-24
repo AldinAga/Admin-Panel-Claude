@@ -65,6 +65,9 @@ function intInRange(
 // Also read by the throttler module factory, which runs outside loadConfig.
 export const parseThrottleMultiplier = (env: NodeJS.ProcessEnv): number => intInRange(env, 'THROTTLE_MULTIPLIER', 1, 1, 1000);
 
+// Requests per minute one automation key (mk_...) may make; read by the key service, outside loadConfig.
+export const parseApiKeyRateLimit = (env: NodeJS.ProcessEnv): number => intInRange(env, 'API_KEY_RATE_LIMIT_PER_MINUTE', 120, 1, 100_000);
+
 // Read by the dashboard, the fleet filter and the worker's silent sweep, none of which go through loadConfig.
 export const parseSilentAfterMinutes = (env: NodeJS.ProcessEnv): number => intInRange(env, 'SILENT_AFTER_MINUTES', 30, 5, 10080);
 

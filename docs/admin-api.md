@@ -286,6 +286,20 @@ are described under "Operator read endpoints" and below each write.
   Set the date by hand in "Kraj perioda" when the exact day matters.
   The rights are recomputed and a `subscription.changed` event is queued, so the worker re-issues the licences. Status-only or period-only edits do not
   recompute rights, so a catalogue drift cannot block a suspend or cancel.
+- Subscription discount: `discountPercent` (a JSON number from 0 to 100 inclusive with at most two decimals, default `0`;
+  anything else, a string included, is `422 invalid_discount`) and `discountUntil` (ISO 8601 with a time zone, or `null` for no end date,
+  default `null`) are accepted by `POST` and `PATCH` of a subscription and returned by every subscription view. Both are in the audit
+  `before` and `after`. Migration 0023 also holds the 0 to 100 range as a CHECK on the column. **Billing is switched off, so the discount
+  changes no invoice today.** It will be applied where an invoice line is priced from the plan (`billing/invoice-issuer.ts`, the price
+  taken from `plan.priceMinor`): the line is reduced by `discountPercent` while `discountUntil` is empty or still ahead of the invoice's
+  period start. Nothing expires the discount: after `discountUntil` it stays stored and simply stops applying. A discount-only PATCH
+  follows the rules of every PATCH (a cancelled subscription is `409 subscription_cancelled`) and queues a `subscription.changed` event.
+- `POST /admin/v1/subscriptions/:id/extend { days, expectedPeriodEnd, reason? }` (`subscription.write`, `200`, the subscription view):
+  "add `days` (1 to 366) to the end I saw". It builds the PATCH of `currentPeriodEnd` (`expectedPeriodEnd` + `days`, with
+  `expectedPeriodEnd` as the precondition) and runs `SubscriptionsService.patch`, so there is one set of rules: `409 period_changed`
+  for a stale end (a repeated call therefore cannot extend twice), `409 extend_requires_active`, `409 subscription_cancelled`, the same
+  audit row (`subscription.update`) and the same `subscription.changed` event. `expectedPeriodEnd` is required
+  (`422 precondition_required`); `days` outside 1 to 366 is `422 invalid_days`. `404 subscription_not_found` for an unknown id.
 - `GET /admin/v1/clients/:clientId/subscriptions` (`status`, `limit`, `cursor`) and `.../:id`: `404 subscription_not_found`.
 - Refusals shared by both writes (and by `POST /admin/v1/subscriptions/preview`, which names the same code): `404 client_not_found`;
   `409 client_archived`; `409 product_archived`; `422` with `plan_not_found`, `plan_inactive` (only when moving onto it),
@@ -329,6 +343,67 @@ event is queued for each subscription with an active installation holding one, s
   its hash is stored. `404 product_not_found`.
 - `DELETE /admin/v1/products/:productId/service-tokens/:tokenId` (TOTP): `200` with the token (without `token`) and `revokedAt` set.
   `404 service_token_not_found`, `409 token_already_revoked`.
+
+## Automation keys (`mk_...`)
+
+A key lets a tool (the MCP server) call the operator routes without a session. It acts for the operator who made it and never
+holds more than that operator: the permissions are read from the operator's roles on every request, so a role taken away
+takes effect on the key at once, and a disabled operator's keys answer `401`. Operator runbook (Serbian): `docs/runbooks/mcp-kljucevi.md`.
+
+### Managing keys (session only, TOTP on all three)
+
+Any signed-in operator manages their own keys. Every call needs a **session** bearer token and a fresh `X-TOTP`; a key is refused
+on all three (`403 api_key_not_allowed`), so a key can never make, list or revoke keys.
+
+- `POST /admin/v1/api-keys { name, scope, expiresInDays? }`: `name` 1 to 80 characters; `scope` a non-empty list from `read`,
+  `write`, `sensitive` (`422 invalid_scope`); `expiresInDays` an integer from 1 to 365, default 90 (`422 invalid_expiry`).
+  `201` with `Cache-Control: no-store`:
+  `{ id, name, keyPrefix, scope, createdAt, expiresAt, revokedAt: null, lastUsedAt: null, status: "active", key }`.
+  **`key` (`mk_` plus 43 URL-safe base64 characters) is in this response and nowhere else, ever**; only its SHA-256 is stored.
+  `keyPrefix` is the first 11 characters, to recognise a key in a list. `409 too_many_keys` at 20 active keys per operator.
+- `GET /admin/v1/api-keys`: `{ items }` of the caller's own keys, newest first (100 at most), the same shape without `key`; `status` is
+  `active`, `expired` or `revoked`.
+- `DELETE /admin/v1/api-keys/:id`: `204`. Own keys only; another operator's key or an unknown id is `404 api_key_not_found`.
+  Revoking a revoked key is a `204` no-op. A revoked key stays in the table (`revokedAt`), it is never deleted.
+
+### Using a key
+
+`Authorization: Bearer mk_...` on any `/admin/v1/*` operator route except login. Environment: `API_KEY_RATE_LIMIT_PER_MINUTE`
+(default 120, 1 to 100000, counted per key in the API process; a bad value stops the start).
+
+| Answer | When |
+| ------ | ---- |
+| `401 api_key_invalid` | Unknown, malformed, expired or revoked key, or the operator is not `active`. One answer for all of them. |
+| `403 api_key_not_allowed` | The route is `session_only` or is missing from the classification table. |
+| `403 scope_insufficient` | The key's scope does not include the route's class (the scopes are separate: `sensitive` does not imply `read` or `write`). |
+| `403 forbidden` | The operator's roles lack the route's permission. |
+| `401 totp_required` | The route needs `X-TOTP` and the header is missing, wrong or already used. A key does not relax this: the operator supplies the code. |
+| `429 rate_limited` | Over the per-key allowance. |
+
+Order of checks: key (401), classification and scope (403), rate limit (429), permission (403), TOTP (401).
+
+Audit: a request through a key that is not a `GET` and has passed every check writes an `api_key.use` row before the route runs
+(actor: the operator, `entityType` `api_key`, `entityId` the key id, `after` `{ channel: "mcp", apiKeyId, route, method }`), next to the
+route's own row (`client.update`, ...). A `GET` writes none and only moves `lastUsedAt` (at most once a minute). Key text and hash are
+in no audit row and no log line; the request log never records the `Authorization` header.
+
+### Route classification
+
+One table, `apps/admin-api/src/operators/api-key-scopes.ts`, keyed `Controller.handler`. `test/api-key-scopes.e2e-spec.ts` walks every
+registered `/admin/v1` route and fails when one is missing, when an entry names a route that does not exist, when a non-`GET` is
+classed `read` (except the listed read-only `POST` preview), and when a route that asks for TOTP is not `sensitive` or `session_only`.
+A new route therefore cannot ship until someone classifies it. A route missing from the table is closed to keys.
+
+| Class | Routes |
+| ----- | ------ |
+| `read` | Every `GET`; `POST /subscriptions/preview` (computes, stores nothing); `GET /auth/me`. |
+| `write` | Clients create/patch; products create/patch; installation channel; release targets set/clear; bank import upload and ignore line; invoice delivery retry; `POST /alerts/test`. |
+| `sensitive` | Plans create/patch (price, modules); subscriptions create, PATCH and `extend` (status, period, plan, discount); owner invite; installation activation code and revoke; service tokens create/revoke; signing keys rotate/revoke; operators create/patch; outbox discard; invoice create/void; credit note create; payment post/allocate/reverse; bank line post and post-exact. |
+| `session_only` | `POST /auth/refresh`, `POST /auth/logout`, and the three `/api-keys` routes. `POST /auth/login` has no guard at all. |
+
+Contract for the MCP server: send the key in `Authorization`, send the operator's `X-TOTP` on routes that need it
+(`totp_required` tells the tool to ask a human for a code), treat `scope_insufficient` and `forbidden` as final, and never retry a
+`429` before a minute has passed.
 
 ## Operator read endpoints
 
@@ -634,6 +709,8 @@ agree.
 | `installation.silent`, `installation.recovered` | system | The worker marks or clears silent.        |
 | `subscription.expire`           | system   | The worker moves a subscription to `past_due` or `suspended`. |
 | `subscription.cancel`           | system   | The worker cancels a subscription whose `cancelAt` has passed (an operator cancel carries the same action with the operator as actor). |
+| `api_key.create`, `api_key.revoke` | operator | An automation key is made or revoked (`entityType` `api_key`; no key text, no hash). |
+| `api_key.use`                   | operator | A non-`GET` request through a key passed every check (`after.channel` is `mcp`, with the key id, route and method). |
 
 Heartbeats and crash reports are never audited.
 

@@ -88,6 +88,24 @@ export const operatorSession = pgTable(
   (t) => [index('operator_session_operator_idx').on(t.operatorId)],
 );
 
+// Migration 0022. Only the SHA-256 of the key is kept.
+export const apiKey = pgTable(
+  'api_key',
+  {
+    id: id(),
+    createdAt: createdAt(),
+    operatorId: uuid('operator_id').notNull().references(() => operator.id),
+    name: text('name').notNull(),
+    keyHash: bytea('key_hash').notNull().unique(),
+    keyPrefix: text('key_prefix').notNull(),
+    scope: text('scope').array().notNull(),
+    expiresAt: ts('expires_at').notNull(),
+    revokedAt: ts('revoked_at'),
+    lastUsedAt: ts('last_used_at'),
+  },
+  (t) => [index('api_key_operator_idx').on(t.operatorId)],
+);
+
 export const auditEvent = pgTable(
   'audit_event',
   {
@@ -203,6 +221,9 @@ export const subscription = pgTable(
     currentPeriodStart: ts('current_period_start').notNull(),
     currentPeriodEnd: ts('current_period_end').notNull(),
     cancelAt: ts('cancel_at'),
+    // Migration 0023. numeric(5,2) in the database (a string here); 0 to 100, data only while billing is off.
+    discountPercent: numeric('discount_percent', { mode: 'string' }).notNull().default('0'),
+    discountUntil: ts('discount_until'),
   },
   (t) => [
     uniqueIndex('subscription_one_live_per_client_product')
