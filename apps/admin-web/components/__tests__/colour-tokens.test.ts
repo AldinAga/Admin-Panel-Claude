@@ -41,6 +41,11 @@ describe('stylesheet accessibility rules', () => {
     expect(block('.glass-input.login-input')).toContain('padding-left: 2.75rem');
   });
 
+  // The KPI overlap: an absolutely positioned sparkline sat on top of the trend text and link.
+  it('the KPI sparkline stays in the flow, under the figures', () => {
+    expect(block('.spark')).not.toContain('position: absolute');
+  });
+
   it('forced-colors gives nav links and dock actions a visible border', () => {
     const forced = css.slice(css.indexOf('@media (forced-colors: active) {'));
     expect(forced).toMatch(/\.nav-link,\s*\.dock-action \{\s*border: 1px solid ButtonText;/);

@@ -982,7 +982,8 @@ body {
     gap: 16px;
   }
   .kpi {
-    position: relative;
+    display: flex;
+    flex-direction: column;
     min-width: 0;
     padding: 18px 20px;
     overflow: hidden;
@@ -1007,7 +1008,6 @@ body {
     font-variant-numeric: tabular-nums;
   }
   .kpi-trend {
-    max-width: calc(100% - 118px);
     font-weight: 600;
     color: var(--text-muted);
   }
@@ -1029,12 +1029,13 @@ body {
     text-decoration: underline;
     text-underline-offset: 3px;
   }
+  /* In the flow under the figures, never on top of them: absolute positioning used to cover the trend text. */
   .spark {
-    position: absolute;
-    right: 16px;
-    bottom: 16px;
-    width: 110px;
-    height: 40px;
+    flex: none;
+    width: 100%;
+    height: 46px;
+    margin-top: auto;
+    padding-top: 10px;
   }
   .badge {
     padding: 2px 8px;
@@ -1274,15 +1275,6 @@ body {
   .kpi {
     padding: 16px;
   }
-  .spark {
-    right: 12px;
-    bottom: 12px;
-    width: 70px;
-    height: 28px;
-  }
-  .kpi-trend {
-    max-width: calc(100% - 82px);
-  }
   .chart {
     height: 170px;
   }
@@ -1491,8 +1483,16 @@ input[type='radio'] {
     display: flex;
     flex-wrap: wrap;
     align-items: flex-end;
-    justify-content: space-between;
-    gap: 12px;
+    justify-content: flex-start;
+    gap: 12px 16px;
+  }
+  /* Filters stay together on the left; the page's main action after them goes to the right edge. */
+  .toolbar > label ~ .btn-glass-primary:last-child {
+    margin-left: auto;
+  }
+  /* A checkbox filter lines up with the selects beside it. */
+  .toolbar > label.flex {
+    min-height: 42px;
   }
   /* Filters and notes stay together on the left; .toolbar-push sends one action to the right edge. */
   .toolbar-start {
@@ -1756,6 +1756,7 @@ input[type='radio'] {
   }
   .glass-input-inline {
     width: auto;
+    min-width: 160px;
   }
 
   /* Switch: a flat track, the knob slides. The label beside it says the state in words. */
@@ -2059,6 +2060,13 @@ input[type='radio'] {
   .btn-glass-danger {
     border-radius: 10px;
     font-weight: 600;
+  }
+  /* The welcome card is the one warm surface on the dashboard. */
+  .welcome {
+    padding: 22px 24px;
+    background: linear-gradient(105deg, var(--primary-soft), var(--surface) 70%);
+    border-color: var(--border);
+    box-shadow: var(--shadow);
   }
   .page-title,
   .welcome-title {

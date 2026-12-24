@@ -21,7 +21,7 @@ function SparklineImpl({ values, color = 'var(--accent)' }: { values: number[]; 
   const points = values.map((v, i) => `${((i / (values.length - 1)) * W).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
 
   return (
-    <svg className="spark" viewBox={`0 0 ${W} ${H}`} aria-hidden="true" focusable="false">
+    <svg className="spark" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true" focusable="false">
       <polyline
         points={points}
         fill="none"
