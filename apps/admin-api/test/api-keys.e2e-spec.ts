@@ -255,7 +255,7 @@ describe('automation keys (e2e)', () => {
       const plan = await http().post(`/admin/v1/products/${p.id}/plans`).set(bearer(key)).send({ name: 'S', modules: [], limits: {}, priceMinor: 1, currency: 'RSD', period: 'month' }).expect(403);
       expect(plan.body.code).toBe('scope_insufficient');
       expect(await db.select().from(schema.plan)).toHaveLength(0);
-      await http().post(`/admin/v1/clients/${made.body.id}/subscriptions`).set(bearer(key)).send({}).expect(403);
+      await http().post(`/admin/v1/clients/${c.id}/subscriptions`).set(bearer(key)).send({}).expect(403);
       await http().post('/admin/v1/operators').set(bearer(key)).set('X-TOTP', await totpFor(who.op.totpSecret)).send({}).expect(403);
       await http().post('/admin/v1/outbox/1/discard').set(bearer(key)).expect(403);
       await http().post('/admin/v1/installations/00000000-0000-4000-8000-000000000000/revoke').set(bearer(key)).expect(403);
