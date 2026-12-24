@@ -3,7 +3,7 @@
 import { Fragment } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Activity, Bug, FileUp, FlaskConical, KeyRound, LayoutDashboard, Package, Receipt, Rocket, ScrollText, Send, Server, ShieldCheck, Users, Wallet, type LucideIcon } from 'lucide-react';
+import { Activity, Bug, FileUp, FlaskConical, KeyRound, LayoutDashboard, Package, Receipt, Rocket, ScrollText, Send, Server, Settings, ShieldCheck, Users, Wallet, type LucideIcon } from 'lucide-react';
 import { useNavDrawer } from '@/components/NavDrawerContext';
 import { cn } from '@/lib/utils';
 
@@ -38,6 +38,7 @@ export const navigationItems: NavItem[] = [
   { label: 'Red događaja', href: '/outbox', group: 'Sistem', icon: Send, permission: 'outbox.manage' },
   { label: 'Demo restorani', href: '/demo-restorani', group: 'Sistem', icon: FlaskConical, role: 'owner' },
   { label: 'Audit', href: '/audit', group: 'Sistem', icon: ScrollText },
+  { label: 'Podešavanja', href: '/settings', group: 'Sistem', icon: Settings },
 ];
 
 export default function DashboardSidebar({ items = navigationItems }: { items?: NavItem[] }) {
@@ -65,6 +66,7 @@ export default function DashboardSidebar({ items = navigationItems }: { items?: 
                   onClick={() => drawer.setOpen(false)}
                   className={cn('nav-link', isActive && 'nav-link-active')}
                   aria-current={isActive ? 'page' : undefined}
+                  title={item.label}
                 >
                   <Icon className="h-[18px] w-[18px] flex-shrink-0" strokeWidth={2} aria-hidden="true" />
                   <span>{item.label}</span>
@@ -76,7 +78,8 @@ export default function DashboardSidebar({ items = navigationItems }: { items?: 
         </ul>
       </nav>
       <p className="side-foot">
-        Autor: <a href="https://ald1n.com" rel="noopener">Ald1n</a>
+        <span>Autor: </span>
+        <a href="https://ald1n.com" rel="noopener">Ald1n</a>
       </p>
     </aside>
   );

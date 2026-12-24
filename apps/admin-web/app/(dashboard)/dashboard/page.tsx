@@ -16,6 +16,7 @@ import { useMe } from '@/hooks/useMe';
 import { useRecentInstallations } from '@/hooks/useRecentInstallations';
 import type { DashboardTrends } from '@/lib/schemas';
 import { can } from '@/lib/permissions';
+import { usePrefs } from '@/hooks/usePrefs';
 
 /** Serbian plural: 1, 21, 31 ... take "one"; 2-4, 22-24 ... take "few"; everything else (0, 5-20, 11-14, 25 ...) takes "many". */
 function pluralSr(n: number, one: string, few: string, many: string): string {
@@ -94,7 +95,10 @@ export default function DashboardPage() {
   const { data, isLoading, error, refetch } = useDashboard();
   const { data: me } = useMe();
   // Danas compares with yesterday, which the 7-day series already contains; only 30 dana needs its own window.
-  const [period, setPeriod] = useState<Period>('today');
+  const prefs = usePrefs();
+  const [picked, setPeriod] = useState<Period | null>(null);
+  const period = picked ?? prefs.period;
+  const shows = (panel: string) => !prefs.hiddenPanels.includes(panel);
   const trendsQuery = useDashboardTrends(period === '30' ? 30 : 7);
   // Without placeholder data a window switch shows loading, never the previous window under the new label.
   const trends = trendsQuery.data;
@@ -104,7 +108,7 @@ export default function DashboardPage() {
     <div className="dash">
       {/* The top bar shows this title too, so the heading is visually hidden; it is the page's one h1, present while loading. */}
       <h1 className="page-title-sr">Kontrolna tabla</h1>
-      {me && (
+      {me && prefs.welcome === 'on' && (
         <section aria-label="Dobrodošlica" className="welcome">
           <p className="welcome-title">Dobro došli, {me.name}</p>
           <div className="welcome-actions">
@@ -148,94 +152,101 @@ export default function DashboardPage() {
               <PeriodSwitch value={period} onChange={setPeriod} />
             </div>
 
-            <section className="kpis" aria-label="Ključni pokazatelji">
-              <KpiCard
-                testId="kpi-clients"
-                label="Aktivni klijenti"
-                value={data.clients.active}
-                trend={trends ? delta(period, trends.days, trends.series.clientsActive, trends.previous.clientsActive) : undefined}
-                spark={trends?.series.clientsActive}
-                trendPending={trendsQuery.isLoading}
-                sparkColor="var(--series-1)"
-              />
-              <KpiCard
-                testId="kpi-subscriptions"
-                label="Pretplate u radu"
-                value={data.subscriptions.reduce((n, s) => n + s.trial + s.active + s.pastDue, 0)}
-                trend={trends ? delta(period, trends.days, trends.series.subscriptionsLive, trends.previous.subscriptionsLive) : undefined}
-                spark={trends?.series.subscriptionsLive}
-                trendPending={trendsQuery.isLoading}
-                sparkColor="var(--series-2)"
-              />
-              <KpiCard
-                testId="kpi-installations"
-                label="Aktivne instalacije"
-                value={data.installations.active}
-                tone={data.installations.silent > 0 ? 'warning' : 'normal'}
-                trend={{
-                  testId: 'installations-silent',
-                  tone: data.installations.silent > 0 ? 'warning' : 'normal',
-                  direction: data.installations.silent > 0 ? 'down' : 'flat',
-                  text:
-                    data.installations.silent > 0
-                      ? `▼ ${data.installations.silent} · Utihnule (> ${data.installations.silentAfterMinutes} min)`
-                      : `0 · Utihnule (> ${data.installations.silentAfterMinutes} min)`,
-                }}
-                spark={trends?.series.installationsActive}
-                sparkColor="var(--series-3)"
-                action={
-                  data.installations.silent > 0 && can(me, 'installation.read') ? (
-                    <Link href="/fleet?state=silent" className="kpi-link">
-                      Utihnule instalacije
-                    </Link>
-                  ) : undefined
-                }
-              />
-              <KpiCard
-                testId="kpi-outbox"
-                label="Red događaja"
-                value={data.outbox.pending}
-                tone={data.outbox.stuck > 0 ? 'warning' : 'normal'}
-                badge={
-                  <span className="badge" data-testid="outbox-stuck" data-tone={data.outbox.stuck > 0 ? 'warning' : 'normal'}>
-                    {data.outbox.stuck > 0 ? `${data.outbox.stuck} zaglavljen${data.outbox.stuck === 1 ? '' : 'ih'}` : 'nema zaglavljenih'}
-                  </span>
-                }
-                trend={{ text: 'na čekanju' }}
-                // Only operators who may act on the queue get a way into it; the API enforces this regardless.
-                action={
-                  can(me, 'outbox.manage') ? (
-                    <Link href="/outbox" className="kpi-link">
-                      Red događaja
-                    </Link>
-                  ) : undefined
-                }
-              />
-            </section>
+            {shows('kpi') && (
+              <>
+                <section className="kpis" aria-label="Ključni pokazatelji">
+                  <KpiCard
+                    testId="kpi-clients"
+                    label="Aktivni klijenti"
+                    value={data.clients.active}
+                    trend={trends ? delta(period, trends.days, trends.series.clientsActive, trends.previous.clientsActive) : undefined}
+                    spark={trends?.series.clientsActive}
+                    trendPending={trendsQuery.isLoading}
+                    sparkColor="var(--series-1)"
+                  />
+                  <KpiCard
+                    testId="kpi-subscriptions"
+                    label="Pretplate u radu"
+                    value={data.subscriptions.reduce((n, s) => n + s.trial + s.active + s.pastDue, 0)}
+                    trend={trends ? delta(period, trends.days, trends.series.subscriptionsLive, trends.previous.subscriptionsLive) : undefined}
+                    spark={trends?.series.subscriptionsLive}
+                    trendPending={trendsQuery.isLoading}
+                    sparkColor="var(--series-2)"
+                  />
+                  <KpiCard
+                    testId="kpi-installations"
+                    label="Aktivne instalacije"
+                    value={data.installations.active}
+                    tone={data.installations.silent > 0 ? 'warning' : 'normal'}
+                    trend={{
+                      testId: 'installations-silent',
+                      tone: data.installations.silent > 0 ? 'warning' : 'normal',
+                      direction: data.installations.silent > 0 ? 'down' : 'flat',
+                      text:
+                        data.installations.silent > 0
+                          ? `▼ ${data.installations.silent} · Utihnule (> ${data.installations.silentAfterMinutes} min)`
+                          : `0 · Utihnule (> ${data.installations.silentAfterMinutes} min)`,
+                    }}
+                    spark={trends?.series.installationsActive}
+                    sparkColor="var(--series-3)"
+                    action={
+                      data.installations.silent > 0 && can(me, 'installation.read') ? (
+                        <Link href="/fleet?state=silent" className="kpi-link">
+                          Utihnule instalacije
+                        </Link>
+                      ) : undefined
+                    }
+                  />
+                  <KpiCard
+                    testId="kpi-outbox"
+                    label="Red događaja"
+                    value={data.outbox.pending}
+                    tone={data.outbox.stuck > 0 ? 'warning' : 'normal'}
+                    badge={
+                      <span className="badge" data-testid="outbox-stuck" data-tone={data.outbox.stuck > 0 ? 'warning' : 'normal'}>
+                        {data.outbox.stuck > 0 ? `${data.outbox.stuck} zaglavljen${data.outbox.stuck === 1 ? '' : 'ih'}` : 'nema zaglavljenih'}
+                      </span>
+                    }
+                    trend={{ text: 'na čekanju' }}
+                    // Only operators who may act on the queue get a way into it; the API enforces this regardless.
+                    action={
+                      can(me, 'outbox.manage') ? (
+                        <Link href="/outbox" className="kpi-link">
+                          Red događaja
+                        </Link>
+                      ) : undefined
+                    }
+                  />
+                </section>
 
-            <details className="howto">
-              <summary>Kako se računa</summary>
-              <div className="howto-body">
-                <p>
-                  <b>Aktivni klijenti</b> su klijenti koji nisu arhivirani.
-                </p>
-                <p>
-                  <b>Pretplate u radu</b> su probne, aktivne i one koje kasne s plaćanjem. Suspendovane se ne broje.
-                </p>
-                <p>
-                  <b>Aktivne instalacije</b>: instalacija je utihnula kad nema signala duže od{' '}
-                  {data.installations.silentAfterMinutes} min.
-                </p>
-              </div>
-            </details>
+                <details className="howto">
+                  <summary>Kako se računa</summary>
+                  <div className="howto-body">
+                    <p>
+                      <b>Aktivni klijenti</b> su klijenti koji nisu arhivirani.
+                    </p>
+                    <p>
+                      <b>Pretplate u radu</b> su probne, aktivne i one koje kasne s plaćanjem. Suspendovane se ne broje.
+                    </p>
+                    <p>
+                      <b>Aktivne instalacije</b>: instalacija je utihnula kad nema signala duže od{' '}
+                      {data.installations.silentAfterMinutes} min.
+                    </p>
+                  </div>
+                </details>
+              </>
+            )}
 
             <section className="row2">
+              {shows('charts') && (
               <Panel
                 title="Pretplate po proizvodu"
                 subtitle={`Probne, aktivne i kasne s plaćanjem${trends ? `, poslednjih ${trends.days} dana` : ''}`}
               >
                 <TrendsPanel trends={trends} isLoading={trendsQuery.isLoading} error={trendsQuery.error} />
               </Panel>
+              )}
+              {shows('charts') && (
               <Panel title="Stanje pretplata" subtitle="Svi proizvodi">
                 <StatusRing
                   parts={[
@@ -262,10 +273,11 @@ export default function DashboardPage() {
                   ]}
                 />
               </Panel>
+              )}
             </section>
 
             <section className="row2">
-              {can(me, 'installation.read') && (
+              {shows('installations') && can(me, 'installation.read') && (
                 <Panel title="Instalacije" subtitle="Najnovije, sa poslednjim kontaktom">
                   {installations.isLoading ? (
                     <p role="status" className="chart-empty">
@@ -280,11 +292,14 @@ export default function DashboardPage() {
                   )}
                 </Panel>
               )}
-              <Panel title="Ključ za potpisivanje" subtitle="Aktivni ključ licenci">
-                <KeyCard activeKeyId={data.keys.activeKeyId} lastRotationAt={data.keys.lastRotationAt} />
-              </Panel>
+              {shows('key') && (
+                <Panel title="Ključ za potpisivanje" subtitle="Aktivni ključ licenci">
+                  <KeyCard activeKeyId={data.keys.activeKeyId} lastRotationAt={data.keys.lastRotationAt} />
+                </Panel>
+              )}
             </section>
 
+            {shows('numbers') && (
             <Panel title="Brojevi po proizvodu">
               {data.subscriptions.length === 0 ? (
                 <p className="chart-empty">Nema pretplata.</p>
@@ -315,6 +330,7 @@ export default function DashboardPage() {
                 </div>
               )}
             </Panel>
+            )}
           </>
         )}
       </DataState>

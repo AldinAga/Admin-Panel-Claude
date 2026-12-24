@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
+import { usePrefs } from '@/hooks/usePrefs';
+import { getPrefs } from '@/lib/prefs';
 
 const LINK = 160;
 
@@ -12,6 +14,7 @@ const LINK = 160;
  */
 export default function LoginBackdrop() {
   const ref = useRef<HTMLCanvasElement>(null);
+  const enabled = usePrefs().loginBackdrop === 'on';
 
   useEffect(() => {
     const canvas = ref.current;
@@ -101,7 +104,7 @@ export default function LoginBackdrop() {
 
     function run() {
       cancelAnimationFrame(frame);
-      if (still.matches) draw(0);
+      if (still.matches || getPrefs().motion === 'off') draw(0);
       else frame = requestAnimationFrame(tick);
     }
 
@@ -135,7 +138,8 @@ export default function LoginBackdrop() {
       still.removeEventListener('change', run);
       scheme.removeEventListener('change', repaint);
     };
-  }, []);
+  }, [enabled]);
 
+  if (!enabled) return null;
   return <canvas ref={ref} className="login-backdrop" aria-hidden="true" />;
 }

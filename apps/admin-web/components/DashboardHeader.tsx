@@ -26,6 +26,7 @@ const SECTIONS: { prefix: string; title: string; subtitle: string }[] = [
   { prefix: '/operators', title: 'Operateri', subtitle: 'Ko sme da upravlja panelom' },
   { prefix: '/outbox', title: 'Red događaja', subtitle: 'Isporuka poruka proizvodima' },
   { prefix: '/audit', title: 'Audit', subtitle: 'Evidencija svih izmena' },
+  { prefix: '/settings', title: 'Podešavanja', subtitle: 'Izgled i ponašanje na ovom uređaju' },
 ];
 
 function sectionFor(pathname: string | null) {

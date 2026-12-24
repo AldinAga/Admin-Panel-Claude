@@ -2,6 +2,7 @@
 
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { withPageSize } from '@/lib/prefs';
 import { fleetItemSchema, fleetPageSchema } from '@/lib/schemas';
 
 export type FleetState = 'all' | 'silent' | 'ok';
@@ -19,6 +20,7 @@ export function useFleet(filters: FleetFilters, cursor?: string) {
   if (filters.state !== 'all') params.set('state', filters.state);
   if (filters.warning) params.set('warning', filters.warning);
   if (cursor) params.set('cursor', cursor);
+  withPageSize(params);
   const qs = params.toString();
   return useQuery({
     queryKey: ['fleet', 'list', filters.productId || null, filters.state, filters.warning || null, cursor ?? null],

@@ -2,6 +2,7 @@
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { withPageSize } from '@/lib/prefs';
 import { clientPageSchema, clientSchema, installationPageSchema, subscriptionPageSchema } from '@/lib/schemas';
 
 export type ClientStatusFilter = 'active' | 'archived' | '';
@@ -26,6 +27,7 @@ export function useClients(status: ClientStatusFilter, cursor?: string) {
   const params = new URLSearchParams();
   if (status) params.set('status', status);
   if (cursor) params.set('cursor', cursor);
+  withPageSize(params);
   const qs = params.toString();
   return useQuery({
     queryKey: ['clients', 'list', status || null, cursor ?? null],

@@ -3,6 +3,7 @@
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { api } from '@/lib/api';
+import { withPageSize } from '@/lib/prefs';
 import {
   createdInstallationSchema,
   installationDetailSchema,
@@ -33,6 +34,7 @@ export function useInstallationList(filters: InstallationFilters, cursor?: strin
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value);
   if (cursor) params.set('cursor', cursor);
+  withPageSize(params);
   const qs = params.toString();
   return useQuery({
     queryKey: ['installations', 'list', filters, cursor ?? null],

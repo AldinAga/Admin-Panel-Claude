@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { GlassCard } from '@/components/glass/GlassCard';
 import { Sparkline } from '@/components/dashboard/Sparkline';
+import { motionAllowed as canAnimate } from '@/lib/prefs';
 
 export interface KpiTrend {
   text: string;
@@ -70,11 +71,6 @@ function useCountUp(target: number): number {
   }, [target]);
 
   return shown;
-}
-
-function canAnimate(): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
-  return !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 /** One headline figure: label, counted-up value, trend line, warning badge and a sparkline in the corner. */

@@ -2157,3 +2157,189 @@ input[type='radio'] {
     }
   }
 }
+
+/*
+ * Personal settings (/settings): lib/prefs.ts puts data-* on <html>. Amber is the default and needs no rule.
+ * The dark blocks repeat each accent because an attribute selector outranks the plain dark :root.
+ */
+:root[data-accent='blue'] {
+  --primary: #1d4ed8;
+  --primary-hover: #1e40af;
+  --on-primary: #ffffff;
+  --primary-soft: #e3ecff;
+  --link: #1d4ed8;
+}
+:root[data-accent='green'] {
+  --primary: #0f766e;
+  --primary-hover: #0b5f59;
+  --on-primary: #ffffff;
+  --primary-soft: #ddf3ef;
+  --link: #0b625b;
+}
+:root[data-accent='violet'] {
+  --primary: #6d28d9;
+  --primary-hover: #5b21b6;
+  --on-primary: #ffffff;
+  --primary-soft: #efe7ff;
+  --link: #6d28d9;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-accent='blue'] {
+    --primary: #7cb0ff;
+    --primary-hover: #9cc3ff;
+    --on-primary: #061720;
+    --primary-soft: #16304f;
+    --link: #93bfff;
+  }
+  :root[data-accent='green'] {
+    --primary: #4fd1b5;
+    --primary-hover: #72ddc6;
+    --on-primary: #061720;
+    --primary-soft: #103a35;
+    --link: #66d9c0;
+  }
+  :root[data-accent='violet'] {
+    --primary: #b79cff;
+    --primary-hover: #c9b5ff;
+    --on-primary: #061720;
+    --primary-soft: #2a2150;
+    --link: #c4adff;
+  }
+}
+
+:root[data-scale='small'] {
+  zoom: 0.92;
+}
+:root[data-scale='large'] {
+  zoom: 1.12;
+}
+
+:root[data-corners='sharp'] {
+  --r: 3px;
+  --r-card: 4px;
+}
+:root[data-corners='sharp'] :is(.btn-glass, .btn-glass-primary, .btn-glass-danger, .nav-link, .badge) {
+  border-radius: 3px;
+}
+
+:root[data-density='compact'] :is(.data-table th, .data-table td) {
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+:root[data-density='compact'] .dash,
+:root[data-density='compact'] .kpis,
+:root[data-density='compact'] .row2 {
+  gap: 10px;
+}
+:root[data-density='compact'] :is(.kpi, .panel, .welcome) {
+  padding: 12px 14px;
+}
+/* Smaller controls only for a mouse: on a touch screen the targets stay big. */
+@media (pointer: fine) {
+  :root[data-density='compact'] :is(.btn-glass, .btn-glass-primary, .btn-glass-danger, .glass-input) {
+    min-height: 34px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+  :root[data-density='compact'] .nav-link {
+    min-height: 30px;
+  }
+}
+
+:root[data-stripes='on'] .data-table tbody tr:nth-child(even) {
+  background: var(--surface-2);
+}
+
+:root[data-motion='off'] *,
+:root[data-motion='off'] *::before,
+:root[data-motion='off'] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+
+/* Narrow side column: icons only. The labels stay for screen readers and show as a tooltip. */
+@media (min-width: 900px) {
+  :root[data-menu='narrow'] {
+    --side: 68px;
+  }
+  :root[data-menu='narrow'] .nav-link {
+    justify-content: center;
+    padding: 0;
+  }
+  :root[data-menu='narrow'] :is(.nav-link span, .side-foot span, .topbar .brand-name) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  :root[data-menu='narrow'] .nav-group {
+    height: 1px;
+    margin: 6px 4px;
+    padding: 0;
+    overflow: hidden;
+    background: var(--border);
+    color: transparent;
+  }
+  :root[data-menu='narrow'] .shell-side {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+  :root[data-menu='narrow'] .side-foot {
+    padding-left: 0;
+    padding-right: 0;
+    text-align: center;
+  }
+  :root[data-menu='narrow'] .topbar .brand {
+    justify-content: center;
+  }
+}
+
+/* The settings page. */
+.setting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 0;
+  min-width: 0;
+}
+.setting-name {
+  float: left;
+  font-weight: 600;
+}
+.setting-hint {
+  display: block;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+.setting-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  cursor: pointer;
+}
+.option:has(input:checked) {
+  border-color: var(--link);
+  background: var(--primary-soft);
+  font-weight: 600;
+}
+.option input {
+  accent-color: var(--primary);
+}

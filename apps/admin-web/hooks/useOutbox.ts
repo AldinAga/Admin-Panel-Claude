@@ -3,11 +3,13 @@
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { api } from '@/lib/api';
+import { withPageSize } from '@/lib/prefs';
 import { outboxPageSchema } from '@/lib/schemas';
 
 export function useOutbox(stuck: boolean, cursor?: string) {
   const params = new URLSearchParams({ stuck: String(stuck) });
   if (cursor) params.set('cursor', cursor);
+  withPageSize(params);
   return useQuery({
     queryKey: ['outbox', stuck, cursor ?? null],
     queryFn: () => api('GET', `outbox?${params.toString()}`, { schema: outboxPageSchema }),

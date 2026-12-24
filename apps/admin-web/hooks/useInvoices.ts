@@ -2,6 +2,7 @@
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { withPageSize } from '@/lib/prefs';
 import { invalidateBilling } from '@/lib/billing-keys';
 import { creditNoteSchema, invoiceDetailSchema, invoicePageSchema, retryDeliveryBodySchema, type RetryDeliveryBody } from '@/lib/schemas';
 
@@ -32,7 +33,8 @@ export function formatReference(reference: string): string {
 }
 
 export function useInvoices(filters: InvoiceFilters, cursor?: string) {
-  const qs = invoiceQuery(filters, cursor);
+  const size = withPageSize(new URLSearchParams()).get('limit');
+  const qs = invoiceQuery(filters, cursor, size ? Number(size) : undefined);
   return useQuery({
     queryKey: ['invoices', 'list', qs],
     queryFn: () => api('GET', `invoices${qs ? `?${qs}` : ''}`, { schema: invoicePageSchema }),

@@ -8,6 +8,7 @@ import DashboardHeader from '@/components/DashboardHeader';
 import { NavDrawerProvider } from '@/components/NavDrawerContext';
 import PermittedSidebar from '@/components/PermittedSidebar';
 import QuickActionsDock from '@/components/QuickActionsDock';
+import { usePrefs } from '@/hooks/usePrefs';
 
 /** The width below which globals.css turns the sidebar into an off-canvas drawer; keep the two in step. */
 const PHONE_QUERY = '(max-width: 900px)';
@@ -20,6 +21,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const [navOpen, setNavOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const pathname = usePathname();
+  const dock = usePrefs().dock === 'on';
 
   // Following a link (any route change) puts the drawer away; otherwise it would stay over the new page.
   useEffect(() => {
@@ -97,7 +99,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
           </main>
         </div>
       </div>
-      <QuickActionsDock inert={navOpen && phone} />
+      {dock && <QuickActionsDock inert={navOpen && phone} />}
       <BackToTop inert={navOpen && phone} />
       {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} />}
     </NavDrawerProvider>

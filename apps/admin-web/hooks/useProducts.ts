@@ -2,6 +2,7 @@
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { withPageSize } from '@/lib/prefs';
 import {
   catalogueSchema,
   createdServiceTokenSchema,
@@ -49,6 +50,7 @@ export function useProducts(status: ProductStatusFilter, cursor?: string) {
   const params = new URLSearchParams();
   if (status) params.set('status', status);
   if (cursor) params.set('cursor', cursor);
+  withPageSize(params);
   const qs = params.toString();
   return useQuery({
     queryKey: ['products', 'list', status || null, cursor ?? null],
