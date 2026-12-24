@@ -119,6 +119,11 @@ services:
       NODE_ENV: production
       ADMIN_API_URL: http://admin-api:4100
       ADMIN_MCP_PORT: '4200'
+    # POS restorani: DIREKTORIJUM sa pos-upstreams.json (mod 600, vlasnik 1000), samo za citanje. Direktorijum, ne fajl:
+    # bez njega Docker pravi prazan direktorijum i admin-mcp ostaje podignut bez POS alata. Putanja fajla je u mcp.env
+    # (vidi mcp.env.example, putanja pocinje sa /run/pos/). Vidi docs/runbooks/mcp-pos-restorani.md.
+    volumes:
+      - ${MCP_POS_DIR:-/volume1/docker/admin-prod/pos}:/run/pos:ro
     healthcheck:
       test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:4200/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
       interval: 15s

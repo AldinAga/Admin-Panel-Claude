@@ -5,6 +5,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import { keyHashOf } from './confirm';
 import { CallContext, Dispatcher } from './dispatcher';
+import { POS_TOOLS } from './pos-tools';
 import { TOOLS, shapeOf } from './tools';
 
 // Wires the dispatcher to the MCP SDK and to Node's http server. Streamable HTTP only.
@@ -66,7 +67,8 @@ export function createMcpServer(dispatcher: Dispatcher): McpServer {
   const low = server.server as unknown as LooseLowLevel;
   const reg = server as unknown as LooseServer;
 
-  for (const tool of TOOLS) {
+  // POS tools exist only when a list of restaurants was configured (MCP_POS_UPSTREAMS_FILE).
+  for (const tool of dispatcher.posEnabled ? [...TOOLS, ...POS_TOOLS] : TOOLS) {
     const note =
       tool.cls === 'read'
         ? ''

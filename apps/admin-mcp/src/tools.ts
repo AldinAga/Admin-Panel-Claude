@@ -11,7 +11,15 @@ import { z, ZodTypeAny } from 'zod';
 // not operator routes and are not here either.
 
 export type ToolClass = 'read' | 'write' | 'sensitive';
-export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
+// A tool of a restaurant's POS (pos-tools.ts) instead of admin-api: it takes a `restaurant` name and the
+// route is under the POS prefix. denyValues: path parameter values the tool refuses before anything is sent.
+// local: answered by this server from its own list, nothing is sent to any POS and no restaurant is chosen.
+export interface PosMeta {
+  denyValues?: Record<string, string[]>;
+  local?: boolean;
+}
 
 export interface ToolDef {
   name: string;
@@ -37,6 +45,7 @@ export interface ToolDef {
   before?: string;
   // Input names never shown in a preview.
   redact: string[];
+  pos?: PosMeta;
 }
 
 export const MAX_LIST_LIMIT = 50;
@@ -56,19 +65,21 @@ const PARAM_HELP: Record<string, string> = {
   keyId: 'Signing key identifier.',
   seq: 'Outbox sequence number.',
   lineId: 'Bank statement line identifier.',
+  groupId: 'Modifier group identifier.',
+  moduleKey: 'Module key, as returned by list_pos_modules.',
 };
 
-const s = (d: string, max = 500) => z.string().min(1).max(max).describe(d);
+export const s = (d: string, max = 500) => z.string().min(1).max(max).describe(d);
 const iso = (d: string) => z.string().max(40).describe(`${d} (ISO 8601 timestamp)`);
-const int = (d: string, min: number, max: number) => z.number().int().min(min).max(max).describe(d);
-const bool = (d: string) => z.boolean().describe(d);
+export const int = (d: string, min: number, max: number) => z.number().int().min(min).max(max).describe(d);
+export const bool = (d: string) => z.boolean().describe(d);
 const strList = (d: string) => z.array(z.string().max(100)).max(100).describe(d);
 const obj = (d: string) => z.record(z.string(), z.unknown()).describe(d);
 // admin-api accepts money only as a JSON integer (a string or a fraction is a 422), so the tool takes nothing else.
 const money = (d: string) => z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).describe(d);
 const ENTITY_STATUS = z.enum(['active', 'archived']);
 
-interface Spec {
+export interface Spec {
   title: string;
   description: string;
   cls: ToolClass;
@@ -83,6 +94,7 @@ interface Spec {
   totp?: boolean;
   before?: string;
   redact?: string[];
+  pos?: PosMeta;
 }
 
 const SUB_STATUS = z.enum(['trial', 'active', 'past_due', 'suspended', 'cancelled']);
@@ -625,7 +637,7 @@ function pathParamsOf(path: string): string[] {
   return [...path.matchAll(/:(\w+)/g)].map((m) => m[1]);
 }
 
-function build(name: string, spec: Spec): ToolDef {
+export function build(name: string, spec: Spec): ToolDef {
   const pathParams = pathParamsOf(spec.path);
   const raw = spec.fields ?? {};
   const required = new Set(spec.required ?? []);
@@ -651,6 +663,7 @@ function build(name: string, spec: Spec): ToolDef {
     totp: spec.totp === true,
     before: spec.before,
     redact: spec.redact ?? [],
+    ...(spec.pos ? { pos: spec.pos } : {}),
   };
 }
 
@@ -661,6 +674,7 @@ export const toolByName = (name: string): ToolDef | undefined => TOOLS.find((t) 
 // Full input shape of a tool: path parameters, own fields, paging, totp and the confirmation token.
 export function shapeOf(tool: ToolDef): Record<string, ZodTypeAny> {
   const shape: Record<string, ZodTypeAny> = {};
+  if (tool.pos && !tool.pos.local) shape.restaurant = z.string().min(1).max(100).describe('Restaurant name, as listed by list_pos_restaurants (case does not matter; a unique part of the name is enough).');
   for (const p of tool.pathParams) {
     shape[p] = z.string().regex(PATH_PARAM_RE).describe(PARAM_HELP[p] ?? 'Identifier.');
   }
