@@ -3,32 +3,25 @@
 @tailwind utilities;
 
 /*
- * Design tokens: the approved cobalt redesign (prototype in .superpowers/sdd/2026-12-07-redesign-prototype/).
- *
- * Calm operator console: white and cool-grey surfaces, slate text, one cobalt accent, 1px borders. No blur, no
- * gradients, no glow, no shadows. Status colours (green/amber/red) appear only where a state is real.
- *
- * The theme always follows the device (prefers-color-scheme); there is no in-app switch.
- *
- * Contrast (WCAG 2 ratios, measured on the token pairs; AA needs 4.5:1 for text, 3:1 for control edges and focus):
- *   text / bg 15.9 light, 16.7 dark         text-muted / surface 7.5 light, 9.3 dark
- *   link / surface 7.8 light, 9.8 dark      white / primary 6.2 (both)
- *   input-border / surface 3.7 light, 4.4 dark
+ * Design tokens: Ald1n colours (amber #ffa500 and deep navy #061720) on warm paper in light, navy surfaces in dark.
+ * Solid surfaces, 1px borders, one soft shadow, no blur. Status colours (green/amber/red) appear only where a state is
+ * real. The theme always follows the device (prefers-color-scheme); there is no in-app switch. Contrast of the token
+ * pairs is asserted in components/__tests__/page-layout.test.ts.
  */
 :root {
-  --bg: #f3f5f8;
+  --bg: #f5f4f0;
   --surface: #ffffff;
-  --surface-2: #eef1f5;
-  --border: #dfe4ea;
-  --border-strong: #c5cdd7;
-  --input-border: #7b8794;
-  --text: #121b24;
-  --text-muted: #4a5664;
-  --primary: #4456c5;
-  --primary-hover: #3747b0;
-  --on-primary: #ffffff;
-  --primary-soft: #eaedfb;
-  --link: #3446b4;
+  --surface-2: #f0eee8;
+  --border: #e6e3da;
+  --border-strong: #cfcbbf;
+  --input-border: #7a7f86;
+  --text: #0b1a24;
+  --text-muted: #4a5a66;
+  --primary: #ffa500;
+  --primary-hover: #f29a00;
+  --on-primary: #061720;
+  --primary-soft: #fff1d2;
+  --link: #855000;
   --success: #11653a;
   --success-bg: #e4f5ea;
   --warn: #6b4700;
@@ -41,11 +34,12 @@
   --info-bg: #e6f0fb;
   --scrim: rgb(18 27 36 / 0.45);
   --toggle-off: #66727f;
-  --series-1: #3446b4;
+  --series-1: #b26b00;
   --series-2: #0f766e;
   --series-3: #a02a73;
-  --series-4: #8a5a00;
+  --series-4: #3446b4;
 
+  --side: 248px;
   --r: 12px;
   --r-card: 16px;
   --font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, 'Helvetica Neue', Arial, sans-serif;
@@ -69,7 +63,7 @@
   --ok-text: var(--success);
   --warn-text: var(--warn);
   --danger-text: var(--danger);
-  --shadow: none;
+  --shadow: 0 1px 2px rgb(6 23 32 / 0.06), 0 12px 28px -22px rgb(6 23 32 / 0.35);
 
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
@@ -81,17 +75,17 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0e1216;
-    --surface: #151c22;
-    --surface-2: #1d252d;
-    --border: #2b343c;
-    --border-strong: #46515b;
-    --input-border: #76838e;
-    --text: #eef2f5;
-    --text-muted: #b4c0ca;
-    --primary-hover: #3a4bb3;
-    --primary-soft: #252d40;
-    --link: #aec2fe;
+    --bg: #061720;
+    --surface: #0c2130;
+    --surface-2: #122b3d;
+    --border: #1b374a;
+    --border-strong: #33536a;
+    --input-border: #6d8799;
+    --text: #eef4f8;
+    --text-muted: #b0c3d0;
+    --primary-hover: #ffb52e;
+    --primary-soft: #2f2a14;
+    --link: #ffc04d;
     --success: #8fdcb0;
     --success-bg: #14291d;
     --warn: #f0c56e;
@@ -104,16 +98,18 @@
     --info-bg: #252d40;
     --scrim: rgb(3 5 8 / 0.7);
     --toggle-off: #76838e;
-    --series-1: #aec2fe;
+    --series-1: #ffb52e;
     --series-2: #5fd3c0;
     --series-3: #f0a0cf;
-    --series-4: #f0c56e;
+    --series-4: #aec2fe;
+    --primary: #ffa500;
+    --on-primary: #061720;
   }
 }
 
 html {
   color-scheme: light dark;
-  scroll-padding-top: 120px;
+  scroll-padding-top: 80px;
   /* Keeps a focused or scrolled-to last row clear of the fixed phone dock. */
   scroll-padding-bottom: calc(var(--dock-clearance) + env(safe-area-inset-bottom));
   -webkit-text-size-adjust: 100%;
@@ -198,11 +194,6 @@ body {
 
   /* Login: a living backdrop, the brand on the left and the form card on the right; stacked on a phone. Ald1n colours. */
   .login-page {
-    --bg: #f4f3ef;
-    --primary: #ffa500;
-    --primary-hover: #ee9800;
-    --on-primary: #061720;
-    --link: #8a5200;
     --net: #0b2a3f;
     --pulse: #d17a00;
     position: relative;
@@ -216,11 +207,6 @@ body {
   }
   @media (prefers-color-scheme: dark) {
     .login-page {
-      --bg: #061720;
-      --surface: #0c2130;
-      --border: #1d384b;
-      --input-border: #6d8799;
-      --link: #ffc04d;
       --net: #a9cbe2;
       --pulse: #ffa500;
     }
@@ -332,8 +318,8 @@ body {
     width: 1rem;
     height: 1rem;
     border-radius: 9999px;
-    border: 2px solid rgb(255 255 255 / 0.35);
-    border-top-color: #fff;
+    border: 2px solid currentColor;
+    border-top-color: transparent;
     animation: btn-spin 700ms linear infinite;
   }
 }
@@ -1997,5 +1983,169 @@ input[type='radio'] {
   }
   .uptime-bar {
     background: Highlight;
+  }
+}
+
+/*
+ * App shell, redesign: from 900 px up the navigation is a fixed side column with the brand on top of it; below that the
+ * same element stays the drawer defined above. Later rules on purpose: they refine the base shell without new markup.
+ */
+@layer components {
+  .nav-group {
+    padding: 12px 12px 4px;
+    color: var(--text-muted);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+  }
+  .nav-link {
+    display: flex;
+    gap: 10px;
+    min-height: 34px;
+    padding: 0 12px;
+    border-radius: 10px;
+    transition:
+      background-color var(--duration-fast) var(--ease-out),
+      transform var(--duration-fast) var(--ease-out);
+  }
+  .nav-link svg {
+    display: block;
+    color: var(--text-muted);
+  }
+  .nav-link:hover svg,
+  .nav-link-active svg {
+    color: var(--link);
+  }
+  .nav-link-active,
+  .nav-link-active:hover {
+    border-color: transparent;
+    background: var(--primary-soft);
+    color: var(--text);
+    font-weight: 700;
+  }
+  .side-foot {
+    margin: auto 0 0;
+    padding: 12px 12px 0;
+    color: var(--text-muted);
+    font-size: 12px;
+  }
+  .side-foot a {
+    color: var(--link);
+    font-weight: 600;
+  }
+  .brand {
+    font-weight: 800;
+    letter-spacing: -0.01em;
+  }
+  .search-pill {
+    margin: 0;
+    border-radius: var(--r);
+  }
+  .icon-btn,
+  .menu-btn {
+    border-radius: var(--r);
+  }
+
+  /* Cards, buttons, tables and headings shared by every page. */
+  .glass,
+  .table-card,
+  .kpi,
+  .panel {
+    box-shadow: var(--shadow);
+  }
+  .btn-glass,
+  .btn-glass-primary,
+  .btn-glass-danger {
+    border-radius: 10px;
+    font-weight: 600;
+  }
+  .page-title,
+  .welcome-title {
+    font-size: clamp(24px, 2.4vw, 30px);
+    font-weight: 800;
+    letter-spacing: -0.025em;
+  }
+  .data-table th,
+  .dash-table th {
+    color: var(--text-muted);
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .data-table tbody tr,
+  .list li {
+    transition: background-color var(--duration-fast) var(--ease-out);
+  }
+  .dock {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+}
+
+@media (min-width: 900px) {
+  .shell {
+    padding-left: var(--side);
+  }
+  .shell-side {
+    position: fixed;
+    inset: 0 auto 0 0;
+    display: flex;
+    flex-direction: column;
+    width: var(--side);
+    max-width: none;
+    margin: 0;
+    padding: calc(72px + env(safe-area-inset-top)) 12px 16px max(12px, env(safe-area-inset-left));
+    overflow-y: auto;
+    border-right: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .shell-side ul {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 2px;
+  }
+  .topbar .brand {
+    position: fixed;
+    z-index: 1;
+    top: env(safe-area-inset-top);
+    left: 0;
+    width: var(--side);
+    height: 64px;
+    padding: 0 20px;
+  }
+  .dock {
+    left: calc(50% + var(--side) / 2);
+  }
+}
+
+/* Entrance: the blocks of a page rise in one after another. CSS only, so it costs nothing to load. */
+@media (prefers-reduced-motion: no-preference) {
+  .page > *,
+  .dash > * {
+    animation: rise 420ms var(--ease-out) backwards;
+  }
+  .page > :nth-child(2),
+  .dash > :nth-child(2) {
+    animation-delay: 60ms;
+  }
+  .page > :nth-child(3),
+  .dash > :nth-child(3) {
+    animation-delay: 120ms;
+  }
+  .page > :nth-child(n + 4),
+  .dash > :nth-child(n + 4) {
+    animation-delay: 180ms;
+  }
+  .nav-link:hover {
+    transform: translateX(2px);
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(10px);
+    }
   }
 }

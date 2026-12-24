@@ -1,5 +1,6 @@
 'use client';
 
+import { Fragment } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Activity, Bug, FileUp, FlaskConical, KeyRound, LayoutDashboard, Package, Receipt, Rocket, ScrollText, Send, Server, ShieldCheck, Users, Wallet, type LucideIcon } from 'lucide-react';
@@ -12,6 +13,8 @@ export interface NavItem {
   icon: LucideIcon;
   /** Permission the operator needs to see this item; absent means every signed-in operator. */
   permission?: string;
+  /** Heading this item sits under in the side column; consecutive items with the same one share it. */
+  group?: string;
   /** Role key the operator must hold (a feature only the owner role may use); checked by `navVisible`. */
   role?: string;
 }
@@ -21,20 +24,20 @@ export interface NavItem {
 // who may see what.
 export const navigationItems: NavItem[] = [
   { label: 'Kontrolna tabla', href: '/dashboard', icon: LayoutDashboard },
-  { label: 'Klijenti', href: '/clients', icon: Users },
-  { label: 'Fakture', href: '/invoices', icon: Receipt, permission: 'client.read' },
-  { label: 'Uplate', href: '/payments', icon: Wallet, permission: 'client.read' },
-  { label: 'Uvoz izvoda', href: '/bank-imports', icon: FileUp, permission: 'invoice.write' },
-  { label: 'Proizvodi', href: '/products', icon: Package },
-  { label: 'Instalacije', href: '/installations', icon: Server, permission: 'installation.read' },
-  { label: 'Flota', href: '/fleet', icon: Activity, permission: 'installation.read' },
-  { label: 'Izdanja', href: '/releases', icon: Rocket, permission: 'product.read' },
-  { label: 'Prijave rušenja', href: '/crash-reports', icon: Bug, permission: 'installation.read' },
-  { label: 'Ključevi', href: '/keys', icon: KeyRound, permission: 'key.rotate' },
-  { label: 'Operateri', href: '/operators', icon: ShieldCheck, permission: 'operator.manage' },
-  { label: 'Red događaja', href: '/outbox', icon: Send, permission: 'outbox.manage' },
-  { label: 'Demo restorani', href: '/demo-restorani', icon: FlaskConical, role: 'owner' },
-  { label: 'Audit', href: '/audit', icon: ScrollText },
+  { label: 'Klijenti', href: '/clients', group: 'Poslovanje', icon: Users },
+  { label: 'Fakture', href: '/invoices', group: 'Poslovanje', icon: Receipt, permission: 'client.read' },
+  { label: 'Uplate', href: '/payments', group: 'Poslovanje', icon: Wallet, permission: 'client.read' },
+  { label: 'Uvoz izvoda', href: '/bank-imports', group: 'Poslovanje', icon: FileUp, permission: 'invoice.write' },
+  { label: 'Proizvodi', href: '/products', group: 'Poslovanje', icon: Package },
+  { label: 'Instalacije', href: '/installations', group: 'Instalacije', icon: Server, permission: 'installation.read' },
+  { label: 'Flota', href: '/fleet', group: 'Instalacije', icon: Activity, permission: 'installation.read' },
+  { label: 'Izdanja', href: '/releases', group: 'Instalacije', icon: Rocket, permission: 'product.read' },
+  { label: 'Prijave rušenja', href: '/crash-reports', group: 'Instalacije', icon: Bug, permission: 'installation.read' },
+  { label: 'Ključevi', href: '/keys', group: 'Sistem', icon: KeyRound, permission: 'key.rotate' },
+  { label: 'Operateri', href: '/operators', group: 'Sistem', icon: ShieldCheck, permission: 'operator.manage' },
+  { label: 'Red događaja', href: '/outbox', group: 'Sistem', icon: Send, permission: 'outbox.manage' },
+  { label: 'Demo restorani', href: '/demo-restorani', group: 'Sistem', icon: FlaskConical, role: 'owner' },
+  { label: 'Audit', href: '/audit', group: 'Sistem', icon: ScrollText },
 ];
 
 export default function DashboardSidebar({ items = navigationItems }: { items?: NavItem[] }) {
@@ -42,15 +45,21 @@ export default function DashboardSidebar({ items = navigationItems }: { items?: 
   const drawer = useNavDrawer();
 
   return (
-    // From 900 px up it is the pill row under the top bar, below that the drawer (see .shell-side in globals.css).
+    // From 900 px up it is the side column, below that the drawer (see .shell-side in globals.css).
     <aside id="app-sidebar" className="shell-side" aria-label="Bočni meni">
       <nav aria-label="Glavna navigacija">
         <ul className="space-y-1">
-          {items.map((item) => {
+          {items.map((item, i) => {
             const isActive = pathname === item.href || pathname.startsWith(item.href + '/');
             const Icon = item.icon;
             return (
-              <li key={item.href}>
+              <Fragment key={item.href}>
+                {item.group && item.group !== items[i - 1]?.group && (
+                  <li className="nav-group" role="presentation">
+                    {item.group}
+                  </li>
+                )}
+              <li>
                 <Link
                   href={item.href}
                   onClick={() => drawer.setOpen(false)}
@@ -61,10 +70,14 @@ export default function DashboardSidebar({ items = navigationItems }: { items?: 
                   <span>{item.label}</span>
                 </Link>
               </li>
+              </Fragment>
             );
           })}
         </ul>
       </nav>
+      <p className="side-foot">
+        Autor: <a href="https://ald1n.com" rel="noopener">Ald1n</a>
+      </p>
     </aside>
   );
 }
