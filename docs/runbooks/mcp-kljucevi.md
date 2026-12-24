@@ -1,0 +1,71 @@
+# MCP ključevi (Centralni Admin)
+
+Ključ (`mk_...`) dozvoljava alatu, na primer MCP serveru, da zove operatorske rute Centralnog Admina bez prijave. Ključ radi u ime operatora koji ga je napravio. Tehnički ugovor je u `docs/admin-api.md`, odeljak „Automation keys“.
+
+## Ko pravi ključ
+
+Pravi ga operator za sebe, sa sesijom i svežim TOTP kodom. Ključ ne može da napravi, izlista ni opozove drugi ključ.
+
+Redosled:
+
+1. Prijavite se u Admin i uzmite sesiju (`POST /admin/v1/auth/login`).
+2. Uzmite svež TOTP kod iz aplikacije za autentikaciju.
+3. Pošaljite `POST /admin/v1/api-keys` sa zaglavljima `Authorization: Bearer <sesija>` i `X-TOTP: <kod>`, a u telu `{ "name": "Claude MCP", "scope": ["read"], "expiresInDays": 90 }`.
+4. U odgovoru je polje `key`. To je jedino mesto na kom se ključ vidi. Sačuvajte ga odmah, na primer u upravljač lozinki. Server čuva samo heš, pa se izgubljeni ključ ne može povratiti: opozovite ga i napravite novi.
+
+Ključ ne upisujemo u repo, u čet ni u log. Unosi ga vlasnik, ne asistent.
+
+## Opsezi
+
+| Opseg | Šta dozvoljava |
+| ----- | -------------- |
+| `read` | Čitanje: klijenti, proizvodi, planovi, pretplate, instalacije, flota, audit, dashboard, računi, uplate. |
+| `write` | Obične izmene: novi proizvodi, otpremanje izvoda, probno alarmiranje. |
+| `sensitive` | Pravljenje i izmenu klijenta (PIB, naziv i SEF id idu na fakture), sve što menja cenu, status ili period pretplate, popust, kod za aktivaciju, opoziv instalacije, ciljeve izdanja i kanal instalacije (menjaju koji softver radi kod klijenta), izmenu proizvoda (trajanje zakupa i odlaganje ponovo izdaju sve licence), servisne tokene, ključeve za potpis, operatere, brisanje iz outbox-a i svaku radnju sa novcem (račun, ponovno slanje računa u SEF, storno, uplata, knjiženje i ignorisanje stavke izvoda). |
+
+Opsezi su odvojeni. `sensitive` ne uključuje `read` ni `write`, pa za MCP koji i čita i menja treba navesti sva tri. Preporuka: počnite sa `["read"]`, a `write` i `sensitive` dodajte tek kad zatrebaju.
+
+Potpuna tabela ruta je u `apps/admin-api/src/operators/api-key-scopes.ts`. Ruta koja nije u tabeli zatvorena je za svaki ključ.
+
+## TOTP
+
+Rute koje danas traže `X-TOTP` traže ga i za ključ: kod unosi čovek, ne ključ. To su operateri, servisni tokeni, ključevi za potpis, opoziv instalacije, outbox discard, poziv vlasniku, storno, poništenje računa i povraćaj uplate, kao i sve tri rute za ključeve. Kod važi jednom: isti kod drugi put daje `401 totp_required`.
+
+Zaštita od pogađanja ima dva dela.
+
+- Sesija: 5 pogrešnih kodova u 15 minuta zaključavaju proveru koda tog operatera (`429 totp_locked`, zaglavlje `Retry-After` u sekundama). Dok traje zaključavanje ne prolazi ni tačan kod, a odgovor je isti kao za pogrešan. Prođe samo od sebe posle 15 minuta; ne postoji ručno otključavanje. Audit ima red `operator.totp_locked`.
+- Ključ: svaki pogrešan kod poslat sa ključem broji se na tom ključu, za čitav njegov život (ne resetuje ga ni vreme ni tačan kod). Peti pogrešan kod opoziva ključ i ostavlja audit red `api_key.revoked_totp_failures`. Taj zahtev dobija `401 totp_required`, a svaki sledeći sa tim ključem `401 api_key_invalid`, i sa tačnim kodom. Ključ ne zaključava operatera, pa vlasnik uvek može sesijom da opozove ostale ključeve.
+
+Ako vidite jedan od ta dva audit reda a niste vi pogrešili, neko pogađa kod: opozovite ključeve, promenite lozinku i napravite novi ključ. Prag i trajanje se podešavaju promenljivama `TOTP_MAX_FAILURES` i `TOTP_LOCK_MINUTES`.
+## Rok
+
+Podrazumevano 90 dana, najviše 365. Posle roka ključ vraća `401 api_key_invalid`. Zamena je novi ključ, pa opoziv starog. Aktivnih ključeva može biti najviše 20 po operateru.
+
+## Opoziv
+
+- Jedan ključ: `DELETE /admin/v1/api-keys/<id>` sa sesijom i `X-TOTP`. Radi odmah. `id` se vidi u `GET /admin/v1/api-keys`, uz prefiks ključa.
+- Svi ključevi jednog operatera: onemogućite operatera (`PATCH /admin/v1/operators/:id { "status": "disabled" }`, traži TOTP). Njegovi ključevi se tada opozivaju u istoj transakciji, kao i sesije, pa ni povratak u status `active` ne vraća nijedan ključ. Operater posle toga pravi nove.
+- Operateru koji gubi ulogu ključ gubi iste dozvole istog trenutka, jer se dozvole čitaju iz uloga pri svakom zahtevu.
+
+Kad ključ procuri: opozovite ga, pogledajte audit (`api_key.use`, vidi niže) za period korišćenja i napravite novi.
+
+## Šta ključ ne sme
+
+- Da pravi, lista ili opoziva ključeve.
+- Da se prijavi, osveži ili završi sesiju.
+- Da radi više od svog operatera. Operater sa ulogom `readonly` dobija ključ koji ne može da menja ništa, bez obzira na opseg.
+- Da radi na ruti van svog opsega (`403 scope_insufficient`).
+- Da pređe ograničenje zahteva: 120 u minutu po ključu. Podešava se promenljivom `API_KEY_RATE_LIMIT_PER_MINUTE` (1 do 100000); posle izmene treba restart API-ja.
+
+## Audit
+
+Svaki zahtev preko ključa koji nije `GET` i prošao je sve provere ostavlja red `api_key.use` pre izvršenja rute: kanal `mcp`, id ključa, ruta, metoda i putanja (iz putanje se vidi koja je pretplata, uplata ili klijent u pitanju). Pored njega stoji obični red radnje (na primer `client.update`). Čitanja ne ostavljaju red; `lastUsedAt` na ključu se pomera najviše jednom u minutu. Pravljenje i opoziv ostavljaju `api_key.create` i `api_key.revoke`. U audit-u nema ni ključa ni njegovog heša.
+
+Pregled: `GET /admin/v1/audit?entityType=api_key&entityId=<id ključa>` daje sve što je taj ključ radio.
+
+## Provera posle uvođenja
+
+1. Napravite ključ sa `["read"]`, pa `GET /admin/v1/auth/me` sa `Authorization: Bearer mk_...` mora da vrati vašeg operatera.
+2. Isti ključ na `POST /admin/v1/clients` mora da vrati `403 scope_insufficient`.
+3. Ključ na `POST /admin/v1/api-keys` mora da vrati `403 api_key_not_allowed`.
+4. Opozovite ključ pa ponovite korak 1: očekuje se `401 api_key_invalid`.

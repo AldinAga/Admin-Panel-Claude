@@ -377,6 +377,8 @@ describe('subscriptions list and rights preview (e2e)', () => {
         status: 'active',
         currentPeriodStart: start.toISOString(),
         currentPeriodEnd: new Date(start.getTime() + 30 * 864e5).toISOString(),
+        discountPercent: 0,
+        discountUntil: null,
         installationCount: 1,
       });
 

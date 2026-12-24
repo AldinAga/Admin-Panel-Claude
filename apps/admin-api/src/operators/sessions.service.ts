@@ -1,7 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, gt, isNull, lt, or, sql } from 'drizzle-orm';
+import { AuditService } from '../audit/audit.service';
 import { DomainError } from '../common/errors';
+import { parseTotpLockout } from '../config';
 import { DB, Db, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
 import { LoginAuditService, LoginFailureReason } from './login-audit';
@@ -28,6 +30,11 @@ export interface AuthenticatedSession {
   permissions: Set<string>;
 }
 
+const totpLocked = (seconds: number) =>
+  new DomainError('totp_locked', 'Previše pogrešnih TOTP kodova. Provera koda je privremeno zaključana.', 429, seconds);
+
+const keyRevoked = () => new DomainError('api_key_invalid', 'Ključ nije važeći.', 401);
+
 const hashToken = (token: string): Buffer => createHash('sha256').update(token).digest();
 
 function invalidCredentials(): DomainError {
@@ -38,9 +45,12 @@ function invalidCredentials(): DomainError {
 
 @Injectable()
 export class SessionsService {
+  private readonly lockout = parseTotpLockout(process.env);
+
   constructor(
     @Inject(DB) private readonly db: Db,
     private readonly loginAudit: LoginAuditService,
+    private readonly audit: AuditService,
   ) {}
 
   // ip is the client address the app already derives (req.ip, trusted-proxy aware); audit only.
@@ -171,14 +181,119 @@ export class SessionsService {
       )
       .limit(1);
     if (!row) return null;
+    return { ...row, permissions: await this.permissionsOf(row.operatorId) };
+  }
 
+  // What the operator's roles grant right now. Sessions and automation keys both read it per request, so a role
+  // taken away from the operator takes effect on their open sessions and on every key they made.
+  async permissionsOf(operatorId: string): Promise<Set<string>> {
     const perms = await this.db
       .selectDistinct({ key: schema.permission.key })
       .from(schema.operatorRole)
       .innerJoin(schema.rolePermission, eq(schema.rolePermission.roleId, schema.operatorRole.roleId))
       .innerJoin(schema.permission, eq(schema.permission.id, schema.rolePermission.permissionId))
-      .where(eq(schema.operatorRole.operatorId, row.operatorId));
-    return { ...row, permissions: new Set(perms.map((p) => p.key)) };
+      .where(eq(schema.operatorRole.operatorId, operatorId));
+    return new Set(perms.map((p) => p.key));
+  }
+
+  // Second-factor check of a SESSION. Wrong codes are counted per operator in the database (shared by every process, and
+  // it survives a restart): the `failures`-th miss within the window locks the operator's session TOTP checks for
+  // `lockMinutes`. Both the miss and the use of a correct code are ONE conditional UPDATE that also tests the lock, so a
+  // burst of parallel requests cannot slip a correct code past a lock that was set a moment earlier. A correct code that
+  // is refused because of the lock gets the same answer as a wrong one (totp_locked while locked). A missing header and
+  // a reused code are not guesses and are not counted; a correct code does not reset the count.
+  async checkFreshTotp(operatorId: string, totpSecret: string | null, header: unknown): Promise<boolean> {
+    if (typeof header !== 'string') return false;
+    const step = totpSecret ? verifyTotp(totpSecret, header) : null;
+    if (step !== null) {
+      const { rows } = await this.db.execute(sql`
+        UPDATE operator SET totp_last_step = ${step}
+        WHERE id = ${operatorId}
+          AND (totp_last_step IS NULL OR totp_last_step < ${step})
+          AND (totp_locked_until IS NULL OR totp_locked_until <= now())
+        RETURNING id`);
+      if (rows.length > 0) return true;
+      // Not consumed: either a reused code or a lock that has just been set.
+      const left = await this.totpLockedSeconds(operatorId);
+      if (left > 0) throw totpLocked(left);
+      return false;
+    }
+    const { failures, lockMinutes } = this.lockout;
+    const windowSecs = lockMinutes * 60;
+    const expired = sql`(totp_fail_window_start IS NULL OR totp_fail_window_start < now() - (${windowSecs}::int * interval '1 second'))`;
+    const { rows } = await this.db.execute<{ cnt: number }>(sql`
+      UPDATE operator SET
+        totp_fail_count = CASE WHEN ${expired} THEN 1 ELSE totp_fail_count + 1 END,
+        totp_locked_until = CASE WHEN (CASE WHEN ${expired} THEN 1 ELSE totp_fail_count + 1 END) >= ${failures}::int
+                                 THEN now() + (${windowSecs}::int * interval '1 second') ELSE totp_locked_until END,
+        totp_fail_window_start = CASE WHEN ${expired} THEN now() ELSE totp_fail_window_start END
+      WHERE id = ${operatorId} AND (totp_locked_until IS NULL OR totp_locked_until <= now())
+      RETURNING totp_fail_count AS cnt`);
+    if (rows.length === 0) throw totpLocked(Math.max(await this.totpLockedSeconds(operatorId), 1));
+    if (rows[0].cnt === failures) {
+      await withTransaction(this.db, (tx) =>
+        this.audit.record(tx, {
+          actorType: 'system',
+          actorId: null,
+          action: 'operator.totp_locked',
+          entityType: 'operator',
+          entityId: operatorId,
+          before: null,
+          after: { failures, lockMinutes },
+        }),
+      );
+    }
+    return false;
+  }
+
+  // Second-factor check of an API KEY. Misses are counted ON THE KEY (api_key.totp_fail_count, for the key's whole life:
+  // neither the window nor a correct code resets it) and the `failures`-th miss revokes the key. The operator is never
+  // locked by a key, so whoever holds a stolen key cannot keep the owner from revoking it. A correct code is consumed
+  // by one UPDATE that also requires the key not to be revoked.
+  async checkKeyTotp(keyId: string, operatorId: string, totpSecret: string | null, header: unknown): Promise<boolean> {
+    if (typeof header !== 'string') return false;
+    const step = totpSecret ? verifyTotp(totpSecret, header) : null;
+    if (step !== null) {
+      const { rows } = await this.db.execute(sql`
+        UPDATE operator SET totp_last_step = ${step}
+        WHERE id = ${operatorId}
+          AND (totp_last_step IS NULL OR totp_last_step < ${step})
+          AND EXISTS (SELECT 1 FROM api_key WHERE id = ${keyId} AND revoked_at IS NULL)
+        RETURNING id`);
+      if (rows.length > 0) return true;
+      const { rows: k } = await this.db.execute(sql`SELECT 1 FROM api_key WHERE id = ${keyId} AND revoked_at IS NULL`);
+      if (k.length === 0) throw keyRevoked();
+      return false;
+    }
+    const { failures } = this.lockout;
+    const { rows } = await this.db.execute<{ cnt: number }>(sql`
+      UPDATE api_key SET
+        totp_fail_count = totp_fail_count + 1,
+        revoked_at = CASE WHEN totp_fail_count + 1 >= ${failures}::int THEN now() ELSE revoked_at END
+      WHERE id = ${keyId} AND revoked_at IS NULL
+      RETURNING totp_fail_count AS cnt`);
+    if (rows.length === 0) throw keyRevoked();
+    if (rows[0].cnt === failures) {
+      await withTransaction(this.db, (tx) =>
+        this.audit.record(tx, {
+          actorType: 'operator',
+          actorId: operatorId,
+          action: 'api_key.revoked_totp_failures',
+          entityType: 'api_key',
+          entityId: keyId,
+          before: null,
+          after: { failures },
+        }),
+      );
+    }
+    return false;
+  }
+
+  private async totpLockedSeconds(operatorId: string): Promise<number> {
+    const { rows } = await this.db.execute<{ s: number }>(
+      sql`SELECT COALESCE(CEIL(GREATEST(EXTRACT(EPOCH FROM (totp_locked_until - now())), 0)), 0)::int AS s FROM operator WHERE id = ${operatorId}`,
+    );
+    return rows[0]?.s ?? 0;
   }
 
   // Replay guard: the UPDATE itself is the check. It succeeds only if this
