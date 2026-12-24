@@ -77,10 +77,6 @@ export default function DashboardSidebar({ items = navigationItems }: { items?: 
           })}
         </ul>
       </nav>
-      <p className="side-foot">
-        <span>Autor: </span>
-        <a href="https://ald1n.com" rel="noopener">Ald1n</a>
-      </p>
     </aside>
   );
 }

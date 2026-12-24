@@ -597,7 +597,7 @@ body {
   }
   .shell-content {
     min-width: 0;
-    padding: 24px max(24px, env(safe-area-inset-right)) 110px max(24px, env(safe-area-inset-left));
+    padding: 24px max(24px, env(safe-area-inset-right)) 12px max(24px, env(safe-area-inset-left));
   }
   .shell-content:focus {
     outline: none;
@@ -857,7 +857,7 @@ body {
     background: var(--scrim);
   }
   .shell-content {
-    padding: 16px max(16px, env(safe-area-inset-right)) calc(120px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    padding: 16px max(16px, env(safe-area-inset-right)) 12px max(16px, env(safe-area-inset-left));
   }
   .dock {
     left: max(12px, env(safe-area-inset-left));
@@ -2025,15 +2025,49 @@ input[type='radio'] {
     color: var(--text);
     font-weight: 700;
   }
-  .side-foot {
-    margin: auto 0 0;
-    padding: 12px 12px 0;
+  /* The owner's signature: centred at the very bottom, above the quick-action bar when that is shown. */
+  .site-foot {
+    padding: 12px max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
     color: var(--text-muted);
     font-size: 12px;
+    text-align: center;
   }
-  .side-foot a {
+  /* On a short page the content stretches, so the signature still sits at the bottom of the window. */
+  .shell-main {
+    display: flex;
+    flex-direction: column;
+  }
+  .shell-content {
+    flex: 1 0 auto;
+  }
+  .site-foot p {
+    margin: 0;
+  }
+  .site-foot a {
     color: var(--link);
     font-weight: 600;
+    text-decoration: underline;
+  }
+  .shell:has(~ .dock) .site-foot {
+    padding-bottom: calc(max(var(--dock-clearance), 72px) + 16px + env(safe-area-inset-bottom));
+  }
+  .auth-shell {
+    position: relative;
+  }
+  .auth-shell > .site-foot {
+    position: absolute;
+    inset: auto 0 0;
+    z-index: 1;
+  }
+  .auth-shell > .login-page {
+    padding-bottom: 72px;
+  }
+  /* On a narrow screen the text stays clear of the column the back-to-top button uses. */
+  @media (max-width: 599px) {
+    .site-foot {
+      padding-left: 68px;
+      padding-right: 68px;
+    }
   }
   .brand {
     font-weight: 800;

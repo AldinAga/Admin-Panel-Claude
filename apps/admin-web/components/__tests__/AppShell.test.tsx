@@ -60,6 +60,15 @@ describe('AppShell', () => {
     expect(screen.getByText('sadržaj stranice')).toBeInTheDocument();
   });
 
+  it('ends every dashboard page with the copyright line and keeps no other signature', () => {
+    renderShell();
+    const footer = screen.getByRole('contentinfo');
+    expect(footer.previousElementSibling).toHaveAttribute('id', 'main-content');
+    expect(footer.textContent).toBe('Copyright © 2026 Centralni Admin. Webmaster: Ald1n');
+    expect(screen.getByRole('link', { name: 'Ald1n' })).toHaveAttribute('href', 'https://ald1n.com/');
+    expect(screen.queryByText(/Autor/)).not.toBeInTheDocument();
+  });
+
   it('opens the drawer from the menu button and reports it to assistive technology', async () => {
     const { container } = renderShell();
     const menu = screen.getByRole('button', { name: 'Meni' });

@@ -44,7 +44,6 @@ describe('login page', () => {
     expect(container.querySelector('canvas.login-backdrop')).toHaveAttribute('aria-hidden', 'true');
     expect(container.querySelector('.login-brand .brand-mark')).not.toBeNull();
     expect(screen.queryByRole('radiogroup', { name: 'Tema' })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Ald1n' })).toHaveAttribute('href', 'https://ald1n.com');
   });
 
   it('signs in and goes to /dashboard', async () => {

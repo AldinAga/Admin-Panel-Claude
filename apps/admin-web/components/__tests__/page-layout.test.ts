@@ -49,16 +49,9 @@ describe('phone layout (375 px)', () => {
     expect(rule('.page > *')).toMatch(/min-width: 0/);
   });
 
-  it('keeps room under the content for the floating dock, at desktop and on the phone', () => {
-    // padding: top right bottom left, so the bottom is the third value.
-    // The phone value is calc(120px + env(safe-area-inset-bottom)); the floor is the px part.
-    const bottom = (decl: string) =>
-      Number(/(\d+)px(?: \+ env\(safe-area-inset-bottom\)\))? max\(\d+px, env\(safe-area-inset-left\)\)/.exec(decl)?.[1]);
-    const desktop = bottom(rule('.shell-content'));
-    expect(desktop).toBeGreaterThanOrEqual(100);
-    const phone = bottom(/\.shell-content \{[^}]*\}/.exec(phoneBlock('.shell-content'))?.[0] ?? '');
-    // The phone dock is full width; the padding may not shrink below the desktop one.
-    expect(phone).toBeGreaterThanOrEqual(desktop);
+  it('keeps room under the last line for the floating dock, at desktop and on the phone', () => {
+    // The signature is the last thing on a dashboard page, so it carries the room the fixed dock needs.
+    expect(css).toMatch(/\.shell:has\(~ \.dock\) \.site-foot \{\s*padding-bottom: calc\(max\(var\(--dock-clearance\), 72px\) \+ 16px \+ env\(safe-area-inset-bottom\)\);/);
     // Scrolling or focusing the last row must also stop above the fixed dock.
     expect(css).toMatch(/html \{[^}]*scroll-padding-bottom: calc\(var\(--dock-clearance\) \+ env\(safe-area-inset-bottom\)\)/);
   });
