@@ -268,7 +268,7 @@ export class Dispatcher {
               status: 429,
               code: 'totp_locked',
               ...(secs === undefined ? {} : { retryAfterSeconds: secs }),
-              message: `TOTP checking is locked for this operator${lasting}, after too many wrong codes. Do NOT retry before the lock expires and do NOT ask the human for a new code while it lasts: every try is refused. The count and the lock belong to the operator, so they cover all of that operator's sessions and keys. Nothing was changed. Tell the human to wait.`,
+              message: `TOTP checking is temporarily locked${lasting}, after too many wrong codes. Do NOT retry before the lock expires and do NOT ask the human for a new code while it lasts: every try is refused. Nothing was changed. Tell the human to wait.`,
             },
           }),
           isError: true,
@@ -276,7 +276,11 @@ export class Dispatcher {
       }
       if (res.status === 401 && code === 'totp_required') {
         message =
-          "The TOTP code is missing, wrong or expired. Ask the human for the current code once. After 5 wrong codes within 15 minutes TOTP checking is locked for the operator (shared by all of that operator's sessions and keys). Nothing was changed; a confirm_token used for this call is spent, so request a new preview.";
+          'The TOTP code is wrong, missing or expired. Nothing was changed, and the confirm_token used for this call is spent. The FIFTH wrong code permanently revokes this MCP key (it does not lock the owner out); wrong codes are counted for the whole life of the key and are not reset by time or by a correct code. Do not guess and do not repeat codes. After one wrong code, ask the human for a fresh code at most once, then request a new preview.';
+      }
+      if (res.status === 401 && code === 'api_key_invalid') {
+        message =
+          'This MCP key is no longer valid: it was revoked (for example after five wrong TOTP codes) or it has expired. This is not a wrong-code error. Do not retry with this key and do not try other codes. The owner must create a new key in the admin panel (signed-in session with TOTP) and put it into the connector. Nothing was changed.';
       }
       const r = fail(code, message, res.status);
       if (res.status === 429 && res.retryAfter) {

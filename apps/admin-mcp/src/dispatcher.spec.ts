@@ -130,7 +130,7 @@ describe('TOTP errors from admin-api', () => {
     expect(e.message).toContain('873');
     expect(e.message).toContain('Do NOT retry');
     expect(e.message).toContain('do NOT ask the human for a new code');
-    expect(e.message).toContain('operator');
+    expect(e.message).not.toMatch(/\bkeys?\b/i);
     expect(e.message).not.toMatch(/try again|retry in|ask the human for the current code/i);
     expect(r.text).not.toContain(TEST_KEY);
     expect(r.text).not.toContain('123456');
@@ -142,13 +142,32 @@ describe('TOTP errors from admin-api', () => {
     expect(parse(t.text).error).toMatchObject({ code: 'totp_locked', retryAfterSeconds: 900 });
   });
 
-  it('explains a wrong or missing code and the lock rule', async () => {
+  it('warns that the fifth wrong code revokes the key, and does not suggest trying again', async () => {
     upstream.reply((req) => (req.method === 'GET' ? { status: 200, body: {} } : { status: 401, body: { code: 'totp_required', message: 'Potreban je TOTP.' } }));
     const r = await d.call('revoke_installation', args, { apiKey: TEST_KEY, elicit: async (): Promise<'accept'> => 'accept' });
     const e = parse(r.text).error;
     expect(e).toMatchObject({ status: 401, code: 'totp_required' });
-    expect(e.message).toContain('wrong or expired');
-    expect(e.message).toContain('5 wrong codes within 15 minutes');
+    expect(e.message).toContain('wrong, missing or expired');
+    expect(e.message).toContain('FIFTH wrong code permanently revokes this MCP key');
+    expect(e.message).toContain('does not lock the owner out');
+    expect(e.message).toContain('confirm_token');
+    expect(e.message).toContain('Do not guess and do not repeat codes');
+    expect(e.message).toContain('at most once');
+    expect(e.message).not.toMatch(/try again|retry|within 15 minutes/i);
+    expect(r.text).not.toContain(TEST_KEY);
+  });
+
+  it('after the revocation every call says the key is invalid, differently from a wrong code, without secrets', async () => {
+    upstream.reply(() => ({ status: 401, body: { code: 'api_key_invalid', message: `Kljuc nije vazeci. ${TEST_KEY}` } }));
+    const r = await d.call('list_clients', {}, { apiKey: TEST_KEY });
+    const e = parse(r.text).error;
+    expect(e).toMatchObject({ status: 401, code: 'api_key_invalid' });
+    expect(e.message).toContain('no longer valid');
+    expect(e.message).toContain('revoked');
+    expect(e.message).toContain('Do not retry with this key');
+    expect(e.message).toContain('new key');
+    expect(e.message).not.toMatch(/wrong, missing or expired|FIFTH/);
+    expect(r.text).not.toContain(TEST_KEY);
   });
 });
 

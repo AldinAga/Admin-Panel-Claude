@@ -78,11 +78,14 @@ Potvrdu traže i postavljanje i brisanje cilja izdanja (`set_release_target`, `c
 
 ### Zaključavanje TOTP-a
 
-Ako je kod više puta pogrešan, admin-api zaključa proveru TOTP-a za operatera (podešava se u admin-api env: `TOTP_MAX_FAILURES=5`, `TOTP_LOCK_MINUTES=15`). Zaključavanje važi za operatera, ne za jedan ključ: broje se pokušaji sa svih njegovih sesija i ključeva, pa i pogrešni kodovi iz admin UI-ja.
+Pogrešan TOTP kod ima različite posledice za prijavljenu sesiju i za MCP ključ (podešava se u admin-api env: `TOTP_MAX_FAILURES=5`, `TOTP_LOCK_MINUTES=15`).
 
-- Pogrešan ili nedostajući kod: alat vraća grešku `totp_required` i objašnjava da je kod pogrešan ili istekao. Posle 5 pogrešnih u 15 minuta sledi zaključavanje.
-- Zaključano: alat vraća `totp_locked` sa `retryAfterSeconds` (najviše 900). Model je upućen da ne ponavlja poziv i da ne traži novi kod od čoveka dok traje zaključavanje. Vlasnik samo čeka da vreme istekne.
-- Zaključavanje ne menja ništa u podacima; radnja koja ga je naišla nije izvršena.
+- Sesija (admin UI): posle 5 pogrešnih kodova provera TOTP-a se privremeno zaključava (`totp_locked`, 429, najviše 15 minuta). Ključ nikad ne dobija to zaključavanje.
+- MCP ključ: svaki pogrešan kod se broji za ceo život ključa. Broj se ne resetuje ni vremenom ni tačnim kodom. **Peti pogrešan kod trajno opoziva ključ**, vlasnik ostaje bez zaključavanja. Od tog trenutka svaki poziv tim ključem, i sa tačnim kodom, vraća 401 `api_key_invalid`. Zamena je novi ključ: vlasnik ga pravi u admin panelu, iz sesije sa TOTP-om, i upisuje ga u konektor.
+- Pogrešan ili nedostajući kod: alat vraća `totp_required` i upozorava na peti promašaj. Model je upućen da ne pogađa i ne ponavlja kodove: posle jednog pogrešnog traži novi kod od vlasnika najviše jednom.
+- Opozvan ključ: alat vraća `api_key_invalid`, poruka se razlikuje od greške „kod pogrešan“ i kaže da se ne ponavlja i da vlasnik pravi novi ključ.
+- Ako ipak stigne `totp_locked`: alat vraća `retryAfterSeconds`, model ne ponavlja poziv i ne traži novi kod dok traje.
+- Ništa od ovoga ne menja podatke; radnja koja je naišla na grešku nije izvršena.
 
 Granica koju treba reći vlasniku: server ne može da zna da li je „da“ rekao čovek ili model. Štite opseg ključa, Claude-ov upit za dozvolu (`destructiveHint`), TOTP na najopasnijim rutama i obaveštenje u Telegramu.
 
