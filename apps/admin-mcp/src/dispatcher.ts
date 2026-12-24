@@ -69,7 +69,9 @@ function cleanse(v: unknown, ctx: CallContext, target?: PosUpstream): unknown {
 // True when the failure happened before any byte of the request could have reached admin-api.
 function neverSent(err: unknown): boolean {
   if (err instanceof Error && (err.message === 'bad_path_param' || err.message === 'path_not_allowed')) return true;
-  const cause = (err as { cause?: { code?: unknown; errors?: Array<{ code?: unknown }> } } | null)?.cause;
+  const cause = (err as { cause?: { code?: unknown; message?: unknown; errors?: Array<{ code?: unknown }> } } | null)?.cause;
+  // Node 24 fetch refuses blocked ports (such as 1) with a plain Error "bad port" and no code, before connecting.
+  if (cause?.message === 'bad port') return true;
   // With several addresses (localhost, IPv4 and IPv6) Node reports an AggregateError: every attempt must be a refusal.
   const codes = cause?.errors?.length ? cause.errors.map((e) => e?.code) : [cause?.code];
   return codes.every((c) => c === 'ECONNREFUSED' || c === 'ENOTFOUND' || c === 'EAI_AGAIN');

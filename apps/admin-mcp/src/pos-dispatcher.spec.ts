@@ -244,12 +244,16 @@ describe('the POS key and address never come out', () => {
   });
 
   it('does not leak the address when the POS cannot be reached, and sends no notice for a refused connection', async () => {
-    const dead = make([{ name: 'Bella Vista', url: 'http://127.0.0.1:1', key: POS_KEY }]);
+    // A port that was open a moment ago and is now closed: a real ECONNREFUSED, not a port fetch blocks by itself.
+    const gone = await startFake(() => ({ status: 200, body: {} }));
+    const goneUrl = gone.url;
+    await gone.close();
+    const dead = make([{ name: 'Bella Vista', url: goneUrl, key: POS_KEY }]);
     const r = await dead.call('update_pos_product', price, { apiKey: TEST_KEY, elicit: async (): Promise<'accept'> => 'accept' });
     expect(parse(r.text).error.code).toBe('upstream_unreachable');
     expect(r.text).toContain('The POS of Bella Vista');
     for (const text of [r.text, everything()]) {
-      expect(text).not.toContain('127.0.0.1:1');
+      expect(text).not.toContain(goneUrl);
       expect(text).not.toContain(POS_KEY);
     }
     expect(telegram).toHaveLength(0);
