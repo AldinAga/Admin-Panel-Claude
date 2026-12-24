@@ -59,6 +59,11 @@ export function notifierFromEnv(env: NodeJS.ProcessEnv, log: (line: string) => v
   return new TelegramNotifier({ token, chatId, log });
 }
 
+// A sensitive request was sent but no answer arrived (timeout or reset): it may or may not have been applied.
+export function unknownOutcomeText(tool: string, title: string, keyPrefix: string, at: Date): string {
+  return `MCP: ishod osetljive radnje je NEPOZNAT\nOsetljiva radnja je poslata, ali odgovor nije stigao. Proverite stanje u adminu pre ponavljanja.\nAlat: ${tool} (${title})\nKanal: mcp\nKljuc: ${keyPrefix}...\nVreme: ${at.toISOString()}`;
+}
+
 export function noticeText(tool: string, title: string, keyPrefix: string, at: Date): string {
   return `MCP: izvrsena osetljiva radnja\nAlat: ${tool} (${title})\nKanal: mcp\nKljuc: ${keyPrefix}...\nVreme: ${at.toISOString()}`;
 }

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ConfirmStore, keyHashOf } from './confirm';
 import { scrubString, scrubText, scrubValue } from './redact';
-import { Notifier, noticeText } from './telegram';
+import { Notifier, noticeText, unknownOutcomeText } from './telegram';
 import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, PATH_PARAM_RE, ToolDef, shapeOf, toolByName } from './tools';
 
 // SDK-free core: takes a tool name, arguments and the caller's key, talks to admin-api, and applies the
@@ -46,6 +46,13 @@ const fail = (code: string, message: string, status?: number): ToolResult => ({
   text: JSON.stringify({ error: { ...(status === undefined ? {} : { status }), code, message } }),
   isError: true,
 });
+
+// True when the failure happened before any byte of the request could have reached admin-api.
+function neverSent(err: unknown): boolean {
+  if (err instanceof Error && (err.message === 'bad_path_param' || err.message === 'path_not_allowed')) return true;
+  const code = (err as { cause?: { code?: unknown } } | null)?.cause?.code;
+  return code === 'ECONNREFUSED' || code === 'ENOTFOUND' || code === 'EAI_AGAIN';
+}
 
 // Everything an operator route lives under; keys and sign-in never. Checked on the final path, after encoding.
 export function assertSafePath(path: string): void {
@@ -247,8 +254,13 @@ export class Dispatcher {
     try {
       const req = this.request(tool, args);
       res = await this.upstream(tool.method, req.query ? `${req.path}?${req.query}` : req.path, req.body, ctx.apiKey, args.totp);
-    } catch {
+    } catch (err) {
       this.o.log(JSON.stringify({ evt: 'tool', tool: tool.name, cls: tool.cls, status: 'upstream_unreachable', key: prefix }));
+      // A sensitive request that may have left (timeout, reset) has an unknown outcome: tell the owner to check.
+      // A refused connection or an unknown host never reached admin-api, so nothing happened and nothing is sent.
+      if (tool.cls === 'sensitive' && !neverSent(err)) {
+        await this.o.notifier.send(unknownOutcomeText(tool.name, tool.title, prefix, new Date(this.now())));
+      }
       return fail('upstream_unreachable', 'admin-api did not answer. Nothing may have been changed; check before repeating.', 502);
     }
     this.o.log(JSON.stringify({ evt: 'tool', tool: tool.name, cls: tool.cls, status: res.status, key: prefix }));

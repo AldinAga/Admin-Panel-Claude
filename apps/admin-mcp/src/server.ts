@@ -17,6 +17,7 @@ import { TOOLS, shapeOf } from './tools';
 const KEY_RE = /^Bearer (mk_[A-Za-z0-9_-]{16,128})$/;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_SESSIONS = 100;
+const MAX_SESSIONS_PER_KEY = 10;
 const SESSION_IDLE_MS = 30 * 60 * 1000;
 const ELICIT_TIMEOUT_MS = 5 * 60 * 1000;
 const URL_KEY_PARAMS = new Set(['key', 'api_key', 'apikey', 'token', 'access_token', 'authorization', 'auth', 'bearer', 'mk']);
@@ -25,6 +26,9 @@ export interface ServerOptions {
   dispatcher: Dispatcher;
   log: (line: string) => void;
   now?: () => number;
+  // Limits; tests lower them. Defaults: 100 sessions in all, 10 per key.
+  maxSessions?: number;
+  maxSessionsPerKey?: number;
 }
 
 interface Session {
@@ -130,13 +134,23 @@ export function urlCarriesKey(rawUrl: string): boolean {
 }
 
 async function readJson(req: http.IncomingMessage): Promise<{ ok: true; body: unknown } | { ok: false; status: number }> {
+  // The size is known up front for an ordinary request; refuse it without reading anything.
+  const declared = Number(req.headers['content-length']);
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return { ok: false, status: 413 };
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const c of req) {
     size += (c as Buffer).length;
-    if (size > MAX_BODY_BYTES) return { ok: false, status: 413 };
+    // Past the limit nothing is kept. The rest is read and thrown away (up to a hard stop) so the answer can still
+    // reach the client; leaving the loop early would destroy the connection under it.
+    if (size > MAX_BODY_BYTES) {
+      if (size > MAX_BODY_BYTES * 8) return { ok: false, status: 413 };
+      chunks.length = 0;
+      continue;
+    }
     chunks.push(c as Buffer);
   }
+  if (size > MAX_BODY_BYTES) return { ok: false, status: 413 };
   try {
     return { ok: true, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) };
   } catch {
@@ -152,6 +166,11 @@ export interface RunningServer {
 export function createHttpServer(o: ServerOptions): RunningServer {
   const now = o.now ?? Date.now;
   const sessions = new Map<string, Session>();
+  const maxSessions = o.maxSessions ?? MAX_SESSIONS;
+  const maxPerKey = o.maxSessionsPerKey ?? MAX_SESSIONS_PER_KEY;
+  // Initializes that passed the limits but have not registered a session yet, so a burst cannot overshoot them.
+  const pendingByKey = new Map<string, number>();
+  let pendingTotal = 0;
 
   const sweep = setInterval(() => {
     for (const [id, s] of sessions) {
@@ -182,12 +201,15 @@ export function createHttpServer(o: ServerOptions): RunningServer {
     }
     const keyHash = keyHashOf(apiKey);
 
-    let body: unknown;
-    if (req.method === 'POST') {
+    // Everything that can refuse the caller runs BEFORE the body (up to 2 MiB) is read: the session and its key,
+    // the session limits, and the key itself (one cheap read at admin-api). Node drops an unread body on its own.
+    const readBody = async (): Promise<{ ok: true; body: unknown } | { ok: false }> => {
+      if (req.method !== 'POST') return { ok: true, body: undefined };
       const parsed = await readJson(req);
-      if (!parsed.ok) return send(res, parsed.status, rpcError(parsed.status === 413 ? -32000 : -32700, parsed.status === 413 ? 'Request too large.' : 'Invalid JSON.'));
-      body = parsed.body;
-    }
+      if (parsed.ok) return parsed;
+      send(res, parsed.status, rpcError(parsed.status === 413 ? -32000 : -32700, parsed.status === 413 ? 'Request too large.' : 'Invalid JSON.'));
+      return { ok: false };
+    };
 
     const sid = req.headers['mcp-session-id'];
     if (typeof sid === 'string') {
@@ -195,31 +217,52 @@ export function createHttpServer(o: ServerOptions): RunningServer {
       if (!s) return send(res, 404, rpcError(-32001, 'Session not found. Start a new session.'));
       if (s.keyHash !== keyHash) return send(res, 403, rpcError(-32000, 'This session belongs to another key.'));
       s.last = now();
-      return s.transport.handleRequest(req, res, body);
+      const got = await readBody();
+      if (!got.ok) return;
+      return s.transport.handleRequest(req, res, got.body);
     }
 
-    if (req.method !== 'POST' || !isInitializeRequest(body)) {
-      return send(res, 400, rpcError(-32000, 'Missing session. Send an initialize request first.'));
+    if (req.method !== 'POST') return send(res, 400, rpcError(-32000, 'Missing session. Send an initialize request first.'));
+    const ofKey = (): number => [...sessions.values()].filter((x) => x.keyHash === keyHash).length + (pendingByKey.get(keyHash) ?? 0);
+    if (sessions.size + pendingTotal >= maxSessions) return send(res, 503, rpcError(-32000, 'Too many sessions. Try again later.'));
+    if (ofKey() >= maxPerKey) {
+      return send(
+        res,
+        429,
+        { error: { code: 'too_many_sessions_for_key', message: `This key already has ${maxPerKey} open sessions. Close an old session (DELETE /mcp with its Mcp-Session-Id) or wait up to 30 minutes for idle ones to expire.` } },
+        { 'retry-after': '60' },
+      );
     }
-    if (sessions.size >= MAX_SESSIONS) return send(res, 503, rpcError(-32000, 'Too many sessions. Try again later.'));
-    const verdict = await o.dispatcher.probe(apiKey);
-    if (verdict === 'invalid') {
-      return send(res, 401, { error: { code: 'key_invalid', message: 'The key is unknown, expired or revoked.' } }, { 'www-authenticate': 'Bearer' });
-    }
-    if (verdict === 'unavailable') return send(res, 503, rpcError(-32000, 'admin-api is not reachable. Try again later.'));
+    pendingByKey.set(keyHash, (pendingByKey.get(keyHash) ?? 0) + 1);
+    pendingTotal += 1;
+    try {
+      const verdict = await o.dispatcher.probe(apiKey);
+      if (verdict === 'invalid') {
+        return send(res, 401, { error: { code: 'key_invalid', message: 'The key is unknown, expired or revoked.' } }, { 'www-authenticate': 'Bearer' });
+      }
+      if (verdict === 'unavailable') return send(res, 503, rpcError(-32000, 'admin-api is not reachable. Try again later.'));
+      const got = await readBody();
+      if (!got.ok) return;
+      if (!isInitializeRequest(got.body)) return send(res, 400, rpcError(-32000, 'Missing session. Send an initialize request first.'));
 
-    const mcp = createMcpServer(o.dispatcher);
-    const transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: () => randomUUID(),
-      onsessioninitialized: (id: string) => {
-        sessions.set(id, { transport, keyHash, last: now() });
-      },
-    });
-    transport.onclose = () => {
-      if (transport.sessionId) sessions.delete(transport.sessionId);
-    };
-    await mcp.connect(transport);
-    return transport.handleRequest(req, res, body);
+      const mcp = createMcpServer(o.dispatcher);
+      const transport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: () => randomUUID(),
+        onsessioninitialized: (id: string) => {
+          sessions.set(id, { transport, keyHash, last: now() });
+        },
+      });
+      transport.onclose = () => {
+        if (transport.sessionId) sessions.delete(transport.sessionId);
+      };
+      await mcp.connect(transport);
+      return await transport.handleRequest(req, res, got.body);
+    } finally {
+      pendingTotal -= 1;
+      const left = (pendingByKey.get(keyHash) ?? 1) - 1;
+      if (left <= 0) pendingByKey.delete(keyHash);
+      else pendingByKey.set(keyHash, left);
+    }
   };
 
   const server = http.createServer((req, res) => {

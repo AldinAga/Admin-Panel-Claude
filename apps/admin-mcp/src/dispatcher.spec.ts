@@ -198,11 +198,24 @@ describe('upstream errors', () => {
 
 describe('write tools', () => {
   it('run at once, without a confirmation', async () => {
-    const r = await d.call('update_client', { id: PLAN, notes: 'x' }, { apiKey: TEST_KEY });
+    const r = await d.call('create_bank_import', { filename: 'izvod.csv', content: 'a;b' }, { apiKey: TEST_KEY });
     expect(r.isError).toBe(false);
-    expect(calls()).toEqual([`PATCH /admin/v1/clients/${PLAN}`]);
-    expect(JSON.parse(upstream.seen[0].body)).toEqual({ notes: 'x' });
+    expect(calls()).toEqual(['POST /admin/v1/bank-imports']);
+    expect(JSON.parse(upstream.seen[0].body)).toEqual({ filename: 'izvod.csv', content: 'a;b' });
     expect(notices).toEqual([]);
+  });
+
+  it('creating or changing a client, and ignoring a bank line, are no longer writes: they ask for a confirmation', async () => {
+    for (const [name, args] of [
+      ['create_client', { name: 'Novi' }],
+      ['update_client', { id: PLAN, notes: 'x' }],
+      ['ignore_bank_line', { id: PLAN, lineId: PRODUCT }],
+    ] as Array<[string, Record<string, unknown>]>) {
+      upstream.seen.length = 0;
+      const r = await d.call(name, args, { apiKey: TEST_KEY });
+      expect({ name, status: parse(r.text).status }).toEqual({ name, status: 'confirmation_required' });
+      expect({ name, mutating: upstream.seen.filter((s) => s.method !== 'GET').length }).toEqual({ name, mutating: 0 });
+    }
   });
 });
 
@@ -343,7 +356,7 @@ describe('secrets never reach the model', () => {
     ['revoke_signing_key', { keyId: 'k1', totp: '123456' }],
     ['revoke_service_token', { productId: PRODUCT, tokenId: PLAN, totp: '123456' }],
     ['issue_owner_invite', { subscriptionId: SUB, email: 'a@b.rs', totp: '123456' }],
-    ['create_installation_code', { subscriptionId: SUB, kind: 'on_prem' }],
+    ['create_installation_code', { subscriptionId: SUB, kind: 'on_prem', name: 'Kasa 1' }],
   ];
 
   it.each(cases)('%s: a leaky upstream answer is cleaned', async (name, args) => {
@@ -359,7 +372,7 @@ describe('secrets never reach the model', () => {
 
   it('keeps the one-time code meant for the customer', async () => {
     upstream.reply(() => ({ status: 200, body: LEAK }));
-    const r = await d.call('create_installation_code', { subscriptionId: SUB, kind: 'on_prem' }, { apiKey: TEST_KEY, elicit: async (): Promise<'accept'> => 'accept' });
+    const r = await d.call('create_installation_code', { subscriptionId: SUB, kind: 'on_prem', name: 'Kasa 1' }, { apiKey: TEST_KEY, elicit: async (): Promise<'accept'> => 'accept' });
     expect(parse(r.text).code).toBe('ACT-1234-ABCD');
   });
 
@@ -451,7 +464,7 @@ describe('notice after a sensitive action', () => {
     const token = parse((await d.call('update_plan', update, { apiKey: TEST_KEY })).text).confirm_token as string;
     await d.call('update_plan', { ...update, confirm_token: token }, { apiKey: TEST_KEY });
     await d.call('list_clients', {}, { apiKey: TEST_KEY });
-    await d.call('update_client', { id: PLAN, notes: 'n' }, { apiKey: TEST_KEY });
+    await d.call('create_bank_import', { filename: 'izvod.csv', content: 'a' }, { apiKey: TEST_KEY });
     expect(notices).toEqual([]);
   });
 
@@ -465,12 +478,50 @@ describe('notice after a sensitive action', () => {
   });
 });
 
+describe('a sensitive request that gets no answer', () => {
+  const timedOut = (async () => {
+    throw Object.assign(new Error('The operation timed out.'), { name: 'TimeoutError' });
+  }) as unknown as typeof fetch;
+  const refused = (async () => {
+    throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
+  }) as unknown as typeof fetch;
+  const accept = async (): Promise<'accept'> => 'accept';
+
+  it('sends one "outcome unknown" notice through the same channel, without names, parameters or the key', async () => {
+    const real = new TelegramNotifier({ token: '111111:TEST_token_not_real', chatId: '-1', baseUrl: telegram.url });
+    const dd = make({ notifier: real, fetchFn: timedOut });
+    const r = await dd.call('update_plan', update, { apiKey: TEST_KEY, elicit: accept });
+    expect(parse(r.text).error.code).toBe('upstream_unreachable');
+    expect(telegram.seen).toHaveLength(1);
+    const text = JSON.parse(telegram.seen[0].body).text as string;
+    expect(text).toContain('NEPOZNAT');
+    expect(text).toContain('Proverite stanje u adminu');
+    expect(text).toContain('update_plan');
+    expect(text).toContain('mcp');
+    expect(text).toContain(TEST_KEY.slice(0, 7));
+    expect(text).not.toContain(TEST_KEY);
+    expect(text).not.toContain(CLIENT_NAME);
+    expect(text).not.toContain('priceMinor');
+    expect(text).not.toContain('TEST_token_not_real');
+  });
+
+  it('is not announced for a refused connection (nothing was sent), a read, or a write without confirmation', async () => {
+    const dd = make({ fetchFn: refused });
+    await dd.call('update_plan', update, { apiKey: TEST_KEY, elicit: accept });
+    const timeoutDd = make({ fetchFn: timedOut });
+    await timeoutDd.call('list_clients', {}, { apiKey: TEST_KEY });
+    await timeoutDd.call('create_bank_import', { filename: 'izvod.csv', content: 'a' }, { apiKey: TEST_KEY });
+    expect(notices).toEqual([]);
+  });
+
+});
+
 describe('the key stays out of everything', () => {
   it('is not in results, logs or notices across read, write and sensitive calls', async () => {
     const token = parse((await d.call('update_plan', update, { apiKey: TEST_KEY })).text).confirm_token as string;
     const results = [
       await d.call('list_clients', {}, { apiKey: TEST_KEY }),
-      await d.call('update_client', { id: PLAN, notes: 'n' }, { apiKey: TEST_KEY }),
+      await d.call('create_bank_import', { filename: 'izvod.csv', content: 'a' }, { apiKey: TEST_KEY }),
       await d.call('update_plan', { ...update, confirm_token: token }, { apiKey: TEST_KEY }),
     ];
     const all = [...results.map((r) => r.text), ...logs, ...notices].join('\n');

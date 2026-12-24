@@ -59,13 +59,14 @@ const PARAM_HELP: Record<string, string> = {
 };
 
 const s = (d: string, max = 500) => z.string().min(1).max(max).describe(d);
-const text = (d: string) => z.string().max(2000).describe(d);
 const iso = (d: string) => z.string().max(40).describe(`${d} (ISO 8601 timestamp)`);
 const int = (d: string, min: number, max: number) => z.number().int().min(min).max(max).describe(d);
 const bool = (d: string) => z.boolean().describe(d);
 const strList = (d: string) => z.array(z.string().max(100)).max(100).describe(d);
 const obj = (d: string) => z.record(z.string(), z.unknown()).describe(d);
-const money = (d: string) => z.union([z.number().int(), z.string().max(30)]).describe(d);
+// admin-api accepts money only as a JSON integer (a string or a fraction is a 422), so the tool takes nothing else.
+const money = (d: string) => z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).describe(d);
+const ENTITY_STATUS = z.enum(['active', 'archived']);
 
 interface Spec {
   title: string;
@@ -95,7 +96,37 @@ const SUB_GRANT = {
   currentPeriodEnd: iso('End of the current period'),
 };
 
-const PAGE_NOTE = ' Returns one page; pass nextCursor back as cursor for the next page.';
+const CLIENT_FIELDS = {
+  name: s('Display name.', 200),
+  legalName: s('Legal name.', 300),
+  pib: s('Tax number (PIB), exactly 9 digits.', 9),
+  registrationNumber: s('Company registration number.', 50),
+  address: s('Address.', 500),
+  contactEmail: s('Contact email.', 254),
+  sefId: s('SEF identifier.', 100),
+  notes: z.string().max(5000).describe('Internal notes.'),
+};
+
+const PRODUCT_FIELDS = {
+  name: s('Display name.', 200),
+  status: ENTITY_STATUS.describe('Product status.'),
+  defaultExpiryMode: z.enum(['hard_lock', 'safe_mode']).describe('Default licence expiry mode.'),
+  deliveryKinds: z.array(z.enum(['on_prem', 'hosted'])).min(1).max(2).describe('Delivery kinds.'),
+  leaseDays: int('Licence lease length in days; lease plus grace is at most 90.', 1, 90),
+  graceDays: int('Grace days after the lease, 0 to 60.', 0, 60),
+};
+
+const PLAN_FIELDS = {
+  name: s('Plan name.', 200),
+  modules: strList('Modules the plan includes.'),
+  limits: obj('Limits, limit name to a whole number or null (unlimited).'),
+  priceMinor: int('Price in minor units (para).', 0, Number.MAX_SAFE_INTEGER),
+  period: z.enum(['month', 'year']).describe('Billing period.'),
+  trialDays: int('Trial length in days.', 0, 365),
+  active: bool('Whether the plan can be sold.'),
+};
+
+const PAGE_NOTE =' Returns one page; pass nextCursor back as cursor for the next page.';
 
 const SPECS: Record<string, Spec> = {
   // ---------------------------------------------------------------- dashboard, audit, outbox, alerts
@@ -159,38 +190,19 @@ const SPECS: Record<string, Spec> = {
   create_client: {
     title: 'Create a client',
     description: 'Creates a client.',
-    cls: 'write',
+    cls: 'sensitive',
     method: 'POST',
     path: '/clients',
-    fields: {
-      name: s('Display name.', 200),
-      legalName: s('Legal name.', 200),
-      pib: s('Tax number (PIB).', 20),
-      registrationNumber: s('Company registration number.', 20),
-      address: s('Address.', 300),
-      contactEmail: s('Contact email.', 254),
-      sefId: s('SEF identifier.', 64),
-      notes: text('Internal notes.'),
-    },
+    fields: { ...CLIENT_FIELDS, status: ENTITY_STATUS.describe('Client status, default active.') },
     required: ['name'],
   },
   update_client: {
     title: 'Update a client',
     description: 'Changes the given fields of a client, including status (active or archived).',
-    cls: 'write',
+    cls: 'sensitive',
     method: 'PATCH',
     path: '/clients/:id',
-    fields: {
-      name: s('Display name.', 200),
-      legalName: s('Legal name.', 200),
-      pib: s('Tax number (PIB).', 20),
-      registrationNumber: s('Company registration number.', 20),
-      address: s('Address.', 300),
-      contactEmail: s('Contact email.', 254),
-      sefId: s('SEF identifier.', 64),
-      notes: text('Internal notes.'),
-      status: s('Client status, active or archived.', 20),
-    },
+    fields: { ...CLIENT_FIELDS, status: ENTITY_STATUS.describe('Client status, active or archived.') },
     before: '/clients/:id',
   },
   get_client_billing_summary: { title: 'Client billing summary', description: 'Open, overdue and credit amounts for one client.', cls: 'read', method: 'GET', path: '/clients/:id/billing-summary' },
@@ -205,15 +217,7 @@ const SPECS: Record<string, Spec> = {
     cls: 'write',
     method: 'POST',
     path: '/products',
-    fields: {
-      key: s('Unique product key.', 64),
-      name: s('Display name.', 200),
-      status: s('Product status.', 20),
-      defaultExpiryMode: s('Default licence expiry mode.', 30),
-      deliveryKinds: strList('Delivery kinds, for example on_prem or hosted.'),
-      leaseDays: int('Licence lease length in days.', 1, 3660),
-      graceDays: int('Grace days after the lease.', 0, 60),
-    },
+    fields: { key: s('Unique product key: lower case letter first, then lower case letters, digits and underscore (2 to 32 characters).', 32), ...PRODUCT_FIELDS },
     required: ['key', 'name'],
   },
   update_product: {
@@ -222,14 +226,7 @@ const SPECS: Record<string, Spec> = {
     cls: 'sensitive',
     method: 'PATCH',
     path: '/products/:id',
-    fields: {
-      name: s('Display name.', 200),
-      status: s('Product status.', 20),
-      defaultExpiryMode: s('Default licence expiry mode.', 30),
-      deliveryKinds: strList('Delivery kinds.'),
-      leaseDays: int('Licence lease length in days.', 1, 3660),
-      graceDays: int('Grace days after the lease.', 0, 60),
-    },
+    fields: PRODUCT_FIELDS,
     before: '/products/:id',
   },
   list_plans: { title: 'List plans', description: 'Plans of a product, with prices.' + PAGE_NOTE, cls: 'read', method: 'GET', path: '/products/:productId/plans', list: true },
@@ -240,16 +237,7 @@ const SPECS: Record<string, Spec> = {
     cls: 'sensitive',
     method: 'POST',
     path: '/products/:productId/plans',
-    fields: {
-      name: s('Plan name.', 200),
-      modules: strList('Modules the plan includes.'),
-      limits: obj('Limits, limit name to value.'),
-      priceMinor: int('Price in minor units.', 0, 2_000_000_000),
-      currency: s('Currency code, RSD.', 3),
-      period: s('Billing period, month or year.', 10),
-      trialDays: int('Trial length in days.', 0, 365),
-      active: bool('Whether the plan can be sold.'),
-    },
+    fields: { ...PLAN_FIELDS, currency: z.enum(['RSD']).describe('Currency code; plans are priced in RSD only.') },
     required: ['name', 'priceMinor', 'currency', 'period'],
   },
   update_plan: {
@@ -258,16 +246,7 @@ const SPECS: Record<string, Spec> = {
     cls: 'sensitive',
     method: 'PATCH',
     path: '/products/:productId/plans/:id',
-    fields: {
-      name: s('Plan name.', 200),
-      modules: strList('Modules the plan includes.'),
-      limits: obj('Limits, limit name to value.'),
-      priceMinor: int('Price in minor units.', 0, 2_000_000_000),
-      currency: s('Currency code, RSD.', 3),
-      period: s('Billing period, month or year.', 10),
-      trialDays: int('Trial length in days.', 0, 365),
-      active: bool('Whether the plan can be sold.'),
-    },
+    fields: { ...PLAN_FIELDS, currency: z.enum(['RSD', 'EUR']).describe('Currency code; an old EUR plan may keep EUR, nothing can be moved to EUR.') },
     before: '/products/:productId/plans/:id',
   },
 
@@ -305,21 +284,35 @@ const SPECS: Record<string, Spec> = {
   },
   update_subscription: {
     title: 'Change plan, modules, limits or period of a subscription',
-    description: 'Changes the given grant fields or the period dates of a subscription. Use extend_period to prolong, set_subscription_status for status, set_subscription_discount for discount.',
+    description:
+      'Changes the given grant fields or the period dates of a subscription. Read the subscription first (get_client_subscription): ' +
+      'changing planId needs expectedPlanId (the plan you read) and changing currentPeriodEnd needs expectedPeriodEnd (the end you read), ' +
+      'otherwise the API refuses. Use extend_period to prolong, set_subscription_status for status, set_subscription_discount for discount.',
     cls: 'sensitive',
     method: 'PATCH',
     path: '/clients/:clientId/subscriptions/:id',
-    fields: SUB_GRANT,
+    fields: {
+      ...SUB_GRANT,
+      expectedPlanId: s('planId as read from the subscription; required when planId changes.', 64),
+      expectedPeriodEnd: iso('currentPeriodEnd as read from the subscription; required when currentPeriodEnd changes'),
+      reason: s('Why, for the audit trail.', 500),
+    },
     before: '/clients/:clientId/subscriptions/:id',
   },
   set_subscription_status: {
     title: 'Suspend, cancel or reactivate a subscription',
-    description: 'Sets the status of a subscription (suspended, cancelled, active, past_due, trial). Cancelling cannot be undone.',
+    description:
+      'Sets the status of a subscription (suspended, cancelled, active, past_due, trial). Read the subscription first: expectedStatus must be the status you read, ' +
+      'so a stale view is refused. A reason is needed (the API demands it for suspending and cancelling). Cancelling cannot be undone.',
     cls: 'sensitive',
     method: 'PATCH',
     path: '/clients/:clientId/subscriptions/:id',
-    fields: { status: SUB_STATUS.describe('New status.') },
-    required: ['status'],
+    fields: {
+      status: SUB_STATUS.describe('New status.'),
+      expectedStatus: SUB_STATUS.describe('Status as read from the subscription.'),
+      reason: s('Why the status changes, for the audit trail.', 500),
+    },
+    required: ['status', 'expectedStatus', 'reason'],
     before: '/clients/:clientId/subscriptions/:id',
   },
   set_subscription_discount: {
@@ -328,7 +321,7 @@ const SPECS: Record<string, Spec> = {
     cls: 'sensitive',
     method: 'PATCH',
     path: '/clients/:clientId/subscriptions/:id',
-    fields: { discountPercent: int('Discount in percent, 0 to 100.', 0, 100), discountUntil: iso('Discount valid until').nullable() },
+    fields: { discountPercent: z.number().min(0).max(100).describe('Discount in percent, 0 to 100 with at most two decimals.'), discountUntil: iso('Discount valid until').nullable() },
     required: ['discountPercent'],
     before: '/clients/:clientId/subscriptions/:id',
   },
@@ -338,7 +331,7 @@ const SPECS: Record<string, Spec> = {
     cls: 'sensitive',
     method: 'POST',
     path: '/subscriptions/:id/extend',
-    fields: { days: int('Days to add.', 1, 3660), expectedPeriodEnd: iso('currentPeriodEnd as read from get_subscription') },
+    fields: { days: int('Days to add, 1 to 366.', 1, 366), expectedPeriodEnd: iso('currentPeriodEnd as read from get_subscription'), reason: s('Why, for the audit trail.', 500) },
     required: ['days', 'expectedPeriodEnd'],
     before: '/subscriptions/:id',
   },
@@ -377,7 +370,7 @@ const SPECS: Record<string, Spec> = {
     method: 'POST',
     path: '/subscriptions/:subscriptionId/installations',
     fields: { kind: z.enum(['on_prem', 'hosted']).describe('Installation kind.'), name: s('Installation name.', 200) },
-    required: ['kind'],
+    required: ['kind', 'name'],
   },
   revoke_installation: {
     title: 'Revoke an installation',
@@ -492,7 +485,7 @@ const SPECS: Record<string, Spec> = {
     cls: 'sensitive',
     method: 'PATCH',
     path: '/operators/:id',
-    fields: { roles: strList('Role names.'), status: s('Operator status.', 20) },
+    fields: { roles: strList('Role names.'), status: z.enum(['active', 'disabled']).describe('Operator status.') },
     totp: true,
     before: '/operators/:id',
   },
@@ -560,17 +553,17 @@ const SPECS: Record<string, Spec> = {
     path: '/payments',
     fields: {
       clientId: s('Client identifier.', 64),
-      amountMinor: money('Amount in minor units.'),
-      eurMinor: money('Amount in EUR cents, when paid in EUR.'),
-      nbsRate: s('NBS exchange rate.', 30),
-      currency: s('Currency code.', 3),
+      amountMinor: money('Amount in minor units (para). For RSD only; leave out for EUR.'),
+      eurMinor: money('Amount in EUR cents. For EUR only.'),
+      nbsRate: s('NBS exchange rate. For EUR only.', 30),
+      currency: z.enum(['RSD', 'EUR']).describe('Currency of the payment.'),
       receivedOn: s('Date received (YYYY-MM-DD).', 10),
       reference: s('Payment reference.', 200),
-      note: text('Note.'),
-      allocations: z.array(z.object({ invoiceId: s('Invoice identifier.', 64), amountMinor: money('Amount in minor units.') })).max(100).describe('Allocations to invoices.'),
+      note: z.string().max(500).describe('Note.'),
+      allocations: z.array(z.object({ invoiceId: s('Invoice identifier.', 64), amountMinor: money('Amount in minor units.') })).max(50).describe('Allocations to invoices.'),
       force: bool('Record even when the API warns.'),
     },
-    required: ['clientId', 'amountMinor', 'currency', 'receivedOn'],
+    required: ['clientId', 'currency', 'receivedOn'],
   },
   allocate_payment: {
     title: 'Allocate a payment to an invoice',
@@ -604,7 +597,7 @@ const SPECS: Record<string, Spec> = {
     fields: { filename: s('File name.', 200), content: z.string().max(1_000_000).describe('Statement text.'), contentBase64: z.string().max(1_400_000).describe('Statement as base64.') },
     required: ['filename'],
   },
-  ignore_bank_line: { title: 'Ignore a bank statement line', description: 'Marks a statement line as ignored.', cls: 'write', method: 'POST', path: '/bank-imports/:id/lines/:lineId/ignore' },
+  ignore_bank_line: { title: 'Ignore a bank statement line', description: 'Marks a statement line as ignored. An ignored line cannot be posted afterwards.', cls: 'sensitive', method: 'POST', path: '/bank-imports/:id/lines/:lineId/ignore' },
   post_bank_line: {
     title: 'Post a bank line as a payment',
     description: 'Turns a statement line into a payment for a client, optionally allocated to invoices.',
@@ -613,7 +606,7 @@ const SPECS: Record<string, Spec> = {
     path: '/bank-imports/:id/lines/:lineId/post',
     fields: {
       clientId: s('Client identifier.', 64),
-      allocations: z.array(z.object({ invoiceId: s('Invoice identifier.', 64), amountMinor: money('Amount in minor units.') })).max(100).describe('Allocations to invoices.'),
+      allocations: z.array(z.object({ invoiceId: s('Invoice identifier.', 64), amountMinor: money('Amount in minor units.') })).max(50).describe('Allocations to invoices.'),
     },
     required: ['clientId'],
   },

@@ -98,9 +98,18 @@ describe('tool table', () => {
   });
 
   it('only these tools stay write (no confirmation)', () => {
-    expect(TOOLS.filter((t) => t.cls === 'write').map((t) => t.name).sort()).toEqual(
-      ['create_bank_import', 'create_client', 'create_product', 'ignore_bank_line', 'send_test_alert', 'update_client'].sort(),
-    );
+    expect(TOOLS.filter((t) => t.cls === 'write').map((t) => t.name).sort()).toEqual(['create_bank_import', 'create_product', 'send_test_alert'].sort());
+  });
+
+  it('clients and bank-line ignore are sensitive, like the API key scopes', () => {
+    for (const n of ['create_client', 'update_client', 'ignore_bank_line']) {
+      expect({ n, cls: TOOLS.find((t) => t.name === n)?.cls }).toEqual({ n, cls: 'sensitive' });
+    }
+  });
+
+  it('counts by class', () => {
+    const by = (c: string) => TOOLS.filter((t) => t.cls === c).length;
+    expect({ all: TOOLS.length, read: by('read'), write: by('write'), sensitive: by('sensitive') }).toEqual({ all: 74, read: 40, write: 3, sensitive: 31 });
   });
 
   it('list tools bound their page size', () => {
