@@ -2260,14 +2260,14 @@ input[type='radio'] {
 
 /* Narrow side column: icons only. The labels stay for screen readers and show as a tooltip. */
 @media (min-width: 900px) {
-  :root[data-menu='narrow'] {
+  :root:not([data-menu='wide']) {
     --side: 68px;
   }
-  :root[data-menu='narrow'] .nav-link {
+  :root:not([data-menu='wide']) .nav-link {
     justify-content: center;
     padding: 0;
   }
-  :root[data-menu='narrow'] :is(.nav-link span, .side-foot span, .topbar .brand-name) {
+  :root:not([data-menu='wide']) :is(.nav-link span, .side-foot span) {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -2275,7 +2275,7 @@ input[type='radio'] {
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  :root[data-menu='narrow'] .nav-group {
+  :root:not([data-menu='wide']) .nav-group {
     height: 1px;
     margin: 6px 4px;
     padding: 0;
@@ -2283,17 +2283,14 @@ input[type='radio'] {
     background: var(--border);
     color: transparent;
   }
-  :root[data-menu='narrow'] .shell-side {
+  :root:not([data-menu='wide']) .shell-side {
     padding-left: 8px;
     padding-right: 8px;
   }
-  :root[data-menu='narrow'] .side-foot {
+  :root:not([data-menu='wide']) .side-foot {
     padding-left: 0;
     padding-right: 0;
     text-align: center;
-  }
-  :root[data-menu='narrow'] .topbar .brand {
-    justify-content: center;
   }
 }
 
@@ -2342,4 +2339,312 @@ input[type='radio'] {
 }
 .option input {
   accent-color: var(--primary);
+}
+
+/*
+ * The owner's reference look: soft rounded cards, black-on-white pills for what is active, an icon rail, main
+ * sections as tabs in the bar and a bento dashboard with one accent tile. Colours stay the Ald1n tokens.
+ */
+:root {
+  --r-card: 22px;
+}
+@layer components {
+  .glass,
+  .table-card,
+  .panel,
+  .kpi {
+    border-color: color-mix(in srgb, var(--border) 60%, transparent);
+  }
+  .btn-glass,
+  .btn-glass-primary,
+  .btn-glass-danger {
+    border-radius: 999px;
+  }
+  .appbar {
+    border-bottom: 0;
+    background: var(--bg);
+  }
+  .top-tabs {
+    display: none;
+    gap: 2px;
+    padding: 4px;
+    border-radius: 999px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+  .top-tab {
+    display: inline-flex;
+    align-items: center;
+    min-height: 36px;
+    padding: 0 14px;
+    border-radius: 999px;
+    color: var(--text-muted);
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .top-tab:hover {
+    color: var(--text);
+    background: var(--surface-2);
+  }
+  .top-tab[aria-current='page'] {
+    background: var(--text);
+    color: var(--surface);
+  }
+
+  /* The greeting is the dashboard's visible headline; the h1 stays for screen readers. */
+  .dash > .page-title-sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .dash-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px 16px;
+  }
+  .dash-head .dash-toolbar {
+    margin-left: auto;
+  }
+  .welcome {
+    display: block;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+  }
+  .welcome-title {
+    font-size: clamp(28px, 3.2vw, 40px);
+    font-weight: 600;
+  }
+  .welcome-sub {
+    margin: 4px 0 0;
+    color: var(--text-muted);
+  }
+
+  .bento,
+  .bento-low {
+    display: grid;
+    gap: 16px;
+    align-items: stretch;
+  }
+  .bento > *,
+  .bento-low > * {
+    min-width: 0;
+  }
+  .bento > .kpis {
+    display: contents;
+  }
+  .bento-side {
+    display: grid;
+    gap: 16px;
+    align-content: start;
+  }
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    padding: 10px;
+    border-radius: var(--r-card);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+  .tiles .kpi {
+    padding: 14px;
+    border-radius: 16px;
+    background: var(--surface-2);
+    box-shadow: none;
+  }
+  .tiles .kpi[data-tone='warning'] {
+    border-color: var(--warn);
+  }
+  .tiles .kpi.kpi-accent {
+    border: 0;
+    background: linear-gradient(140deg, var(--primary), var(--primary-hover));
+    color: var(--on-primary);
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 26px), calc(100% - 26px) 100%, 0 100%);
+  }
+  .tiles .kpi-accent :is(.kpi-label, .kpi-value, .kpi-trend) {
+    color: var(--on-primary);
+  }
+  .tiles .kpi-value {
+    font-size: 30px;
+  }
+  .kpi.kpi-hero {
+    padding: 22px;
+  }
+  .kpi-hero .spark {
+    height: 76px;
+  }
+  .kpi-hero .kpi-value {
+    font-size: clamp(40px, 4vw, 52px);
+    letter-spacing: -0.03em;
+  }
+  .hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .pill {
+    display: inline-flex;
+    flex: 1 1 auto;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    padding: 0 18px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    color: var(--text);
+    font-weight: 700;
+    text-decoration: none;
+  }
+  .pill:hover {
+    background: var(--border);
+  }
+  .pill-solid,
+  .pill-solid:hover {
+    background: var(--text);
+    color: var(--surface);
+  }
+  .minis {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin: 12px 0 0;
+  }
+  .minis > div {
+    padding: 10px 12px;
+    border-radius: 14px;
+    background: var(--surface-2);
+  }
+  .minis dt {
+    color: var(--text-muted);
+    font-size: 13px;
+  }
+  .minis dd {
+    margin: 2px 0 0;
+    font-size: 20px;
+    font-weight: 700;
+  }
+  .panel-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .panel-tools .panel-search {
+    flex: 1 1 180px;
+    max-width: 280px;
+    border-radius: 999px;
+  }
+  .panel-tools .pill {
+    flex: none;
+    min-height: 42px;
+  }
+}
+
+@media (min-width: 900px) {
+  .bento {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .bento > .panel {
+    grid-column: 1 / -1;
+  }
+  .bento-low {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  }
+  .bento-low > :only-child {
+    grid-column: 1 / -1;
+  }
+
+  /* The rail floats on the page as one rounded capsule; the active section is a filled circle. */
+  .shell-side {
+    border-right: 0;
+    background: transparent;
+  }
+  .shell-side ul {
+    padding: 8px;
+    border-radius: 26px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+  .shell-side .nav-link-active,
+  .shell-side .nav-link-active:hover {
+    background: var(--text);
+    color: var(--surface);
+  }
+  .shell-side .nav-link-active svg {
+    color: var(--surface);
+  }
+  :root:not([data-menu='wide']) .shell-side ul {
+    align-items: center;
+  }
+  :root:not([data-menu='wide']) .shell-side .nav-link {
+    width: 36px;
+    min-height: 32px;
+    border-radius: 999px;
+  }
+  :root:not([data-menu='wide']) .shell-side .nav-group {
+    align-self: stretch;
+  }
+  /* The brand is its own pill above the rail, so the name stays readable beside a narrow column. */
+  :root:not([data-menu='wide']) .topbar .brand {
+    left: 12px;
+    top: calc(env(safe-area-inset-top) + 10px);
+    width: auto;
+    height: 44px;
+    padding: 0 16px 0 10px;
+    border-radius: 999px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+  :root:not([data-menu='wide']) .topbar {
+    padding-left: max(24px, 196px - var(--side));
+  }
+  .search-pill {
+    flex: none;
+    width: 40px;
+    min-height: 40px;
+    justify-content: center;
+    margin: 0 0 0 auto;
+    padding: 0;
+    border-radius: 999px;
+    background: var(--surface);
+  }
+  .search-pill > span {
+    display: none;
+  }
+}
+@media (min-width: 1200px) {
+  .top-tabs {
+    display: flex;
+    margin: 0 auto;
+  }
+  .topbar-actions {
+    flex: none;
+  }
+  .bento {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .bento > .panel {
+    grid-column: auto;
+  }
+  .bento > :only-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 899px) {
+  .dash-head .dash-toolbar {
+    width: 100%;
+  }
 }

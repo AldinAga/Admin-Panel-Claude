@@ -23,8 +23,8 @@ function open() {
 describe('settings page', () => {
   it('remembers a choice, hides a menu item and goes back to the defaults', async () => {
     open();
-    fireEvent.click(screen.getByRole('radio', { name: 'Samo ikone' }));
-    expect(getPrefs().menu).toBe('narrow');
+    fireEvent.click(screen.getByRole('radio', { name: 'Sa nazivima' }));
+    expect(getPrefs().menu).toBe('wide');
 
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Fakture' }));
     expect(getPrefs().hiddenNav).toEqual(['/invoices']);
@@ -34,7 +34,7 @@ describe('settings page', () => {
     expect(screen.queryByRole('radio', { name: /tamna/i })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Vrati na početno' }));
-    expect(getPrefs().menu).toBe('wide');
+    expect(getPrefs().menu).toBe('narrow');
     expect(getPrefs().hiddenNav).toEqual([]);
   });
 });

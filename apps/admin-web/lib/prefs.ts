@@ -8,7 +8,7 @@ export const CHOICES = {
   density: ['comfortable', 'compact'],
   corners: ['round', 'sharp'],
   motion: ['system', 'off'],
-  menu: ['wide', 'narrow'],
+  menu: ['narrow', 'wide'],
   stripes: ['off', 'on'],
   dock: ['on', 'off'],
   welcome: ['on', 'off'],

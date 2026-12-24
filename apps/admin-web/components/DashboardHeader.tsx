@@ -6,8 +6,11 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import { LogOut, Menu, Search } from 'lucide-react';
 import { z } from 'zod';
+import { navigationItems } from '@/components/DashboardSidebar';
 import { useNavDrawer } from '@/components/NavDrawerContext';
 import { useMe } from '@/hooks/useMe';
+import { usePrefs } from '@/hooks/usePrefs';
+import { navVisible } from '@/lib/permissions';
 import { apiRequest } from '@/lib/api';
 import { roleLabel } from '@/lib/role-labels';
 
@@ -28,6 +31,9 @@ const SECTIONS: { prefix: string; title: string; subtitle: string }[] = [
   { prefix: '/audit', title: 'Audit', subtitle: 'Evidencija svih izmena' },
   { prefix: '/settings', title: 'Podešavanja', subtitle: 'Izgled i ponašanje na ovom uređaju' },
 ];
+
+// The sections opened most, as tabs in the bar; the side rail still has all of them.
+const TABS: Record<string, string> = { '/dashboard': 'Pregled', '/clients': 'Klijenti', '/invoices': 'Fakture', '/installations': 'Instalacije', '/fleet': 'Flota' };
 
 function sectionFor(pathname: string | null) {
   const path = pathname ?? '';
@@ -57,6 +63,8 @@ export default function DashboardHeader({ onOpenSearch, inert = false }: { onOpe
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState(false);
   const section = sectionFor(pathname);
+  const { hiddenNav } = usePrefs();
+  const tabs = navigationItems.filter((i) => TABS[i.href] && navVisible(me, i) && !hiddenNav.includes(i.href));
 
   async function logout() {
     if (loggingOut) return;
@@ -101,6 +109,17 @@ export default function DashboardHeader({ onOpenSearch, inert = false }: { onOpe
         </p>
         {section.subtitle && <p className="topbar-sub">{section.subtitle}</p>}
       </div>
+
+      <nav className="top-tabs" aria-label="Prečice">
+        {tabs.map((t) => {
+          const active = pathname === t.href || pathname?.startsWith(t.href + '/');
+          return (
+            <Link key={t.href} href={t.href} className="top-tab" aria-current={active ? 'page' : undefined}>
+              {TABS[t.href]}
+            </Link>
+          );
+        })}
+      </nav>
 
       <div className="topbar-actions">
         <button
