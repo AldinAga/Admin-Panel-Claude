@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { copyText, selectElementText } from '@/lib/clipboard';
 import { ModalShell, actionsClass, primaryButtonClass, secondaryButtonClass, secretBoxClass } from '@/components/ModalShell';
 
@@ -21,13 +21,15 @@ export function OneTimeSecret({
   label = 'Tajna vrednost',
   format,
   note,
+  warning = 'Prikazuje se samo jednom. Sačuvajte je pre zatvaranja prozora.',
   onClose,
 }: {
   value: string;
   label?: string;
   /** Display-only transform (e.g. grouping a code); Kopiraj still copies the value exactly as given. */
   format?: (value: string) => string;
-  note?: string;
+  note?: ReactNode;
+  warning?: string;
   onClose: () => void;
 }) {
   const [secret, setSecret] = useState<string | null>(value);
@@ -62,7 +64,7 @@ export function OneTimeSecret({
     <ModalShell label={label}>
       <h2>{label}</h2>
       <p role="note" className="text-sm font-medium text-warn-strong">
-        Prikazuje se samo jednom. Sačuvajte je pre zatvaranja prozora.
+        {warning}
       </p>
       <code ref={box} className={secretBoxClass}>
         {format ? format(secret) : secret}
@@ -72,7 +74,7 @@ export function OneTimeSecret({
           Kopiranje nije uspelo — označite tekst i kopirajte ručno (Ctrl+C)
         </p>
       )}
-      {note && <p className="text-sm text-soft">{note}</p>}
+      {note && <div className="text-sm text-soft">{note}</div>}
       <div className={actionsClass}>
         <button type="button" onClick={copy} className={secondaryButtonClass}>
           {copied ? 'Kopirano' : 'Kopiraj'}

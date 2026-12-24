@@ -421,7 +421,7 @@ describe('search requests', () => {
     renderPalette();
     await ready();
     await userEvent.type(input(), 'kljuc');
-    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual([expect.stringContaining('Ključevi')]);
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual([expect.stringContaining('Ključevi'), expect.stringContaining('MCP ključevi')]);
   });
 });
 
