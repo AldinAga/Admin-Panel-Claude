@@ -45,7 +45,11 @@ export interface ToolDef {
   before?: string;
   // Input names never shown in a preview.
   redact: string[];
+  // Fields of the GET answer shown as "before" in a preview, instead of the fields the call changes.
+  beforeKeys?: string[];
   pos?: PosMeta;
+  // A tool of a hotel (hotel-tools.ts): takes a `hotel` name, the route is the hotel API's own (no prefix).
+  hotel?: PosMeta;
 }
 
 export const MAX_LIST_LIMIT = 50;
@@ -94,7 +98,9 @@ export interface Spec {
   totp?: boolean;
   before?: string;
   redact?: string[];
+  beforeKeys?: string[];
   pos?: PosMeta;
+  hotel?: PosMeta;
 }
 
 const SUB_STATUS = z.enum(['trial', 'active', 'past_due', 'suspended', 'cancelled']);
@@ -663,7 +669,9 @@ export function build(name: string, spec: Spec): ToolDef {
     totp: spec.totp === true,
     before: spec.before,
     redact: spec.redact ?? [],
+    ...(spec.beforeKeys ? { beforeKeys: spec.beforeKeys } : {}),
     ...(spec.pos ? { pos: spec.pos } : {}),
+    ...(spec.hotel ? { hotel: spec.hotel } : {}),
   };
 }
 
@@ -675,6 +683,7 @@ export const toolByName = (name: string): ToolDef | undefined => TOOLS.find((t) 
 export function shapeOf(tool: ToolDef): Record<string, ZodTypeAny> {
   const shape: Record<string, ZodTypeAny> = {};
   if (tool.pos && !tool.pos.local) shape.restaurant = z.string().min(1).max(100).describe('Restaurant name, as listed by list_pos_restaurants (case does not matter; a unique part of the name is enough).');
+  if (tool.hotel && !tool.hotel.local) shape.hotel = z.string().min(1).max(100).describe('Hotel name, as listed by list_hotels (case does not matter; a unique part of the name is enough).');
   for (const p of tool.pathParams) {
     shape[p] = z.string().regex(PATH_PARAM_RE).describe(PARAM_HELP[p] ?? 'Identifier.');
   }

@@ -1,0 +1,213 @@
+import { z } from 'zod';
+import { Spec, ToolDef, build, bool, int, s } from './tools';
+
+// Tools that act on a hotel (hotel-api of the Hotelski sistem) through that hotel's OWN automation key (mk_..., see
+// hotel-upstreams.ts). Same declarative table as tools.ts and pos-tools.ts, same classes:
+//   read       GET routes. Run at once.
+//   sensitive  EVERY change. The first call returns a preview and a confirm_token (or asks the human in a form),
+//              exactly like the sensitive admin tools. The caller's own admin key must hold the sensitive scope AND
+//              belong to an operator with the owner role (see Dispatcher.requireScope).
+//
+// Only routes the hotel marks @AllowApiKey exist here (docs/contracts/mcp-keys.md of the hotel repository, "Write-open /
+// talas 1"): units and unit types, cleanliness, rate plans and their prices per day, booking and cancelling a
+// reservation, a guest's basic data, and the draft of the website. Left out on purpose, because the hotel refuses a
+// key (hotel-contract.spec.ts holds the list): the e-mail of a guest, the board of a rate plan, the company and the
+// guarantee of a booking, payments and the folio, refunds, check-in and check-out, moving or changing a stay, closing
+// the business day, publishing, deleting or rolling back the website, its settings and domain, the gallery, blocks of
+// a unit, iCal, hub, POS devices, cleaner links, users, licence and keys.
+
+export const LIST_HOTELS = 'list_hotels';
+
+const uuid = (d: string) => z.string().uuid().describe(d);
+const text = (d: string, max = 200) => z.string().max(max).describe(d);
+const day = (d: string) => z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe(`${d} (YYYY-MM-DD)`);
+const ACTIVE = bool('Active. false takes it out of service.');
+
+// {sr, en?}: Serbian is required, English optional. The hotel refuses any other language key.
+const localized = (d: string, max = 2000) => z.object({ sr: s('Serbian text.', max), en: z.string().max(max).optional().describe('English text.') }).strict().describe(d);
+const optLocalized = (d: string) => z.object({ sr: z.string().max(2000).optional(), en: z.string().max(2000).optional() }).strict().nullable().describe(d);
+
+const BOARDS = z.enum(['RO', 'BB', 'HB', 'FB']);
+const CLEANLINESS = z.enum(['clean', 'dirty', 'inspected']);
+const SOURCES = z.enum(['front_desk', 'phone', 'website', 'widget', 'api', 'ota']);
+const STATUSES = z.enum(['requested', 'confirmed', 'cancelled', 'no_show']);
+const SCOPE_KIND = z.enum(['unit_type', 'unit']);
+export const BLOCK_KINDS = ['hero', 'story', 'rooms', 'gallery', 'restaurant', 'offers', 'testimonials', 'location', 'faq', 'text'] as const;
+
+// A website block: the hotel checks the rest of it with its own parser (title, text and so on by kind).
+const BLOCK = z
+  .object({ id: z.string().uuid().optional().describe('Keep the id of an existing block; leave out for a new one.'), kind: z.enum(BLOCK_KINDS), hidden: bool('Hidden on the public site.') })
+  .passthrough();
+
+const HOLDER = z
+  .object({
+    firstName: s('First name.', 100),
+    lastName: s('Last name.', 100),
+    email: z.string().max(254).optional().describe('E-mail of the holder.'),
+    phone: z.string().max(50).optional(),
+    language: z.string().regex(/^[a-z]{2}$/).optional().describe('Two lowercase letters, for example sr or en.'),
+  })
+  .strict();
+
+const STAY = z
+  .object({
+    unitTypeId: uuid('Unit type to book. Give this or unitId.').optional(),
+    unitId: uuid('A specific unit. Give this or unitTypeId.').optional(),
+    arrival: day('Arrival'),
+    departure: day('Departure, after the arrival'),
+    adults: int('Adults, 1 to 50.', 1, 50),
+    children: int('Children, 0 to 50, default 0.', 0, 50).optional(),
+    ratePlanId: uuid('Rate plan (list_hotel_rate_plans).'),
+  })
+  .strict();
+
+const UNIT_TYPE = {
+  code: s('Short unique code, up to 20 characters.', 20),
+  name: localized('Name: sr and optionally en.', 200),
+  capacity: int('Guests the type sleeps, 1 to 50.', 1, 50),
+  beds: z.string().max(200).nullable().describe('Beds, free text; null clears it.'),
+  description: optLocalized('Description: sr and en, both optional; null clears it.'),
+};
+
+const UNIT = {
+  name: s('Unit name or number, up to 100 characters.', 100),
+  unitTypeId: uuid('Unit type; null for a unit without a type.').nullable(),
+  address: z.string().max(200).nullable().describe('Address; null clears it.'),
+  municipality: z.string().max(200).nullable().describe('Municipality; null clears it.'),
+  eturistaObjectId: z.string().max(100).nullable().describe('eTurista object number; null clears it.'),
+};
+
+const RATE_PLAN = {
+  code: s('Short unique code, up to 20 characters.', 20),
+  name: localized('Name: sr and optionally en.', 200),
+  cancellationPolicy: z.record(z.string(), z.unknown()).nullable().describe('Cancellation policy as an object; null clears it.'),
+  discount7Pct: int('Discount in whole percent for stays of 7 nights or more, 0 to 100.', 0, 100),
+  discount30Pct: int('Discount in whole percent for stays of 30 nights or more, 0 to 100.', 0, 100),
+};
+
+const GUEST = {
+  firstName: s('First name.', 100),
+  lastName: s('Last name.', 100),
+  phone: z.string().max(50).nullable().describe('Phone; null clears it.'),
+  language: z.string().regex(/^[a-z]{2}$/).describe('Two lowercase letters, for example sr or en.'),
+  note: z.string().max(2000).nullable().describe('Note; null clears it.'),
+};
+
+const read = (title: string, description: string, path: string, fields?: Spec['fields'], extra: Partial<Spec> = {}): Spec =>
+  ({ title, description, cls: 'read', method: 'GET', path, fields, ...extra, hotel: {} });
+const change = (title: string, description: string, method: Spec['method'], path: string, extra: Partial<Spec> = {}): Spec =>
+  ({ title, description, cls: 'sensitive', method, path, ...extra, hotel: {} });
+
+const SPECS: Record<string, Spec> = {
+  // ---------------------------------------------------------------- hotels (local, no hotel call)
+  [LIST_HOTELS]: { title: 'List hotels', description: 'Names of the hotels this server can act on. Use a name as the hotel parameter of every other hotel tool. Shows nothing else about them.', cls: 'read', method: 'GET', path: '/', hotel: { local: true } },
+
+  // ---------------------------------------------------------------- reads
+  list_hotel_unit_types: read('List unit types', 'Unit types (room categories) of a hotel, with capacity and whether they are active.', '/unit-types'),
+  list_hotel_units: read('List units', 'Units (rooms) of a hotel with their type, state and cleanliness.', '/units'),
+  list_hotel_rate_plans: read('List rate plans', 'Rate plans with board, discounts and whether they are active.', '/rate-plans'),
+  list_hotel_rate_days: read('List prices per day', 'Stored nightly prices of a rate plan for one unit type (or one unit without a type). priceMinor is in minor units (para). Nights without a row are absent.', '/rate-plans/:id/days', {
+    scope: z.string().regex(/^(unit_type|unit):[0-9a-fA-F-]{36}$/).describe('unit_type:<id> or unit:<id>.'),
+    from: day('First night'),
+    to: day('Last night plus one, at most 731 days after from'),
+  }, { required: ['scope', 'from', 'to'] }),
+  list_hotel_reservations: read('List reservations', 'Reservations of a hotel, at most 500, ordered by arrival. Filter by a period (stays that overlap it), a status or a text (number, guest name, e-mail, phone, external number).', '/reservations', {
+    from: day('Only stays ending after this day'),
+    to: day('Only stays starting before this day'),
+    status: STATUSES.describe('Only this status.'),
+    q: text('Text to look for, up to 100 characters.', 100),
+  }),
+  get_hotel_reservation: read('Get a reservation', 'One reservation with its stays, nights, guests, price and version (cancel_hotel_reservation needs the version).', '/reservations/:id'),
+  search_hotel_guests: read('Search guests', 'Guests by name, e-mail or phone, at most 50.', '/guests', { q: text('Text to look for, up to 100 characters.', 100) }),
+  get_hotel_calendar: read('Calendar', 'Occupancy per unit and day, at most 62 days.', '/calendar', { from: day('First day'), to: day('Last day plus one') }, { required: ['from', 'to'] }),
+  get_hotel_front_desk_board: read('Front desk board', 'Arrivals, departures and guests in the house for one day (today at the hotel when day is left out).', '/front-desk/board', { day: day('The day') }),
+  get_hotel_housekeeping_board: read('Housekeeping board', 'Every unit with its cleanliness, open task and the stay in it.', '/housekeeping/board'),
+  get_hotel_business_day: read('Business day', 'The open business day of the hotel.', '/business-day'),
+  get_hotel_occupancy_report: read('Occupancy report', 'Occupancy of the hotel for a period of at most 366 days.', '/reports/occupancy', { from: day('First day'), to: day('Last day plus one') }, { required: ['from', 'to'] }),
+  get_hotel_revenue_report: read('Revenue report', 'Revenue of the hotel for a period of at most 366 days, per day or per month. Amounts are in minor units (para).', '/reports/revenue', {
+    from: day('First day'),
+    to: day('Last day plus one'),
+    granularity: z.enum(['day', 'month']).describe('Default day.'),
+  }, { required: ['from', 'to'] }),
+  get_hotel_daily_report: read('Daily report', 'One row per day for a period of at most 366 days.', '/reports/daily', { from: day('First day'), to: day('Last day plus one') }, { required: ['from', 'to'] }),
+  get_hotel_site: read('Get the website draft', 'The website content of the hotel: look, pages and blocks, with the version that replace_hotel_site_blocks needs.', '/site'),
+
+  // ---------------------------------------------------------------- units and unit types
+  create_hotel_unit_type: change('Create a unit type', 'Creates a unit type (room category).', 'POST', '/unit-types', {
+    fields: UNIT_TYPE,
+    required: ['code', 'name', 'capacity'],
+  }),
+  update_hotel_unit_type: change('Update a unit type', 'Changes the given fields of a unit type; active=false switches it off (refused while it has active units).', 'PATCH', '/unit-types/:id', {
+    fields: { ...UNIT_TYPE, active: ACTIVE },
+  }),
+  create_hotel_unit: change('Create a unit', 'Creates a unit (room). The licence limits how many active units a hotel may have.', 'POST', '/units', {
+    fields: UNIT,
+    required: ['name'],
+  }),
+  update_hotel_unit: change('Update a unit', 'Changes the given fields of a unit; active=false takes it out of service. Refused while the unit has a stay or a block that is not over and the type or active state would change.', 'PATCH', '/units/:id', {
+    fields: { ...UNIT, active: ACTIVE },
+  }),
+  set_hotel_unit_cleanliness: change('Set the cleanliness of a unit', 'Sets a unit to clean, dirty or inspected.', 'PUT', '/units/:id/cleanliness', {
+    fields: { status: CLEANLINESS.describe('New cleanliness.') },
+    required: ['status'],
+  }),
+
+  // ---------------------------------------------------------------- rate plans and prices
+  create_hotel_rate_plan: change('Create a rate plan', 'Creates a rate plan (price list). Prices per night are set afterwards with set_hotel_rate_days.', 'POST', '/rate-plans', {
+    fields: { ...RATE_PLAN, board: BOARDS.describe('Board: RO room only, BB with breakfast, HB half board, FB full board. Default RO.') },
+    required: ['code', 'name'],
+  }),
+  update_hotel_rate_plan: change('Update a rate plan', 'Changes the given fields of a rate plan, including the 7 and 30 night discounts; active=false stops it being sold. The board cannot be changed through a key.', 'PATCH', '/rate-plans/:id', {
+    fields: { ...RATE_PLAN, active: bool('Whether the plan can be sold.') },
+  }),
+  set_hotel_rate_days: change('Set prices per day', 'Sets the price and/or the closed flag of every night in [from, to) of a rate plan for one scope: a unit type, or a unit that has no type. priceMinor is a whole number in minor units (para): 8000 RSD is 800000. A field that is left out keeps its stored value. Send priceMinor or closed (or both).', 'PUT', '/rate-plans/:id/days', {
+    fields: {
+      scope: z.object({ kind: SCOPE_KIND.describe('unit_type, or unit for a unit without a type.'), id: uuid('The unit type or unit.') }).strict().describe('What the prices are for.'),
+      from: day('First night'),
+      to: day('Last night plus one, at most 731 days after from'),
+      priceMinor: int('Price per night in minor units (para), 0 or more.', 0, Number.MAX_SAFE_INTEGER),
+      closed: bool('true closes the nights for sale, false opens them.'),
+    },
+    required: ['scope', 'from', 'to'],
+  }),
+
+  // ---------------------------------------------------------------- reservations and guests
+  book_hotel_reservation: change('Book a reservation', 'Creates a reservation with one or more stays. Prices come from the rate plan. A company or a guarantee cannot be set through a key. Give unitTypeId or unitId on every stay.', 'POST', '/reservations', {
+    fields: {
+      source: SOURCES.describe('Where the booking comes from.'),
+      channel: text('Channel name, needed with externalId.', 50),
+      externalId: text('Booking number at the channel.', 200),
+      holder: HOLDER.describe('The person who books.'),
+      note: text('Note.', 2000),
+      stays: z.array(STAY).min(1).max(20).describe('One to 20 stays.'),
+    },
+    required: ['source', 'holder', 'stays'],
+  }),
+  cancel_hotel_reservation: change('Cancel a reservation', 'Cancels a reservation and gives its nights back. version is the one from get_hotel_reservation; a stale version is refused.', 'POST', '/reservations/:id/cancel', {
+    fields: { version: int('Version of the reservation, from get_hotel_reservation.', 1, Number.MAX_SAFE_INTEGER) },
+    required: ['version'],
+    before: '/reservations/:id',
+    beforeKeys: ['number', 'status', 'version', 'totalMinor'],
+  }),
+  update_hotel_guest: change('Update a guest', 'Changes the given fields of a guest: name, phone, language, note. The e-mail cannot be changed through a key.', 'PATCH', '/guests/:id', {
+    fields: GUEST,
+  }),
+
+  // ---------------------------------------------------------------- website draft
+  create_hotel_site_page: change('Create a website page', 'Adds a page to the website draft. It is not public until the hotel publishes the site.', 'POST', '/site/pages', {
+    fields: { slug: s('Address of the page: lowercase letters, digits and single hyphens; not two letters, not sr, en, b, media, api, internal, placanje, portal.', 100), title: localized('Title: sr and optionally en, up to 300 characters each.', 300) },
+    required: ['slug', 'title'],
+  }),
+  update_hotel_site_page: change('Update a website page', 'Changes the slug and the title of a page. The home page keeps an empty slug (send slug as an empty string).', 'PUT', '/site/pages/:id', {
+    fields: { slug: z.string().max(100).describe('Address of the page; empty for the home page.'), title: localized('Title: sr and optionally en, up to 300 characters each.', 300) },
+    required: ['slug', 'title'],
+  }),
+  replace_hotel_site_blocks: change('Replace the blocks of a page', 'Replaces the WHOLE list of blocks of a page in the order given. version is the site version from get_hotel_site; two edits from one version cannot both succeed. Block kinds: hero, story, rooms, gallery, restaurant, offers, testimonials, location, faq, text. Every block needs kind and hidden; the hotel checks the rest.', 'PUT', '/site/pages/:id/blocks', {
+    fields: { version: int('Site version, from get_hotel_site.', 1, Number.MAX_SAFE_INTEGER), blocks: z.array(BLOCK).max(200).describe('The blocks, in order.') },
+    required: ['version', 'blocks'],
+  }),
+};
+
+export const HOTEL_TOOLS: ToolDef[] = Object.entries(SPECS).map(([name, spec]) => build(name, spec));
+
+export const hotelToolByName = (name: string): ToolDef | undefined => HOTEL_TOOLS.find((t) => t.name === name);

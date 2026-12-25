@@ -5,6 +5,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import { keyHashOf } from './confirm';
 import { CallContext, Dispatcher } from './dispatcher';
+import { HOTEL_TOOLS } from './hotel-tools';
 import { POS_TOOLS } from './pos-tools';
 import { TOOLS, shapeOf } from './tools';
 
@@ -67,8 +68,9 @@ export function createMcpServer(dispatcher: Dispatcher): McpServer {
   const low = server.server as unknown as LooseLowLevel;
   const reg = server as unknown as LooseServer;
 
-  // POS tools exist only when a list of restaurants was configured (MCP_POS_UPSTREAMS_FILE).
-  for (const tool of dispatcher.posEnabled ? [...TOOLS, ...POS_TOOLS] : TOOLS) {
+  // POS tools exist only when a list of restaurants was configured (MCP_POS_UPSTREAMS_FILE), hotel tools only when a
+  // list of hotels was (MCP_HOTEL_UPSTREAMS_FILE).
+  for (const tool of [...TOOLS, ...(dispatcher.posEnabled ? POS_TOOLS : []), ...(dispatcher.hotelsEnabled ? HOTEL_TOOLS : [])]) {
     const note =
       tool.cls === 'read'
         ? ''

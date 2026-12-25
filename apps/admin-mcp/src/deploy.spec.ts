@@ -40,12 +40,13 @@ describe('admin-mcp in the production compose', () => {
     expect(block).toMatch(/user: '1000:1000'/);
   });
 
-  it('mounts only the read-only directory of the POS restaurant list, and no secret value goes in the block', () => {
+  it('mounts only the read-only directories of the POS restaurant list and the hotel list, and no secret value goes in the block', () => {
     const mounts = block.split('\n').filter((l) => /^\s+- .*:\/.*/.test(l) && !/\bnetworks\b/.test(l));
     expect(block).toMatch(/volumes:/);
-    expect(mounts).toHaveLength(1);
+    expect(mounts).toHaveLength(2);
     expect(mounts[0]).toMatch(/:\/run\/pos:ro\s*$/);
-    expect(block).not.toMatch(/MCP_POS_UPSTREAMS_FILE|pos-upstreams\.json:/);
+    expect(mounts[1]).toMatch(/:\/run\/hotel:ro\s*$/);
+    expect(block).not.toMatch(/MCP_POS_UPSTREAMS_FILE|pos-upstreams\.json:|MCP_HOTEL_UPSTREAMS_FILE|hotel-upstreams\.json:/);
     expect(block).not.toMatch(/mk_|"key"/);
   });
 

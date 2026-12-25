@@ -1,5 +1,6 @@
 import { ConfirmStore } from './confirm';
 import { Dispatcher } from './dispatcher';
+import { HotelRegistry, loadHotelUpstreams } from './hotel-upstreams';
 import { PosConfigError, PosRegistry, loadPosUpstreams } from './pos-upstreams';
 import { createHttpServer } from './server';
 import { notifierFromEnv } from './telegram';
@@ -9,6 +10,7 @@ import { notifierFromEnv } from './telegram';
 //   ADMIN_MCP_PORT      listening port, default 4200
 //   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID   same bot and chat as admin-api's alerts (optional; without them no notice)
 //   MCP_POS_UPSTREAMS_FILE   path of the JSON list of restaurant POS servers (optional; without it no POS tools)
+//   MCP_HOTEL_UPSTREAMS_FILE path of the JSON list of hotels and their automation keys (optional; without it no hotel tools)
 const log = (line: string): void => {
   console.log(`${new Date().toISOString()} ${line}`);
 };
@@ -53,12 +55,30 @@ if (posFile) {
   log('POS tools are off: MCP_POS_UPSTREAMS_FILE is not set');
 }
 
+// Hotel tools exist only when a list of hotels is given, the same way: a JSON file on the server (mode 600),
+// [{"name":"...","url":"https://...","key":"mk_..."}] where key is that hotel's own automation key. Validated here;
+// an invalid file stops the start, and nothing from it is ever printed.
+let hotels: PosRegistry | undefined;
+const hotelFile = process.env.MCP_HOTEL_UPSTREAMS_FILE?.trim();
+if (hotelFile) {
+  try {
+    hotels = new HotelRegistry(loadHotelUpstreams(hotelFile, { warn: log }));
+    log(`Hotels configured: ${hotels.names().length}`);
+  } catch (err) {
+    console.error(err instanceof PosConfigError ? err.message : 'Hotel upstreams: the file could not be loaded');
+    process.exit(1);
+  }
+} else {
+  log('Hotel tools are off: MCP_HOTEL_UPSTREAMS_FILE is not set');
+}
+
 const dispatcher = new Dispatcher({
   upstreamUrl: upstream,
   store: new ConfirmStore(),
   notifier: notifierFromEnv(process.env, log),
   log,
   pos,
+  hotels,
 });
 const app = createHttpServer({ dispatcher, log });
 app.server.listen(port, '0.0.0.0', () => log(`admin-mcp listening on ${port}`));

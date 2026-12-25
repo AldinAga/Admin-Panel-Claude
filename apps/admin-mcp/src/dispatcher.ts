@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ConfirmStore, keyHashOf } from './confirm';
 import { scrubString, scrubText, scrubValue } from './redact';
+import { hotelToolByName } from './hotel-tools';
 import { posToolByName } from './pos-tools';
 import { PosRegistry, PosUpstream } from './pos-upstreams';
 import { Notifier, noticeText, unknownOutcomeText } from './telegram';
@@ -30,6 +31,8 @@ export interface DispatcherOptions {
   fetchFn?: typeof fetch;
   // The restaurants whose POS this server may act on. Without it the POS tools are not registered.
   pos?: PosRegistry;
+  // The hotels this server may act on, with their own automation keys. Without it the hotel tools are not registered.
+  hotels?: PosRegistry;
   // Upper bound of one answer, in characters (about 4 per token): well under the 25,000 token client limit.
   maxChars?: number;
   timeoutMs?: number;
@@ -82,11 +85,27 @@ const POS_PREFIX = '/api/v1';
 // routes a POS key may change). Payments: the discount route only. No auth, devices, roles, fiscal, sync, keys.
 const POS_AREAS = new Set(['catalog', 'inventory', 'areas', 'tables', 'roster', 'payments', 'modules', 'employees', 'orders', 'locations']);
 
+// The hotel API has no prefix. Only the routes of hotel-tools.ts (the ones a hotel lets its key use) may be built:
+// no /auth, /mcp-keys, /users, /licence, settings, publish, folio, payments, SEF, devices, links.
+const HOTEL_PATHS = [
+  /^\/unit-types(\/[^/]+)?$/,
+  /^\/units(\/[^/]+(\/cleanliness)?)?$/,
+  /^\/rate-plans(\/[^/]+(\/days)?)?$/,
+  /^\/reservations(\/[^/]+(\/cancel)?)?$/,
+  /^\/guests(\/[^/]+)?$/,
+  /^\/site(\/pages(\/[^/]+(\/blocks)?)?)?$/,
+  /^\/(calendar|business-day|front-desk\/board|housekeeping\/board|reports\/(occupancy|revenue|daily))$/,
+];
+
 // Everything an operator route lives under; keys and sign-in never. Checked on the final path, after encoding.
-// A POS path must be under /api/v1 and in one of the POS areas above.
-export function assertSafePath(path: string): void {
+// A POS path must be under /api/v1 and in one of the POS areas above. A hotel path (kind 'hotel') must match HOTEL_PATHS.
+export function assertSafePath(path: string, kind?: 'hotel'): void {
   const segments = path.split('/');
   const dots = segments.some((p) => p === '.' || p === '..');
+  if (kind === 'hotel') {
+    if (dots || !HOTEL_PATHS.some((re) => re.test(path))) throw new Error('path_not_allowed');
+    return;
+  }
   const admin = path.startsWith('/admin/v1/') && !FORBIDDEN_PATH.test(path);
   const pos =
     path.startsWith(`${POS_PREFIX}/`) &&
@@ -97,13 +116,13 @@ export function assertSafePath(path: string): void {
 
 export function buildPath(tool: ToolDef, args: Record<string, unknown>, template = tool.path): string {
   const path =
-    (tool.pos ? POS_PREFIX : '/admin/v1') +
+    (tool.pos ? POS_PREFIX : tool.hotel ? '' : '/admin/v1') +
     template.replace(/:(\w+)/g, (_m, name: string) => {
       const v = args[name];
       if (typeof v !== 'string' || !PATH_PARAM_RE.test(v)) throw new Error('bad_path_param');
       return encodeURIComponent(v);
     });
-  assertSafePath(path);
+  assertSafePath(path, tool.hotel ? 'hotel' : undefined);
   return path;
 }
 
@@ -144,6 +163,11 @@ export class Dispatcher {
     return this.o.pos !== undefined;
   }
 
+  // True when hotel tools are available (a validated list of hotels was given).
+  get hotelsEnabled(): boolean {
+    return this.o.hotels !== undefined;
+  }
+
   // POS tools only: the caller's own admin key must pass a probe that admin-api itself answers (its scope and role
   // checks run before any handler, and nothing is written). A probe passes ONLY on its one expected answer; every
   // other answer, including 403 "forbidden" (the operator's role) and anything unforeseen, is a refusal (fails closed).
@@ -154,8 +178,10 @@ export class Dispatcher {
   // from sales/support/finance/readonly without a TOTP code (PATCH /operators/:id demands a fresh code and a missing one
   // counts toward revoking the key). The PATCH proves the sensitive scope: it ends 422 "nothing to change" before any
   // database access. A key needs the read and the sensitive scope for a POS change.
-  private async requireScope(apiKey: string, cls: ToolDef['cls']): Promise<ToolResult | null> {
+  // `label` names what the call is meant for in the messages: the POS of a restaurant or a hotel (same rule for both).
+  private async requireScope(apiKey: string, cls: ToolDef['cls'], label: 'POS' | 'hotel' = 'POS'): Promise<ToolResult | null> {
     const change = cls !== 'read';
+    const cap = label === 'POS' ? 'POS' : 'Hotel';
     const probes = change
       ? [
           { method: 'GET', path: '/admin/v1/operators?limit=1', body: undefined, expect: 200, scope: 'read' },
@@ -167,44 +193,47 @@ export class Dispatcher {
       try {
         res = await this.upstream(probe.method, probe.path, probe.body, apiKey, undefined);
       } catch {
-        return fail('upstream_unreachable', 'admin-api did not answer, so the key could not be checked. Nothing was sent to the POS.', 502);
+        return fail('upstream_unreachable', `admin-api did not answer, so the key could not be checked. Nothing was sent to the ${label}.`, 502);
       }
       if (res.status === probe.expect) continue;
       const code = typeof (res.json as { code?: unknown } | undefined)?.code === 'string' ? (res.json as { code: string }).code : '';
-      if (res.status === 401) return fail('api_key_invalid', 'This MCP key is no longer valid (revoked or expired). Nothing was sent to the POS.', 401);
-      if (res.status === 429) return fail('rate_limited', 'This MCP key is rate limited. Try again in a minute. Nothing was sent to the POS.', 429);
-      if (res.status >= 500) return fail('upstream_unreachable', 'admin-api could not check the key. Nothing was sent to the POS.', 502);
+      if (res.status === 401) return fail('api_key_invalid', `This MCP key is no longer valid (revoked or expired). Nothing was sent to the ${label}.`, 401);
+      if (res.status === 429) return fail('rate_limited', `This MCP key is rate limited. Try again in a minute. Nothing was sent to the ${label}.`, 429);
+      if (res.status >= 500) return fail('upstream_unreachable', `admin-api could not check the key. Nothing was sent to the ${label}.`, 502);
       if (res.status === 403 && (code === 'scope_insufficient' || code === 'api_key_not_allowed')) {
-        return fail('scope_insufficient', `This MCP key does not have the ${probe.scope} scope that POS ${change ? 'changes (read and sensitive)' : 'reads'} need. Nothing was sent to the POS.`, 403);
+        return fail('scope_insufficient', `This MCP key does not have the ${probe.scope} scope that ${label} ${change ? 'changes (read and sensitive)' : 'reads'} need. Nothing was sent to the ${label}.`, 403);
       }
       if (res.status === 403) {
-        return fail('forbidden', change ? 'POS changes are allowed only for an operator with the owner role. Nothing was sent to the POS.' : 'The operator of this key may not read the admin data needed to use POS tools. Nothing was sent to the POS.', 403);
+        return fail('forbidden', change ? `${cap} changes are allowed only for an operator with the owner role. Nothing was sent to the ${label}.` : `The operator of this key may not read the admin data needed to use ${label} tools. Nothing was sent to the ${label}.`, 403);
       }
-      return fail('scope_check_failed', 'The key could not be checked (unexpected answer from admin-api). Nothing was sent to the POS.', 403);
+      return fail('scope_check_failed', `The key could not be checked (unexpected answer from admin-api). Nothing was sent to the ${label}.`, 403);
     }
     return null;
   }
 
   async call(name: string, rawArgs: unknown, ctx: CallContext): Promise<ToolResult> {
-    const tool = toolByName(name) ?? (this.o.pos ? posToolByName(name) : undefined);
+    const tool = toolByName(name) ?? (this.o.pos ? posToolByName(name) : undefined) ?? (this.o.hotels ? hotelToolByName(name) : undefined);
     if (!tool && posToolByName(name)) return fail('pos_not_configured', 'POS nije podešen: this server has no list of POS restaurants (MCP_POS_UPSTREAMS_FILE).');
+    if (!tool && hotelToolByName(name)) return fail('hotel_not_configured', 'Hotel nije podešen: this server has no list of hotels (MCP_HOTEL_UPSTREAMS_FILE).');
     if (!tool) return fail('unknown_tool', 'No such tool.');
-    // A POS tool refuses a field it does not know (for example an e-mail on an employee) instead of dropping it silently.
+    // A POS or hotel tool refuses a field it does not know (for example an e-mail on an employee) instead of dropping it silently.
     const schema = z.object(shapeOf(tool));
-    const parsed = (tool.pos ? schema.strict() : schema).safeParse(rawArgs ?? {});
+    const parsed = (tool.pos || tool.hotel ? schema.strict() : schema).safeParse(rawArgs ?? {});
     if (!parsed.success) {
       return fail('invalid_arguments', parsed.error.issues.map((i) => `${i.path.join('.') || 'arguments'}: ${i.message}`).join('; '));
     }
     const args = parsed.data as Record<string, unknown>;
     let target: PosUpstream | undefined;
-    if (tool.pos) {
-      const pos = this.o.pos as PosRegistry;
-      const denied = Object.entries(tool.pos.denyValues ?? {}).find(([k, vs]) => vs.includes(String(args[k]).toLowerCase()));
-      if (denied) return fail('not_allowed_for_pos_key', `${denied[0]} "${String(args[denied[0]])}" cannot be changed through a POS key. Nothing was sent.`, 403);
-      const gate = await this.requireScope(ctx.apiKey, tool.cls === 'read' ? 'read' : 'sensitive');
+    const meta = tool.pos ?? tool.hotel;
+    if (meta) {
+      const label = tool.hotel ? 'hotel' : 'POS';
+      const registry = (tool.hotel ? this.o.hotels : this.o.pos) as PosRegistry;
+      const denied = Object.entries(meta.denyValues ?? {}).find(([k, vs]) => vs.includes(String(args[k]).toLowerCase()));
+      if (denied) return fail('not_allowed_for_pos_key', `${denied[0]} "${String(args[denied[0]])}" cannot be changed through a ${label} key. Nothing was sent.`, 403);
+      const gate = await this.requireScope(ctx.apiKey, tool.cls === 'read' ? 'read' : 'sensitive', label);
       if (gate) return gate;
-      if (tool.pos.local) return { text: JSON.stringify({ restaurants: pos.names() }), isError: false };
-      const pick = pos.resolve(String(args.restaurant));
+      if (meta.local) return { text: JSON.stringify(tool.hotel ? { hotels: registry.names() } : { restaurants: registry.names() }), isError: false };
+      const pick = registry.resolve(String(tool.hotel ? args.hotel : args.restaurant));
       if (!pick.ok) return fail(pick.code, pick.message);
       target = pick.upstream;
     }
@@ -240,8 +269,8 @@ export class Dispatcher {
       }
       if (answer !== 'accept') return { text: 'Not confirmed by the human. Nothing was changed.', isError: false };
       // The human's "yes" does not replace the check: the key or the operator's role may have changed while the form was open.
-      if (tool.pos) {
-        const again = await this.requireScope(ctx.apiKey, 'sensitive');
+      if (tool.pos || tool.hotel) {
+        const again = await this.requireScope(ctx.apiKey, 'sensitive', tool.hotel ? 'hotel' : 'POS');
         if (again) return again;
       }
       return this.run(tool, args, ctx, target);
@@ -268,7 +297,7 @@ export class Dispatcher {
     if (tool.before) {
       try {
         const path = buildPath(tool, params, tool.before);
-        const res = await this.upstream('GET', path, undefined, target?.key ?? ctx.apiKey, undefined, target?.url);
+        const res = await this.upstream('GET', path, undefined, target?.key ?? ctx.apiKey, undefined, target?.url, tool.hotel ? 'hotel' : undefined);
         if (res.status >= 200 && res.status < 300) {
           before = this.pickBefore(tool, scrubValue(cleanse(res.json, ctx, target)), params);
         } else {
@@ -282,7 +311,7 @@ export class Dispatcher {
     return JSON.stringify({
       action: tool.title,
       tool: tool.name,
-      ...(target ? { restaurant: target.name } : {}),
+      ...(target ? { [tool.hotel ? 'hotel' : 'restaurant']: target.name } : {}),
       route: `${tool.method} ${req.path}${req.query ? `?${req.query}` : ''}`,
       before,
       after: after ?? null,
@@ -292,8 +321,10 @@ export class Dispatcher {
 
   private pickBefore(tool: ToolDef, current: unknown, params: Record<string, unknown>): unknown {
     if (current && typeof current === 'object' && !Array.isArray(current)) {
-      const keys = tool.body.filter((k) => k in (current as Record<string, unknown>) && params[k] !== undefined);
-      if (keys.length > 0) return Object.fromEntries(keys.map((k) => [k, (current as Record<string, unknown>)[k]]));
+      const keys = tool.beforeKeys
+        ? tool.beforeKeys.filter((k) => k in (current as Record<string, unknown>))
+        : tool.body.filter((k) => k in (current as Record<string, unknown>) && params[k] !== undefined);
+      if (keys.length > 0 || tool.beforeKeys) return Object.fromEntries(keys.map((k) => [k, (current as Record<string, unknown>)[k]]));
     }
     const text = JSON.stringify(current) ?? 'null';
     return text.length > PREVIEW_BEFORE_CHARS ? `${text.slice(0, PREVIEW_BEFORE_CHARS)} [truncated]` : current;
@@ -325,10 +356,11 @@ export class Dispatcher {
     body: unknown,
     apiKey: string,
     totp: unknown,
-    // A POS restaurant's address; admin-api's own address when left out.
+    // A POS restaurant's or hotel's address; admin-api's own address when left out.
     base: string = this.base,
+    kind?: 'hotel',
   ): Promise<UpstreamResult> {
-    assertSafePath(pathAndQuery.split('?')[0]);
+    assertSafePath(pathAndQuery.split('?')[0], kind);
     const headers: Record<string, string> = { authorization: `Bearer ${apiKey}`, accept: 'application/json' };
     if (body !== undefined) headers['content-type'] = 'application/json';
     if (typeof totp === 'string') headers['x-totp'] = totp;
@@ -355,12 +387,13 @@ export class Dispatcher {
     // the restaurant name is added; the POS key and the POS address are never logged.
     const prefix = ctx.apiKey.slice(0, 7);
     // The route is the template (/employees/:id): no ids, no query, no restaurant address.
-    const where = target ? { restaurant: target.name, route: `${tool.method} ${tool.path}` } : {};
+    const where = target ? { [tool.hotel ? 'hotel' : 'restaurant']: target.name, route: `${tool.method} ${tool.path}` } : {};
     const title = target ? `${tool.title} [${target.name}]` : tool.title;
+    const who = target ? (tool.hotel ? `The hotel ${target.name}` : `The POS of ${target.name}`) : 'admin-api';
     let res: UpstreamResult;
     try {
       const req = this.request(tool, args);
-      res = await this.upstream(tool.method, req.query ? `${req.path}?${req.query}` : req.path, req.body, target?.key ?? ctx.apiKey, args.totp, target?.url);
+      res = await this.upstream(tool.method, req.query ? `${req.path}?${req.query}` : req.path, req.body, target?.key ?? ctx.apiKey, args.totp, target?.url, tool.hotel ? 'hotel' : undefined);
     } catch (err) {
       this.o.log(JSON.stringify({ evt: 'tool', tool: tool.name, cls: tool.cls, status: 'upstream_unreachable', key: prefix, ...where }));
       // A sensitive request that may have left (timeout, reset) has an unknown outcome: tell the owner to check.
@@ -368,7 +401,7 @@ export class Dispatcher {
       if (tool.cls === 'sensitive' && !neverSent(err)) {
         await this.o.notifier.send(unknownOutcomeText(tool.name, title, prefix, new Date(this.now())));
       }
-      return fail('upstream_unreachable', `${target ? `The POS of ${target.name}` : 'admin-api'} did not answer. Nothing may have been changed; check before repeating.`, 502);
+      return fail('upstream_unreachable', `${who} did not answer. Nothing may have been changed; check before repeating.`, 502);
     }
     this.o.log(JSON.stringify({ evt: 'tool', tool: tool.name, cls: tool.cls, status: res.status, key: prefix, ...where }));
 
@@ -379,6 +412,9 @@ export class Dispatcher {
       const said = typeof j.message === 'string' ? j.message : Array.isArray(j.message) ? j.message.filter((m): m is string => typeof m === 'string').join('; ') : '';
       let message = said || 'The API refused the request.';
       message = scrubString(cleanseText(message, ctx, target)).slice(0, 500);
+      if (target && tool.hotel && res.status === 401) {
+        return fail('hotel_key_rejected', `${who} refused its automation key (revoked, expired, or its owner lost the owner role). The hotel owner must create a new key and the hotel list must be updated. Nothing was changed.`, 401);
+      }
       if (target && res.status === 401) {
         return fail('pos_key_rejected', `The POS of ${target.name} refused its key (revoked, expired or its owner changed). The restaurant owner must create a new POS key and the server list must be updated. Nothing was changed.`, 401);
       }
