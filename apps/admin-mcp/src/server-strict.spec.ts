@@ -70,6 +70,13 @@ describe('a field the tool does not know is refused over the MCP protocol, never
     ['a hotel booking with a guarantee', 'book_hotel_reservation', { ...BOOK, guarantee: 'card_link' }, 'guarantee'],
     ['a hotel guest with an e-mail', 'update_hotel_guest', { hotel: 'Hotel Park', id: ID, email: 'x@y.rs' }, 'email'],
     ['a hotel rate plan with a board', 'update_hotel_rate_plan', { hotel: 'Hotel Park', id: ID, board: 'FB' }, 'board'],
+    // Nested objects: a misspelt key inside a list item must not be dropped (a price would land on the product).
+    ['a price list item with a misspelt variantId', 'upsert_pos_price_list', { restaurant: 'Bella', code: 'main', name: 'Main', items: [{ productId: ID, varientId: ID, priceMinor: 500 }] }, 'varientId'],
+    ['a modifier group modifier', 'create_pos_modifier_group', { restaurant: 'Bella', code: 'g', name: 'G', modifiers: [{ name: 'Extra', priceDeltMinor: 50 }] }, 'priceDeltMinor'.replace('priceDeltaMinor', 'priceDeltMinor')],
+    ['a recipe ingredient', 'set_pos_product_ingredients', { restaurant: 'Bella', id: ID, ingredients: [{ ingredientId: ID, quantiti: 2 }] }, 'quantiti'],
+    ['a purchase order line', 'create_pos_purchase_order', { restaurant: 'Bella', lines: [{ inventoryProductId: ID, quantity: 1, unitCostMinor: 10, unitCost: 10 }] }, 'unitCost'],
+    ['a payment allocation', 'create_payment', { clientId: 'c1', currency: 'RSD', receivedOn: '2027-01-01', allocations: [{ invoiceId: 'i1', amountMinor: 100, amont: 1 }] }, 'amont'],
+    ['a bank line allocation', 'post_bank_line', { id: ID, lineId: ID, clientId: 'c1', allocations: [{ invoiceId: 'i1', amountMinor: 100, invoice: 'x' }] }, 'invoice'],
   ] as Array<[string, string, Record<string, unknown>, string]>)('%s', async (_what, tool, args, field) => {
     const r = await call(tool, args);
     const body = JSON.parse(r.content[0].text) as { error?: { code?: string; message?: string } };

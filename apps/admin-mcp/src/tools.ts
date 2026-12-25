@@ -588,7 +588,7 @@ const SPECS: Record<string, Spec> = {
       receivedOn: s('Date received (YYYY-MM-DD).', 10),
       reference: s('Payment reference.', 200),
       note: z.string().max(500).describe('Note.'),
-      allocations: z.array(z.object({ invoiceId: s('Invoice identifier.', 64), amountMinor: money('Amount in minor units.') })).max(50).describe('Allocations to invoices.'),
+      allocations: z.array(z.object({ invoiceId: s('Invoice identifier.', 64), amountMinor: money('Amount in minor units.') }).strict()).max(50).describe('Allocations to invoices.'),
       force: bool('Record even when the API warns.'),
     },
     required: ['clientId', 'currency', 'receivedOn'],
@@ -634,7 +634,7 @@ const SPECS: Record<string, Spec> = {
     path: '/bank-imports/:id/lines/:lineId/post',
     fields: {
       clientId: s('Client identifier.', 64),
-      allocations: z.array(z.object({ invoiceId: s('Invoice identifier.', 64), amountMinor: money('Amount in minor units.') })).max(50).describe('Allocations to invoices.'),
+      allocations: z.array(z.object({ invoiceId: s('Invoice identifier.', 64), amountMinor: money('Amount in minor units.') }).strict()).max(50).describe('Allocations to invoices.'),
     },
     required: ['clientId'],
   },
