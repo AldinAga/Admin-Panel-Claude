@@ -47,6 +47,13 @@ export interface ToolDef {
   redact: string[];
   // Fields of the GET answer shown as "before" in a preview, instead of the fields the call changes.
   beforeKeys?: string[];
+  // Query string of the "before" GET, built from the call's parameters.
+  beforeQuery?: (params: Record<string, unknown>) => string;
+  // Turns the (scrubbed) GET answer into what the preview shows as "before"; a throw shows "unavailable".
+  beforeView?: (current: unknown, params: Record<string, unknown>) => unknown;
+  // A sentence for the human in the preview, for effects the route does not show (for example an e-mail the
+  // hotel sends). `current` is the scrubbed "before" answer, undefined when it could not be read.
+  notice?: (params: Record<string, unknown>, current: unknown) => string | undefined;
   pos?: PosMeta;
   // A tool of a hotel (hotel-tools.ts): takes a `hotel` name, the route is the hotel API's own (no prefix).
   hotel?: PosMeta;
@@ -99,6 +106,9 @@ export interface Spec {
   before?: string;
   redact?: string[];
   beforeKeys?: string[];
+  beforeQuery?: ToolDef['beforeQuery'];
+  beforeView?: ToolDef['beforeView'];
+  notice?: ToolDef['notice'];
   pos?: PosMeta;
   hotel?: PosMeta;
 }
@@ -670,6 +680,9 @@ export function build(name: string, spec: Spec): ToolDef {
     before: spec.before,
     redact: spec.redact ?? [],
     ...(spec.beforeKeys ? { beforeKeys: spec.beforeKeys } : {}),
+    ...(spec.beforeQuery ? { beforeQuery: spec.beforeQuery } : {}),
+    ...(spec.beforeView ? { beforeView: spec.beforeView } : {}),
+    ...(spec.notice ? { notice: spec.notice } : {}),
     ...(spec.pos ? { pos: spec.pos } : {}),
     ...(spec.hotel ? { hotel: spec.hotel } : {}),
   };

@@ -71,7 +71,8 @@ Spisak od 14 otvorenih ruta i tabela odbijenih ruta su u snimku ugovora (`apps/a
 
 ## 6. Ograničenja
 
-- Hotel nema čitanje jednog tipa sobe, sobe ni cenovnika po identifikatoru, pa pregled izmene (pre potvrde) pokazuje samo šta se šalje; stanje „pre“ vidi se samo kod otkazivanja rezervacije (broj, status, verzija, iznos).
+- Hotel nema čitanje jednog tipa sobe ni sobe po identifikatoru, pa pregled njihove izmene (pre potvrde) pokazuje samo šta se šalje. Stanje „pre“ vidi se kod otkazivanja rezervacije (broj, status, verzija, iznos), kod `set_hotel_rate_days` (sačuvane cene i zatvorene noći u traženom opsegu, najviše 62 reda) i kod `replace_hotel_site_blocks` (trenutni blokovi te stranice i verzija sajta). Ako se „pre“ ne može pročitati, pregled to kaže (`unavailable`) i ništa se ne menja.
+- Pregled rezervacije i otkazivanja ima polje `notice`: hotel šalje gostu e-poštu (potvrda rezervacije, odnosno obaveštenje o otkazivanju) i pregled navodi adresu. Kod rezervacije je to `holder.email` iz zahteva, kod otkazivanja e-pošta nosioca rezervacije iz čitanja. Ako adresa ne može da se pročita, piše „adresa gosta nije poznata pre izvršenja“; bez adrese hotel ne šalje ništa.
 - Iznosi su celi brojevi u najmanjoj jedinici (`priceMinor`): 8000 RSD je `800000`.
 - Verzije (`version`) uzimaju se iz čitanja (`get_hotel_reservation`, `get_hotel_site`); zastarela verzija daje grešku hotela.
 - Sadržaj blokova sajta proverava samo hotel; server proverava vrstu bloka i polje `hidden`.
