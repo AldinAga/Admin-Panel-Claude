@@ -131,10 +131,10 @@ describe('automation keys follow their operator (e2e)', () => {
       await http().get('/admin/v1/clients').set(bearer(key)).expect(200);
     });
 
-    it('an operator gone from the table of active operators stops the key on the next request (status is read per request)', async () => {
+    it('an operator set to disabled straight in the table stops the key on the next request (status is read per request)', async () => {
       const who = await operator('owner');
       const key = await keyFor(who);
-      await db.update(schema.operator).set({ status: 'suspended' }).where(eq(schema.operator.id, who.op.id));
+      await db.update(schema.operator).set({ status: 'disabled' }).where(eq(schema.operator.id, who.op.id));
       expect((await http().get('/admin/v1/auth/me').set(bearer(key)).expect(401)).body.code).toBe('api_key_invalid');
     });
 
