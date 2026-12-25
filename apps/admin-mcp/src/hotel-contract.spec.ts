@@ -51,6 +51,8 @@ const MINIMAL_READ: Record<string, Record<string, unknown>> = {
   get_hotel_daily_report: { from: '2027-01-01', to: '2027-02-01' },
 };
 
+// The same schema the dispatcher parses with for hotel tools (dispatcher.ts: z.object(shapeOf(tool)).strict()).
+const dispatcherSchema = (t: Parameters<typeof shapeOf>[0]) => z.object(shapeOf(t)).strict();
 const changing = HOTEL_TOOLS.filter((t) => t.cls !== 'read');
 const reading = HOTEL_TOOLS.filter((t) => t.cls === 'read' && !t.hotel?.local);
 const routeOf = (t: { method: string; path: string }): string => `${t.method} ${t.path}`;
@@ -145,7 +147,7 @@ describe('what each hotel tool sends fits what the hotel accepts', () => {
   it.each(changing.map((t) => [t.name] as [string]))('%s: body fields, required fields, integers and enums follow the hotel source', (name) => {
     const t = changing.find((x) => x.name === name)!;
     const body = snapshot.bodies[routeOf(t)];
-    const shape = z.object(shapeOf(t));
+    const shape = dispatcherSchema(t);
     const minimal = withWho(MINIMAL[name]);
     expect({ name, ok: shape.safeParse(minimal).success }).toEqual({ name, ok: true });
     const closed = snapshot.closedFields[routeOf(t)] ?? [];
@@ -197,17 +199,19 @@ describe('what each hotel tool sends fits what the hotel accepts', () => {
 
   it('a price is a whole number of para: a fraction or a string is refused, zero and a large integer are not', () => {
     const t = changing.find((x) => x.name === 'set_hotel_rate_days')!;
-    const shape = z.object(shapeOf(t));
+    const shape = dispatcherSchema(t);
     const base = withWho(MINIMAL.set_hotel_rate_days);
     for (const bad of [800000.5, '800000', -1, Number.MAX_SAFE_INTEGER + 2]) expect({ bad, ok: shape.safeParse({ ...base, priceMinor: bad }).success }).toEqual({ bad, ok: false });
     for (const good of [0, 1, 800000, Number.MAX_SAFE_INTEGER]) expect({ good, ok: shape.safeParse({ ...base, priceMinor: good }).success }).toEqual({ good, ok: true });
   });
 
   it('a booking cannot carry a company or a guarantee, a rate plan cannot change its board, a guest cannot change the e-mail', () => {
-    const book = z.object(shapeOf(changing.find((x) => x.name === 'book_hotel_reservation')!));
+    const book = dispatcherSchema(changing.find((x) => x.name === 'book_hotel_reservation')!);
+    const fieldsOf = (n: string): string[] => Object.keys(shapeOf(changing.find((x) => x.name === n)!));
+    for (const [n, f] of [['book_hotel_reservation', 'companyId'], ['book_hotel_reservation', 'guarantee'], ['update_hotel_rate_plan', 'board'], ['update_hotel_guest', 'email']]) expect({ n, f, inSchema: fieldsOf(n).includes(f) }).toEqual({ n, f, inSchema: false });
     for (const f of ['companyId', 'guarantee']) expect(book.safeParse({ ...withWho(MINIMAL.book_hotel_reservation), [f]: f === 'companyId' ? A : 'card_link' }).success).toBe(false);
-    expect(z.object(shapeOf(changing.find((x) => x.name === 'update_hotel_rate_plan')!)).safeParse(withWho({ id: A, board: 'FB' })).success).toBe(false);
-    expect(z.object(shapeOf(changing.find((x) => x.name === 'update_hotel_guest')!)).safeParse(withWho({ id: A, email: 'a@b.rs' })).success).toBe(false);
+    expect(dispatcherSchema(changing.find((x) => x.name === 'update_hotel_rate_plan')!).safeParse(withWho({ id: A, board: 'FB' })).success).toBe(false);
+    expect(dispatcherSchema(changing.find((x) => x.name === 'update_hotel_guest')!).safeParse(withWho({ id: A, email: 'a@b.rs' })).success).toBe(false);
     // The board is still a field when a plan is created: the hotel closes it only on PATCH.
     expect(Object.keys(shapeOf(changing.find((x) => x.name === 'create_hotel_rate_plan')!))).toContain('board');
   });
