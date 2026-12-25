@@ -71,7 +71,7 @@ claude.ai (custom connector): dodati konektor sa adresom `https://mcp.ald1n.com/
 
 - Čitanje radi odmah.
 - Osetljive radnje (cena, plan, status, period, popust, opoziv, servisni tokeni, ključevi za potpis, operateri, outbox discard, uplate i fakture) prvi put samo vraćaju pregled (pre i posle). Ako klijent prijavi formu za potvrdu (`elicitation`), pita se čovek kroz formu. Inače se vraća `confirm_token`: važi 5 minuta, jednokratan je i vezan za tačne parametre i ključ; izvršava ga drugi poziv sa istim parametrima.
-- Svaki alat odbija polje koje ne poznaje greškom `invalid_arguments` (ranije ga je MCP SDK tiho odbacivao pre provere), pa pogrešno ime polja više ne prolazi neprimećeno.
+- Svaki alat odbija polje koje ne poznaje greškom `invalid_arguments` na svim nivoima: u glavnim parametrima i u ugnježdenim objektima (stavke cenovnika, alokacije, sastojci, modifikatori, stavke narudžbenice). Ranije ih je MCP SDK, a posle toga ugnježdene šeme, tiho odbacivao, pa je pogrešno napisano `variantId` postavljalo cenu na proizvod. Test `strict-schemas.spec.ts` prolazi kroz sve alate i pada ako novi ugnježdeni objekat nije strogi. Slobodni objekti (`metadata`, `settings`, `position`, `cancellationPolicy`) namerno primaju bilo koje ključeve.
 - Tokeni žive u memoriji procesa: restart servisa poništava otvorene tokene, pa se pregled traži ponovo.
 - Rute koje u admin-api-ju traže `X-TOTP` traže ga i dalje: alat ima parametar `totp` (šestocifreni kod), koji čovek daje.
 

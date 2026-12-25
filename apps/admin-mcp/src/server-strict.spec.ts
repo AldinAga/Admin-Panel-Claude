@@ -81,6 +81,28 @@ describe('a field the tool does not know is refused over the MCP protocol, never
     expect(pos.seen).toHaveLength(0);
   });
 
+  // A misspelt key inside a list item must not be dropped (a price would land on the product). The SDK parses the input
+  // against the tool schema before our dispatcher runs, so for nested objects it answers first, with plain text
+  // ("MCP error -32602: Input validation error: ... Unrecognized key(s) in object: 'x'"), not our JSON. Either way the
+  // call is refused, names the field, and nothing goes upstream.
+  it.each([
+    ['a price list item with a misspelt variantId', 'upsert_pos_price_list', { restaurant: 'Bella', code: 'main', name: 'Main', items: [{ productId: ID, varientId: ID, priceMinor: 500 }] }, 'varientId'],
+    ['a modifier group modifier', 'create_pos_modifier_group', { restaurant: 'Bella', code: 'g', name: 'G', modifiers: [{ name: 'Extra', priceDeltMinor: 50 }] }, 'priceDeltMinor'],
+    ['a recipe ingredient', 'set_pos_product_ingredients', { restaurant: 'Bella', id: ID, ingredients: [{ ingredientId: ID, quantiti: 2 }] }, 'quantiti'],
+    ['a purchase order line', 'create_pos_purchase_order', { restaurant: 'Bella', lines: [{ inventoryProductId: ID, quantity: 1, unitCostMinor: 10, unitPrice: 10 }] }, 'unitPrice'],
+    ['a payment allocation', 'create_payment', { clientId: 'c1', currency: 'RSD', receivedOn: '2027-01-01', allocations: [{ invoiceId: 'i1', amountMinor: 100, amont: 1 }] }, 'amont'],
+    ['a bank line allocation', 'post_bank_line', { id: ID, lineId: ID, clientId: 'c1', allocations: [{ invoiceId: 'i1', amountMinor: 100, invoiceNo: 'x' }] }, 'invoiceNo'],
+  ] as Array<[string, string, Record<string, unknown>, string]>)('nested: %s', async (_what, tool, args, field) => {
+    const r = await call(tool, args);
+    const text = r.content[0].text;
+    expect(r.isError).toBe(true);
+    expect(text).toContain(field);
+    expect(text).toMatch(/Unrecognized key|invalid_arguments/);
+    expect(admin.seen).toHaveLength(0);
+    expect(hotel.seen).toHaveLength(0);
+    expect(pos.seen).toHaveLength(0);
+  });
+
   it('still takes a valid call and still enforces required fields and types', async () => {
     const ok = await call('list_hotel_units', { hotel: 'Hotel Park' });
     expect(ok.isError).toBeFalsy();
