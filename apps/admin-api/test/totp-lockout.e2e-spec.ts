@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { INestApplication } from '@nestjs/common';
 import { eq, sql } from 'drizzle-orm';
 import request from 'supertest';
@@ -241,7 +242,8 @@ describe('TOTP lockout (e2e)', () => {
       const who = await owner();
       await db.update(schema.operator).set({ status: 'disabled' }).where(eq(schema.operator.id, who.op.id));
       const service = app.get(ApiKeysService);
-      await expect(service.create({ name: 'late', scope: ['read'] }, { id: who.op.id })).rejects.toMatchObject({ code: 'operator_inactive', status: 403 });
+      const [session] = await db.select().from(schema.operatorSession).where(eq(schema.operatorSession.operatorId, who.op.id));
+      await expect(service.create({ name: 'late', scope: ['read'] }, { id: who.op.id }, session.id)).rejects.toMatchObject({ code: 'operator_inactive', status: 403 });
       expect(await db.select().from(schema.apiKey)).toHaveLength(0);
     });
 
@@ -252,8 +254,13 @@ describe('TOTP lockout (e2e)', () => {
       for (let i = 0; i < 5; i++) {
         await db.update(schema.operator).set({ status: 'active' }).where(eq(schema.operator.id, target.id));
         await db.delete(schema.apiKey);
+        // A live session each round: the disable revokes it, and without one the creation would be refused for that reason.
+        const [session] = await db
+          .insert(schema.operatorSession)
+          .values({ operatorId: target.id, tokenHash: randomBytes(32), expiresAt: new Date(Date.now() + 3600_000), absoluteExpiresAt: new Date(Date.now() + 7200_000) })
+          .returning({ id: schema.operatorSession.id });
         await Promise.all([
-          service.create({ name: `k${i}`, scope: ['read'] }, { id: target.id }).catch(() => undefined),
+          service.create({ name: `k${i}`, scope: ['read'] }, { id: target.id }, session.id).catch(() => undefined),
           (async () =>
             http()
               .patch(`/admin/v1/operators/${target.id}`)

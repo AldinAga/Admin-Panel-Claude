@@ -19,7 +19,7 @@ export class ApiKeysController {
   @RequireFreshTotp()
   @Header('Cache-Control', 'no-store')
   create(@Body() body: unknown, @Req() req: OperatorRequest) {
-    return this.keys.create(body, actorOf(req));
+    return this.keys.create(body, actorOf(req), req.operator!.sessionId);
   }
 
   @Get()
