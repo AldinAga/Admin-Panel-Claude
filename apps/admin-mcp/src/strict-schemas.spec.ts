@@ -68,7 +68,14 @@ describe('every nested object in every tool schema is strict', () => {
     }
   });
 
-  it('has no nested ZodObject in strip or passthrough mode', () => {
-    expect(nestedObjects().filter((o) => o.mode !== 'strict')).toEqual([]);
+  // The only loose nested object: the content of a website block is free, only the hotel checks it (hotel-tools.ts BLOCK).
+  const ALLOWED_LOOSE: Record<string, string> = { 'replace_hotel_site_blocks.blocks[]': 'blocks[]: sadržaj blokova sajta proverava hotel' };
+
+  // Mutant check: removing .strict() from any of the six fixed objects (price list items, modifiers, ingredients,
+  // purchase order lines, payment and bank line allocations) puts its path in this list and fails the test.
+  it('has no nested ZodObject in strip or passthrough mode, except the listed one', () => {
+    const loose = nestedObjects().filter((o) => o.mode !== 'strict');
+    expect(loose.filter((o) => !(o.path in ALLOWED_LOOSE))).toEqual([]);
+    expect(loose.map((o) => o.path)).toEqual(Object.keys(ALLOWED_LOOSE));
   });
 });
