@@ -99,7 +99,8 @@ export class ApiKeysService {
   ) {}
 
   // Returns the key text ONCE, here. Only its SHA-256 is stored, so it cannot be shown again.
-  async create(body: unknown, actor: Actor): Promise<ApiKeyView & { key: string }> {
+  // sessionId is the session that made the request (required on purpose: a key is never made without one).
+  async create(body: unknown, actor: Actor, sessionId: string): Promise<ApiKeyView & { key: string }> {
     const b = asRecord(body);
     rejectUnknownFields(b, ['name', 'scope', 'expiresInDays']);
     const name = requiredText('name', b.name, 80);
@@ -113,6 +114,14 @@ export class ApiKeysService {
       // then revoked by the disable) or refused here: never left live on a disabled operator.
       const { rows: locked } = await tx.execute<{ status: string }>(sql`SELECT status FROM operator WHERE id = ${actor.id} FOR UPDATE`);
       if (locked[0]?.status !== 'active') throw new DomainError('operator_inactive', 'Operater nije aktivan.', 403);
+      // The guard checked the session a moment ago; a logout or a refresh may have ended it since. Look again here and
+      // hold the row (FOR SHARE blocks a revoke until this commits), so a key is never made by a session that is gone.
+      const { rows: live } = UUID.test(sessionId)
+        ? await tx.execute(sql`SELECT 1 FROM operator_session
+            WHERE id = ${sessionId} AND operator_id = ${actor.id} AND revoked_at IS NULL
+              AND expires_at > now() AND absolute_expires_at > now() FOR SHARE`)
+        : { rows: [] };
+      if (live.length !== 1) throw new DomainError('session_invalid', 'Sesija nije važeća. Prijavite se ponovo.', 401);
       const [{ n }] = await tx
         .select({ n: sql<number>`count(*)::int` })
         .from(schema.apiKey)

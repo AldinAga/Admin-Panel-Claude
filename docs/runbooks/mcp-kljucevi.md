@@ -75,6 +75,8 @@ Pregled: `GET /admin/v1/audit?entityType=api_key&entityId=<id ključa>` daje sve
 ## Poznata ograničenja
 
 - Ukradena sesija može slanjem pogrešnih kodova da drži vlasnika zaključanog sve dok sesija traje (do 24 h). Preporuka: imati bar još jedan owner nalog, koji ugasi zaključani nalog i opozove sesije.
+- Odjava (`logout`) i obnova sesije ne opozivaju ključeve: ključ je zaseban pristup. Zato posle odjave treba pogledati `GET /admin/v1/api-keys` i opozvati ključeve koje ne prepoznajete. Ključ ne može nastati iz sesije koja je već ugašena (proverava se u istoj transakciji kao upis).
+- Admin API nema promenu ni reset lozinke ili TOTP-a operatera; ako se doda, mora u istoj transakciji da opozove ključeve tog operatera.
 - Opoziv ključa i trošenje TOTP koda nisu pod istim zaključavanjem u bazi. Zahtev koji stigne u istom trenutku kad se ključ opoziva može još jednom da prođe; posledica je zanemarljiva.
 - `extend` produžava period, ne menja status: suspendovana pretplata ostaje suspendovana dok se status ne promeni posebno.
 - Popust je zasad samo podatak (naplata je isključena) i nema `expected...` preduslov: dva istovremena pisca se ne otkrivaju, važi poslednji upis. Audit čuva pre i posle.

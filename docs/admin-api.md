@@ -362,6 +362,9 @@ on all three (`403 api_key_not_allowed`), so a key can never make, list or revok
   `{ id, name, keyPrefix, scope, createdAt, expiresAt, revokedAt: null, lastUsedAt: null, status: "active", key }`.
   **`key` (`mk_` plus 43 URL-safe base64 characters) is in this response and nowhere else, ever**; only its SHA-256 is stored.
   `keyPrefix` is the first 11 characters, to recognise a key in a list. `409 too_many_keys` at 20 active keys per operator.
+  The insert runs in one transaction that locks the operator row (`FOR UPDATE`, must be `active`) and the session row (`FOR SHARE`,
+  must be unrevoked and inside both deadlines), so a logout, a refresh or a disable that lands between the guard and the insert
+  cannot leave a key behind: `401 session_invalid` (session gone) or `403 operator_inactive`.
 - `GET /admin/v1/api-keys`: `{ items }` of the caller's own keys, newest first (100 at most), the same shape without `key`; `status` is
   `active`, `expired` or `revoked`.
 - `DELETE /admin/v1/api-keys/:id`: `204`. Own keys only; another operator's key or an unknown id is `404 api_key_not_found`.
