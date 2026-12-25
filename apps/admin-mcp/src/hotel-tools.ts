@@ -93,6 +93,46 @@ const GUEST = {
   note: z.string().max(2000).nullable().describe('Note; null clears it.'),
 };
 
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const addr = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v.trim().slice(0, 254) : null);
+
+// What the hotel sends the guest (outbox.service.ts of the hotel: a confirmation or a cancellation is queued in the
+// same transaction, to the e-mail of the holder, and skipped when there is none).
+const BOOK_NOTICE = (p: Record<string, unknown>): string => {
+  const email = addr(isObj(p.holder) ? p.holder.email : undefined);
+  return email
+    ? `Hotel šalje gostu e-poštu o potvrdi rezervacije na adresu ${email} (adresa je iz zahteva za rezervaciju).`
+    : 'U zahtevu nema e-pošte gosta, pa hotel ne šalje potvrdu rezervacije nikome.';
+};
+const CANCEL_NOTICE = (_p: Record<string, unknown>, current: unknown): string => {
+  if (!isObj(current)) return 'Hotel šalje gostu e-poštu o otkazivanju rezervacije, ali adresa gosta nije poznata pre izvršenja (pregled rezervacije nije mogao da se pročita). Ako gost nema e-adresu, ništa se ne šalje.';
+  const email = addr(isObj(current.holder) ? current.holder.email : undefined);
+  return email
+    ? `Hotel šalje gostu e-poštu o otkazivanju rezervacije na adresu ${email} (e-pošta nosioca rezervacije). Potvrda rezervacije koja još nije poslata se ne šalje.`
+    : 'Gost nema e-adresu u rezervaciji, pa hotel ne šalje obaveštenje o otkazivanju nikome.';
+};
+
+const DAYS_SHOWN = 62;
+const DAYS_VIEW = (current: unknown): unknown => {
+  if (!Array.isArray(current)) return { unavailable: true };
+  return { storedNights: current.length, days: current.slice(0, DAYS_SHOWN), ...(current.length > DAYS_SHOWN ? { notShown: current.length - DAYS_SHOWN } : {}), note: 'Nights without a row have no stored price.' };
+};
+
+const BLOCKS_CHARS = 5000;
+const BLOCKS_VIEW = (current: unknown, p: Record<string, unknown>): unknown => {
+  if (!isObj(current) || !Array.isArray(current.pages)) return { unavailable: true };
+  const page = current.pages.find((x) => isObj(x) && x.id === p.id);
+  if (!isObj(page) || !Array.isArray(page.blocks)) return { siteVersion: current.version ?? null, page: null };
+  const full = JSON.stringify(page.blocks);
+  const blocks = full.length <= BLOCKS_CHARS ? page.blocks : { truncated: true, count: page.blocks.length, blocks: page.blocks.map((b) => (isObj(b) ? { id: b.id, kind: b.kind, hidden: b.hidden } : null)) };
+  return { siteVersion: current.version ?? null, slug: page.slug ?? null, blocks };
+};
+
+const daysQuery = (p: Record<string, unknown>): string => {
+  const scope = p.scope as { kind: string; id: string };
+  return new URLSearchParams({ scope: `${scope.kind}:${scope.id}`, from: String(p.from), to: String(p.to) }).toString();
+};
+
 const read = (title: string, description: string, path: string, fields?: Spec['fields'], extra: Partial<Spec> = {}): Spec =>
   ({ title, description, cls: 'read', method: 'GET', path, fields, ...extra, hotel: {} });
 const change = (title: string, description: string, method: Spec['method'], path: string, extra: Partial<Spec> = {}): Spec =>
@@ -169,6 +209,9 @@ const SPECS: Record<string, Spec> = {
       closed: bool('true closes the nights for sale, false opens them.'),
     },
     required: ['scope', 'from', 'to'],
+    before: '/rate-plans/:id/days',
+    beforeQuery: daysQuery,
+    beforeView: DAYS_VIEW,
   }),
 
   // ---------------------------------------------------------------- reservations and guests
@@ -182,12 +225,14 @@ const SPECS: Record<string, Spec> = {
       stays: z.array(STAY).min(1).max(20).describe('One to 20 stays.'),
     },
     required: ['source', 'holder', 'stays'],
+    notice: BOOK_NOTICE,
   }),
   cancel_hotel_reservation: change('Cancel a reservation', 'Cancels a reservation and gives its nights back. version is the one from get_hotel_reservation; a stale version is refused.', 'POST', '/reservations/:id/cancel', {
     fields: { version: int('Version of the reservation, from get_hotel_reservation.', 1, Number.MAX_SAFE_INTEGER) },
     required: ['version'],
     before: '/reservations/:id',
     beforeKeys: ['number', 'status', 'version', 'totalMinor'],
+    notice: CANCEL_NOTICE,
   }),
   update_hotel_guest: change('Update a guest', 'Changes the given fields of a guest: name, phone, language, note. The e-mail cannot be changed through a key.', 'PATCH', '/guests/:id', {
     fields: GUEST,
@@ -205,6 +250,8 @@ const SPECS: Record<string, Spec> = {
   replace_hotel_site_blocks: change('Replace the blocks of a page', 'Replaces the WHOLE list of blocks of a page in the order given. version is the site version from get_hotel_site; two edits from one version cannot both succeed. Block kinds: hero, story, rooms, gallery, restaurant, offers, testimonials, location, faq, text. Every block needs kind and hidden; the hotel checks the rest.', 'PUT', '/site/pages/:id/blocks', {
     fields: { version: int('Site version, from get_hotel_site.', 1, Number.MAX_SAFE_INTEGER), blocks: z.array(BLOCK).max(200).describe('The blocks, in order.') },
     required: ['version', 'blocks'],
+    before: '/site',
+    beforeView: BLOCKS_VIEW,
   }),
 };
 

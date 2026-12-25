@@ -216,9 +216,9 @@ export class Dispatcher {
     if (!tool && posToolByName(name)) return fail('pos_not_configured', 'POS nije podešen: this server has no list of POS restaurants (MCP_POS_UPSTREAMS_FILE).');
     if (!tool && hotelToolByName(name)) return fail('hotel_not_configured', 'Hotel nije podešen: this server has no list of hotels (MCP_HOTEL_UPSTREAMS_FILE).');
     if (!tool) return fail('unknown_tool', 'No such tool.');
-    // A POS or hotel tool refuses a field it does not know (for example an e-mail on an employee) instead of dropping it silently.
-    const schema = z.object(shapeOf(tool));
-    const parsed = (tool.pos || tool.hotel ? schema.strict() : schema).safeParse(rawArgs ?? {});
+    // Every tool refuses a field it does not know (for example an e-mail on an employee) instead of dropping it
+    // silently. server.ts hands the raw arguments over (the SDK would otherwise strip the field before this check).
+    const parsed = z.object(shapeOf(tool)).strict().safeParse(rawArgs ?? {});
     if (!parsed.success) {
       return fail('invalid_arguments', parsed.error.issues.map((i) => `${i.path.join('.') || 'arguments'}: ${i.message}`).join('; '));
     }
@@ -294,20 +294,30 @@ export class Dispatcher {
   private async preview(tool: ToolDef, params: Record<string, unknown>, ctx: CallContext, target?: PosUpstream): Promise<string> {
     const req = this.request(tool, params);
     let before: unknown = null;
+    let current: unknown;
     if (tool.before) {
+      // A failed read never changes anything and never breaks the call: the preview says it is unavailable.
       try {
-        const path = buildPath(tool, params, tool.before);
+        const path = buildPath(tool, params, tool.before) + (tool.beforeQuery ? `?${tool.beforeQuery(params)}` : '');
         const res = await this.upstream('GET', path, undefined, target?.key ?? ctx.apiKey, undefined, target?.url, tool.hotel ? 'hotel' : undefined);
         if (res.status >= 200 && res.status < 300) {
-          before = this.pickBefore(tool, scrubValue(cleanse(res.json, ctx, target)), params);
+          current = scrubValue(cleanse(res.json, ctx, target));
+          before = this.pickBefore(tool, current, params);
         } else {
           before = { unavailable: true, status: res.status };
         }
       } catch {
+        current = undefined;
         before = { unavailable: true };
       }
     }
     const after = redactBody(tool, req.body);
+    let notice: string | undefined;
+    try {
+      notice = tool.notice?.(params, current);
+    } catch {
+      notice = undefined;
+    }
     return JSON.stringify({
       action: tool.title,
       tool: tool.name,
@@ -315,11 +325,13 @@ export class Dispatcher {
       route: `${tool.method} ${req.path}${req.query ? `?${req.query}` : ''}`,
       before,
       after: after ?? null,
+      ...(notice ? { notice } : {}),
       'class': tool.cls,
     });
   }
 
   private pickBefore(tool: ToolDef, current: unknown, params: Record<string, unknown>): unknown {
+    if (tool.beforeView) return tool.beforeView(current, params);
     if (current && typeof current === 'object' && !Array.isArray(current)) {
       const keys = tool.beforeKeys
         ? tool.beforeKeys.filter((k) => k in (current as Record<string, unknown>))

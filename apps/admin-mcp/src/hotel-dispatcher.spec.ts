@@ -243,10 +243,80 @@ describe('every change needs the confirmation, like the sensitive admin tools', 
     for (const secret of [HOTEL_KEY, hotel.url, ID, TEST_KEY]) expect(telegram.join('\n')).not.toContain(secret);
   });
 
-  it('the cancel preview shows the reservation number, status and version, and no guest data', async () => {
+  it('the cancel preview shows the reservation number, status and version, and the guest e-mail only in the notice', async () => {
     const out = parse((await d.call('cancel_hotel_reservation', cancel, { apiKey: TEST_KEY })).text);
     expect(out.preview.before).toEqual({ number: 'R-1', status: 'confirmed', version: 4, totalMinor: 900000 });
-    expect(JSON.stringify(out)).not.toContain('ana.gost@example.rs');
+    expect(out.preview.notice).toContain('e-poštu o otkazivanju');
+    expect(out.preview.notice).toContain('ana.gost@example.rs');
+    expect(JSON.stringify({ ...out.preview, notice: '' })).not.toContain('ana.gost@example.rs');
+    expect(JSON.stringify(out)).not.toContain('"holder"');
+  });
+
+  it('the cancel notice says the address is unknown when the reservation cannot be read, and that nothing is sent when the guest has none', async () => {
+    hotel.reply(() => ({ status: 500, body: {} }));
+    const blind = parse((await d.call('cancel_hotel_reservation', cancel, { apiKey: TEST_KEY })).text);
+    expect(blind.status).toBe('confirmation_required');
+    expect(blind.preview.before).toEqual({ unavailable: true, status: 500 });
+    expect(blind.preview.notice).toContain('adresa gosta nije poznata pre izvršenja');
+    hotel.reply(() => ({ status: 200, body: { number: 'R-1', status: 'confirmed', version: 4, totalMinor: 1, holder: { email: null } } }));
+    const none = parse((await d.call('cancel_hotel_reservation', cancel, { apiKey: TEST_KEY })).text);
+    expect(none.preview.notice).toContain('ne šalje obaveštenje o otkazivanju nikome');
+    expect(changes()).toHaveLength(0);
+  });
+
+  it('the booking notice names the address the confirmation goes to, taken from the request, or says none is sent', async () => {
+    const holder = { firstName: 'Ana', lastName: 'Anic' };
+    const stays = [{ unitId: ID, arrival: '2027-01-01', departure: '2027-01-03', adults: 2, ratePlanId: ID }];
+    const withMail = parse((await d.call('book_hotel_reservation', { hotel: 'Hotel Park', source: 'phone', holder: { ...holder, email: 'ana.gost@example.rs' }, stays }, { apiKey: TEST_KEY })).text);
+    expect(withMail.preview.notice).toContain('potvrdi rezervacije na adresu ana.gost@example.rs');
+    const without = parse((await d.call('book_hotel_reservation', { hotel: 'Hotel Park', source: 'phone', holder, stays }, { apiKey: TEST_KEY })).text);
+    expect(without.preview.notice).toContain('nema e-pošte gosta');
+    expect(changes()).toHaveLength(0);
+  });
+
+  it('the preview of a price change reads the stored days of that scope and range as "before", and a failed read changes nothing', async () => {
+    const rows = [{ day: '2027-01-01', priceMinor: 700000, closed: false }, { day: '2027-01-02', priceMinor: 700000, closed: true }];
+    hotel.reply(() => ({ status: 200, body: rows }));
+    const args = { hotel: 'Hotel Park', id: ID, scope: { kind: 'unit_type', id: ID }, from: '2027-01-01', to: '2027-01-03', priceMinor: 800000 };
+    const out = parse((await d.call('set_hotel_rate_days', args, { apiKey: TEST_KEY })).text);
+    expect(hotel.seen).toHaveLength(1);
+    expect(hotel.seen[0].method).toBe('GET');
+    const [route, query] = hotel.seen[0].url.split('?');
+    expect(route).toBe(`/rate-plans/${ID}/days`);
+    expect(Object.fromEntries(new URLSearchParams(query))).toEqual({ scope: `unit_type:${ID}`, from: '2027-01-01', to: '2027-01-03' });
+    expect(out.preview.before).toMatchObject({ storedNights: 2, days: rows });
+    expect(out.preview.after).toMatchObject({ priceMinor: 800000 });
+    hotel.reply(() => ({ status: 503, body: {} }));
+    const failed = parse((await d.call('set_hotel_rate_days', args, { apiKey: TEST_KEY })).text);
+    expect(failed.status).toBe('confirmation_required');
+    expect(failed.preview.before).toEqual({ unavailable: true, status: 503 });
+    expect(changes()).toHaveLength(0);
+  });
+
+  it('the preview of a block replacement shows the current blocks of that page and the site version, and nothing else of the site', async () => {
+    const site = {
+      version: 3,
+      domain: 'tajna.example.rs',
+      logoPhotoId: ID,
+      pages: [
+        { id: ID, slug: 'o-nama', title: { sr: 'O nama' }, blocks: [{ id: ID, kind: 'text', hidden: false, title: { sr: 'Naslov' } }] },
+        { id: '0b7e6a3c-9999-4222-8333-444455556666', slug: 'druga', title: {}, blocks: [{ kind: 'hero', hidden: false }] },
+      ],
+    };
+    hotel.reply(() => ({ status: 200, body: site }));
+    const args = { hotel: 'Hotel Park', id: ID, version: 3, blocks: [{ kind: 'text', hidden: false }] };
+    const out = parse((await d.call('replace_hotel_site_blocks', args, { apiKey: TEST_KEY })).text);
+    expect(hotel.seen[0].url).toBe('/site');
+    expect(out.preview.before).toEqual({ siteVersion: 3, slug: 'o-nama', blocks: site.pages[0].blocks });
+    expect(JSON.stringify(out)).not.toContain('tajna.example.rs');
+    expect(JSON.stringify(out)).not.toContain('druga');
+    const other = parse((await d.call('replace_hotel_site_blocks', { ...args, id: '0b7e6a3c-8888-4222-8333-444455556666' }, { apiKey: TEST_KEY })).text);
+    expect(other.preview.before).toEqual({ siteVersion: 3, page: null });
+    hotel.reply(() => ({ status: 500, body: {} }));
+    const failed = parse((await d.call('replace_hotel_site_blocks', args, { apiKey: TEST_KEY })).text);
+    expect(failed.status).toBe('confirmation_required');
+    expect(failed.preview.before).toEqual({ unavailable: true, status: 500 });
+    expect(changes()).toHaveLength(0);
   });
 
   it('the preview of a price change says what is sent, with whole numbers kept as numbers', async () => {

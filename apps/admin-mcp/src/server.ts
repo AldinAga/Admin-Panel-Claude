@@ -3,6 +3,7 @@ import http from 'node:http';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
+import { z } from 'zod';
 import { keyHashOf } from './confirm';
 import { CallContext, Dispatcher } from './dispatcher';
 import { HOTEL_TOOLS } from './hotel-tools';
@@ -82,7 +83,10 @@ export function createMcpServer(dispatcher: Dispatcher): McpServer {
       {
         title: tool.title,
         description: `${tool.description}${note}`,
-        inputSchema: shapeOf(tool),
+        // A raw shape would make the SDK wrap it in a plain z.object and silently strip every field it does not know
+        // before the callback runs, so the dispatcher's strict check (invalid_arguments) would never see it.
+        // passthrough keeps the unknown fields; the dispatcher refuses them with a clear error.
+        inputSchema: z.object(shapeOf(tool)).passthrough(),
         annotations: tool.cls === 'read' ? { readOnlyHint: true } : { destructiveHint: true },
       },
       async (args, extra) => {
