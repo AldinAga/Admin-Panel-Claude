@@ -122,8 +122,11 @@ services:
     # POS restorani: DIREKTORIJUM sa pos-upstreams.json (mod 600, vlasnik 1000), samo za citanje. Direktorijum, ne fajl:
     # bez njega Docker pravi prazan direktorijum i admin-mcp ostaje podignut bez POS alata. Putanja fajla je u mcp.env
     # (vidi mcp.env.example, putanja pocinje sa /run/pos/). Vidi docs/runbooks/mcp-pos-restorani.md.
+    # Hoteli: isto, DIREKTORIJUM sa hotel-upstreams.json (nazivi, adrese i automation kljucevi hotela), mod 600, vlasnik 1000,
+    # samo za citanje. Putanja fajla je u mcp.env (/run/hotel/...). Vidi docs/runbooks/mcp-hotel.md.
     volumes:
       - ${MCP_POS_DIR:-/volume1/docker/admin-prod/pos}:/run/pos:ro
+      - ${MCP_HOTEL_DIR:-/volume1/docker/admin-prod/hotel}:/run/hotel:ro
     healthcheck:
       test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:4200/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
       interval: 15s

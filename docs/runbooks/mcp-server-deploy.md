@@ -118,6 +118,16 @@ Isti server može da vodi i restoranske POS-ove (meni, zalihe, prostor, raspored
 
 Ceo postupak, zabrane i ograničenja: `docs/runbooks/mcp-pos-restorani.md`.
 
+## Hoteli (neobavezno)
+
+Isto za hotelske sisteme (sobe, cene, rezervacije, gosti, sadržaj sajta). Bez podešavanja hotelskih alata nema i pri startu piše „Hotel tools are off“.
+
+- Spisak hotela je JSON fajl `/volume1/docker/admin-prod/hotel/hotel-upstreams.json`, mod 600, vlasnik `1000:1000`; folder `hotel` mora da postoji PRE deploy-a (mod 700). Compose ga montira kao `/run/hotel` samo za čitanje.
+- U `mcp.env`: `MCP_HOTEL_UPSTREAMS_FILE=/run/hotel/hotel-upstreams.json`, pa `docker compose ... up -d admin-mcp`.
+- Izmene sme samo `owner`; sve traže potvrdu. Provera: `Hotels configured: N` u logu i `list_hotels`.
+
+Ceo postupak, zabrane i ograničenja: `docs/runbooks/mcp-hotel.md`.
+
 ## Za chat 13: adresa koju vidi admin-api
 
 admin-api vidi sve MCP zahteve sa `172.30.98.13` (adresa servisa `admin-mcp` na mreži `edge`). Ta adresa nije u `TRUST_PROXY`, pa audit (polje `ip`) i ograničenje broja zahteva po adresi grupišu sve MCP pozive pod njom. Ograničenje po ključu ostaje po ključu.

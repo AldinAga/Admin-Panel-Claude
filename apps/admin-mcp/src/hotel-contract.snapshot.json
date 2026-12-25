@@ -1,0 +1,244 @@
+{
+ "source": {
+  "repo": "AldinAga/Hotelski-System-Claude",
+  "branch": "phase-mcp-allow",
+  "pr": 87,
+  "commit": "eff77c1e7239aa09bed22313ffd82dedf4c85d52"
+ },
+ "open": {
+  "POST /unit-types": { "module": "hotel.core", "action": "unit.manage" },
+  "PATCH /unit-types/:id": { "module": "hotel.core", "action": "unit.manage" },
+  "POST /units": { "module": "hotel.core", "action": "unit.manage" },
+  "PATCH /units/:id": { "module": "hotel.core", "action": "unit.manage" },
+  "PUT /units/:id/cleanliness": { "module": "hotel.housekeeping", "action": "hk.update" },
+  "POST /rate-plans": { "module": "hotel.core", "action": "rate.manage" },
+  "PATCH /rate-plans/:id": { "module": "hotel.core", "action": "rate.manage" },
+  "PUT /rate-plans/:id/days": { "module": "hotel.core", "action": "rate.manage" },
+  "POST /reservations": { "module": "hotel.core", "action": "reservation.create" },
+  "POST /reservations/:id/cancel": { "module": "hotel.core", "action": "reservation.cancel" },
+  "PATCH /guests/:id": { "module": "hotel.core", "action": "guest.manage" },
+  "POST /site/pages": { "module": "hotel.website", "action": "site.edit" },
+  "PUT /site/pages/:id": { "module": "hotel.website", "action": "site.edit" },
+  "PUT /site/pages/:id/blocks": { "module": "hotel.website", "action": "site.edit" }
+ },
+ "closedFields": {
+  "POST /reservations": ["companyId", "guarantee"],
+  "PATCH /rate-plans/:id": ["board"],
+  "PATCH /guests/:id": ["email"]
+ },
+ "rejected": [
+  "GET /auth/config",
+  "POST /auth/login",
+  "POST /auth/logout",
+  "GET /auth/me",
+  "GET /setup/status",
+  "POST /setup/activate",
+  "POST /setup/owner",
+  "POST /setup/confirm",
+  "GET /licence",
+  "GET /licence/details",
+  "POST /users",
+  "PATCH /users/:id",
+  "POST /users/:id/reset-totp",
+  "POST /mcp-keys",
+  "GET /mcp-keys",
+  "DELETE /mcp-keys/:id",
+  "PUT /settings/online",
+  "POST /settings/online/rotate-key",
+  "PUT /settings/business",
+  "POST /stays/:id/folio/company-invoice",
+  "POST /reservations/:id/portal-link",
+  "POST /cleaners",
+  "POST /cleaners/:id/rotate",
+  "POST /cleaners/:id/deactivate",
+  "POST /hub/pair",
+  "POST /ical/feeds",
+  "POST /ical/feeds/:id/rotate",
+  "PUT /legal-profile",
+  "POST /reservations/:id/card-link",
+  "POST /pos/devices",
+  "POST /pos/devices/:id/revoke",
+  "POST /documents/:id/sef",
+  "GET /documents/:id/sef"
+ ],
+ "gets": [
+  "GET /unit-types",
+  "GET /units",
+  "GET /rate-plans",
+  "GET /rate-plans/:id/days",
+  "GET /reservations",
+  "GET /reservations/:id",
+  "GET /guests",
+  "GET /calendar",
+  "GET /front-desk/board",
+  "GET /housekeeping/board",
+  "GET /business-day",
+  "GET /reports/occupancy",
+  "GET /reports/revenue",
+  "GET /reports/daily",
+  "GET /site"
+ ],
+ "bodies": {
+  "POST /unit-types": {
+   "from": "apps/hotel-api/src/units/units.service.ts",
+   "fields": {
+    "code": { "optional": false },
+    "name": { "optional": false, "nested": { "sr": { "optional": false }, "en": { "optional": true } } },
+    "capacity": { "optional": false, "int": true },
+    "beds": { "optional": true, "nullable": true },
+    "description": { "optional": true, "nullable": true, "nested": { "sr": { "optional": true }, "en": { "optional": true } } }
+   }
+  },
+  "PATCH /unit-types/:id": {
+   "from": "apps/hotel-api/src/units/units.service.ts",
+   "fields": {
+    "code": { "optional": true },
+    "name": { "optional": true, "nested": { "sr": { "optional": false }, "en": { "optional": true } } },
+    "capacity": { "optional": true, "int": true },
+    "beds": { "optional": true, "nullable": true },
+    "description": { "optional": true, "nullable": true, "nested": { "sr": { "optional": true }, "en": { "optional": true } } },
+    "active": { "optional": true }
+   }
+  },
+  "POST /units": {
+   "from": "apps/hotel-api/src/units/units.service.ts",
+   "fields": {
+    "name": { "optional": false },
+    "unitTypeId": { "optional": true, "nullable": true },
+    "address": { "optional": true, "nullable": true },
+    "municipality": { "optional": true, "nullable": true },
+    "eturistaObjectId": { "optional": true, "nullable": true }
+   }
+  },
+  "PATCH /units/:id": {
+   "from": "apps/hotel-api/src/units/units.service.ts",
+   "fields": {
+    "name": { "optional": true },
+    "unitTypeId": { "optional": true, "nullable": true },
+    "address": { "optional": true, "nullable": true },
+    "municipality": { "optional": true, "nullable": true },
+    "eturistaObjectId": { "optional": true, "nullable": true },
+    "active": { "optional": true }
+   }
+  },
+  "PUT /units/:id/cleanliness": {
+   "from": "apps/hotel-api/src/housekeeping/housekeeping.service.ts",
+   "fields": {
+    "status": { "optional": false, "enum": ["clean", "dirty", "inspected"], "enumFrom": "apps/hotel-api/src/db/schema.ts#CLEANLINESS" }
+   }
+  },
+  "POST /rate-plans": {
+   "from": "apps/hotel-api/src/rates/rates.service.ts",
+   "fields": {
+    "code": { "optional": false },
+    "name": { "optional": false, "nested": { "sr": { "optional": false }, "en": { "optional": true } } },
+    "board": { "optional": true, "enum": ["RO", "BB", "HB", "FB"], "enumFrom": "apps/hotel-api/src/db/schema.ts#BOARDS" },
+    "cancellationPolicy": { "optional": true, "nullable": true },
+    "discount7Pct": { "optional": true, "int": true },
+    "discount30Pct": { "optional": true, "int": true }
+   }
+  },
+  "PATCH /rate-plans/:id": {
+   "from": "apps/hotel-api/src/rates/rates.service.ts",
+   "fields": {
+    "code": { "optional": true },
+    "name": { "optional": true, "nested": { "sr": { "optional": false }, "en": { "optional": true } } },
+    "board": { "optional": true, "keyClosed": true, "enum": ["RO", "BB", "HB", "FB"], "enumFrom": "apps/hotel-api/src/db/schema.ts#BOARDS" },
+    "cancellationPolicy": { "optional": true, "nullable": true },
+    "discount7Pct": { "optional": true, "int": true },
+    "discount30Pct": { "optional": true, "int": true },
+    "active": { "optional": true }
+   }
+  },
+  "PUT /rate-plans/:id/days": {
+   "from": "apps/hotel-api/src/rates/rates.service.ts",
+   "fields": {
+    "scope": { "optional": false, "nested": { "kind": { "optional": false, "enum": ["unit_type", "unit"] }, "id": { "optional": false } } },
+    "from": { "optional": false },
+    "to": { "optional": false },
+    "priceMinor": { "optional": true, "int": true },
+    "closed": { "optional": true }
+   }
+  },
+  "POST /reservations": {
+   "from": "apps/hotel-api/src/reservations/reservations.service.ts",
+   "fields": {
+    "source": { "optional": false, "enum": ["front_desk", "phone", "website", "widget", "api", "ota"], "enumFrom": "apps/hotel-api/src/reservations/reservations.service.ts#RESERVATION_SOURCES" },
+    "channel": { "optional": true },
+    "externalId": { "optional": true },
+    "holder": {
+     "optional": false,
+     "nested": {
+      "firstName": { "optional": false },
+      "lastName": { "optional": false },
+      "email": { "optional": true },
+      "phone": { "optional": true },
+      "language": { "optional": true }
+     }
+    },
+    "note": { "optional": true },
+    "companyId": { "optional": true, "keyClosed": true },
+    "guarantee": { "optional": true, "keyClosed": true },
+    "stays": {
+     "optional": false,
+     "array": true,
+     "nested": {
+      "unitTypeId": { "optional": true },
+      "unitId": { "optional": true },
+      "arrival": { "optional": false },
+      "departure": { "optional": false },
+      "adults": { "optional": false, "int": true },
+      "children": { "optional": true, "int": true },
+      "ratePlanId": { "optional": false }
+     }
+    }
+   }
+  },
+  "POST /reservations/:id/cancel": {
+   "from": "apps/hotel-api/src/reservations/reservations.service.ts",
+   "fields": {
+    "version": { "optional": false, "int": true }
+   }
+  },
+  "PATCH /guests/:id": {
+   "from": "apps/hotel-api/src/guests/guests.service.ts",
+   "fields": {
+    "firstName": { "optional": true },
+    "lastName": { "optional": true },
+    "email": { "optional": true, "keyClosed": true },
+    "phone": { "optional": true, "nullable": true },
+    "language": { "optional": true },
+    "note": { "optional": true, "nullable": true }
+   }
+  },
+  "POST /site/pages": {
+   "from": "apps/hotel-api/src/website/site-content.service.ts",
+   "fields": {
+    "slug": { "optional": false },
+    "title": { "optional": false, "nested": { "sr": { "optional": false }, "en": { "optional": true } } }
+   }
+  },
+  "PUT /site/pages/:id": {
+   "from": "apps/hotel-api/src/website/site-content.service.ts",
+   "fields": {
+    "slug": { "optional": false },
+    "title": { "optional": false, "nested": { "sr": { "optional": false }, "en": { "optional": true } } }
+   }
+  },
+  "PUT /site/pages/:id/blocks": {
+   "from": "apps/hotel-api/src/website/site-content.service.ts",
+   "fields": {
+    "version": { "optional": false, "int": true },
+    "blocks": {
+     "optional": false,
+     "array": true,
+     "nested": {
+      "id": { "optional": true },
+      "kind": { "optional": false, "enum": ["hero", "story", "rooms", "gallery", "restaurant", "offers", "testimonials", "location", "faq", "text"], "enumFrom": "packages/hub-protocol/src/site.ts#BLOCK_KINDS" },
+      "hidden": { "optional": false }
+     }
+    }
+   }
+  }
+ }
+}

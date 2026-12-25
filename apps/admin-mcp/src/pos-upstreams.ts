@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 
-// The list of restaurant POS servers this MCP server may act on: name, base URL and that restaurant's own POS key
-// (mk_..., issued by the POS per restaurant). It lives in a file on the NAS (mode 600, path in MCP_POS_UPSTREAMS_FILE),
-// never in the repository. Nothing read here is ever put into an answer, an error, a log line, an audit entry or a
-// Telegram notice: error messages below name the entry by position and the field, never by value.
+// The list of POS servers this MCP server may act on: name, base URL and that server's own key (mk_..., issued by the
+// restaurant's POS or by the hotel). It lives in a file on the NAS (mode 600, path in MCP_POS_UPSTREAMS_FILE or
+// MCP_HOTEL_UPSTREAMS_FILE), never in the repository. Nothing read here is ever put into an answer, an error, a log
+// line, an audit entry or a Telegram notice: error messages below name the entry by position and the field, never by
+// value. The same code serves the restaurant list and the hotel list (hotel-upstreams.ts); only the words differ.
 
 export interface PosUpstream {
   name: string;
@@ -13,6 +14,16 @@ export interface PosUpstream {
 }
 
 export class PosConfigError extends Error {}
+
+// What differs between the two lists: the label in messages, the noun that names an entry, the variable of the path.
+export interface UpstreamKind {
+  label: string;
+  noun: string;
+  keyWord: string;
+  envVar: string;
+}
+
+export const POS_KIND: UpstreamKind = { label: 'POS upstreams', noun: 'restaurant', keyWord: 'POS key', envVar: 'MCP_POS_UPSTREAMS_FILE' };
 
 const POS_KEY_RE = /^mk_[A-Za-z0-9_-]{16,128}$/;
 const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
@@ -29,10 +40,6 @@ export function isPlainHttpHost(host: string): boolean {
   return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254);
 }
 
-const bad = (index: number, field: string, why: string): never => {
-  throw new PosConfigError(`POS upstreams: entry ${index + 1}, ${field}: ${why}`);
-};
-
 function urlOf(v: unknown): URL | null {
   try {
     return new URL(typeof v === 'string' ? v : '');
@@ -41,14 +48,17 @@ function urlOf(v: unknown): URL | null {
   }
 }
 
-export function parsePosUpstreams(text: string): PosUpstream[] {
+export function parseUpstreams(text: string, kind: UpstreamKind): PosUpstream[] {
+  const bad = (index: number, field: string, why: string): never => {
+    throw new PosConfigError(`${kind.label}: entry ${index + 1}, ${field}: ${why}`);
+  };
   let raw: unknown;
   try {
     raw = JSON.parse(text);
   } catch {
-    throw new PosConfigError('POS upstreams: the file is not valid JSON');
+    throw new PosConfigError(`${kind.label}: the file is not valid JSON`);
   }
-  if (!Array.isArray(raw) || raw.length === 0) throw new PosConfigError('POS upstreams: the file must hold a non-empty JSON array of {name, url, key}');
+  if (!Array.isArray(raw) || raw.length === 0) throw new PosConfigError(`${kind.label}: the file must hold a non-empty JSON array of {name, url, key}`);
   const seen = new Set<string>();
   return raw.map((item, i) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return bad(i, 'entry', 'must be an object {name, url, key}');
@@ -56,7 +66,7 @@ export function parsePosUpstreams(text: string): PosUpstream[] {
     for (const k of Object.keys(o)) if (!['name', 'url', 'key'].includes(k)) bad(i, k, 'unknown field');
     const name = typeof o.name === 'string' ? o.name.trim().replace(/\s+/g, ' ') : '';
     if (name.length < 1 || name.length > 100) bad(i, 'name', 'must be 1 to 100 characters');
-    if (/mk_|pk_|sk_/.test(name) || /^https?:/i.test(name)) bad(i, 'name', 'must be a restaurant name, not a key or an address');
+    if (/mk_|pk_|sk_/.test(name) || /^https?:/i.test(name)) bad(i, 'name', `must be a ${kind.noun} name, not a key or an address`);
     const folded = name.toLowerCase();
     if (seen.has(folded)) bad(i, 'name', 'must be unique (case does not matter)');
     seen.add(folded);
@@ -68,10 +78,12 @@ export function parsePosUpstreams(text: string): PosUpstream[] {
     if (u.username || u.password) bad(i, 'url', 'must not carry a user name or password');
     if ((u.pathname !== '/' && u.pathname !== '') || u.search || u.hash) bad(i, 'url', 'must be the address only (no path, query or fragment)');
 
-    if (typeof o.key !== 'string' || !POS_KEY_RE.test(o.key)) bad(i, 'key', 'must be a POS key starting with mk_');
+    if (typeof o.key !== 'string' || !POS_KEY_RE.test(o.key)) bad(i, 'key', `must be a ${kind.keyWord} starting with mk_`);
     return { name, url: u.origin, key: o.key as string };
   });
 }
+
+export const parsePosUpstreams = (text: string): PosUpstream[] => parseUpstreams(text, POS_KIND);
 
 export interface LoadOptions {
   readFile?: (path: string) => string;
@@ -82,30 +94,35 @@ export interface LoadOptions {
 
 // Reads and validates the file. A file that is group- or world-readable is only warned about (a NAS share can show
 // odd modes), the content is always validated.
-export function loadPosUpstreams(path: string, o: LoadOptions = {}): PosUpstream[] {
+export function loadUpstreams(path: string, kind: UpstreamKind, o: LoadOptions = {}): PosUpstream[] {
   const read = o.readFile ?? ((p: string) => fs.readFileSync(p, 'utf8'));
   let text: string;
   try {
     text = read(path);
   } catch {
-    throw new PosConfigError('POS upstreams: the file named by MCP_POS_UPSTREAMS_FILE cannot be read');
+    throw new PosConfigError(`${kind.label}: the file named by ${kind.envVar} cannot be read`);
   }
   if ((o.platform ?? process.platform) !== 'win32') {
     try {
       const mode = (o.statMode ?? ((p: string) => fs.statSync(p).mode))(path);
-      if ((mode & 0o077) !== 0) o.warn?.('warning: the POS upstreams file is readable by group or others; use chmod 600');
+      if ((mode & 0o077) !== 0) o.warn?.(`warning: the ${kind.label} file is readable by group or others; use chmod 600`);
     } catch {
       // the read above already succeeded; a stat failure changes nothing
     }
   }
-  return parsePosUpstreams(text);
+  return parseUpstreams(text, kind);
 }
 
-export type PosPick = { ok: true; upstream: PosUpstream } | { ok: false; code: 'restaurant_unknown' | 'restaurant_ambiguous'; message: string };
+export const loadPosUpstreams = (path: string, o: LoadOptions = {}): PosUpstream[] => loadUpstreams(path, POS_KIND, o);
+
+export type PosPick = { ok: true; upstream: PosUpstream } | { ok: false; code: string; message: string };
 
 export class PosRegistry {
   private readonly list: PosUpstream[];
-  constructor(list: PosUpstream[]) {
+  constructor(
+    list: PosUpstream[],
+    private readonly noun = 'restaurant',
+  ) {
     this.list = list.map((x) => ({ ...x }));
   }
 
@@ -114,16 +131,16 @@ export class PosRegistry {
     return this.list.map((x) => x.name);
   }
 
-  // An exact name (any case) wins; otherwise a part of the name that fits exactly one restaurant. The error lists
-  // restaurant names and nothing else.
+  // An exact name (any case) wins; otherwise a part of the name that fits exactly one entry. The error lists
+  // names and nothing else.
   resolve(input: string): PosPick {
     const q = input.trim().replace(/\s+/g, ' ').toLowerCase();
-    const known = `Known restaurants: ${this.names().join(', ')}.`;
+    const known = `Known ${this.noun}s: ${this.names().join(', ')}.`;
     const exact = this.list.find((x) => x.name.toLowerCase() === q);
     if (exact) return { ok: true, upstream: exact };
     const part = q ? this.list.filter((x) => x.name.toLowerCase().includes(q)) : [];
     if (part.length === 1) return { ok: true, upstream: part[0] };
-    if (part.length > 1) return { ok: false, code: 'restaurant_ambiguous', message: `More than one restaurant matches. Use the full name: ${part.map((x) => x.name).join(', ')}.` };
-    return { ok: false, code: 'restaurant_unknown', message: `No restaurant matches. ${known}` };
+    if (part.length > 1) return { ok: false, code: `${this.noun}_ambiguous`, message: `More than one ${this.noun} matches. Use the full name: ${part.map((x) => x.name).join(', ')}.` };
+    return { ok: false, code: `${this.noun}_unknown`, message: `No ${this.noun} matches. ${known}` };
   }
 }
