@@ -42,8 +42,13 @@ export default function KeysPage() {
   async function revoke(totp: string) {
     if (!revokeTarget) return;
     try {
-      await actions.revoke(revokeTarget.keyId, totp);
-      setNotice(`Ključ ${revokeTarget.keyId} je opozvan i izašao je iz objavljenog skupa. Licence koje je potpisao worker izdaje ponovo.`);
+      const { alreadyRetired } = await actions.revoke(revokeTarget.keyId, totp);
+      // A repeat call writes nothing: do not report a revoke that did not happen now.
+      setNotice(
+        alreadyRetired
+          ? `Ključ ${revokeTarget.keyId} je već bio povučen. Ništa nije promenjeno, lista je osvežena.`
+          : `Ključ ${revokeTarget.keyId} je opozvan i izašao je iz objavljenog skupa. Worker ponovo izdaje licence koje je potpisao. Proverite ekran Red događaja da nema zaglavljenih događaja.`
+      );
       setRevokeTarget(null);
     } catch (err) {
       // Same rule as rotation: only a wrong code stays in the code dialog.
@@ -167,11 +172,15 @@ export default function KeysPage() {
               poništiti.
             </p>
             <p>
+              Opoziv je samo za slučaj da je ključ možda procureo. Posle redovne rotacije se ne radi: stari ključ se sam povlači kad istekne rok
+              povlačenja.
+            </p>
+            <p>
               Licence koje je potpisao ovaj ključ prestaju da važe dok worker ne izda nove, pa instalacije mogu kratko da ostanu bez važeće licence.
             </p>
             <p>
-              Proizvod koji u pinu drži samo ovaj ključ neće moći da proveri nove licence. Pre opoziva proverite pinove svih proizvoda (vidi uputstvo za
-              rotaciju ključa, odeljak Opoziv).
+              Pre opoziva proverite na ekranu Red događaja i u radu worker-a da nema zaglavljenih događaja i da se nove licence izdaju. Posle opoziva
+              ponovo proverite da nema zaglavljenih događaja (uputstvo: docs/alerts.md i runbooks/signing-key-rotation.md, odeljak Opoziv).
             </p>
             <p>Opoziv traži ponovnu potvrdu kodom.</p>
           </div>

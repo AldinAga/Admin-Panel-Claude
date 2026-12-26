@@ -23,9 +23,10 @@ export function useKeyActions() {
       return rotated;
     },
     /** Revoking a rotated-out key needs a fresh TOTP too. The API refuses the active key (409 key_is_current). */
-    async revoke(keyId: string, totp: string): Promise<void> {
-      await api('POST', `keys/${encodeURIComponent(keyId)}/revoke`, { totp, schema: revokedKeySchema });
+    async revoke(keyId: string, totp: string): Promise<{ alreadyRetired: boolean }> {
+      const revoked = await api('POST', `keys/${encodeURIComponent(keyId)}/revoke`, { totp, schema: revokedKeySchema });
       await queryClient.invalidateQueries({ queryKey: ['keys'] });
+      return revoked;
     },
     refresh(): Promise<void> {
       return queryClient.invalidateQueries({ queryKey: ['keys'] });
