@@ -54,7 +54,7 @@ Podrazumevano 90 dana, najviše 365. Posle roka ključ vraća `401 api_key_inval
 
 - Jedan ključ: `DELETE /admin/v1/api-keys/<id>` sa sesijom i `X-TOTP`. Radi odmah. `id` se vidi u `GET /admin/v1/api-keys`, uz prefiks ključa.
 - Svi ključevi jednog operatera: onemogućite operatera (`PATCH /admin/v1/operators/:id { "status": "disabled" }`, traži TOTP). Njegovi ključevi se tada opozivaju u istoj transakciji, kao i sesije, pa ni povratak u status `active` ne vraća nijedan ključ. Operater posle toga pravi nove.
-- Operateru koji gubi ulogu ključ gubi iste dozvole istog trenutka, jer se dozvole čitaju iz uloga pri svakom zahtevu.
+- Ključ pamti dozvole operatera iz trenutka izdavanja i koristi samo ono što je u preseku tih dozvola i trenutnih: promena uloge ne proširuje stare ključeve (za nove ovlašćenja napravite novi ključ), a operateru koji gubi ulogu ključ gubi iste dozvole istog trenutka. Promena uloge ne opoziva ključeve, a ostavlja audit red `operator.update`.
 
 Kad ključ procuri: opozovite ga, pogledajte audit (`api_key.use`, vidi niže) za period korišćenja i napravite novi.
 

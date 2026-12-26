@@ -370,6 +370,41 @@ describe('automation keys (e2e)', () => {
       expect((await http().post('/admin/v1/clients').set(bearer(key)).send({ name: 'Drugi' }).expect(403)).body.code).toBe('forbidden');
       expect(await db.select().from(schema.client)).toHaveLength(1);
     });
+
+    it('promoting the operator does not widen an older key; demoting still narrows it at once; neither revokes it', async () => {
+      const boss = await operator('owner', 'boss@example.com');
+      const target = await operator('sales', 'target@example.com');
+      const oldKey = await keyOf(target, ['read', 'write', 'sensitive']);
+      const setRoles = async (roles: string[]) =>
+        http()
+          .patch(`/admin/v1/operators/${target.op.id}`)
+          .set(bearer(boss.session))
+          .set('X-TOTP', await totpFor(boss.op.totpSecret))
+          .send({ roles })
+          .expect(200);
+      const listOperators = (token: string) => http().get('/admin/v1/operators').set(bearer(token));
+
+      // As a sales operator the key reads clients but cannot manage operators.
+      await http().get('/admin/v1/clients').set(bearer(oldKey)).expect(200);
+      expect((await listOperators(oldKey).expect(403)).body.code).toBe('forbidden');
+
+      // Promotion to owner: the change is audited, the new session gets operator.manage, the old key does not.
+      await setRoles(['owner']);
+      const promoted = (await audits()).filter((a) => a.action === 'operator.update');
+      expect(promoted).toHaveLength(1);
+      expect(promoted[0].after).toMatchObject({ roles: ['owner'] });
+      await listOperators(await loginToken(app, target.op)).expect(200);
+      expect((await listOperators(oldKey).expect(403)).body.code).toBe('forbidden');
+      await http().get('/admin/v1/clients').set(bearer(oldKey)).expect(200);
+      expect((await db.select().from(schema.apiKey))[0].revokedAt).toBeNull();
+
+      // A key made after the promotion holds the owner permissions; demoting the operator narrows it immediately.
+      const newKey = await keyOf({ op: target.op, session: await loginToken(app, target.op) }, ['read', 'write', 'sensitive']);
+      await listOperators(newKey).expect(200);
+      await setRoles(['sales']);
+      expect((await listOperators(newKey).expect(403)).body.code).toBe('forbidden');
+      await http().get('/admin/v1/clients').set(bearer(newKey)).expect(200);
+    });
   });
 
   describe('audit', () => {

@@ -348,8 +348,11 @@ event is queued for each subscription with an active installation holding one, s
 ## Automation keys (`mk_...`)
 
 A key lets a tool (the MCP server) call the operator routes without a session. It acts for the operator who made it and never
-holds more than that operator: the permissions are read from the operator's roles on every request, so a role taken away
-takes effect on the key at once. A disabled operator's keys answer `401`, and disabling an operator (`PATCH /admin/v1/operators/:id { status: "disabled" }`) revokes all their keys in the same transaction, like their sessions, so enabling them again revives nothing. Operator runbook (Serbian): `docs/runbooks/mcp-kljucevi.md`.
+holds more than that operator. The key stores a snapshot of the operator's permissions taken when it is issued, and on every
+request it gets the intersection of that snapshot and the permissions the operator's roles grant now. A role taken away takes
+effect on the key at once; a role added later does not widen the key (make a new key for that), and changing a role does not
+revoke the key. Migration `0026_api_key_permissions.sql` filled the snapshot of keys that already existed with their operator's
+permissions at migration time. A disabled operator's keys answer `401`, and disabling an operator (`PATCH /admin/v1/operators/:id { status: "disabled" }`) revokes all their keys in the same transaction, like their sessions, so enabling them again revives nothing. Operator runbook (Serbian): `docs/runbooks/mcp-kljucevi.md`.
 
 ### Managing keys (session only, TOTP on all three)
 

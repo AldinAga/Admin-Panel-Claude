@@ -108,6 +108,8 @@ export const apiKey = pgTable(
     lastUsedAt: ts('last_used_at'),
     // Wrong X-TOTP codes sent with this key, for its whole life; the 5th revokes it (migration 0025).
     totpFailCount: integer('totp_fail_count').notNull().default(0),
+    // The operator's permissions when the key was made (migration 0026); the key never uses more than these.
+    permissions: text('permissions').array().notNull().default(sql`'{}'`),
   },
   (t) => [index('api_key_operator_idx').on(t.operatorId)],
 );

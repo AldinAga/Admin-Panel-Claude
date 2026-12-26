@@ -52,7 +52,7 @@ describe('migrate (real Postgres)', () => {
 
   it('applies every migration on a fresh schema, then reports nothing to do', async () => {
     await rebuildSchema(pool);
-    expect(await migrate(pool)).toEqual(['0001_init.sql', '0002_totp_last_step.sql', '0003_audit_seq.sql', '0004_limit_type_deprecated.sql', '0005_signing_key_retire_after.sql', '0006_outbox_backoff.sql', '0007_session_absolute_and_outbox_permission.sql', '0008_owner_invite.sql', '0009_owner_invite_attempts.sql', '0010_heartbeat_monitoring.sql', '0011_releases.sql', '0012_crash_reports.sql', '0013_idempotency.sql', '0014_billing.sql', '0015_billing_policy.sql', '0016_payment_eur_cash.sql', '0017_credit_note.sql', '0018_credit_note_vat.sql', '0019_credit_note_sef_retry.sql', '0020_worker_heartbeat.sql', '0021_alert_state.sql', '0022_api_key.sql', '0023_subscription_discount.sql', '0024_totp_lockout.sql', '0025_api_key_totp_failures.sql']);
+    expect(await migrate(pool)).toEqual(['0001_init.sql', '0002_totp_last_step.sql', '0003_audit_seq.sql', '0004_limit_type_deprecated.sql', '0005_signing_key_retire_after.sql', '0006_outbox_backoff.sql', '0007_session_absolute_and_outbox_permission.sql', '0008_owner_invite.sql', '0009_owner_invite_attempts.sql', '0010_heartbeat_monitoring.sql', '0011_releases.sql', '0012_crash_reports.sql', '0013_idempotency.sql', '0014_billing.sql', '0015_billing_policy.sql', '0016_payment_eur_cash.sql', '0017_credit_note.sql', '0018_credit_note_vat.sql', '0019_credit_note_sef_retry.sql', '0020_worker_heartbeat.sql', '0021_alert_state.sql', '0022_api_key.sql', '0023_subscription_discount.sql', '0024_totp_lockout.sql', '0025_api_key_totp_failures.sql', '0026_api_key_permissions.sql']);
     expect(await migrate(pool)).toEqual([]);
   });
 
@@ -66,7 +66,7 @@ describe('migrate (real Postgres)', () => {
       await migrate(pool, dir);
       await pool.query(`insert into client (name) values ('Prvi'), ('Drugi'), ('Treci')`);
       // A database already at 0014 gets the billing migrations, in lane order.
-      expect(await migrate(pool)).toEqual(['0015_billing_policy.sql', '0016_payment_eur_cash.sql', '0017_credit_note.sql', '0018_credit_note_vat.sql', '0019_credit_note_sef_retry.sql', '0020_worker_heartbeat.sql', '0021_alert_state.sql', '0022_api_key.sql', '0023_subscription_discount.sql', '0024_totp_lockout.sql', '0025_api_key_totp_failures.sql']);
+      expect(await migrate(pool)).toEqual(['0015_billing_policy.sql', '0016_payment_eur_cash.sql', '0017_credit_note.sql', '0018_credit_note_vat.sql', '0019_credit_note_sef_retry.sql', '0020_worker_heartbeat.sql', '0021_alert_state.sql', '0022_api_key.sql', '0023_subscription_discount.sql', '0024_totp_lockout.sql', '0025_api_key_totp_failures.sql', '0026_api_key_permissions.sql']);
       const first = (await pool.query('select name, client_number from client order by name')).rows;
       expect(first.map((r) => r.client_number).sort()).toEqual([1, 2, 3]);
       // Same file again, by hand: nothing moves and nothing fails.
@@ -144,7 +144,7 @@ describe('migrate (real Postgres)', () => {
         [paidInv, client, op],
       );
 
-      expect(await migrate(pool)).toEqual(['0018_credit_note_vat.sql', '0019_credit_note_sef_retry.sql', '0020_worker_heartbeat.sql', '0021_alert_state.sql', '0022_api_key.sql', '0023_subscription_discount.sql', '0024_totp_lockout.sql', '0025_api_key_totp_failures.sql']);
+      expect(await migrate(pool)).toEqual(['0018_credit_note_vat.sql', '0019_credit_note_sef_retry.sql', '0020_worker_heartbeat.sql', '0021_alert_state.sql', '0022_api_key.sql', '0023_subscription_discount.sql', '0024_totp_lockout.sql', '0025_api_key_totp_failures.sql', '0026_api_key_permissions.sql']);
       expect((await pool.query(`select count(*)::int as n from invoice`)).rows[0].n).toBe(before);
       expect((await pool.query(`select net_minor::int as net, vat_minor::int as vat, vat_rate_bp as bp from credit_note`)).rows).toEqual([{ net: 500, vat: 100, bp: 2000 }]);
       // The upgraded database enforces the new rules on the old note too.
@@ -152,6 +152,35 @@ describe('migrate (real Postgres)', () => {
       await expect(pool.query(`update credit_note set number = '2026-K00009'`)).rejects.toThrow(/cannot be changed/);
     } finally {
       for (const d of dirs) rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  it('0026 gives the keys that already exist their operator\'s current permissions, and an empty list when there are none', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mig-0026-'));
+    try {
+      for (const f of readdirSync(DEFAULT_MIGRATIONS_DIR)) if (f < '0026') writeFileSync(join(dir, f), readFileSync(join(DEFAULT_MIGRATIONS_DIR, f)));
+      await rebuildSchema(pool);
+      await migrate(pool, dir);
+      const mkOp = async (email: string) =>
+        (await pool.query(`insert into operator (email, display_name, password_hash) values ($1, 'Op', 'x') returning id`, [email])).rows[0].id as string;
+      const withRole = await mkOp('sales@example.rs');
+      const noRole = await mkOp('bez-uloge@example.rs');
+      await pool.query(`insert into operator_role (operator_id, role_id) select $1, id from role where key = 'sales'`, [withRole]);
+      const mkKey = async (op: string, hash: string) =>
+        pool.query(
+          `insert into api_key (operator_id, name, key_hash, key_prefix, scope, expires_at) values ($1, 'k', $2, 'mk_x', '{read}', now() + interval '1 day')`,
+          [op, Buffer.from(hash)],
+        );
+      await mkKey(withRole, 'hash-with-role');
+      await mkKey(noRole, 'hash-no-role');
+      expect(await migrate(pool)).toEqual(['0026_api_key_permissions.sql']);
+      const byOp = async (op: string) => (await pool.query(`select permissions from api_key where operator_id = $1`, [op])).rows[0].permissions as string[];
+      expect([...(await byOp(withRole))].sort()).toEqual([...EXPECTED.sales].sort());
+      expect(await byOp(noRole)).toEqual([]);
+      const col = (await pool.query(`select is_nullable from information_schema.columns where table_name = 'api_key' and column_name = 'permissions'`)).rows;
+      expect(col).toEqual([{ is_nullable: 'NO' }]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

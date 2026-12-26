@@ -4,7 +4,7 @@ import { and, eq, gt, isNull, lt, or, sql } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service';
 import { DomainError } from '../common/errors';
 import { parseTotpLockout } from '../config';
-import { DB, Db, withTransaction } from '../db/database.module';
+import { DB, Db, Tx, withTransaction } from '../db/database.module';
 import * as schema from '../db/schema';
 import { LoginAuditService, LoginFailureReason } from './login-audit';
 import { DUMMY_PASSWORD_HASH, verifyPassword } from './password';
@@ -186,8 +186,9 @@ export class SessionsService {
 
   // What the operator's roles grant right now. Sessions and automation keys both read it per request, so a role
   // taken away from the operator takes effect on their open sessions and on every key they made.
-  async permissionsOf(operatorId: string): Promise<Set<string>> {
-    const perms = await this.db
+  // Inside a transaction pass `tx`, so the read does not take a second pool connection while the first one is held.
+  async permissionsOf(operatorId: string, conn: Db | Tx = this.db): Promise<Set<string>> {
+    const perms = await conn
       .selectDistinct({ key: schema.permission.key })
       .from(schema.operatorRole)
       .innerJoin(schema.rolePermission, eq(schema.rolePermission.roleId, schema.operatorRole.roleId))
