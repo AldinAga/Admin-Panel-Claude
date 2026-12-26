@@ -566,6 +566,54 @@ describe('OutboxPage', () => {
     expect(screen.queryByRole('button', { name: 'Odbaci događaj 7' }) !== null).toBe(shown);
   });
 
+  describe('test alarm button', () => {
+    const TEST_LABEL = 'Pošalji probni alarm';
+    const withAlertTest = (respond: () => Response) => {
+      const base = fetchMock.getMockImplementation()!;
+      fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+        new URL(url, 'http://x').pathname === '/api/admin/alerts/test' && init?.method === 'POST' ? Promise.resolve(respond()) : base(url, init)
+      );
+    };
+    const clickSend = async () => {
+      renderWith(<OutboxPage />);
+      fireEvent.click(await screen.findByRole('button', { name: TEST_LABEL }, SLOW));
+    };
+
+    it('posts once without a TOTP and shows the API message as a success', async () => {
+      withAlertTest(() => json({ sent: true, provider: 'telegram', message: 'Probni alarm je poslat. Proverite Telegram.' }));
+      await clickSend();
+      const msg = await screen.findByText('Probni alarm je poslat. Proverite Telegram.', {}, SLOW);
+      expect(msg).toHaveClass('notice-ok');
+      const posts = calls('POST', '/api/admin/alerts/test');
+      expect(posts).toHaveLength(1);
+      expect(posts[0][1].headers['X-TOTP']).toBeUndefined();
+      expect(posts[0][1].headers['X-Admin-Web']).toBe('1');
+    });
+
+    it('shows sent:false (noop provider) as a warning, not as success', async () => {
+      withAlertTest(() => json({ sent: false, provider: 'noop', message: 'Probni alarm NIJE poslat.' }));
+      await clickSend();
+      const msg = await screen.findByText('Probni alarm NIJE poslat.', {}, SLOW);
+      expect(msg).toHaveClass('notice-warn');
+      expect(msg).not.toHaveClass('notice-ok');
+    });
+
+    it('explains the rate limit on 429', async () => {
+      withAlertTest(() => json({ code: 'rate_limited', message: 'x' }, 429));
+      await clickSend();
+      const msg = await screen.findByText(/najviše jednom u minutu/, {}, SLOW);
+      expect(msg).toHaveClass('notice-warn');
+    });
+
+    it('is hidden without outbox.manage once me has loaded', async () => {
+      permissions = [];
+      const { qc } = renderWith(<OutboxPage />);
+      await screen.findByRole('table', { name: 'Red događaja' }, SLOW);
+      await waitFor(() => expect(qc.getQueryData(['me'])).toBeDefined());
+      expect(screen.queryByRole('button', { name: TEST_LABEL })).toBeNull();
+    });
+  });
+
   it('says "Nemate dozvolu" when the API refuses the list', async () => {
     fetchMock.mockImplementation(async (url: string) =>
       new URL(url, 'http://x').pathname === '/api/auth/me'

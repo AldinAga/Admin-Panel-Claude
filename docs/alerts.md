@@ -20,7 +20,7 @@ Poruke o gresci u konfiguraciji imenuju varijablu, nikad njenu vrednost. Sa `noo
 
 ## Probni alarm
 
-`POST /admin/v1/alerts/test` (dozvola `outbox.manage`, samo vlasnik, najvise jednom u minutu) salje poruku `Probni alarm Centralni admin <vreme>` kroz isto podesavanje kanala kao ostala upozorenja (`alertChannelFromEnv`; API ima svoju instancu kanala, worker svoju) i vraca `{sent, provider, message}`. Sa `noop` vraca 200 sa `sent:false` i porukom da probni alarm NIJE poslat. Neuspeh isporuke je takodje 200 sa `sent:false` i samo kodom greske. Svaki poziv ide u audit kao `alerts.test`. Kod: `alerts-test.ts`. Postupak za vlasnika (bot, chat id, rotacija tokena): [runbooks/telegram-alert-bot.md](runbooks/telegram-alert-bot.md).
+`POST /admin/v1/alerts/test` (dozvola `outbox.manage`, samo vlasnik, najvise jednom u minutu) salje poruku `Probni alarm Centralni admin <vreme>` kroz isto podesavanje kanala kao ostala upozorenja (`alertChannelFromEnv`; API ima svoju instancu kanala, worker svoju) i vraca `{sent, provider, message}`. Sa `noop` vraca 200 sa `sent:false` i porukom da probni alarm NIJE poslat. Neuspeh isporuke je takodje 200 sa `sent:false` i samo kodom greske. Svaki poziv ide u audit kao `alerts.test`. Kod: `alerts-test.ts`. U admin-webu isti poziv radi dugme „Pošalji probni alarm“ na stranici Red događaja (vidi ga samo ko ima `outbox.manage`; `sent:false` se prikazuje kao upozorenje, 429 kao poruka o ograničenju). Postupak za vlasnika (bot, chat id, rotacija tokena): [runbooks/telegram-alert-bot.md](runbooks/telegram-alert-bot.md).
 
 ## Sta se prijavljuje
 

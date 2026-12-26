@@ -4,7 +4,7 @@ import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-quer
 import { z } from 'zod';
 import { api } from '@/lib/api';
 import { withPageSize } from '@/lib/prefs';
-import { outboxPageSchema } from '@/lib/schemas';
+import { alertTestResultSchema, outboxPageSchema } from '@/lib/schemas';
 
 export function useOutbox(stuck: boolean, cursor?: string) {
   const params = new URLSearchParams({ stuck: String(stuck) });
@@ -25,6 +25,9 @@ export function useOutboxActions() {
       await queryClient.invalidateQueries({ queryKey: ['outbox'] });
       // The dashboard counts pending and stuck events.
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    },
+    sendTestAlert() {
+      return api('POST', 'alerts/test', { schema: alertTestResultSchema });
     },
     /** Re-read after the API says the world changed under us (e.g. `outbox_event_not_pending`). */
     refresh(): Promise<void> {
