@@ -57,8 +57,17 @@ export async function runResetTotp(deps: ResetTotpDeps): Promise<number> {
   if (!op || op.status !== 'active' || !(await verifyPassword(password, op.passwordHash))) return refused();
 
   const secret = newTotpSecret();
-  const counts = await withTransaction(db, async (tx) => {
-    await tx.select({ id: schema.operator.id }).from(schema.operator).where(eq(schema.operator.id, op.id)).for('update');
+  let counts: { sessions: number; keys: number } | null;
+  try {
+    counts = await withTransaction(db, async (tx) => {
+    // Re-checked under the lock: a disable or a password change that committed
+    // after the first read must not be undone by a reset made with the old password.
+    const [locked] = await tx
+      .select({ status: schema.operator.status, hash: schema.operator.passwordHash })
+      .from(schema.operator)
+      .where(eq(schema.operator.id, op.id))
+      .for('update');
+    if (!locked || locked.status !== 'active' || locked.hash !== op.passwordHash) return null;
     await tx
       .update(schema.operator)
       .set({ totpSecret: secret, totpLastStep: null, totpFailCount: 0, totpFailWindowStart: null, totpLockedUntil: null })
@@ -85,7 +94,12 @@ export async function runResetTotp(deps: ResetTotpDeps): Promise<number> {
       after: { via: 'cli', revokedSessions: sessions.length, revokedApiKeys: keys.length },
     });
     return { sessions: sessions.length, keys: keys.length };
-  });
+    });
+  } catch {
+    // Not the error itself: a drizzle error carries the query parameters, and one of them is the new secret.
+    return fail('upis nije uspeo, ništa nije promenjeno. Pokušajte ponovo.');
+  }
+  if (!counts) return refused();
 
   stdout.write(`TOTP operatera ${email} je resetovan; opozvano sesija: ${counts.sessions}, API ključeva: ${counts.keys}.\n`);
   stdout.write('Dodajte ovaj TOTP nalog u aplikaciju za autentifikaciju (prikazuje se samo jednom):\n');
@@ -112,7 +126,8 @@ async function main(): Promise<void> {
 
 if (require.main === module) {
   main().catch((err) => {
-    process.stderr.write(`Greška: ${(err as Error).message}\n`);
+    // Connection and config errors only; the write itself is handled (and kept generic) above.
+    process.stderr.write(`Greška: ${(err as Error).message.split('\n')[0]}\n`);
     process.exit(1);
   });
 }
