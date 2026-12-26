@@ -27,6 +27,7 @@ export const ROUTE_SCOPES: Readonly<Record<string, RouteClass>> = {
   'AuditController.list': 'read',
   'DashboardController.summary': 'read',
   'DashboardController.trends': 'read',
+  'DashboardController.backup': 'read',
   'FleetController.list': 'read',
   'FleetController.get': 'read',
   'FleetController.heartbeats': 'read',
