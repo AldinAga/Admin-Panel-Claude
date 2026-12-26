@@ -86,15 +86,17 @@ const POS_PREFIX = '/api/v1';
 const POS_AREAS = new Set(['catalog', 'inventory', 'areas', 'tables', 'roster', 'payments', 'modules', 'employees', 'orders', 'locations']);
 
 // The hotel API has no prefix. Only the routes of hotel-tools.ts (the ones a hotel lets its key use) may be built:
-// no /auth, /mcp-keys, /users, /licence, settings, publish, folio, payments, SEF, devices, links.
+// no /auth, /mcp-keys, /users, /licence, settings, publish, payments, SEF, devices, links; folio, companies and the like only as the GET reads listed last.
 const HOTEL_PATHS = [
   /^\/unit-types(\/[^/]+)?$/,
   /^\/units(\/[^/]+(\/cleanliness)?)?$/,
   /^\/rate-plans(\/[^/]+(\/days)?)?$/,
-  /^\/reservations(\/[^/]+(\/cancel)?)?$/,
+  /^\/reservations(\/[^/]+(\/cancel|\/messages)?)?$/,
   /^\/guests(\/[^/]+)?$/,
   /^\/site(\/pages(\/[^/]+(\/blocks)?)?)?$/,
-  /^\/(calendar|business-day|front-desk\/board|housekeeping\/board|reports\/(occupancy|revenue|daily))$/,
+  /^\/(calendar|business-day|front-desk\/board|housekeeping\/board|reports\/(occupancy|revenue|daily|tourist-tax))$/,
+  // Read-only routes a key may GET (no writes are built on them: the tool table has none). Folio: only the stay's folio and its documents, never /payments.
+  /^\/(booking-requests(\/count)?|business-days(\/[^/]+)?|companies(\/[^/]+)?|maintenance\/issues|legal-profile|folio-documents\/[^/]+|stays\/[^/]+\/folio(\/documents)?)$/,
 ];
 
 // Everything an operator route lives under; keys and sign-in never. Checked on the final path, after encoding.
