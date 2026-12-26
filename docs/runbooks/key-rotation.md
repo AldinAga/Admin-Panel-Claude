@@ -61,7 +61,10 @@ Rotation does not enqueue any re-issue. Licences already issued stay as they are
 
 After rotating, with a second fresh TOTP code (wait for the next 30-second code):
 
-`POST /admin/v1/keys/<OLD_KEY_ID>/revoke` with the same headers. There is no revoke button in the web UI (page.tsx has none), so this is API only.
+`POST /admin/v1/keys/<OLD_KEY_ID>/revoke` with the same headers, or in the web UI: Keys screen, the "Opozovi ključ" button on the row
+of a key with status "Povlači se" (`retiring`; the active and the already retired key have no button), a warning dialog, "Nastavi",
+then a fresh code. Revoke only when the key may have leaked, never after a routine rotation (the old key retires by itself when
+`retire_after` passes). Before: check the "Red događaja" screen and the worker. After: confirm nothing is stuck.
 
 - `200 { keyId, status: "retired", alreadyRetired }`. Repeating it returns `alreadyRetired: true` and writes nothing.
 - `404 key_not_found`, `409 key_is_current` (rotate first).

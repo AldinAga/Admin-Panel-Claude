@@ -203,8 +203,10 @@ describe('KeysPage', () => {
 
     const confirm = await screen.findByRole('dialog', { name: 'Opoziv ključa' });
     expect(within(confirm).getByText(/ne može poništiti/i)).toBeInTheDocument();
-    expect(within(confirm).getByText(/drži samo ovaj ključ neće moći da proveri nove licence/i)).toBeInTheDocument();
-    expect(within(confirm).getByText(/proverite pinove/i)).toBeInTheDocument();
+    // Mutant: dropping the "possibly leaked" scoping or restoring the false single-pin claim fails these.
+    expect(within(confirm).getByText(/možda procureo/i)).toBeInTheDocument();
+    expect(within(confirm).getByText(/Red događaja/)).toBeInTheDocument();
+    expect(confirm.textContent).not.toMatch(/neće moći da proveri nove licence|pinove/i);
     expect(calls('POST', '/api/admin/keys/k-2026-08/revoke')).toHaveLength(0);
     fireEvent.click(within(confirm).getByRole('button', { name: 'Nastavi' }));
 
@@ -215,6 +217,8 @@ describe('KeysPage', () => {
     await waitFor(() => expect(calls('POST', '/api/admin/keys/k-2026-08/revoke')).toHaveLength(1));
     expect(calls('POST', '/api/admin/keys/k-2026-08/revoke')[0][1].headers['X-TOTP']).toBe('123456');
     expect(await screen.findByText(/Ključ k-2026-08 je opozvan/)).toBeInTheDocument();
+    // Mutant: forgetting setRevokeTarget(null) after success leaves the dialog open.
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await waitFor(() => expect(within(screen.getByRole('table', { name: 'Ključevi' })).getAllByRole('row')[2]).toHaveTextContent('Povučen'));
     expect(screen.queryByRole('button', { name: /^Opozovi ključ/ })).toBeNull();
     expect(calls('POST', '/api/admin/keys/k-2026-08/revoke')).toHaveLength(1);
@@ -240,6 +244,33 @@ describe('KeysPage', () => {
     fireEvent.click(within(totp).getByRole('button', { name: 'Potvrdi' }));
     expect(await screen.findByText('Ovo je trenutni ključ za potpisivanje.')).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('refetches the key list after a revoke error', async () => {
+    revokeResponse = () => json({ code: 'key_is_current', message: 'Ovo je trenutni ključ za potpisivanje.' }, 409);
+    renderWith(<KeysPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Opozovi ključ k-2026-08' }, SLOW));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Opoziv ključa' })).getByRole('button', { name: 'Nastavi' }));
+    const totp = await totpDialog('Potvrda opoziva ključa');
+    const before = calls('GET', '/api/admin/keys').length;
+    fireEvent.click(within(totp).getByRole('button', { name: 'Potvrdi' }));
+    await screen.findByText('Ovo je trenutni ključ za potpisivanje.');
+    // Mutant: removing `await actions.refresh()` from the error branch leaves the list stale.
+    await waitFor(() => expect(calls('GET', '/api/admin/keys').length).toBeGreaterThan(before));
+  });
+
+  it('does not claim a revoke happened when the key was already retired', async () => {
+    revokeResponse = () => json({ keyId: 'k-2026-08', status: 'retired', alreadyRetired: true });
+    renderWith(<KeysPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Opozovi ključ k-2026-08' }, SLOW));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Opoziv ključa' })).getByRole('button', { name: 'Nastavi' }));
+    const totp = await totpDialog('Potvrda opoziva ključa');
+    const before = calls('GET', '/api/admin/keys').length;
+    fireEvent.click(within(totp).getByRole('button', { name: 'Potvrdi' }));
+    // Mutant: ignoring alreadyRetired prints "je opozvan" for a call that wrote nothing.
+    expect(await screen.findByText(/već bio povučen/)).toBeInTheDocument();
+    expect(screen.queryByText(/je opozvan/)).toBeNull();
+    await waitFor(() => expect(calls('GET', '/api/admin/keys').length).toBeGreaterThan(before));
   });
 
   it('says "Nemate dozvolu" instead of the raw message when the API answers 403', async () => {
