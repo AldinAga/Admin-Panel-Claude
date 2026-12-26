@@ -20,6 +20,7 @@ export default function KeysPage() {
   const actions = useKeyActions();
   const [step, setStep] = useState<Step>('idle');
   const [notice, setNotice] = useState<string | null>(null);
+  const [revokeTarget, setRevokeTarget] = useState<{ keyId: string; step: 'confirm' | 'totp' } | null>(null);
 
   async function rotate(totp: string) {
     try {
@@ -38,7 +39,25 @@ export default function KeysPage() {
     }
   }
 
-  const th = 'p-3';
+  async function revoke(totp: string) {
+    if (!revokeTarget) return;
+    try {
+      await actions.revoke(revokeTarget.keyId, totp);
+      setNotice(`Ključ ${revokeTarget.keyId} je opozvan i izašao je iz objavljenog skupa. Licence koje je potpisao worker izdaje ponovo.`);
+      setRevokeTarget(null);
+    } catch (err) {
+      // Same rule as rotation: only a wrong code stays in the code dialog.
+      if (err instanceof ApiError && err.code !== 'totp_required') {
+        setNotice(err.message);
+        setRevokeTarget(null);
+        await actions.refresh();
+        return;
+      }
+      throw err;
+    }
+  }
+
+  const canRotate = can(me, 'key.rotate');
   return (
     <div className="page">
       <div className="page-head">
@@ -79,6 +98,7 @@ export default function KeysPage() {
                     <th scope="col">Aktivan od</th>
                     <th scope="col">Aktivan do</th>
                     <th scope="col">Povlačenje</th>
+                    {canRotate && <th scope="col">Radnje</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -91,6 +111,24 @@ export default function KeysPage() {
                       <td>{formatDateTime(k.activeFrom)}</td>
                       <td>{formatDateTime(k.activeUntil)}</td>
                       <td>{formatDateTime(k.retireAfter)}</td>
+                      {canRotate && (
+                        <td>
+                          {/* Only a rotated-out key that is still trusted ('retiring'): the API refuses the active key and a retired one is already gone. */}
+                          {k.status === 'retiring' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setNotice(null);
+                                setRevokeTarget({ keyId: k.keyId, step: 'confirm' });
+                              }}
+                              className="btn-glass btn-glass-outline-danger btn-sm"
+                              aria-label={`Opozovi ključ ${k.keyId}`}
+                            >
+                              Opozovi ključ
+                            </button>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -118,6 +156,35 @@ export default function KeysPage() {
         onCancel={() => setStep('idle')}
       />
       <FreshTotpDialog open={step === 'totp'} title="Potvrda rotacije ključa" onCancel={() => setStep('idle')} onConfirm={rotate} />
+      <ConfirmDialog
+        open={revokeTarget?.step === 'confirm'}
+        title="Opoziv ključa"
+        confirmLabel="Nastavi"
+        message={
+          <div className="space-y-2">
+            <p>
+              Ključ <span className="font-mono text-xs">{revokeTarget?.keyId}</span> odmah izlazi iz objavljenog skupa pouzdanih ključeva. Opoziv se ne može
+              poništiti.
+            </p>
+            <p>
+              Licence koje je potpisao ovaj ključ prestaju da važe dok worker ne izda nove, pa instalacije mogu kratko da ostanu bez važeće licence.
+            </p>
+            <p>
+              Proizvod koji u pinu drži samo ovaj ključ neće moći da proveri nove licence. Pre opoziva proverite pinove svih proizvoda (vidi uputstvo za
+              rotaciju ključa, odeljak Opoziv).
+            </p>
+            <p>Opoziv traži ponovnu potvrdu kodom.</p>
+          </div>
+        }
+        onConfirm={() => setRevokeTarget((t) => (t ? { ...t, step: 'totp' } : t))}
+        onCancel={() => setRevokeTarget(null)}
+      />
+      <FreshTotpDialog
+        open={revokeTarget?.step === 'totp'}
+        title="Potvrda opoziva ključa"
+        onCancel={() => setRevokeTarget(null)}
+        onConfirm={revoke}
+      />
     </div>
   );
 }

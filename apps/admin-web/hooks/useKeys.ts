@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { keyListSchema, rotatedKeySchema } from '@/lib/schemas';
+import { keyListSchema, revokedKeySchema, rotatedKeySchema } from '@/lib/schemas';
 
 export function useKeys() {
   return useQuery({
@@ -21,6 +21,11 @@ export function useKeyActions() {
       // The dashboard shows the active key and the last rotation.
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       return rotated;
+    },
+    /** Revoking a rotated-out key needs a fresh TOTP too. The API refuses the active key (409 key_is_current). */
+    async revoke(keyId: string, totp: string): Promise<void> {
+      await api('POST', `keys/${encodeURIComponent(keyId)}/revoke`, { totp, schema: revokedKeySchema });
+      await queryClient.invalidateQueries({ queryKey: ['keys'] });
     },
     refresh(): Promise<void> {
       return queryClient.invalidateQueries({ queryKey: ['keys'] });

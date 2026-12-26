@@ -313,6 +313,9 @@ export const keyListSchema = z.object({
 /** `POST /admin/v1/keys/rotate`. */
 export const rotatedKeySchema = z.object({ newKeyId: z.string() });
 
+/** `POST /admin/v1/keys/:keyId/revoke`. */
+export const revokedKeySchema = z.object({ keyId: z.string(), status: z.string(), alreadyRetired: z.boolean() });
+
 /** `GET /admin/v1/operators` item. Never carries a password hash or TOTP secret. */
 export const operatorSchema = z.object({
   id: z.string(),
