@@ -1,8 +1,9 @@
 # Staging runbook (Synology NAS, 192.168.1.199)
 
-Everything here is read from `infra/staging/` (`docker-compose.yml`, `ci-compose.yml`, `deploy.sh`, `Dockerfile`). The backup and restore
-procedure is the one part that no script in the repository covers: it is written from the compose file and has not been rehearsed
-on the NAS. Rehearse it once (section "Backup and restore") before relying on it.
+Everything here is read from `infra/staging/` (`docker-compose.yml`, `ci-compose.yml`, `deploy.sh`, `Dockerfile`) and `infra/backup/`. Backup
+is scripted in `infra/backup/` (nightly encrypted backup, restore into a scratch database, restore drill; see "Scripted backup" below).
+Restore over live staging is still a manual procedure written from the compose file. The scripts have been tested only with stand-ins
+(`infra/backup/selftest.sh`), not rehearsed on the NAS: run one real drill before relying on them.
 
 ## What runs
 
@@ -102,7 +103,18 @@ Two things must be backed up together, and a backup of one without the other is 
 Keep both somewhere other than the NAS volume they came from. The keys directory holds secrets: mode 600 files, never in git, never
 in chat.
 
-Take a backup (no container stops, so no "stopped unexpectedly" mail):
+Scripted backup (`infra/backup/`, staging only; production uses `infra/production/backup/`). `backup.sh` reads `backup.env`
+(copy `backup.env.example` to `/volume1/ci/admin-panel/backup.env`, mode 600; default path, override with `BACKUP_ENV`). Each run
+dumps the database (`pg_dump -Fc`) and archives the keys directory together with a manifest of row counts, encrypts all three with
+`age` to the public recipients only, uploads them with `rclone`, verifies the upload, then prunes old sets (`KEEP_DAILY` 14,
+`KEEP_WEEKLY` 8, `KEEP_LOCAL` 3). It exits 0 only on a fully verified backup: `PING_URL` is called only then, `FAIL_URL` / `FAIL_CMD`
+on any other exit. Run it by hand with `BACKUP_ENV=/volume1/ci/admin-panel/backup.env infra/backup/backup.sh`. `infra/backup/systemd/`
+holds a oneshot service and a timer for 02:30 daily; whether either is installed on the NAS is not verified from the repository.
+`restore.sh` decrypts the newest set into a new `*_restorecheck` database (it refuses any other name) and `restore-drill.sh` does that
+plus checks against the manifest, printing `DRILL OK` or `DRILL FAILED`; both need `AGE_IDENTITY=/path/to/private-key`, which is never
+stored on the NAS. More in [backup-restore.md](backup-restore.md).
+
+The manual commands below do the same without the scripts. Take a backup (no container stops, so no "stopped unexpectedly" mail):
 
 ```
 docker exec postgres-claude pg_dump -U admin_panel -Fc admin_panel > admin_panel-$(date +%F).dump
@@ -136,7 +148,7 @@ the centre issued after the backup (licence revisions, revocations, activations)
 | ------------------------------- | ---------------------------------------------------------------------------------------------- |
 | Clean install                   | `deploy.sh` on an empty NAS project does it; the first operator and key rotation are manual.   |
 | Upgrade from the previous version | Not scripted. Deploy the previous ref, create data, then deploy the new ref and check the migration and the worker log. |
-| Restore from backup             | Not scripted; the procedure above.                                                             |
+| Restore from backup             | Restore into a scratch database and the drill are scripted (`restore.sh`, `restore-drill.sh`); restore over live staging is the manual procedure above. |
 | Run without WAN                 | Not scripted. Cut the router's WAN (not the LAN) and run a licence refresh and a heartbeat from a test installation; note anything that fails. |
 | Activation and expiry           | Activation is covered by the e2e specs and the expiry sweep by the worker specs; the loop with a real POS gateway is manual. Safe mode is decided in the client (Platform Kit), not here. |
 
