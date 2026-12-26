@@ -61,6 +61,12 @@ services:
       # operator's address in X-Forwarded-For, and only that one hop is trusted,
       # so the login throttle and the audit log see the operator, not the BFF.
       TRUST_PROXY: '172.30.99.10'
+      # Last verified backup (infra/backup/backup.sh writes it, no secret); the dashboard shows it and an alert is raised when it is too old.
+      BACKUP_STATUS_FILE: /run/backup-status/last-success.json
+    # Replaces the list from *app, so the keys volume is repeated. Read-only: admin-api only reads the timestamp.
+    volumes:
+      - keys:/var/lib/admin-panel/keys
+      - ${BACKUP_STATUS_DIR:-/volume1/ci/admin-panel/backup-status}:/run/backup-status:ro
     ports:
       - '4100:4100'
     depends_on:

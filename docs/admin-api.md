@@ -575,6 +575,16 @@ lastRotationAt } }`. `silent` counts active on-prem installations whose last
 heartbeat (or, before the first one, first licence or creation) is older than
 `silentAfterMinutes` (env `SILENT_AFTER_MINUTES`, default 30).
 
+### GET /admin/v1/dashboard/backup
+
+`client.read`. Poslednji proveren backup samog Centralnog admina, iz fajla na koji
+pokazuje `BACKUP_STATUS_FILE` (upisuje ga `backup.sh`, bez tajni). Odgovor
+`{ configured, lastSuccessAt, ageHours, stale, staleAfterHours }`. Bez
+`BACKUP_STATUS_FILE`: `configured: false`, `stale: false`. Sa njim je `stale: true` kad je
+backup stariji od `BACKUP_STALE_AFTER_HOURS` (podrazumevano 26) ili fajla nema, nije
+čitljiv ili nema važeće UTC vreme (tada su `lastSuccessAt` i `ageHours` `null`). Samo čita;
+ništa se ne upisuje ni beleži u reviziju.
+
 ### GET /admin/v1/dashboard/trends
 
 `client.read` (same as the summary). Query `days` is required and must be `7` or `30`
