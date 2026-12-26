@@ -30,7 +30,28 @@ export default function OutboxPage() {
   const [discarding, setDiscarding] = useState<OutboxEvent | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const [alarm, setAlarm] = useState<{ tone: 'ok' | 'warn' | 'danger'; text: string } | null>(null);
+  const [sendingAlarm, setSendingAlarm] = useState(false);
+
   const canManage = can(me, 'outbox.manage');
+
+  async function sendTestAlert() {
+    setSendingAlarm(true);
+    setAlarm(null);
+    try {
+      const r = await actions.sendTestAlert();
+      // sent:false is a 200 (noop provider or failed delivery): show it as a warning, never as success.
+      setAlarm({ tone: r.sent ? 'ok' : 'warn', text: r.message });
+    } catch (err) {
+      const limited = err instanceof ApiError && err.status === 429;
+      setAlarm({
+        tone: limited ? 'warn' : 'danger',
+        text: limited ? 'Probni alarm se može poslati najviše jednom u minutu. Pokušajte ponovo za minut.' : err instanceof ApiError ? err.message : 'Probni alarm nije poslat.',
+      });
+    } finally {
+      setSendingAlarm(false);
+    }
+  }
 
   async function discard(reason: string, totp: string) {
     if (!discarding) return;
@@ -66,7 +87,17 @@ export default function OutboxPage() {
           />
           Samo zaglavljeni
         </label>
+        {canManage && (
+          <button type="button" onClick={() => void sendTestAlert()} disabled={sendingAlarm} className="btn-glass btn-sm">
+            {sendingAlarm ? 'Šaljem…' : 'Pošalji probni alarm'}
+          </button>
+        )}
       </div>
+      {alarm && (
+        <p role={alarm.tone === 'danger' ? 'alert' : 'status'} className={`notice notice-${alarm.tone}`}>
+          {alarm.text}
+        </p>
+      )}
       {notice && (
         <p role="status" className="notice notice-warn">
           {notice}

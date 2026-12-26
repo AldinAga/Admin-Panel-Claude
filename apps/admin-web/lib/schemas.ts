@@ -353,6 +353,9 @@ export const outboxEventSchema = z.object({
 export type OutboxEvent = z.infer<typeof outboxEventSchema>;
 export const outboxPageSchema = pageSchema(outboxEventSchema);
 
+/** Response of `POST /admin/v1/alerts/test`; `sent:false` is a 200 (noop provider or failed delivery). */
+export const alertTestResultSchema = z.object({ sent: z.boolean(), provider: z.string(), message: z.string() });
+
 /** Response of issuing an owner invite: the only place the plaintext `code` ever appears. */
 export const ownerInviteIssuedSchema = z.object({
   code: z.string(),
