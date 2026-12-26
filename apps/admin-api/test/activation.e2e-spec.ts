@@ -278,6 +278,40 @@ describe('installations and activation (e2e)', () => {
       expect(await licenses()).toHaveLength(1);
     });
 
+    it('a retry with the same code and the same key (lost response) returns the same licence again, writes nothing; another key stays 409', async () => {
+      await rotateKeys();
+      const { code, id } = await pendingInstallation();
+      const key = newPublicKey();
+      const first = await activate({ code, publicKey: key }).expect(200);
+      const retry = await activate({ code, publicKey: key });
+      expect(retry.status).toBe(200);
+      expect(retry.body.installationId).toBe(id);
+      expect(retry.body.license).toEqual(first.body.license);
+      expect(await licenses()).toHaveLength(1);
+      expect((await audits()).filter((a) => a.action === 'installation.activate')).toHaveLength(1);
+      const other = await activate({ code, publicKey: newPublicKey() });
+      expect(other.status).toBe(409);
+      expect(other.body.code).toBe('activation_code_used');
+    });
+
+    it('the same-key retry is refused once the code has expired or the installation was revoked', async () => {
+      await rotateKeys();
+      const seed = await seedSub({ installations: 2 });
+      const a = await pendingInstallation(seed.subscriptionId);
+      const b = await pendingInstallation(seed.subscriptionId);
+      const ka = newPublicKey();
+      const kb = newPublicKey();
+      await activate({ code: a.code, publicKey: ka }).expect(200);
+      await activate({ code: b.code, publicKey: kb }).expect(200);
+      await db.update(schema.activationCode).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(schema.activationCode.codeHash, hashCode(a.code)));
+      await db.update(schema.installation).set({ status: 'revoked' }).where(eq(schema.installation.id, b.id));
+      for (const [code, publicKey] of [[a.code, ka], [b.code, kb]] as const) {
+        const res = await activate({ code, publicKey });
+        expect(res.status).toBe(409);
+        expect(res.body.code).toBe('activation_code_used');
+      }
+    });
+
     it('an expired code is the same 409 with the same message as a used one, and its installation stays pending', async () => {
       await rotateKeys();
       const seed = await seedSub({ installations: 2 });
