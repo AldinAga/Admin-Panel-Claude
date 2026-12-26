@@ -312,6 +312,17 @@ describe('installations and activation (e2e)', () => {
       }
     });
 
+    it('the same-key retry is refused while the subscription is suspended', async () => {
+      await rotateKeys();
+      const { code, seed } = await pendingInstallation();
+      const key = newPublicKey();
+      await activate({ code, publicKey: key }).expect(200);
+      await db.update(schema.subscription).set({ status: 'suspended' }).where(eq(schema.subscription.id, seed.subscriptionId));
+      const res = await activate({ code, publicKey: key });
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe('activation_code_used');
+    });
+
     it('an expired code is the same 409 with the same message as a used one, and its installation stays pending', async () => {
       await rotateKeys();
       const seed = await seedSub({ installations: 2 });

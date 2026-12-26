@@ -439,7 +439,8 @@ transaction: when issuing fails, the code is not used up.
 
 A lost response can be retried: the same code with the same `publicKey` that is already bound to
 the installation returns `200` with the stored latest licence and the current key set, as long as
-the code has not expired (72 h from creation) and the installation is still `active`. Nothing is
+the code has not expired (72 h from creation), the installation is still `active` and the
+subscription is trial or active. Nothing is
 written, no revision is issued. Any other key, an expired code or a revoked installation stays
 `409 activation_code_used`.
 

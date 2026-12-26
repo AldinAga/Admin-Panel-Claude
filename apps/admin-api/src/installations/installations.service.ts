@@ -211,22 +211,37 @@ export class InstallationsService {
         // Retry of a lost response: same code AND the same key that is bound to
         // the installation, before the code expires. Returns the stored licence
         // (no new revision, nothing written); any other key stays a 409.
-        if (known.usedAt !== null && known.live) {
-          const [inst] = await tx
-            .select({ status: schema.installation.status, publicKey: schema.installation.publicKey })
-            .from(schema.installation)
-            .where(eq(schema.installation.id, known.installationId));
-          if (inst?.status === 'active' && inst.publicKey === publicKey) {
-            const [latest] = await tx
-              .select({ envelope: schema.license.envelope })
-              .from(schema.license)
-              .where(eq(schema.license.installationId, known.installationId))
-              .orderBy(desc(schema.license.revision))
-              .limit(1);
-            if (latest) {
-              const keySet = await this.keys.latestKeySet(tx);
-              return { installationId: known.installationId, license: latest.envelope as LicenseEnvelope, keySet };
-            }
+        // The lookup always runs (also for an expired code) so the answer takes
+        // the same path whatever the reason; FOR SHARE keeps a parallel revoke
+        // or suspension from slipping between this read and the licence read.
+        const [inst] = await tx
+          .select({
+            status: schema.installation.status,
+            publicKey: schema.installation.publicKey,
+            subscriptionStatus: schema.subscription.status,
+          })
+          .from(schema.installation)
+          .innerJoin(schema.subscription, eq(schema.subscription.id, schema.installation.subscriptionId))
+          .where(eq(schema.installation.id, known.installationId))
+          .for('share', { of: [schema.installation, schema.subscription] });
+        // A suspended or cancelled subscription gets no replay, like a fresh activation.
+        if (
+          known.usedAt !== null &&
+          known.live &&
+          inst &&
+          LIVE_STATUSES.includes(inst.subscriptionStatus) &&
+          inst.status === 'active' &&
+          inst.publicKey === publicKey
+        ) {
+          const [latest] = await tx
+            .select({ envelope: schema.license.envelope })
+            .from(schema.license)
+            .where(eq(schema.license.installationId, known.installationId))
+            .orderBy(desc(schema.license.revision))
+            .limit(1);
+          if (latest) {
+            const keySet = await this.keys.latestKeySet(tx);
+            return { installationId: known.installationId, license: latest.envelope as LicenseEnvelope, keySet };
           }
         }
         throw codeUsed();
