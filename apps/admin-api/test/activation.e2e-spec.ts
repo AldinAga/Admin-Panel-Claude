@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import request from 'supertest';
 import { EMPTY_MEMORY, evaluateLicense, generateSigningKeyPair, type KeySet, type SignedKeySet } from '@platform/licensing';
 import type { Pool } from 'pg';
-import { Db, PG_POOL } from '../src/db/database.module';
+import { Db, PG_POOL, withTransaction } from '../src/db/database.module';
+import { issueLicense } from '../src/licenses/license-issuer';
 import * as schema from '../src/db/schema';
 import { hashCode } from '../src/installations/activation-code';
 import { KEY_ROTATION_LOCK, KeysService } from '../src/keys/keys.service';
@@ -310,6 +311,18 @@ describe('installations and activation (e2e)', () => {
         expect(res.status).toBe(409);
         expect(res.body.code).toBe('activation_code_used');
       }
+    });
+
+    it('with two licence revisions stored, the same-key retry returns the newest one', async () => {
+      await rotateKeys();
+      const { code, id } = await pendingInstallation();
+      const key = newPublicKey();
+      await activate({ code, publicKey: key }).expect(200);
+      const second = await withTransaction(db, (tx) => issueLicense(tx, id, app.get(KeysService)));
+      expect(second.revision).toBe(2);
+      const retry = await activate({ code, publicKey: key }).expect(200);
+      expect(retry.body.license).toEqual(second.envelope);
+      expect(await licenses()).toHaveLength(2);
     });
 
     it('the same-key retry is refused while the subscription is suspended', async () => {

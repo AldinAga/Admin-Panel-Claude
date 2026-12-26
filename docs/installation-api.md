@@ -441,7 +441,8 @@ A lost response can be retried: the same code with the same `publicKey` that is 
 the installation returns `200` with the stored latest licence and the current key set, as long as
 the code has not expired (72 h from creation), the installation is still `active` and the
 subscription is trial or active. Nothing is
-written, no revision is issued. Any other key, an expired code or a revoked installation stays
+written, no revision is issued, and the retry is logged (installation id and IP). A suspended or
+cancelled subscription, a revoked installation, any other key or an expired code answers
 `409 activation_code_used`.
 
 | Status | `code`                  | Meaning                                                                 |

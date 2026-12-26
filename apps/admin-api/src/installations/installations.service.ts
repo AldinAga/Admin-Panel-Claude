@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { and, count, desc, eq, getTableColumns, gt, isNull, ne, sql } from 'drizzle-orm';
 import type { LicenseEnvelope, SignedKeySet } from '@platform/licensing';
 import { AuditService } from '../audit/audit.service';
@@ -15,7 +15,9 @@ import { storedSubscriptionRights } from '../plans/subscription-rights';
 import { activationLapsedExpr, periodEnded } from '../subscriptions/period-ended';
 import { CODE_TTL_MS, hashCode, newActivationCode, parsePublicKey } from './activation-code';
 
-export const KINDS = ['on_prem', 'hosted'] as const;
+const logger = new Logger('InstallationsService');
+
+export const KINDS =['on_prem', 'hosted'] as const;
 
 // Allow-list: a past_due, suspended or cancelled subscription gets no new
 // installations (and a status added later is refused until someone decides).
@@ -241,6 +243,8 @@ export class InstallationsService {
             .limit(1);
           if (latest) {
             const keySet = await this.keys.latestKeySet(tx);
+            // Not audited (a retry loop could flood the table); a log line is enough to see it.
+            logger.warn(`Activation replay for installation ${known.installationId} from ${ip ?? 'unknown ip'}`);
             return { installationId: known.installationId, license: latest.envelope as LicenseEnvelope, keySet };
           }
         }
