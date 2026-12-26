@@ -62,6 +62,7 @@ let fetchMock: ReturnType<typeof vi.fn>;
 let permissions: string[];
 let keysResponse: () => Response;
 let rotateResponse: () => Response;
+let revokeResponse: () => Response;
 let operatorRows: unknown[];
 let createResponse: () => Response;
 let patchResponse: () => Response;
@@ -84,6 +85,7 @@ beforeEach(() => {
       latestKeySetIssuedAt: '2026-10-01T08:00:01.000Z',
     });
   rotateResponse = () => json({ newKeyId: 'k-2026-11' });
+  revokeResponse = () => json({ keyId: 'k-2026-08', status: 'retired', alreadyRetired: false });
   operatorRows = [operator(), operator({ id: 'op-2', email: 'vlasnik@firma.rs', displayName: 'Vlada Vlasnik', roles: ['owner'], lastLoginAt: null })];
   createResponse = () =>
     json({ id: 'op-9', email: 'novi@firma.rs', name: 'Novi Operater', status: 'active', roles: ['support'], otpauthUri: OTPAUTH }, 201);
@@ -100,6 +102,7 @@ beforeEach(() => {
     }
     if (p === '/api/admin/keys' && method === 'GET') return keysResponse();
     if (p === '/api/admin/keys/rotate' && method === 'POST') return rotateResponse();
+    if (p === '/api/admin/keys/k-2026-08/revoke' && method === 'POST') return revokeResponse();
     if (p === '/api/admin/operators' && method === 'GET') return json({ items: operatorRows, nextCursor: null });
     if (p === '/api/admin/operators' && method === 'POST') return createResponse();
     if (p === '/api/admin/operators/op-1' && method === 'PATCH') return patchResponse();
@@ -176,6 +179,69 @@ describe('KeysPage', () => {
     expect(await within(totp).findByText('Pogrešan kod.')).toBeInTheDocument();
   });
 
+  it('revokes a rotated-out key after a warning and a fresh TOTP: the row turns retired and the button goes away', async () => {
+    let revoked = false;
+    keysResponse = () =>
+      json({
+        keys: [
+          key('k-2026-10', 'active'),
+          revoked
+            ? key('k-2026-08', 'retired', { retireAfter: '2026-12-01T08:00:00.000Z' })
+            : key('k-2026-08', 'retiring', { activeUntil: '2026-10-01T08:00:00.000Z', retireAfter: '2026-11-07T08:00:00.000Z' }),
+        ],
+        latestKeySetIssuedAt: '2026-10-01T08:00:01.000Z',
+      });
+    revokeResponse = () => {
+      revoked = true;
+      return json({ keyId: 'k-2026-08', status: 'retired', alreadyRetired: false });
+    };
+    renderWith(<KeysPage />);
+    const table = await screen.findByRole('table', { name: 'Ključevi' }, SLOW);
+    // Only the rotated-out key has the button; the active one never does.
+    expect(within(table).getAllByRole('button', { name: /^Opozovi ključ/ })).toHaveLength(1);
+    fireEvent.click(within(table).getByRole('button', { name: 'Opozovi ključ k-2026-08' }));
+
+    const confirm = await screen.findByRole('dialog', { name: 'Opoziv ključa' });
+    expect(within(confirm).getByText(/ne može poništiti/i)).toBeInTheDocument();
+    expect(within(confirm).getByText(/drži samo ovaj ključ neće moći da proveri nove licence/i)).toBeInTheDocument();
+    expect(within(confirm).getByText(/proverite pinove/i)).toBeInTheDocument();
+    expect(calls('POST', '/api/admin/keys/k-2026-08/revoke')).toHaveLength(0);
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Nastavi' }));
+
+    const totp = await totpDialog('Potvrda opoziva ključa');
+    expect(calls('POST', '/api/admin/keys/k-2026-08/revoke')).toHaveLength(0);
+    submitTwice(totp);
+
+    await waitFor(() => expect(calls('POST', '/api/admin/keys/k-2026-08/revoke')).toHaveLength(1));
+    expect(calls('POST', '/api/admin/keys/k-2026-08/revoke')[0][1].headers['X-TOTP']).toBe('123456');
+    expect(await screen.findByText(/Ključ k-2026-08 je opozvan/)).toBeInTheDocument();
+    await waitFor(() => expect(within(screen.getByRole('table', { name: 'Ključevi' })).getAllByRole('row')[2]).toHaveTextContent('Povučen'));
+    expect(screen.queryByRole('button', { name: /^Opozovi ključ/ })).toBeNull();
+    expect(calls('POST', '/api/admin/keys/k-2026-08/revoke')).toHaveLength(1);
+  });
+
+  it('keeps the revoke code dialog open on a wrong TOTP and sends nothing else', async () => {
+    revokeResponse = () => json({ code: 'totp_required', message: 'Pogrešan kod.' }, 401);
+    renderWith(<KeysPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Opozovi ključ k-2026-08' }, SLOW));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Opoziv ključa' })).getByRole('button', { name: 'Nastavi' }));
+    const totp = await totpDialog('Potvrda opoziva ključa');
+    fireEvent.click(within(totp).getByRole('button', { name: 'Potvrdi' }));
+    expect(await within(totp).findByText('Pogrešan kod.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Opozovi ključ k-2026-08' })).toBeInTheDocument();
+  });
+
+  it('shows another revoke error as the API worded it and closes the dialog', async () => {
+    revokeResponse = () => json({ code: 'key_is_current', message: 'Ovo je trenutni ključ za potpisivanje.' }, 409);
+    renderWith(<KeysPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Opozovi ključ k-2026-08' }, SLOW));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Opoziv ključa' })).getByRole('button', { name: 'Nastavi' }));
+    const totp = await totpDialog('Potvrda opoziva ključa');
+    fireEvent.click(within(totp).getByRole('button', { name: 'Potvrdi' }));
+    expect(await screen.findByText('Ovo je trenutni ključ za potpisivanje.')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('says "Nemate dozvolu" instead of the raw message when the API answers 403', async () => {
     keysResponse = () => json({ code: 'forbidden', message: 'Zabranjeno.' }, 403);
     renderWith(<KeysPage />);
@@ -193,6 +259,7 @@ describe('KeysPage', () => {
     await screen.findByRole('table', { name: 'Ključevi' }, SLOW);
     await waitFor(() => expect(qc.getQueryData(['me'])).toBeDefined());
     expect(screen.queryByRole('button', { name: 'Rotiraj ključ' }) !== null).toBe(shown);
+    expect(screen.queryByRole('button', { name: /^Opozovi ključ/ }) !== null).toBe(shown);
   });
 
   it('shows other errors as received', async () => {

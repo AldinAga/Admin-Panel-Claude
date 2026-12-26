@@ -33,7 +33,7 @@ Endpointi su u `apps/admin-api/src/keys/keys.controller.ts`. Za operatera (uloga
 - `POST /admin/v1/keys/rotate` sa zaglavljima `Authorization: Bearer <TOKEN>` i `X-TOTP: <CODE>`. Odgovor je `201 { newKeyId }`.
 - `POST /admin/v1/keys/<keyId>/revoke` sa istim zaglavljima. Odgovor je `200 { keyId, status: "retired", alreadyRetired }`.
 
-U web aplikaciji: Ključevi, "Rotiraj ključ", "Nastavi", pa svež kod. Dugmeta za opoziv nema, opoziv ide samo kroz API.
+U web aplikaciji: Ključevi, "Rotiraj ključ", "Nastavi", pa svež kod. Opoziv: na redu starog ključa sa statusom "Povlači se" dugme "Opozovi ključ", dijalog sa upozorenjem (nepovratno, proveriti pinove potrošača), "Nastavi", pa svež kod. Aktivan i već povučen ključ nemaju dugme. API je i dalje moguć za skripte.
 
 Šta rotacija menja, u jednoj transakciji pod ekskluzivnim lock-om:
 
