@@ -121,8 +121,16 @@ $C exec -w /app/apps/admin-api admin-api node dist/operators/bootstrap-owner.js 
 It prints one `otpauth://` URI. Add it to Google Authenticator at once; it is shown once. The command refuses to run if any operator already exists.
 Then sign in at `https://admin.ald1n.com` (password and a six-digit code; there is no Access step).
 
-Open decision 5 in the plan: there is no TOTP recovery path in the docs. Add a second device now or a second owner operator
-(`operator.manage`, TOTP on the write) before leaving the page.
+Open decision 5 (TOTP recovery) is answered by a command in the container, no HTTP route. An operator who lost the device runs, in a terminal on the NAS
+(password typed on the TTY, never on the command line):
+
+```
+$C exec -w /app/apps/admin-api admin-api node dist/operators/reset-totp.js --email <operator email>
+```
+
+It asks for that operator's own password, then replaces the TOTP secret, ends all of that operator's sessions and API keys (new MCP keys needed), and prints a
+new `otpauth://` URI once. Wrong password, unknown email and a disabled operator give the same refusal. The audit trail gets `operator.totp_reset`
+(actor system, `via: cli`). Keep the authenticator synced to a second device or account as the first line; this command is the last resort.
 
 Verify: login succeeds. The login writes an audit event `operator.login`, and after the first rotation the audit event `key.rotate` as well; either
 must show the owner's public address in `ip`, not `172.30.98.x` (plan, item 12). If it shows a
@@ -366,7 +374,7 @@ Date and initial each line.
 
 - [ ] Five containers up, `admin-api` healthy, `docker logs admin-worker` has no `Job ... failed`.
 - [ ] `/v1/keys` public and valid TLS; `/admin/v1/*` is not routed to the API from outside (404 from Next); `/` shows the admin-web login, not an Access page.
-- [ ] Owner operator works with TOTP; recovery device or second owner exists (open decision 5).
+- [ ] Owner operator works with TOTP; authenticator synced to a second device or account; recovery is the `reset-totp.js` command (step 2).
 - [ ] One active signing key; `activeKeyId` on the dashboard matches `/v1/keys`.
 - [ ] Production gateway and hub builds pin the bare key set and the production address.
 - [ ] Manifest published, plan exists, both service tokens stored on the product server only.

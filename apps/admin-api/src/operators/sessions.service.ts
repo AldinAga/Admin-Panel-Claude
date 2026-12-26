@@ -92,7 +92,17 @@ export class SessionsService {
     const now = Date.now();
     const expiresAt = new Date(now + SESSION_TTL_MS);
     const absoluteExpiresAt = new Date(now + SESSION_ABSOLUTE_TTL_MS);
-    await withTransaction(this.db, async (tx) => {
+    const stale = await withTransaction(this.db, async (tx) => {
+      // FOR SHARE conflicts with the FOR UPDATE of reset-totp.js: a reset that
+      // committed after we read the operator is seen here (the secret or the
+      // password differs) and the session is not written, so it cannot outlive
+      // the revocation the reset just did. A reset that starts later waits for us.
+      const [cur] = await tx
+        .select({ secret: schema.operator.totpSecret, hash: schema.operator.passwordHash, status: schema.operator.status })
+        .from(schema.operator)
+        .where(eq(schema.operator.id, op.id))
+        .for('share');
+      if (!cur || cur.status !== 'active' || cur.secret !== op.totpSecret || cur.hash !== op.passwordHash) return true;
       await tx.insert(schema.operatorSession).values({
         operatorId: op.id,
         tokenHash: hashToken(token),
@@ -100,7 +110,12 @@ export class SessionsService {
         absoluteExpiresAt,
       });
       await this.loginAudit.success(tx, op.id, ip);
+      return false;
     });
+    if (stale) {
+      await this.loginAudit.failure(op.id, 'bad_totp', ip);
+      throw invalidCredentials();
+    }
     return { token, expiresAt, absoluteExpiresAt };
   }
 
