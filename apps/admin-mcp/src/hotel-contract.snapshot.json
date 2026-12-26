@@ -76,7 +76,20 @@
   "GET /reports/occupancy",
   "GET /reports/revenue",
   "GET /reports/daily",
-  "GET /site"
+  "GET /site",
+  "GET /booking-requests",
+  "GET /booking-requests/count",
+  "GET /business-days",
+  "GET /business-days/:day",
+  "GET /companies",
+  "GET /companies/:id",
+  "GET /stays/:id/folio",
+  "GET /stays/:id/folio/documents",
+  "GET /folio-documents/:id",
+  "GET /reports/tourist-tax",
+  "GET /maintenance/issues",
+  "GET /legal-profile",
+  "GET /reservations/:id/messages"
  ],
  "bodies": {
   "POST /unit-types": {
