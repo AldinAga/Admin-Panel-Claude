@@ -437,10 +437,17 @@ Response `200`:
 (see `GET /v1/keys`), so the installation can verify the licence at once. Everything runs in one
 transaction: when issuing fails, the code is not used up.
 
+A lost response can be retried: the same code with the same `publicKey` that is already bound to
+the installation returns `200` with the stored latest licence and the current key set, as long as
+the code has not expired (72 h from creation), the installation is still `active` and the
+subscription is trial or active. Nothing is
+written, no revision is issued. Any other key, an expired code or a revoked installation stays
+`409 activation_code_used`.
+
 | Status | `code`                  | Meaning                                                                 |
 | ------ | ----------------------- | ----------------------------------------------------------------------- |
 | 404    | `activation_code_unknown` | No such code.                                                         |
-| 409    | `activation_code_used`  | The code was used or has expired (one answer for both).                 |
+| 409    | `activation_code_used`  | The code was used (with another key than the bound one) or has expired (one answer for both). |
 | 409    | `subscription_not_live` | The subscription is no longer trial or active, or its current period has ended (even while the status still reads `active`); the code is not spent and works once the subscription is live again. |
 | 409    | `installation_not_pending` | The installation was revoked or already activated.                  |
 | 409    | `installation_busy`     | A rare lock conflict with a parallel change; retry.                     |

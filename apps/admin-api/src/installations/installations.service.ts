@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, count, eq, getTableColumns, gt, isNull, ne, sql } from 'drizzle-orm';
+import { and, count, desc, eq, getTableColumns, gt, isNull, ne, sql } from 'drizzle-orm';
 import type { LicenseEnvelope, SignedKeySet } from '@platform/licensing';
 import { AuditService } from '../audit/audit.service';
 import { DomainError, productArchived } from '../common/errors';
@@ -200,10 +200,50 @@ export class InstallationsService {
         .returning({ installationId: schema.activationCode.installationId });
       if (claimed.length === 0) {
         const [known] = await tx
-          .select({ id: schema.activationCode.id })
+          .select({
+            installationId: schema.activationCode.installationId,
+            usedAt: schema.activationCode.usedAt,
+            live: sql<boolean>`${schema.activationCode.expiresAt} > clock_timestamp()`,
+          })
           .from(schema.activationCode)
           .where(eq(schema.activationCode.codeHash, hash));
         if (!known) throw new DomainError('activation_code_unknown', 'Aktivacioni kod nije pronađen.', 404);
+        // Retry of a lost response: same code AND the same key that is bound to
+        // the installation, before the code expires. Returns the stored licence
+        // (no new revision, nothing written); any other key stays a 409.
+        // The lookup always runs (also for an expired code) so the answer takes
+        // the same path whatever the reason; FOR SHARE keeps a parallel revoke
+        // or suspension from slipping between this read and the licence read.
+        const [inst] = await tx
+          .select({
+            status: schema.installation.status,
+            publicKey: schema.installation.publicKey,
+            subscriptionStatus: schema.subscription.status,
+          })
+          .from(schema.installation)
+          .innerJoin(schema.subscription, eq(schema.subscription.id, schema.installation.subscriptionId))
+          .where(eq(schema.installation.id, known.installationId))
+          .for('share', { of: [schema.installation, schema.subscription] });
+        // A suspended or cancelled subscription gets no replay, like a fresh activation.
+        if (
+          known.usedAt !== null &&
+          known.live &&
+          inst &&
+          LIVE_STATUSES.includes(inst.subscriptionStatus) &&
+          inst.status === 'active' &&
+          inst.publicKey === publicKey
+        ) {
+          const [latest] = await tx
+            .select({ envelope: schema.license.envelope })
+            .from(schema.license)
+            .where(eq(schema.license.installationId, known.installationId))
+            .orderBy(desc(schema.license.revision))
+            .limit(1);
+          if (latest) {
+            const keySet = await this.keys.latestKeySet(tx);
+            return { installationId: known.installationId, license: latest.envelope as LicenseEnvelope, keySet };
+          }
+        }
         throw codeUsed();
       }
       const installationId = claimed[0].installationId;
