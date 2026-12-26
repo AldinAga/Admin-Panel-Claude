@@ -138,7 +138,7 @@ export class ApiKeysService {
           keyPrefix: key.slice(0, 11),
           scope,
           expiresAt,
-          permissions: [...(await this.sessions.permissionsOf(actor.id))].sort(),
+          permissions: [...(await this.sessions.permissionsOf(actor.id, tx))].sort(),
         })
         .returning();
       await this.audit.record(tx, {

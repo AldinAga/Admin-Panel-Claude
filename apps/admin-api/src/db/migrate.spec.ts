@@ -155,6 +155,35 @@ describe('migrate (real Postgres)', () => {
     }
   });
 
+  it('0026 gives the keys that already exist their operator\'s current permissions, and an empty list when there are none', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mig-0026-'));
+    try {
+      for (const f of readdirSync(DEFAULT_MIGRATIONS_DIR)) if (f < '0026') writeFileSync(join(dir, f), readFileSync(join(DEFAULT_MIGRATIONS_DIR, f)));
+      await rebuildSchema(pool);
+      await migrate(pool, dir);
+      const mkOp = async (email: string) =>
+        (await pool.query(`insert into operator (email, display_name, password_hash) values ($1, 'Op', 'x') returning id`, [email])).rows[0].id as string;
+      const withRole = await mkOp('sales@example.rs');
+      const noRole = await mkOp('bez-uloge@example.rs');
+      await pool.query(`insert into operator_role (operator_id, role_id) select $1, id from role where key = 'sales'`, [withRole]);
+      const mkKey = async (op: string, hash: string) =>
+        pool.query(
+          `insert into api_key (operator_id, name, key_hash, key_prefix, scope, expires_at) values ($1, 'k', $2, 'mk_x', '{read}', now() + interval '1 day')`,
+          [op, Buffer.from(hash)],
+        );
+      await mkKey(withRole, 'hash-with-role');
+      await mkKey(noRole, 'hash-no-role');
+      expect(await migrate(pool)).toEqual(['0026_api_key_permissions.sql']);
+      const byOp = async (op: string) => (await pool.query(`select permissions from api_key where operator_id = $1`, [op])).rows[0].permissions as string[];
+      expect([...(await byOp(withRole))].sort()).toEqual([...EXPECTED.sales].sort());
+      expect(await byOp(noRole)).toEqual([]);
+      const col = (await pool.query(`select is_nullable from information_schema.columns where table_name = 'api_key' and column_name = 'permissions'`)).rows;
+      expect(col).toEqual([{ is_nullable: 'NO' }]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   describe('after migration', () => {
     beforeEach(async () => {
       await resetDb(t.db);
