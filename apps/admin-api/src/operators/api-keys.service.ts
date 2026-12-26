@@ -131,7 +131,15 @@ export class ApiKeysService {
       }
       const [created] = await tx
         .insert(schema.apiKey)
-        .values({ operatorId: actor.id, name, keyHash: hashKey(key), keyPrefix: key.slice(0, 11), scope, expiresAt })
+        .values({
+          operatorId: actor.id,
+          name,
+          keyHash: hashKey(key),
+          keyPrefix: key.slice(0, 11),
+          scope,
+          expiresAt,
+          permissions: [...(await this.sessions.permissionsOf(actor.id))].sort(),
+        })
         .returning();
       await this.audit.record(tx, {
         actorType: 'operator',
@@ -203,6 +211,7 @@ export class ApiKeysService {
         keyId: schema.apiKey.id,
         operatorId: schema.apiKey.operatorId,
         scope: schema.apiKey.scope,
+        issued: schema.apiKey.permissions,
         storedHash: schema.apiKey.keyHash,
         totpSecret: schema.operator.totpSecret,
       })
@@ -219,13 +228,16 @@ export class ApiKeysService {
       )
       .limit(1);
     if (!row || row.storedHash.length !== hash.length || !timingSafeEqual(row.storedHash, hash)) return null;
+    // Intersection of what the operator held when the key was made and what they hold NOW: a demotion narrows the key
+    // at once, a promotion never widens it.
+    const issued = new Set(row.issued);
+    const now = await this.sessions.permissionsOf(row.operatorId);
     return {
       keyId: row.keyId,
       operatorId: row.operatorId,
       scope: row.scope as KeyScope[],
       totpSecret: row.totpSecret,
-      // The operator's roles as they are NOW: a key never holds more than its operator, and loses what they lose.
-      permissions: await this.sessions.permissionsOf(row.operatorId),
+      permissions: new Set([...now].filter((p) => issued.has(p))),
     };
   }
 
