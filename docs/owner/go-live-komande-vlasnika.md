@@ -198,20 +198,20 @@ Radiš ti, sa TOTP-om iz svog Google Authenticator-a. Tim posmatra i beleži, ne
 Priprema:
 
 1. Na stagingu postoji jedan ključ (prva rotacija) i jedna instalacija sa `active` licencom, koju gateway već koristi.
-2. Zapiši pre rotacije: `curl -s https://<staging adresa>/v1/keys` (javno, bez prijave). Očekuješ jedan ključ sa `"active_until": null`. Ovo je `KEY_A`.
+2. Zapiši pre rotacije: `curl -s http://192.168.1.199:4100/v1/keys` (staging je običan HTTP, API je na portu 4100; javno, bez prijave). Očekuješ jedan ključ sa `"active_until": null`. Ovo je `KEY_A`.
 3. Zapiši `key_id` licence instalacije na stranici instalacije (to je `KEY_A`).
 
 Rotacija:
 
 1. Admin-web, Ključevi, "Rotiraj ključ", "Nastavi", svež TOTP kod koji nije onaj iz prijave. Ili API: `POST /admin/v1/keys/rotate` sa zaglavljima `Authorization: Bearer <TOKEN>` i `X-TOTP: <KOD>`. Očekuješ `201 { "newKeyId": "sig-..." }` (to je `KEY_B`).
-2. `curl -s https://<staging adresa>/v1/keys`: sada dva ključa. `KEY_B` ima `active_until: null`, `KEY_A` ima datum.
+2. `curl -s http://192.168.1.199:4100/v1/keys`: sada dva ključa. `KEY_B` ima `active_until: null`, `KEY_A` ima datum.
 3. Odmah napravi backup i `restore-test-keys.sh` sa `EXPECTED_KEY_ID=<KEY_B>` (odeljak 3).
 
 Opoziv starog ključa, sa drugim svežim kodom (sačekaj sledeći kod od 30 sekundi):
 
 1. Zabeleži sat: to je `T0`.
 2. `POST /admin/v1/keys/<KEY_A>/revoke` sa istim zaglavljima. Očekuješ `200 { "keyId": "<KEY_A>", "status": "retired", "alreadyRetired": false }`. Ponovljen poziv vraća `alreadyRetired: true`. Opoziv aktivnog ključa vraća `409 key_is_current`, pa se prvo rotira.
-3. `curl -s https://<staging adresa>/v1/keys`: `KEY_A` više nije u skupu, ostaje samo `KEY_B`.
+3. `curl -s http://192.168.1.199:4100/v1/keys`: `KEY_A` više nije u skupu, ostaje samo `KEY_B`.
 
 Šta se meri:
 
