@@ -40,7 +40,10 @@ describe('expiry sweep to GET /v1/license (end to end)', () => {
     process.env.DATABASE_URL = testDatabaseUrl();
     ({ app, db } = await createTestApp());
     keys = app.get(KeysService);
-    base = await app.getUrl(); // createTestApp already listens on a free port
+    // createTestApp already listens on a free port. getUrl() can answer http://[::1]:port, which a container without IPv6
+    // (the NAS test runner) cannot reach, so the port is read and the request goes to 127.0.0.1.
+    const address = app.getHttpServer().address();
+    base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : ''}`;
   });
   afterAll(async () => {
     await app.close();
