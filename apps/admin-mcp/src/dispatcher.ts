@@ -82,8 +82,8 @@ function neverSent(err: unknown): boolean {
 
 const POS_PREFIX = '/api/v1';
 // The parts of a POS API this server may touch at all (a second line behind the tool table, which only holds
-// routes a POS key may change). Payments: the discount route only. No auth, devices, roles, fiscal, sync, keys.
-const POS_AREAS = new Set(['catalog', 'inventory', 'areas', 'tables', 'roster', 'payments', 'modules', 'employees', 'orders', 'locations']);
+// routes a POS key may change). No payments or discounts (MCP never touches money), no auth, devices, roles, fiscal, sync, keys.
+const POS_AREAS = new Set(['catalog', 'inventory', 'areas', 'tables', 'roster', 'modules', 'employees', 'orders', 'locations']);
 
 // The hotel API has no prefix. Only the routes of hotel-tools.ts (the ones a hotel lets its key use) may be built:
 // no /auth, /mcp-keys, /users, /licence, settings, publish, payments, SEF, devices, links; folio, companies and the like only as the GET reads listed last.
@@ -125,8 +125,7 @@ export function assertSafePath(path: string, kind?: 'hotel', method?: string): v
   const admin = path.startsWith('/admin/v1/') && !FORBIDDEN_PATH.test(path);
   const pos =
     path.startsWith(`${POS_PREFIX}/`) &&
-    POS_AREAS.has(segments[3] ?? '') &&
-    (segments[3] !== 'payments' || (segments[4] === 'discounts' && segments.length === 5));
+    POS_AREAS.has(segments[3] ?? '');
   if (dots || !(admin || pos)) throw new Error('path_not_allowed');
 }
 
