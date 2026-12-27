@@ -51,6 +51,7 @@ describe('key rotation and revocation, seen by a gateway (e2e)', () => {
   let instB: ActivatedInstallation; // activated after the rotation, so signed by B
   const sets: SignedKeySet[] = [];
   let pinAfterRotation: KeySet;
+  let licABeforeRevoke: LicenseEnvelope;
 
   // The gateway: a trusted key set and per-installation verifier memory, nothing else.
   let trusted: KeySet;
@@ -157,6 +158,7 @@ describe('key rotation and revocation, seen by a gateway (e2e)', () => {
 
   it('3. revocation: A leaves the set; the gateway refuses the licence A signed (unknown_key) and still accepts B', async () => {
     const licA = await fetchLicense(instA);
+    licABeforeRevoke = licA;
     expect(verify(licA, instA.installationId).state).toBe('VALID'); // before the pull
 
     const res = await owner_(`/admin/v1/keys/${keyA}/revoke`);
@@ -187,8 +189,10 @@ describe('key rotation and revocation, seen by a gateway (e2e)', () => {
     }
     expect(t).toEqual(trusted);
     const licB = await fetchLicense(instB);
-    const licA = await fetchLicense(instA);
-    const state = (k: KeySet, e: LicenseEnvelope, i: string) => evaluateLicense({ envelope: e, installationId: i, keySet: k, memory: EMPTY_MEMORY, now: new Date() });
+    // The licence A signed, kept from before the revoke: a GET after it would already be re-signed under B
+    // (license-revoked-key.e2e-spec.ts), and this step is about what a gateway does with the old one.
+    const licA = licABeforeRevoke;
+    const state =(k: KeySet, e: LicenseEnvelope, i: string) => evaluateLicense({ envelope: e, installationId: i, keySet: k, memory: EMPTY_MEMORY, now: new Date() });
     expect(state(t, licB, instB.installationId).state).toBe('VALID');
 
     // (c) a bare pin taken from the latest set after A was revoked.
