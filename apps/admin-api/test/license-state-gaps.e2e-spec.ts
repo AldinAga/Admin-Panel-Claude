@@ -217,6 +217,35 @@ describe('licence state matrix, remaining cells (e2e)', () => {
       if (ev2.state === 'INVALID') throw new Error(ev2.reason);
       expect(resolver(ev2, { module: 'pos', action: 'checkout' }).allowed).toBe(expected === 'VALID');
     });
+
+    // Mutant: the past-grace branch of the issuer picks the key before the rotation, or drops the key id when it
+    // empties modules and limits. The period ended 10 days ago (grace 7), so the new licence is signed already
+    // lapsed: no modules, no limits, EXPIRED under the chained key set, locked.
+    it.each(['active', 'past_due'] as const)('%s, period ended past grace: the licence issued after a rotation carries the new key, lists no modules and is EXPIRED', async (status) => {
+      const sd = await seed();
+      const inst = await activatedInstallation(db, keys, { seed: sd, remainingDays: 10 });
+      const [first] = await licensesOf(inst.installationId);
+      await wait(5);
+      const { newKeyId } = await keys.rotate(SYSTEM_ACTOR);
+      const DAY = 24 * HOUR;
+      await db
+        .update(schema.subscription)
+        .set({ status, currentPeriodStart: new Date(Date.now() - 40 * DAY), currentPeriodEnd: new Date(Date.now() - 10 * DAY) })
+        .where(eq(schema.subscription.id, sd.subscriptionId));
+
+      const res = await getLicense(inst).expect(200);
+      expect(res.headers['x-license-refresh-error']).toBeUndefined();
+      expect(res.body.key_id).toBe(newKeyId);
+      expect(res.body.payload).toMatchObject({ revision: 2, modules: [], limits: {} });
+
+      const chain = await walkChain();
+      expect(chain.stopped).toBe('complete');
+      const ev1 = await evalAt(first.envelope, inst.installationId, new Date(), EMPTY_MEMORY, chain.trusted);
+      if (ev1.state === 'INVALID') throw new Error(ev1.reason);
+      const ev2 = await evalAt(res.body, inst.installationId, new Date(), ev1.memory, chain.trusted);
+      expect(ev2.state).toBe('EXPIRED');
+      expect(resolver(ev2, { module: 'pos', action: 'checkout' }).allowed).toBe(false);
+    });
   });
 
   describe('(3) several installations on one subscription', () => {
