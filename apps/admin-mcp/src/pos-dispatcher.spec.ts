@@ -272,6 +272,22 @@ describe('the classes', () => {
     expect(pos.seen.map((s) => `${s.method} ${s.url}`)).toEqual(['GET /api/v1/catalog/products?page=2&limit=10']);
     expect(telegram).toHaveLength(0);
   });
+
+  it.each([
+    ['get_pos_location', { id: ID }, `/api/v1/locations/${ID}`],
+    ['get_pos_area', { id: ID }, `/api/v1/areas/${ID}`],
+    ['get_pos_table', { id: ID }, `/api/v1/tables/${ID}`],
+    ['get_pos_unit', { id: ID }, `/api/v1/inventory/units-of-measure/${ID}`],
+    ['get_pos_warehouse', { id: ID }, `/api/v1/inventory/warehouses/${ID}`],
+    ['get_pos_supplier', { id: ID }, `/api/v1/inventory/suppliers/${ID}`],
+    ['list_pos_employee_roles', { id: ID }, `/api/v1/employees/${ID}/roles`],
+    ['list_pos_module_audit', { moduleKey: 'kds', limit: 20 }, '/api/v1/modules/kds/audit?limit=20'],
+  ])('%s is a read that runs at once with one GET and no token', async (tool, args, url) => {
+    const r = await d.call(tool, { restaurant: 'Bella Vista', ...args }, { apiKey: TEST_KEY });
+    expect({ tool, error: r.isError }).toEqual({ tool, error: false });
+    expect(pos.seen.map((s) => `${s.method} ${s.url}`)).toEqual([`GET ${url}`]);
+    expect(telegram).toHaveLength(0);
+  });
 });
 
 describe('the POS key and address never come out', () => {
