@@ -130,7 +130,7 @@ export function assertSafePath(path: string, kind?: 'hotel', method?: string): v
   if (dots || !(admin || pos)) throw new Error('path_not_allowed');
 }
 
-export function buildPath(tool: ToolDef, args: Record<string, unknown>, template = tool.path): string {
+export function buildPath(tool: ToolDef, args: Record<string, unknown>, template = tool.path, method = tool.method): string {
   const path =
     (tool.pos ? POS_PREFIX : tool.hotel ? '' : '/admin/v1') +
     template.replace(/:(\w+)/g, (_m, name: string) => {
@@ -138,7 +138,7 @@ export function buildPath(tool: ToolDef, args: Record<string, unknown>, template
       if (typeof v !== 'string' || !PATH_PARAM_RE.test(v)) throw new Error('bad_path_param');
       return encodeURIComponent(v);
     });
-  assertSafePath(path, tool.hotel ? 'hotel' : undefined, tool.method);
+  assertSafePath(path, tool.hotel ? 'hotel' : undefined, method);
   return path;
 }
 
@@ -314,7 +314,7 @@ export class Dispatcher {
     if (tool.before) {
       // A failed read never changes anything and never breaks the call: the preview says it is unavailable.
       try {
-        const path = buildPath(tool, params, tool.before) + (tool.beforeQuery ? `?${tool.beforeQuery(params)}` : '');
+        const path = buildPath(tool, params, tool.before, 'GET') + (tool.beforeQuery ? `?${tool.beforeQuery(params)}` : '');
         const res = await this.upstream('GET', path, undefined, target?.key ?? ctx.apiKey, undefined, target?.url, tool.hotel ? 'hotel' : undefined);
         if (res.status >= 200 && res.status < 300) {
           current = scrubValue(cleanse(res.json, ctx, target));
