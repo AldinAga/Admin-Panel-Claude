@@ -144,11 +144,27 @@ describe('hotel tools and routes', () => {
   it('every tool path passes the dispatcher hotel check, and the hotel check refuses everything else', () => {
     for (const t of HOTEL_TOOLS.filter((x) => !x.hotel?.local)) {
       const filled = Object.fromEntries(t.pathParams.map((p) => [p, A]));
-      expect(() => assertSafePath(buildPath(t, filled), 'hotel')).not.toThrow();
+      expect(() => assertSafePath(buildPath(t, filled), 'hotel', t.method)).not.toThrow();
       expect(buildPath(t, filled).startsWith('/admin/v1') || buildPath(t, filled).startsWith('/api/v1')).toBe(false);
     }
     for (const p of ['/auth/login', '/mcp-keys', '/users', '/licence', '/settings/online', '/site/publish', '/site/rollback', '/site/settings', '/stays/x/check-in', '/stays/x/folio/payments', '/units/x/blocks', '/reservations/x/company', '/reservations/x/card-link', '/gallery/photos', '/hub/pair', '/admin/v1/dashboard', '/api/v1/catalog/products', '/unit-types/../auth/login', '/stays/x/folio/payments', '/companies/x/archive', '/booking-requests/x/accept', '/legal-profile/x', '/reservations/x/messages/send', '/reservations/a/b/c']) {
-      expect({ p, refused: (() => { try { assertSafePath(p, 'hotel'); return false; } catch { return true; } })() }).toEqual({ p, refused: true });
+      for (const m of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']) expect({ p, m, refused: (() => { try { assertSafePath(p, 'hotel', m); return false; } catch { return true; } })() }).toEqual({ p, m, refused: true });
+    }
+  });
+
+  it('a path is bound to its method: a path read with GET refuses POST, PUT, PATCH and DELETE, and only the methods of its tools pass', () => {
+    const tools = HOTEL_TOOLS.filter((x) => !x.hotel?.local);
+    const pathOf = (t: (typeof tools)[number]) => buildPath(t, Object.fromEntries(t.pathParams.map((p) => [p, A])));
+    for (const t of tools) {
+      const allowed = tools.filter((x) => pathOf(x) === pathOf(t)).map((x) => x.method);
+      for (const m of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']) {
+        expect({ tool: t.name, m, ok: (() => { try { assertSafePath(pathOf(t), 'hotel', m); return true; } catch { return false; } })() }).toEqual({ tool: t.name, m, ok: allowed.includes(m as typeof t.method) });
+      }
+      expect(() => assertSafePath(pathOf(t), 'hotel')).toThrow();
+    }
+    for (const t of reading.filter((x) => READ_ONLY_PATHS.has(x.path))) {
+      for (const m of ['POST', 'PUT', 'PATCH', 'DELETE']) expect(() => assertSafePath(pathOf(t), 'hotel', m)).toThrow('path_not_allowed');
+      expect(() => assertSafePath(pathOf(t), 'hotel', 'GET')).not.toThrow();
     }
   });
 
