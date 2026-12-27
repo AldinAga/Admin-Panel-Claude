@@ -9,6 +9,7 @@
 # Prekinut raniji test ostavlja bazu <PG_DB>_restoretest: na pocetku se uklanja. Dva pokretanja ne mogu istovremeno (lock).
 #   sh /opt/admin-backup/restore-test.sh [remote|local]   (kopija u folderu koji pripada rootu, vidi README)
 # "remote" (podrazumevano) preuzima kopiju sa Drive-a, pa proverava i sam upload. Izlaz 0 samo kad sve prodje.
+# shellcheck disable=SC2209,SC2034  # _pf_ls=ls is a command name, not output; LOCKDIR is read by lib.sh
 set -eu
 umask 077
 # preflight begin (isti blok u sva tri skripta, test.sh to proverava). Radi PRE svakog spoljnog programa i PRE ucitavanja lib.sh:
