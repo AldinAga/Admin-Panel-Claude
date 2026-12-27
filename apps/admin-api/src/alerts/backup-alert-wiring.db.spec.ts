@@ -7,7 +7,7 @@ import { resetDb, setupTestDb } from '../../test/db-harness';
 import type { Db } from '../db/database.module';
 import { WorkerAlertRunner } from './alerts-run';
 
-// Goes through the runner's tick(), not runBackupAlert directly: dropping the runBackupAlert call from tick() fails every test here.
+// Goes through the runner's tick(), not runBackupAlert directly: dropping the runBackupAlert call from tick() fails the first two tests (the third, feature off, passes either way).
 describe('backup age alert is wired into the API alert runner (real Postgres)', () => {
   const saved = { ...process.env };
   let pool: Pool;

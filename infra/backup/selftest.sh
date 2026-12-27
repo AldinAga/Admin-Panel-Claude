@@ -131,11 +131,12 @@ FAKE_IDS="" bak; t "no signing_key ids alone is refused" "$(nz $?)" yes
 t "failed upload (files already copied) exits non-zero" "$(FAKE_RCLONE_FAIL=copy bak; nz $?)" yes
 rl; FAKE_CORRUPT=1 BACKUP_STATUS_DIR="$T/status_fail" bak; t "remote copy differing by one byte exits non-zero" "$(nz $?)" yes
 t "a failed check writes no status file" "$([ -e "$T/status_fail/last-success.json" ] && echo yes || echo no)" no
-FAKE_RCLONE_FAIL=copy BACKUP_STATUS_DIR="$T/status_fail" bak
-t "a failed upload writes no status file" "$([ -e "$T/status_fail/last-success.json" ] && echo yes || echo no)" no
 t "mismatch calls the fail url, not the ping" "$(calls http://ping/fail)$(calls http://ping/ok)" 10
 t "failed upload or mismatch prunes nothing" "$([ "$(ls "$T/remote/b/daily" | wc -l)" -ge "$before" ] && echo yes)" yes
 t "no plaintext work dir after failures" "$(ls -a "$T/local" | grep -c '^\.work')" 0
+# The upload-failure status check comes after the fail-url count above, which needs the log to hold the mismatch run only.
+rl; FAKE_RCLONE_FAIL=copy BACKUP_STATUS_DIR="$T/status_fail" bak
+t "a failed upload writes no status file" "$([ -e "$T/status_fail/last-success.json" ] && echo yes || echo no)" no
 
 # A failed delete after a verified upload must not fail the backup.
 rl; FAKE_RCLONE_FAIL=deletefile bak; t "failed prune still exits 0" $? 0
