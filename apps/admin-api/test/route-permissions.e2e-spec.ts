@@ -73,7 +73,7 @@ describe('every /admin/v1 route is protected (central scan of the running app)',
   it('the dashboard trends route is part of the scan and needs the same permission as the summary', () => {
     const dashboard = adminControllers().find((c) => c.ctor.name === 'DashboardController')!;
     const handlers = new Map(routeHandlers(dashboard.ctor));
-    expect([...handlers.keys()].sort()).toEqual(['summary', 'trends']);
+    expect([...handlers.keys()].sort()).toEqual(['backup', 'summary', 'trends']);
     expect(Reflect.getMetadata(PERMISSION_METADATA, handlers.get('trends')!)).toBe(
       Reflect.getMetadata(PERMISSION_METADATA, handlers.get('summary')!),
     );

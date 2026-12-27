@@ -48,6 +48,16 @@ export const dashboardSchema = z.object({
 });
 export type Dashboard = z.infer<typeof dashboardSchema>;
 
+/** `GET /admin/v1/dashboard/backup`: last verified backup of the Central Admin itself. `configured: false` when the API has no status file set up. */
+export const backupStatusSchema = z.object({
+  configured: z.boolean(),
+  lastSuccessAt: z.string().nullable(),
+  ageHours: z.number().nullable(),
+  stale: z.boolean(),
+  staleAfterHours: z.number(),
+});
+export type BackupStatus = z.infer<typeof backupStatusSchema>;
+
 /**
  * `GET /admin/v1/dashboard/trends?days=7|30` (docs/admin-api.md). Every array has exactly `days` points, oldest first,
  * the last being today (UTC); `previous` is the same totals the day before the window starts.

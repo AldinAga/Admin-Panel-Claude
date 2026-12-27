@@ -4,7 +4,8 @@ import { DB, Db, DatabaseModule } from '../db/database.module';
 import { alertChannelFromEnv, createAlertChannel, parseAlertConfig } from './alert-config';
 import { PgAlertStore } from './alert-store';
 import type { AlertChannel } from './telegram';
-import { findExpiringSubscriptions, findLoginFailures, findStaleInstallations, findStuckOutboxEvents, readWorkerAge, sweepExpiringSubscriptionAlerts, sweepLoginFailureAlerts, sweepStaleLicenseAlerts, sweepStuckOutboxAlerts, sweepWorkerHeartbeatAlert, warnIfDisabled } from './alerts';
+import { findExpiringSubscriptions, findLoginFailures, findStaleInstallations, findStuckOutboxEvents, readWorkerAge, sweepExpiringSubscriptionAlerts, sweepLoginFailureAlerts, sweepBackupAlert, sweepStaleLicenseAlerts, sweepStuckOutboxAlerts, sweepWorkerHeartbeatAlert, warnIfDisabled } from './alerts';
+import { readBackupStatus } from './backup-status';
 
 const logger = new Logger('Alerts');
 const retryOpts = (cfg: { retryMaxMinutes: number }) => ({ retryMaxMs: cfg.retryMaxMinutes * 60_000 });
@@ -59,6 +60,16 @@ export async function runWorkerHeartbeatAlert(db: Db, env: NodeJS.ProcessEnv): P
   if (r.sent + r.failed > 0) logger.log(`Worker heartbeat alert: ${r.sent} sent, ${r.failed} failed, ${r.gaveUp} given up`);
 }
 
+// Same process as the worker alert: a file read per minute, and the API outlives the job host. Off without BACKUP_STATUS_FILE.
+export async function runBackupAlert(db: Db, env: NodeJS.ProcessEnv): Promise<void> {
+  if (!env.BACKUP_STATUS_FILE?.trim()) return;
+  const cfg = parseAlertConfig(env);
+  const channel = createAlertChannel(cfg);
+  if (!channel.enabled) return;
+  const r = await sweepBackupAlert(await readBackupStatus(env), channel, new PgAlertStore(db), cfg, Date.now(), retryOpts(cfg));
+  if (r.sent + r.failed > 0) logger.log(`Backup age alert: ${r.sent} sent, ${r.failed} failed, ${r.gaveUp} given up`);
+}
+
 export const WORKER_ALERT_EVERY_MS = 60_000;
 
 // API side: the process that outlives a dead worker. Does nothing (one log line) when the provider is noop.
@@ -83,6 +94,11 @@ export class WorkerAlertRunner implements OnModuleInit, OnModuleDestroy {
     this.running = true;
     try {
       await runWorkerHeartbeatAlert(this.db, process.env);
+    } catch (err) {
+      logger.error(safeErrorText(err));
+    }
+    try {
+      await runBackupAlert(this.db, process.env);
     } catch (err) {
       logger.error(safeErrorText(err));
     } finally {

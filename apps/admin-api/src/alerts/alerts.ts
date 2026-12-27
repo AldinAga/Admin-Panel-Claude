@@ -5,6 +5,7 @@ import { silentPredicate } from '../fleet/silent';
 import { WORKER_STALE_AFTER_S } from '../health.controller';
 import { LOGIN_EMAIL_LIMIT, LOGIN_EMAIL_TTL_MS, LOGIN_IP_TTL_MS } from '../operators/login-limits';
 import { AlertRecord, AlertStore } from './alert-store';
+import type { BackupStatus } from './backup-status';
 import { AlertChannel, AlertDeliveryError } from './telegram';
 
 const logger = new Logger('Alerts');
@@ -349,4 +350,25 @@ export function sweepWorkerHeartbeatAlert(
 ): Promise<SweepResult> {
   const stale = age === null || age > WORKER_STALE_AFTER_S;
   return sweep('worker:', stale ? [{ key: 'worker:heartbeat', text: workerStaleMessage(age) }] : [], workerRecovered, channel, store, cfg.repeatHours, now, opts);
+}
+
+export const BACKUP_ALERT_KEY = 'backup:age';
+export const backupStaleMessage = (s: Pick<BackupStatus, 'ageHours' | 'staleAfterHours'>) =>
+  s.ageHours === null
+    ? 'Upozorenje: nema podatka o poslednjem uspešnom backupu Centralnog admina.'
+    : `Upozorenje: poslednji uspešan backup Centralnog admina je star ${Math.floor(s.ageHours)} h (granica ${s.staleAfterHours} h).`;
+export const backupRecovered = () => 'Oporavljeno: backup Centralnog admina je ponovo svež.';
+
+// One alert while the last verified backup of the Central Admin is older than the limit (or its status file is missing);
+// "Oporavljeno" once a newer one shows. Does nothing when BACKUP_STATUS_FILE is not set (status.configured is false).
+export function sweepBackupAlert(
+  status: BackupStatus,
+  channel: AlertChannel,
+  store: AlertStore,
+  cfg: { repeatHours: number },
+  now = Date.now(),
+  opts: Opts = {},
+): Promise<SweepResult> {
+  const live = status.configured && status.stale ? [{ key: BACKUP_ALERT_KEY, text: backupStaleMessage(status) }] : [];
+  return sweep('backup:', live, backupRecovered, channel, store, cfg.repeatHours, now, opts);
 }

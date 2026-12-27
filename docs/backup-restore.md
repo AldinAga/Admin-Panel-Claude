@@ -121,6 +121,15 @@ dovrši. Neuspelo brisanje posle proverenog otpremanja ne obara backup: upozoren
 `.drill.*` starije od jednog dana) brišu se na početku sledećeg pokretanja. Nešifrovan dump i tar postoje samo u
 privremenom folderu tokom rada skripta (na kraju se prepišu i obrišu `shred`-om, ako ga NAS ima), na istom NAS-u koji i inače drži te podatke.
 
+## Status backupa u dashboardu
+
+Dashboard pokazuje "Poslednji backup: pre X h" i javlja Telegram upozorenje kad je poslednji proveren backup Centralnog admina stariji od 26 h. Ovo dopunjuje mrtvački prekidač (`PING_URL`), ne zamenjuje ga: prekidač radi spolja i javlja i kad cela mašina stoji, a ovaj status javlja samo dok API radi.
+
+- `backup.sh` (produkcija i staging) posle proverenog uploada i brisanja upiše `last-success.json` (`{"lastSuccessAt":"<UTC>"}`) u `BACKUP_STATUS_DIR`. Bez te linije u `backup.env` status se ne piše. Greška pri pisanju je upozorenje u logu, backup ostaje uspešan.
+- `docker-compose.yml` montira SAMO taj folder u `admin-api`, samo za čitanje (`/run/backup-status`), i postavlja `BACKUP_STATUS_FILE`. `BACKUP_DIR` sa šifrovanim kopijama se ne montira. Ništa od ovoga nije tajna, pa nema novog tokena ni ključa.
+- Redosled pri prvom uključivanju: upiši `BACKUP_STATUS_DIR` u `backup.env` (i isti folder u `prod.env`), pokreni `backup.sh` jednom, pa tek onda deploy. Ako se redosled obrne, dashboard i alarm javljaju "nema podatka" do prvog backupa.
+- Fajl može da slaže samo ko već ima upis na NAS-u kao root; zato mrtvački prekidač ostaje glavna zaštita.
+
 ## Vežba oporavka
 
 Prvi put odmah posle prvog uspešnog backupa, zatim jednom u kvartalu i posle svake izmene backupa. Kopija koju niko nije vratio je nagađanje.

@@ -127,6 +127,16 @@ for t in daily:"$KEEP_DAILY" weekly:"$KEEP_WEEKLY"; do
   done < <({ "$RCLONE" lsf "$RCLONE_REMOTE/$dir" --files-only 2> /dev/null || true; } | old_sets "$keep")
 done
 ls -1 "$LOCAL_DIR" | old_sets "$KEEP_LOCAL" | while read -r old; do rm -f "$LOCAL_DIR/$old"; done
+# Status for the Central Admin (mounted read-only into admin-api, docs/backup-restore.md): the UTC time of the last verified
+# backup, no secret in it. A write failure does not fail the backup. Skipped when BACKUP_STATUS_DIR is unset.
+write_status() {
+  [ -n "${BACKUP_STATUS_DIR:-}" ] || return 0
+  mkdir -p "$BACKUP_STATUS_DIR" && chmod 755 "$BACKUP_STATUS_DIR" || return 1   # admin-api runs as uid 1000; umask 077 would lock it out
+  printf '{"lastSuccessAt":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$BACKUP_STATUS_DIR/.last-success.tmp" &&
+    chmod 644 "$BACKUP_STATUS_DIR/.last-success.tmp" &&
+    mv -f "$BACKUP_STATUS_DIR/.last-success.tmp" "$BACKUP_STATUS_DIR/last-success.json"
+}
+write_status || log "warning: could not write the backup status file" >&2
 log "BACKUP OK $TS (db $size bytes, $nkeys key files)"
 curl_url "$PING_URL" || log "warning: dead-man ping failed" >&2
 if [ "$PRUNE_FAILED" = 1 ] && [ -n "${PRUNE_FAIL_URL:-}" ]; then curl_url "$PRUNE_FAIL_URL" || log "warning: PRUNE_FAIL_URL call failed" >&2; fi

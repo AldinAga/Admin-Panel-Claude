@@ -4,12 +4,14 @@ import Link from 'next/link';
 import { useState, type ReactNode } from 'react';
 import { AreaChart } from '@/components/dashboard/AreaChart';
 import { InstallationsList } from '@/components/dashboard/InstallationsList';
+import { BackupCard } from '@/components/dashboard/BackupCard';
 import { KeyCard } from '@/components/dashboard/KeyCard';
 import { KpiCard, type KpiTrend } from '@/components/dashboard/KpiCard';
 import { PeriodSwitch, type Period } from '@/components/dashboard/PeriodSwitch';
 import { StatusRing } from '@/components/dashboard/StatusRing';
 import { GlassCard } from '@/components/glass/GlassCard';
 import DataState from '@/components/DataState';
+import { useBackupStatus } from '@/hooks/useBackupStatus';
 import { useDashboard } from '@/hooks/useDashboard';
 import { useDashboardTrends } from '@/hooks/useDashboardTrends';
 import { useMe } from '@/hooks/useMe';
@@ -106,6 +108,7 @@ export default function DashboardPage() {
   const period = picked ?? prefs.period;
   const shows = (panel: string) => !prefs.hiddenPanels.includes(panel);
   const trendsQuery = useDashboardTrends(period === '30' ? 30 : 7);
+  const backup = useBackupStatus().data;
   // Without placeholder data a window switch shows loading, never the previous window under the new label.
   const trends = trendsQuery.data;
   const installations = useRecentInstallations(can(me, 'installation.read'));
@@ -265,6 +268,11 @@ export default function DashboardPage() {
                   {shows('key') && (
                     <Panel title="Ključ za potpisivanje" subtitle="Aktivni ključ licenci">
                       <KeyCard activeKeyId={data.keys.activeKeyId} lastRotationAt={data.keys.lastRotationAt} />
+                    </Panel>
+                  )}
+                  {shows('key') && backup?.configured && (
+                    <Panel title="Backup Centralnog admina" subtitle="Poslednji proveren noćni backup">
+                      <BackupCard status={backup} />
                     </Panel>
                   )}
                   {shows('charts') && (

@@ -70,6 +70,13 @@ services:
       TRUST_PROXY: '172.30.98.10,172.30.98.11'
       # Prava adresa dolazi u CF-Connecting-IP, ali se zaglavlju veruje samo od kontejnera iz TRUST_PROXY.
       TRUST_CF_CONNECTING_IP: 'true'
+      # Poslednji proveren backup (backup.sh ga upisuje, bez tajni): dashboard ga prikazuje, a alarm stize kad je stariji od 26 h.
+      BACKUP_STATUS_FILE: /run/backup-status/last-success.json
+    # Zamenjuje listu iz *app, pa se keys volume ponavlja. Samo za citanje i samo ovaj folder, ne BACKUP_DIR sa sifrovanim kopijama.
+    # BACKUP_STATUS_DIR u prod.env mora biti isti folder kao u backup.env.
+    volumes:
+      - keys:/var/lib/admin-panel/keys
+      - ${BACKUP_STATUS_DIR:-/volume1/docker/admin-prod/backup-status}:/run/backup-status:ro
     healthcheck:
       test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:4100/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
       interval: 10s

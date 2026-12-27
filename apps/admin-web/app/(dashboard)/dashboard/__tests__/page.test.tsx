@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { Dashboard, DashboardTrends } from '@/lib/schemas';
+import type { BackupStatus, Dashboard, DashboardTrends } from '@/lib/schemas';
 import DashboardPage from '@/app/(dashboard)/dashboard/page';
 
 const base: Dashboard = {
@@ -93,14 +93,18 @@ let dashboard: Dashboard;
 let trends: (days: 7 | 30) => DashboardTrends;
 let permissions: string[];
 let fetchMock: ReturnType<typeof vi.fn>;
+let backup: BackupStatus;
+const noBackup: BackupStatus = { configured: false, lastSuccessAt: null, ageHours: null, stale: false, staleAfterHours: 26 };
 
 beforeEach(() => {
+  backup = noBackup;
   dashboard = base;
   trends = baseTrends;
   permissions = ['outbox.manage', 'installation.read'];
   fetchMock = vi.fn().mockImplementation(async (url: string) => {
     if (url === '/api/auth/me') return new Response(JSON.stringify({ ...me, permissions }), { status: 200 });
     if (url === '/api/admin/dashboard') return new Response(JSON.stringify(dashboard), { status: 200 });
+    if (url === '/api/admin/dashboard/backup') return new Response(JSON.stringify(backup), { status: 200 });
     if (url === '/api/admin/dashboard/trends?days=7') return new Response(JSON.stringify(trends(7)), { status: 200 });
     if (url === '/api/admin/dashboard/trends?days=30') return new Response(JSON.stringify(trends(30)), { status: 200 });
     if (url.startsWith('/api/admin/installations')) {
@@ -398,6 +402,39 @@ describe('DashboardPage silent banner', () => {
     const banner = await screen.findByTestId('silent-banner');
     await waitFor(() => expect(called('/api/auth/me')).toBe(true));
     expect(within(banner).queryByRole('link')).toBeNull();
+  });
+
+  it('shows no backup card while the API has no backup status configured', async () => {
+    renderPage();
+    await screen.findByTestId('kpi-clients');
+    await waitFor(() => expect(called('/api/admin/dashboard/backup')).toBe(true));
+    expect(screen.queryByTestId('backup-card')).toBeNull();
+  });
+
+  it('shows how long ago the last backup ran, in the normal tone', async () => {
+    backup = { configured: true, lastSuccessAt: '2026-12-27T01:30:00.000Z', ageHours: 5.4, stale: false, staleAfterHours: 26 };
+    renderPage();
+    const card = await screen.findByTestId('backup-card');
+    expect(card.textContent).toContain('Poslednji backup');
+    expect(card.textContent).toContain('pre 5 h');
+    expect(card).toHaveAttribute('data-tone', 'normal');
+    expect(screen.queryByTestId('backup-stale')).toBeNull();
+  });
+
+  it('warns when the last backup is older than the limit', async () => {
+    backup = { configured: true, lastSuccessAt: '2026-12-25T01:30:00.000Z', ageHours: 52.2, stale: true, staleAfterHours: 26 };
+    renderPage();
+    const card = await screen.findByTestId('backup-card');
+    expect(card).toHaveAttribute('data-tone', 'warning');
+    expect(card.textContent).toContain('pre 52 h');
+    expect(screen.getByTestId('backup-stale').textContent).toContain('Backup je stariji od 26 h.');
+  });
+
+  it('warns that there is no record when the status file is missing', async () => {
+    backup = { configured: true, lastSuccessAt: null, ageHours: null, stale: true, staleAfterHours: 26 };
+    renderPage();
+    expect((await screen.findByTestId('backup-card')).textContent).toContain('nema podatka');
+    expect(screen.getByTestId('backup-stale').textContent).toContain('Nema zapisa o uspešnom backupu.');
   });
 
   it.each([

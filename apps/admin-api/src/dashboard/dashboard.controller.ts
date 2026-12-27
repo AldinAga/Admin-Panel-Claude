@@ -1,5 +1,6 @@
 import { Controller, Get, Inject, Injectable, Module, Query, UseGuards } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
+import { readBackupStatus } from '../alerts/backup-status';
 import { single } from '../common/pagination';
 import { DomainError } from '../common/errors';
 import { parseSilentAfterMinutes } from '../config';
@@ -172,6 +173,13 @@ export class DashboardController {
   @RequirePermission('client.read')
   summary() {
     return this.dashboard.summary();
+  }
+
+  // Last verified backup of the Central Admin itself ({ configured: false } until BACKUP_STATUS_FILE is set). Read-only, same permission as the summary.
+  @Get('backup')
+  @RequirePermission('client.read')
+  backup() {
+    return readBackupStatus(process.env);
   }
 
   // Same permission as the summary: the trends are the same figures over time.

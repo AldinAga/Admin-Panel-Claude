@@ -199,4 +199,14 @@ if ! ping_url ""; then
   log "warning: ping failed" >&2
   notify "Admin Central backup OK on $(hostname), but ping failed: the dead man switch was not told"
 fi
+# Status za Centralni admin (admin-api ga cita samo za citanje, docs/backup-restore.md): UTC vreme poslednjeg proverenog backupa,
+# bez ikakve tajne. Pise se tek ovde, posle uploada, provere i brisanja; greska pri pisanju ne obara backup. Bez BACKUP_STATUS_DIR se preskace.
+write_status() {
+  [ -n "${BACKUP_STATUS_DIR:-}" ] || return 0
+  mkdir -p "$BACKUP_STATUS_DIR" && chmod 755 "$BACKUP_STATUS_DIR" || return 1   # kontejner admin-api radi kao uid 1000, umask 077 ovde bi ga ukljucio
+  printf '{"lastSuccessAt":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$BACKUP_STATUS_DIR/.last-success.tmp" &&
+    chmod 644 "$BACKUP_STATUS_DIR/.last-success.tmp" &&
+    mv -f "$BACKUP_STATUS_DIR/.last-success.tmp" "$BACKUP_STATUS_DIR/last-success.json"
+}
+write_status || log "warning: could not write the backup status file" >&2
 log "BACKUP OK $TS"
