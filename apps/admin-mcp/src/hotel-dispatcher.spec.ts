@@ -2,7 +2,7 @@ import type { AddressInfo } from 'node:net';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { ConfirmStore } from './confirm';
-import { Dispatcher } from './dispatcher';
+import { Dispatcher, assertSafePath } from './dispatcher';
 import { HOTEL_TOOLS, LIST_HOTELS } from './hotel-tools';
 import { HotelRegistry } from './hotel-upstreams';
 import { PosRegistry } from './pos-upstreams';
@@ -500,7 +500,6 @@ describe('list_hotel_companies has no limit at the hotel, so the answer is cut h
 
 describe('a read path never opens a change', () => {
   it('sends nothing to the hotel for POST, PUT or DELETE on a read path (dispatcher check)', async () => {
-    const { assertSafePath } = await import('./dispatcher');
     for (const p of ['/companies', '/stays/x/folio', '/folio-documents/x', '/booking-requests', '/legal-profile']) {
       for (const m of ['POST', 'PUT', 'DELETE']) expect(() => assertSafePath(p, 'hotel', m)).toThrow('path_not_allowed');
     }
