@@ -42,8 +42,9 @@ C="docker compose --env-file /volume1/docker/admin-prod/prod.env -f <repo>/infra
 2. `infra/production/` has no `monitor.sh`, `notify.sh` or `release.sh` (plan, R2). The production backup scripts are in
    `infra/production/backup/` (step 10). `infra/backup/` is staging-only (age, staging container names); do not use it on production.
 3. The production backup sends a Telegram message on failure only when `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set in `backup.env`,
-   and that delivery has never been tried (Pi-hole may block `api.telegram.org`). A night in which the backup does not run at all raises no
-   alarm yet: that needs an external dead-man check, which is still open (step 10).
+   and that delivery has never been tried (Pi-hole may block `api.telegram.org`). A night in which the backup does not run at all is caught two
+   ways: the API alarm "backup older than 26 h" (needs `BACKUP_STATUS_FILE`, set in `docker-compose.yml`; AP #158) and, once the owner has an
+   account, the external dead-man ping `PING_URL` in `backup.env` (step 10, open decision 4). The first works without any outside account.
 4. The Telegram bot, its token and the chat id must exist before step 1 starts the stack. In production the API and worker refuse to start
    unless `ALERT_PROVIDER=telegram` and `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set and well-formed (the production gate). Create the bot
    first with [runbooks/telegram-alert-bot.md](runbooks/telegram-alert-bot.md), sections 1 and 2. Step 8 only tests delivery.
@@ -340,7 +341,7 @@ Doc: [infra/production/backup/README.md](../infra/production/backup/README.md) (
 
 Owner, once: on the owner's own computer run `age-keygen` twice (one pair for the database, one for the signing keys). Only the public `age1...` lines go to the NAS, in two recipient
 files; the two private keys go to the password manager and never to the NAS, Drive or the repo. Install the `age` binary on the NAS (DSM has no package for it). `rclone config` on the NAS with a `gdrive` remote, scope `drive.file`, OAuth screen "In production"
-(in "Testing" the token expires in 7 days). A dead-man check (period 1 day, grace 3 hours) is still open decision 4; the production scripts do not call one.
+(in "Testing" the token expires in 7 days). The dead-man check (period 1 day, grace 6 hours, as in the backup README) needs the owner's account (open decision 4); `backup.sh` already pings `PING_URL` from `backup.env` (`/start`, success, `/fail`) and does nothing while it is unset.
 
 First copy the scripts to a root-owned folder. The schedule and both restore tests run only from that copy, never from the repo clone (a clone that a normal user can edit would be root for that user; when run as root the scripts refuse a script, `lib.sh` or folder that is not root-owned and not writable by others). From the clone, once and after every change of the scripts: `sudo install -o root -g root -m 0755 -d /opt/admin-backup`, then `sudo install -o root -g root -m 0755 infra/production/backup/backup.sh infra/production/backup/restore-test.sh infra/production/backup/restore-test-keys.sh infra/production/backup/lib.sh /opt/admin-backup/` (DSM may lack `install`: see the README for the `cp`/`chown`/`chmod` form; unconfirmed). Then `backup.env` from `infra/production/backup/backup.env.example`, with the production names. Expected container names from compose
 project `admin-prod` are `admin-prod-postgres-1` and `admin-prod-admin-api-1` (**unverified**; check `docker ps`). Set `PG_CONTAINER`, `KEYS_CONTAINER`, `RCLONE_REMOTE`
@@ -381,7 +382,8 @@ Date and initial each line.
 - [ ] Trial installation activated; signed licence check returns the active `key_id`.
 - [ ] Hotel hub live after PR #45, holds the bare pinned set and its own `hosted_service` token; a signed check verified.
 - [ ] Telegram stale and recovery messages received.
-- [ ] The backup failure alarm reached Telegram (one deliberate failing run, for example a wrong PG_CONTAINER in a copy of ackup.env; Pi-hole may block pi.telegram.org). A night when the backup does not start at all raises no alarm: see the dead-man check in step 10 (open decision 4).
+- [ ] The backup failure alarm reached Telegram (one deliberate failing run, for example a wrong PG_CONTAINER in a copy of backup.env; Pi-hole may block api.telegram.org). A night when the backup does not start at all raises the API alarm "backup older than 26 h" about a day later; the faster external dead-man ping (`PING_URL`, step 10) needs the owner's account.
+- [ ] External monitoring (task A6, the owner's account): worker dead-man ping `HEARTBEAT_PING_URL` in `app.env`, uptime probe on `GET /v1/keys`, backup `PING_URL` in `backup.env`. Setup and the stop-the-worker test: [runbooks/external-monitoring.md](runbooks/external-monitoring.md). Until then a dead NAS, or a dead API and worker together, raises no alarm anywhere.
 - [ ] `BACKUP OK` after the latest rotation; `RESTORE TEST OK` and `KEYS RESTORE TEST OK`; recovery time recorded.
 - [ ] Audit `key.rotate` (first rotation) shows the owner's real public address in `ip`.
 - [ ] HSTS raised from 3600 to 31536000 after seven quiet days.
@@ -414,5 +416,5 @@ Date and initial each line.
 - Settled by reading code on 2026-12-23 (not run): the POS gateway parser takes the bare form and the signed envelope but refuses the envelope after a rotation, so the bare form stays the rule; POS and hotel clients walk the chain with `?since=`; the POS and hotel token variable names are in step 5 and step 9. Platform Kit `master` was read, the gateway pins `@platform/licensing` 0.3.0, and that difference was not checked.
 - That the clients trust the Cloudflare certificate authority (not looked at), and the token delete path (the controller has `DELETE :tokenId`, UI preferred).
 - The hub's handling of each check answer beyond `central-admin.client.ts`, and how the hub takes the activation code.
-- A Telegram alert for a failed backup, and the external uptime service (both open).
+- That a Telegram alert for a failed backup is delivered, and the external uptime service (the owner's account, A6; both open).
 - That Pi-hole lets `*.argotunnel.com` and `api.telegram.org` through.
