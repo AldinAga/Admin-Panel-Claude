@@ -490,8 +490,10 @@ export class Dispatcher {
       await this.o.notifier.send(noticeText(tool.name, title, prefix, new Date(this.now())));
     }
 
-    // A read that answers with nothing (an empty body, 204 or null) found nothing: never report that as a success.
-    if (tool.method === 'GET' && (res.status === 204 || !res.text.trim() || res.json === null)) {
+    // A read of one record by id that answers with nothing (an empty body, 204 or null) found nothing: never report
+    // that as a success. Only routes with an id in the path: a route without one (business day, site, legal profile)
+    // may answer null on purpose, "there is none".
+    if (tool.method === 'GET' && tool.path.includes('/:') && (res.status === 204 || !res.text.trim() || res.json === null)) {
       return fail('not_found', 'Nothing was found for that id.', 404);
     }
 

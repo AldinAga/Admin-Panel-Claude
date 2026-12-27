@@ -513,3 +513,11 @@ describe('a read path never opens a change', () => {
     expect(hotel.seen).toHaveLength(0);
   });
 });
+
+describe('a read that answers null on purpose', () => {
+  it.each(['get_hotel_business_day', 'get_hotel_legal_profile', 'get_hotel_site'])('%s: "there is none" is an answer, not "not found"', async (tool) => {
+    hotel.reply(() => ({ status: 200, body: null }));
+    const r = await d.call(tool, { hotel: 'Hotel Park' }, { apiKey: TEST_KEY });
+    expect({ tool, isError: r.isError, text: r.text }).toEqual({ tool, isError: false, text: 'null' });
+  });
+});

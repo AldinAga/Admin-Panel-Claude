@@ -302,13 +302,20 @@ describe('the classes', () => {
   });
 
   it('the module audit drops who did it and from where, and keeps what happened', async () => {
-    const row = { id: ID, moduleKey: 'kds', enabled: false, reason: 'closed for winter', createdAt: '2026-12-01T10:00:00Z', actorId: ID, ipAddress: '203.0.113.7', userAgent: 'curl/8' };
-    pos.reply(() => ({ status: 200, body: { items: [row], meta: { total: 1 } } }));
+    // The POS answers { data: [{ ..., before, after: { enabled, setBy } }], meta }: the employee id is nested.
+    const row = { id: ID, moduleKey: 'kds', reason: 'closed for winter', createdAt: '2026-12-01T10:00:00Z', actorId: ID, ipAddress: '203.0.113.7', userAgent: 'curl/8', before: { enabled: true, setBy: ID }, after: { enabled: false, setBy: ID } };
+    pos.reply(() => ({ status: 200, body: { data: [row], meta: { total: 1 } } }));
     const r = await d.call('list_pos_module_audit', { restaurant: 'Bella Vista', moduleKey: 'kds' }, { apiKey: TEST_KEY });
     expect(r.isError).toBe(false);
-    for (const gone of ['203.0.113.7', 'curl/8', 'ipAddress', 'userAgent', 'actorId']) expect(r.text).not.toContain(gone);
-    expect(parse(r.text).items[0]).toEqual({ id: ID, moduleKey: 'kds', enabled: false, reason: 'closed for winter', createdAt: '2026-12-01T10:00:00Z' });
+    for (const gone of ['203.0.113.7', 'curl/8', 'ipAddress', 'userAgent', 'actorId', 'setBy', ID]) expect(r.text.replace(`"id":"${ID}"`, '')).not.toContain(gone);
+    expect(parse(r.text).data[0]).toEqual({ id: ID, moduleKey: 'kds', reason: 'closed for winter', createdAt: '2026-12-01T10:00:00Z', before: { enabled: true }, after: { enabled: false } });
     expect(parse(r.text).meta).toEqual({ total: 1 });
+  });
+
+  it('a read without an id in its path may answer null on purpose: that is not "not found"', async () => {
+    pos.reply(() => ({ status: 200, body: null }));
+    const r = await d.call('list_pos_locations', { restaurant: 'Bella Vista' }, { apiKey: TEST_KEY });
+    expect({ isError: r.isError, text: r.text }).toEqual({ isError: false, text: 'null' });
   });
 });
 
