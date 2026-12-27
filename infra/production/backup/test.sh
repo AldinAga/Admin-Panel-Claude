@@ -6,6 +6,7 @@
 # prestane da odbija. Lazni age je ROT13 sa zaglavljem i proverom para primalac/identity; test NE dokazuje da pravi
 # age, rclone i Postgres rade kao lazni. To dokazuju prvi pravi backup i oba restore testa na serveru.
 #   sh infra/production/backup/test.sh        (ili: pnpm run test:backup iz korena repoa)
+# shellcheck disable=SC2010,SC2209,SC1090  # ls|grep over names this test creates; FAKE_HANG=cp is an env assignment for sh; nofind sources a path given at run time
 set -u
 # backup.env se pravi iz ovog testa: sa umask 002 bi bio upisiv grupi i load_env bi ga odbio.
 umask 077
@@ -737,13 +738,15 @@ if command -v tar > /dev/null 2>&1 && command -v sha256sum > /dev/null 2>&1; the
   mutant '/^\[ ! -e "\$TMP\/restorefail" \]/d' restore-test.sh
   dbid | FAKE_RESTORE_FAIL=1 sh "$T/mut/restore-test.sh" local > "$T/o" 2>&1; t "mutant without the pg_restore guard passes (test is live)" $? 0
   # sha256 kopije baze: oštećena kopija na Drive-u staje pre nego sto se napravi privremena baza.
-  printf 'X' >> "$T/remote/daily/$new"
+  # restore-test.sh opens the NEWEST remote copy; later backup runs above made newer ones than $new, so damage that one.
+  rnew=$(ls "$T/remote/daily" | grep '^admin-central-[0-9].*\.dump\.age$' | sort | tail -n 1); cp "$T/remote/daily/$rnew" "$T/rnew.good"
+  printf 'X' >> "$T/remote/daily/$rnew"
   creates=$(grep -c 'createdb' "$T/docker.log")
   dbid | sh "$HERE/restore-test.sh" > "$T/o" 2>&1; t "a damaged remote database copy fails the sha256 check" "$(grep -c 'sha256 does not match' "$T/o")" 1
   t "the sha256 failure stops before a temporary database is created" "$(grep -c 'createdb' "$T/docker.log")" "$creates"
   mutant '/sha256sum -c/d' restore-test.sh
   dbid | sh "$T/mut/restore-test.sh" > "$T/o" 2>&1; t "mutant without the sha256 check restores a damaged copy (test is live)" $? 0
-  cp "$T/local/daily/$new" "$T/remote/daily/$new"   # popravi kopiju na Drive-u za ostale testove
+  cp "$T/rnew.good" "$T/remote/daily/$rnew"   # popravi kopiju na Drive-u za ostale testove
   # HUP usred restore testa: izlaz 129, privremena baza obrisana, bez foldera i locka.
   resetlogs; rm -f "$T/hang.pg_restore"; dbid > "$T/idin"
   FAKE_HANG=pg_restore sh "$HERE/restore-test.sh" local < "$T/idin" > "$T/o" 2>&1 &
@@ -834,10 +837,12 @@ if command -v tar > /dev/null 2>&1 && command -v sha256sum > /dev/null 2>&1; the
   rm -f "$T/idin"
   t "no plaintext outside the test folders (/tmp, /dev/shm, ~/.cache) after all restore tests" "$(outside_scan)" 0
   : > "$T/plaintext.seen"
-  printf 'X' >> "$T/remote/keys/daily/$knew"
+  krnew=$(ls "$T/remote/keys/daily" | grep '^admin-central-keys-.*\.tar\.age$' | sort | tail -n 1); cp "$T/remote/keys/daily/$krnew" "$T/krnew.good"
+  printf 'X' >> "$T/remote/keys/daily/$krnew"
   keyid | EXPECTED_KEY_ID=k1 sh "$HERE/restore-test-keys.sh" > "$T/o" 2>&1; t "a damaged remote copy fails the sha256 check" "$(grep -c 'sha256 does not match' "$T/o")" 1
   t "keys restore leaves no plaintext work dir" "$(ls -a "$T/local" | grep -c '^\.restore')" 0
   t "no identity copy anywhere under the backup folder" "$(ls -R "$T/local" | grep -c 'id_\|identity')" 0
+  cp "$T/krnew.good" "$T/remote/keys/daily/$krnew"   # popravi kopiju na Drive-u za ostale testove
 
   # Stara kopija: ispravna kopija (kopija sveze, samo preimenovana u 2020), pa restore testovi PROLAZE (izlaz 0) i samo upozore (WARN).
   # Mutant bez poziva upozorenja prolazi isto, ali bez WARN-a; zato se proverava i izlazni kod i WARN.

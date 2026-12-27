@@ -22,6 +22,7 @@ pin_tools() {
 }
 
 # Fajl pripada korisniku koji pokrece skriptu (kao root: rootu). Posebna funkcija da se u testu moze zameniti.
+# shellcheck disable=SC3067  # test -O is not POSIX but dash, busybox (Synology) and bash all have it
 is_mine() { [ -O "$1" ]; }
 
 # Kao root svaki izvrsni fajl koji skripta pokrece (docker, age, rclone) mora da pripada rootu i da nije upisiv grupi ni svetu.
@@ -73,6 +74,7 @@ load_env() {
   pin_tools
   [ -r "$1" ] || { log "config $1 is not readable" >&2; exit 1; }
   # Fajl se izvrsava kao shell i drzi token: mora da pripada korisniku koji pokrece skriptu i da nije upisiv grupi ni svetu.
+  # shellcheck disable=SC3067  # same as is_mine
   [ -O "$1" ] || { log "config $1 must be owned by the user who runs the script" >&2; exit 1; }
   _m=$(ls -ld "$1" | cut -c1-10)
   if mode_gw "$_m"; then log "config $1 must not be writable by group or others (chmod 600)" >&2; exit 1; fi
@@ -83,11 +85,15 @@ load_env() {
   ALLOW_LOCAL_REMOTE=$_al
   # Token za Telegram je tajna: ostali korisnici NAS-a ne smeju ni da procitaju fajl (chmod 600).
   if [ -n "${TELEGRAM_BOT_TOKEN:-}" ] && ! mode_private "$_m"; then
-    log "config $1 holds TELEGRAM_BOT_TOKEN and must not be readable by group or others (chmod 600)" >&2; exit 1
+    log "config $1 holds TELEGRAM_BOT_TOKEN and must not be readable by group or others (chmod 600)" >&2
+    TELEGRAM_BOT_TOKEN=; PING_URL=   # a refused file is not trusted: the EXIT trap must not send its secrets anywhere
+    exit 1
   fi
   # PING_URL nosi tajni token mrtvackog prekidaca: isto pravilo (chmod 600).
   if [ -n "${PING_URL:-}" ] && ! mode_private "$_m"; then
-    log "config $1 holds PING_URL and must not be readable by group or others (chmod 600)" >&2; exit 1
+    log "config $1 holds PING_URL and must not be readable by group or others (chmod 600)" >&2
+    TELEGRAM_BOT_TOKEN=; PING_URL=
+    exit 1
   fi
   # Kao root i rclone konfiguracija (token za Drive; sftp/ssh= u njoj bi pokrenuo komandu kao root) mora da pripada rootu i da je 600.
   # RCLONE_CONFIG iz backup.env, inace podrazumevana putanja rclone-a za HOME procesa.
@@ -218,6 +224,7 @@ check_remote() {
   if [ "$_rn" != "$1" ] && printf '%s' "$_rn" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9_. -]*$'; then return 0; fi
   [ "${ALLOW_LOCAL_REMOTE:-}" = 1 ]
 }
+# shellcheck disable=SC2034  # read by backup.sh and restore-test.sh, which source this file
 REMOTE_MSG="RCLONE_REMOTE must look like <remote>:<folder> (for example gdrive:admin-prod-backup); without the colon rclone treats it as a local folder and nothing reaches Drive"
 
 # PEM privatnog kljuca: prva linija "-----BEGIN [RSA |EC |ENCRYPTED ]PRIVATE KEY-----" (ne CERTIFICATE ni PUBLIC KEY).
@@ -252,6 +259,7 @@ fetch_latest() {
       "$RCLONE" copy "$2" "$6" --include "$NAME" --include "$NAME.sha256" < /dev/null || fail "download failed"
       ;;
     local)
+      # shellcheck disable=SC2010  # names are ours (admin-central-<UTC>.ext), matched by an anchored pattern
       NAME=$(ls -1 "$3" 2> /dev/null | grep "$_pat" | sort | tail -n 1)
       [ -n "$NAME" ] || fail "no backup found in $3"
       cp "$3/$NAME" "$3/$NAME.sha256" "$6/"

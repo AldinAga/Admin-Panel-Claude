@@ -14,6 +14,7 @@
 # Bez privatnog kljuca skripta ne moze da dekriptuje sopstvenu kopiju: da se kopija otvara dokazuje restore test.
 #   BACKUP_ENV=/volume1/docker/admin-prod/backup.env sh /opt/admin-backup/backup.sh   (kopija u folderu koji pripada rootu, vidi README)
 # Izlazni kod 0 samo kad je sve uspelo; na bilo koju gresku ili prekid je razlicit od 0, uz poruku i Telegram alarm.
+# shellcheck disable=SC2209,SC2034,SC2010  # _pf_ls=ls is a command name, not output; LOCKDIR is read by lib.sh; ls|grep runs over our own anchored names
 set -eu
 umask 077
 # preflight begin (isti blok u sva tri skripta, test.sh to proverava). Radi PRE svakog spoljnog programa i PRE ucitavanja lib.sh:

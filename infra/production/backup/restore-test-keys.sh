@@ -8,6 +8,7 @@
 # Ocekivani key_id: aktivni kljuc iz javnog GET /v1/keys (onaj sa "active_until": null u payload.keys).
 #   EXPECTED_KEY_ID_FILE=<fajl sa jednim key_id po redu> je alternativa. Argument: [remote|local].
 # Izlaz 0 samo kad su svi ocekivani key_id u arhivi. Dva pokretanja ne mogu istovremeno (lock).
+# shellcheck disable=SC2209,SC2034  # _pf_ls=ls is a command name, not output; LOCKDIR is read by lib.sh
 set -eu
 umask 077
 # preflight begin (isti blok u sva tri skripta, test.sh to proverava). Radi PRE svakog spoljnog programa i PRE ucitavanja lib.sh:
