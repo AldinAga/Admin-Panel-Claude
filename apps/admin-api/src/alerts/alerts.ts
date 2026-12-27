@@ -352,6 +352,26 @@ export function sweepWorkerHeartbeatAlert(
   return sweep('worker:', stale ? [{ key: 'worker:heartbeat', text: workerStaleMessage(age) }] : [], workerRecovered, channel, store, cfg.repeatHours, now, opts);
 }
 
+// A worker job that failed this many runs in a row (the worker itself is alive, so the heartbeat alert stays silent).
+export const JOB_FAILURE_THRESHOLD = 3;
+// Only the job name (a constant in jobs.ts) and the count leave the system; the error text stays in the worker log.
+export const jobFailedMessage = (name: string, failures: number) =>
+  `Upozorenje: posao ${name} u workeru ne uspeva ${failures} puta zaredom. Worker radi, ali taj posao ne obavlja svoj deo; greska je u logu workera.`;
+export const jobRecovered = (key: string) => `Oporavljeno: posao ${key.slice('job:'.length)} u workeru ponovo uspeva.`;
+
+// One alert per failing job (key job:<name>); "Oporavljeno" once its streak is cleared.
+export function sweepJobFailureAlerts(
+  failures: ReadonlyMap<string, number>,
+  channel: AlertChannel,
+  store: AlertStore,
+  cfg: { repeatHours: number },
+  now = Date.now(),
+  opts: Opts = {},
+): Promise<SweepResult> {
+  const live = [...failures].filter(([, n]) => n >= JOB_FAILURE_THRESHOLD).map(([name, n]) => ({ key: `job:${name}`, text: jobFailedMessage(name, n) }));
+  return sweep('job:', live, jobRecovered, channel, store, cfg.repeatHours, now, opts);
+}
+
 export const BACKUP_ALERT_KEY = 'backup:age';
 export const backupStaleMessage = (s: Pick<BackupStatus, 'ageHours' | 'staleAfterHours'>) =>
   s.ageHours === null

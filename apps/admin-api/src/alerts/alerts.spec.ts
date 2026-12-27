@@ -4,6 +4,8 @@ import {
   CLAIM_TTL_MS,
   DELAYED_NOTE,
   FAILED_RETRY_MS,
+  JOB_FAILURE_THRESHOLD,
+  jobFailedMessage,
   MAX_PER_SWEEP,
   MAX_STUCK_LISTED,
   SEND_PAUSE_MS,
@@ -12,6 +14,7 @@ import {
   staleLicenseRecovered,
   stuckOutboxMessage,
   stuckOutboxRecovered,
+  sweepJobFailureAlerts,
   sweepStaleLicenseAlerts,
   sweepStuckOutboxAlerts,
   sweepWorkerHeartbeatAlert,
@@ -475,6 +478,39 @@ describe('stuck outbox alerts', () => {
     const st = new MemoryAlertStore();
     expect((await stuck([ev('e1')], new NoopAlertChannel(), st, 0)).status).toBe('disabled');
     expect(st.rows.size).toBe(0);
+  });
+});
+
+describe('worker job failure alert', () => {
+  const run = (f: Record<string, number>, ch: FakeChannel, st: MemoryAlertStore, now = 0) => sweepJobFailureAlerts(new Map(Object.entries(f)), ch, st, cfg, now, opts);
+
+  it('stays quiet below the threshold', async () => {
+    const ch = new FakeChannel();
+    await run({ 'invoice-delivery': JOB_FAILURE_THRESHOLD - 1 }, ch, new MemoryAlertStore());
+    expect(ch.sent).toHaveLength(0);
+  });
+
+  it('alerts once per job at the threshold with the name and count only, then dedups', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    await run({ 'invoice-delivery': 3, 'prune-nonces': 1 }, ch, st, 0);
+    await run({ 'invoice-delivery': 4 }, ch, st, HOUR);
+    expect(ch.sent).toEqual([jobFailedMessage('invoice-delivery', 3)]);
+    expect(ch.sent[0]).toContain('invoice-delivery');
+  });
+
+  it('says it is back once the streak is cleared, and a new streak alerts again', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    await run({ a: 3 }, ch, st, 0);
+    await run({}, ch, st, HOUR);
+    expect(ch.sent[1]).toBe('Oporavljeno: posao a u workeru ponovo uspeva.');
+    await run({ a: 3 }, ch, st, 2 * HOUR);
+    expect(ch.sent).toHaveLength(3);
+  });
+
+  it('noop is disabled', async () => {
+    expect((await run({ a: 9 }, new NoopAlertChannel() as unknown as FakeChannel, new MemoryAlertStore())).status).toBe('disabled');
   });
 });
 
