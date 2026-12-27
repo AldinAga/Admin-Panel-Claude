@@ -45,6 +45,8 @@ export interface ToolDef {
   before?: string;
   // Input names never shown in a preview.
   redact: string[];
+  // Keys removed, at any depth, from the answer before it is returned (who did it and from where, not what happened).
+  strip?: string[];
   // Fields of the GET answer shown as "before" in a preview, instead of the fields the call changes.
   beforeKeys?: string[];
   // Query string of the "before" GET, built from the call's parameters.
@@ -107,6 +109,7 @@ export interface Spec {
   totp?: boolean;
   before?: string;
   redact?: string[];
+  strip?: string[];
   beforeKeys?: string[];
   beforeQuery?: ToolDef['beforeQuery'];
   beforeView?: ToolDef['beforeView'];
@@ -682,6 +685,7 @@ export function build(name: string, spec: Spec): ToolDef {
     totp: spec.totp === true,
     before: spec.before,
     redact: spec.redact ?? [],
+    ...(spec.strip ? { strip: spec.strip } : {}),
     ...(spec.beforeKeys ? { beforeKeys: spec.beforeKeys } : {}),
     ...(spec.beforeQuery ? { beforeQuery: spec.beforeQuery } : {}),
     ...(spec.beforeView ? { beforeView: spec.beforeView } : {}),

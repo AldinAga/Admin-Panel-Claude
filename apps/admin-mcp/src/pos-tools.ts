@@ -364,10 +364,10 @@ const SPECS: Record<string, Spec> = {
   delete_pos_employee: change('Deactivate an employee', 'Deactivates an employee (same as isActive=false). Never an owner.', 'DELETE', '/employees/:id', { before: '/employees/:id' }),
   list_pos_employee_roles: read('List the roles of an employee', 'Roles assigned to one employee (read only; a key cannot change roles).', '/employees/:id/roles'),
   list_pos_modules: read('List modules', 'State of every module of the restaurant.', '/modules'),
-  list_pos_module_audit: read('Audit trail of a module', 'Who switched one module on or off and when, newest first.', '/modules/:moduleKey/audit', {
+  list_pos_module_audit: read('Audit trail of a module', 'When one module was switched on or off, newest first (the reason and the change, not the person or the address).', '/modules/:moduleKey/audit', {
     limit: int('Page size, 1 to 200, default 50.', 1, 200),
     offset: int('Skip this many.', 0, 1_000_000),
-  }),
+  }, { strip: ['ipAddress', 'userAgent', 'actorId', 'setBy'] }),
   set_pos_module: change('Switch a module on or off', `Switches a non-core module off or on for the restaurant. Refused for ${PROTECTED_MODULES.join(', ')}.`, 'PATCH', '/modules/:moduleKey', {
     fields: { enabled: bool('true to enable, false to disable.'), reason: text('Why.', 500) },
     required: ['enabled'],
