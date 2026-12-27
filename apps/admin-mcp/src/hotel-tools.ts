@@ -10,9 +10,10 @@ import { Spec, ToolDef, build, bool, int, s } from './tools';
 //
 // Only routes the hotel marks @AllowApiKey exist here (docs/contracts/mcp-keys.md of the hotel repository, "Write-open /
 // talas 1"): units and unit types, cleanliness, rate plans and their prices per day, booking and cancelling a
-// reservation, a guest's basic data, and the draft of the website. Left out on purpose, because the hotel refuses a
-// key (hotel-contract.spec.ts holds the list): the e-mail of a guest, the board of a rate plan, the company and the
-// guarantee of a booking, payments and the folio, refunds, check-in and check-out, moving or changing a stay, closing
+// reservation, assigning a unit to an expected stay, a guest's basic data, and the draft of the website. Left out on
+// purpose, because the hotel refuses a key (hotel-contract.spec.ts holds the list): the e-mail of a guest, the board of
+// a rate plan, the company and the guarantee of a booking, payments and the folio, refunds, check-in and check-out,
+// moving a stay to another unit or changing its dates, closing
 // the business day, publishing, deleting or rolling back the website, its settings and domain, the gallery, blocks of
 // a unit, iCal, hub, POS devices, cleaner links, users, licence and keys.
 
@@ -253,6 +254,10 @@ const SPECS: Record<string, Spec> = {
     before: '/reservations/:id',
     beforeKeys: ['number', 'status', 'version', 'totalMinor'],
     notice: CANCEL_NOTICE,
+  }),
+  assign_hotel_stay_unit: change('Assign a unit to a stay', 'Puts an expected stay on a unit of its own type (room assignment). id is the STAY id (a stay of a reservation), not the reservation id. version is the reservation version from get_hotel_reservation; a stale version is refused. The hotel refuses a guest already in the house, a unit of another type and a unit that is taken. Writes only the unit of the stay: no charge, payment or folio change.', 'POST', '/stays/:id/assign-unit', {
+    fields: { unitId: uuid('The unit to put the stay on.'), version: int('Version of the reservation, from get_hotel_reservation.', 1, Number.MAX_SAFE_INTEGER) },
+    required: ['unitId', 'version'],
   }),
   update_hotel_guest: change('Update a guest', 'Changes the given fields of a guest: name, phone, language, note. The e-mail cannot be changed through a key.', 'PATCH', '/guests/:id', {
     fields: GUEST,

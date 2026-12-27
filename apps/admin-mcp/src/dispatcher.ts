@@ -101,6 +101,7 @@ const HOTEL_PATHS: Array<[RegExp, readonly string[]]> = [
   [/^\/reservations\/[^/]+$/, ['GET']],
   [/^\/reservations\/[^/]+\/cancel$/, ['POST']],
   [/^\/reservations\/[^/]+\/messages$/, ['GET']],
+  [/^\/stays\/[^/]+\/assign-unit$/, ['POST']],
   [/^\/guests$/, ['GET']],
   [/^\/guests\/[^/]+$/, ['PATCH']],
   [/^\/site$/, ['GET']],

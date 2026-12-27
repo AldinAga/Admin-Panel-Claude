@@ -36,6 +36,7 @@ const MINIMAL: Record<string, Record<string, unknown>> = {
   set_hotel_rate_days: { id: A, scope: { kind: 'unit_type', id: B }, from: '2027-01-01', to: '2027-01-08', priceMinor: 800000 },
   book_hotel_reservation: { source: 'phone', holder: { firstName: 'Marko', lastName: 'Markovic' }, stays: [{ unitTypeId: B, arrival: '2027-01-01', departure: '2027-01-03', adults: 2, ratePlanId: C }] },
   cancel_hotel_reservation: { id: A, version: 2 },
+  assign_hotel_stay_unit: { id: A, unitId: B, version: 2 },
   update_hotel_guest: { id: A, phone: '+38160123456' },
   create_hotel_site_page: { slug: 'o-nama', title: { sr: 'O nama' } },
   update_hotel_site_page: { id: A, slug: 'o-nama', title: { sr: 'O nama' } },
@@ -94,9 +95,9 @@ const sampleOf = (minimal: Record<string, unknown>, field: string): Record<strin
 const wrapSample = (minimal: Record<string, unknown>, field: string, sample: Record<string, unknown>): Record<string, unknown> => ({ ...minimal, [field]: Array.isArray(minimal[field]) ? [sample] : sample });
 
 describe('the snapshot of the hotel contract', () => {
-  it('names the hotel commit it was taken from and holds the 14 open routes', () => {
+  it('names the hotel commit it was taken from and holds the 15 open routes', () => {
     expect(snapshot.source.commit).toMatch(/^[0-9a-f]{40}$/);
-    expect(Object.keys(snapshot.open)).toHaveLength(14);
+    expect(Object.keys(snapshot.open)).toHaveLength(15);
     expect(Object.keys(snapshot.bodies).sort()).toEqual(Object.keys(snapshot.open).sort());
   });
 
@@ -131,12 +132,19 @@ describe('hotel tools and routes', () => {
   it('has no tool for what a key can never or not yet do: payments, check-in or out, publishing, settings, keys, users, links', () => {
     const forbidden = ['/auth', '/setup', '/licence', '/users', '/mcp-keys', '/settings', '/stays', '/folio', '/folio-lines', '/payments', '/documents', '/gallery', '/cleaners', '/hub', '/ical', '/pos', '/legal-profile', '/companies', '/booking-requests', '/messages', '/maintenance', '/housekeeping/tasks', '/site/publish', '/site/rollback', '/site/settings', '/reservations/quote', '/business-day/close', '/public'];
     for (const t of HOTEL_TOOLS.filter((x) => !x.hotel?.local)) {
-      const readOnly = t.cls === 'read' && t.method === 'GET' && READ_ONLY_PATHS.has(t.path);
+      const readOnly = (t.cls === 'read' && t.method === 'GET' && READ_ONLY_PATHS.has(t.path)) || routeOf(t) === 'POST /stays/:id/assign-unit';
       expect({ name: t.name, bad: !readOnly && forbidden.some((f) => t.path === f || t.path.startsWith(`${f}/`)) }).toEqual({ name: t.name, bad: false });
       expect({ name: t.name, method: t.method === 'DELETE' }).toEqual({ name: t.name, method: false });
       expect({ name: t.name, bad: /\/blocks$/.test(t.path) && !t.path.startsWith('/site/pages/') }).toEqual({ name: t.name, bad: false });
-      expect({ name: t.name, bad: /\/(company|card-link|portal-link|check-in|check-out|change-dates|assign-unit|move-unit|publish)\b/.test(t.path) }).toEqual({ name: t.name, bad: false });
+      expect({ name: t.name, bad: /\/(company|card-link|portal-link|check-in|check-out|change-dates|move-unit|publish)\b/.test(t.path) }).toEqual({ name: t.name, bad: false });
     }
+    // Room assignment is the only stay route a key may change; the rest stay closed (money, guest in the house).
+    expect(changing.map(routeOf).filter((r) => r.includes(' /stays'))).toEqual(['POST /stays/:id/assign-unit']);
+    for (const p of ['/stays/x/move-unit', '/stays/x/change-dates', '/stays/x/check-out', '/stays/x/assign-unit/extra']) {
+      for (const m of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']) expect({ p, m, refused: (() => { try { assertSafePath(p, 'hotel', m); return false; } catch { return true; } })() }).toEqual({ p, m, refused: true });
+    }
+    // assign-unit takes POST only.
+    for (const m of ['GET', 'PUT', 'PATCH', 'DELETE']) expect(() => assertSafePath('/stays/x/assign-unit', 'hotel', m)).toThrow('path_not_allowed');
     // The only reservation route that changes anything is booking and cancelling.
     expect(changing.map(routeOf).filter((r) => r.includes(' /reservations'))).toEqual(['POST /reservations', 'POST /reservations/:id/cancel']);
   });

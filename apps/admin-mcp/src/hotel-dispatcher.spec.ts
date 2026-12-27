@@ -207,6 +207,7 @@ describe('every change needs the confirmation, like the sensitive admin tools', 
     ['a price', 'set_hotel_rate_days', { hotel: 'Hotel Park', id: ID, scope: { kind: 'unit_type', id: ID }, from: '2027-01-01', to: '2027-01-08', priceMinor: 800000 }],
     ['a booking', 'book_hotel_reservation', { hotel: 'Hotel Park', source: 'phone', holder: { firstName: 'Ana', lastName: 'Anic' }, stays: [{ unitId: ID, arrival: '2027-01-01', departure: '2027-01-03', adults: 2, ratePlanId: ID }] }],
     ['a cancellation', 'cancel_hotel_reservation', cancel],
+    ['a room assignment', 'assign_hotel_stay_unit', { hotel: 'Hotel Park', id: ID, unitId: ID, version: 4 }],
     ['a cleanliness', 'set_hotel_unit_cleanliness', { hotel: 'Hotel Park', id: ID, status: 'inspected' }],
     ['a website page', 'create_hotel_site_page', { hotel: 'Hotel Park', slug: 'o-nama', title: { sr: 'O nama' } }],
   ])('%s: the first call changes nothing and the preview names the hotel', async (_what, tool, args) => {
@@ -215,7 +216,7 @@ describe('every change needs the confirmation, like the sensitive admin tools', 
     expect(out.status).toBe('confirmation_required');
     expect(out.preview.hotel).toBe('Hotel Park');
     expect(out.preview.restaurant).toBeUndefined();
-    expect(out.preview.route).toMatch(/^(POST|PUT|PATCH) \/(rate-plans|reservations|units|site)(\/|$)/);
+    expect(out.preview.route).toMatch(/^(POST|PUT|PATCH) \/(rate-plans|reservations|units|site|stays)(\/|$)/);
     expect(out.preview.route).not.toContain('/api/v1');
     expect(changes()).toHaveLength(0);
     expect(telegram).toHaveLength(0);
@@ -378,7 +379,7 @@ describe('the classes', () => {
       expect({ name: t.name, totp: t.totp }).toEqual({ name: t.name, totp: false });
       expect({ name: t.name, hotel: !!t.hotel, pos: !!t.pos }).toEqual({ name: t.name, hotel: true, pos: false });
     }
-    expect(HOTEL_TOOLS.filter((t) => t.cls === 'sensitive')).toHaveLength(14);
+    expect(HOTEL_TOOLS.filter((t) => t.cls === 'sensitive')).toHaveLength(15);
     expect(HOTEL_TOOLS.filter((t) => t.cls === 'read').length).toBeGreaterThan(10);
   });
 
