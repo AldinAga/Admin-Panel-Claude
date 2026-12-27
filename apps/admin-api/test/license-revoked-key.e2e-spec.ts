@@ -111,6 +111,56 @@ describe('licence signed by a revoked key (e2e, no worker)', () => {
     await expectValidUnderChain(rows[1].envelope, inst.installationId);
   });
 
+  // Mutant: "not active" instead of "retired" in refreshDue. A key that was only rotated out (retiring) is still in
+  // the published set and still verifies, so its licences must not be replaced.
+  it('a key that is only retiring (rotated out, not revoked) is not replaced on GET or heartbeat', async () => {
+    const sd = await seedSubscription(db, { now: new Date(), status: 'active', periodEndInDays: 30 });
+    const inst = await activatedInstallation(db, keys, { seed: sd });
+    const [first] = await licensesOf(inst.installationId);
+    await keys.rotate(SYSTEM_ACTOR);
+    const [old] = await db.select().from(schema.signingKey).where(eq(schema.signingKey.keyId, first.keyId));
+    expect(old.status).toBe('retiring');
+
+    const res = await getLicense(inst).expect(200);
+    expect({ key: res.body.key_id, revision: res.body.payload.revision }).toEqual({ key: first.keyId, revision: 1 });
+    expect((await beat(inst).expect(200)).body.latestRevision).toBe(1);
+    expect((await licensesOf(inst.installationId)).map((r) => r.revision)).toEqual([1]);
+  });
+
+  // Mutant: the revoked-key check placed after the suspended/cancelled branch of refreshDue, which returns "nothing due"
+  // for a lapsed licence that already lists no modules.
+  it('a suspended licence signed by a revoked key is re-signed too: still suspended, no modules, EXPIRED under the new chain', async () => {
+    const sd = await seedSubscription(db, { now: new Date(), status: 'active', periodEndInDays: 30 });
+    const inst = await activatedInstallation(db, keys, { seed: sd });
+    await db.update(schema.subscription).set({ status: 'suspended' }).where(eq(schema.subscription.id, sd.subscriptionId));
+    const suspended = await getLicense(inst).expect(200);
+    expect(suspended.body.payload).toMatchObject({ revision: 2, subscription_status: 'suspended', modules: [] });
+
+    await keys.rotate(SYSTEM_ACTOR);
+    await keys.revoke(SYSTEM_ACTOR, suspended.body.key_id);
+    const [current] = await db.select().from(schema.signingKey).where(eq(schema.signingKey.status, 'active'));
+
+    const res = await getLicense(inst).expect(200);
+    expect({ key: res.body.key_id, revision: res.body.payload.revision, status: res.body.payload.subscription_status, modules: res.body.payload.modules }).toEqual({
+      key: current.keyId,
+      revision: 3,
+      status: 'suspended',
+      modules: [],
+    });
+    const chain = await walkChain();
+    expect(evaluateLicense({ envelope: res.body, installationId: inst.installationId, keySet: chain.trusted, memory: EMPTY_MEMORY, now: new Date() }).state).toBe('EXPIRED');
+  });
+
+  // Mutant: the re-sign is decided before the installation row is locked, so two beats at the same moment each sign one.
+  it('two heartbeats at the same moment make one new revision, not two', async () => {
+    const { inst, newKeyId } = await revokedSetup();
+    const [a, b] = await Promise.all([beat(inst), beat(inst)]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    const rows = await licensesOf(inst.installationId);
+    expect(rows.map((r) => [r.revision, r.keyId])).toEqual([[1, expect.any(String)], [2, newKeyId]]);
+    expect([a.body.latestRevision, b.body.latestRevision].every((n) => n === 2)).toBe(true);
+  });
+
   // A control, not a mutant test: with no active key nothing can be signed, so nothing is attempted (no failed
   // refresh on every call, no revision, no 500) and the stored licence is served as it is.
   it('with no active signing key it keeps the stored licence and makes no revision on any call', async () => {
