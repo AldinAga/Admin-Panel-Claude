@@ -367,7 +367,7 @@ const SPECS: Record<string, Spec> = {
   list_pos_module_audit: read('Audit trail of a module', 'Who switched one module on or off and when, newest first.', '/modules/:moduleKey/audit', {
     limit: int('Page size, 1 to 200, default 50.', 1, 200),
     offset: int('Skip this many.', 0, 1_000_000),
-  }),
+  }, { strip: ['ipAddress', 'userAgent', 'actorId'] }),
   set_pos_module: change('Switch a module on or off', `Switches a non-core module off or on for the restaurant. Refused for ${PROTECTED_MODULES.join(', ')}.`, 'PATCH', '/modules/:moduleKey', {
     fields: { enabled: bool('true to enable, false to disable.'), reason: text('Why.', 500) },
     required: ['enabled'],

@@ -236,7 +236,8 @@ describe('licence state matrix, remaining cells (e2e)', () => {
       const res = await getLicense(inst).expect(200);
       expect(res.headers['x-license-refresh-error']).toBeUndefined();
       expect(res.body.key_id).toBe(newKeyId);
-      expect(res.body.payload).toMatchObject({ revision: 2, modules: [], limits: {} });
+      expect(res.body.payload).toMatchObject({ revision: 2, modules: [] });
+      expect(res.body.payload.limits).toEqual({});
 
       const chain = await walkChain();
       expect(chain.stopped).toBe('complete');

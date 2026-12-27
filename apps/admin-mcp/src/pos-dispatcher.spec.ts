@@ -288,6 +288,28 @@ describe('the classes', () => {
     expect(pos.seen.map((s) => `${s.method} ${s.url}`)).toEqual([`GET ${url}`]);
     expect(telegram).toHaveLength(0);
   });
+
+  it.each([
+    ['an empty answer', { status: 200 }],
+    ['a 204', { status: 204 }],
+    ['a null body', { status: 200, body: null }],
+  ])('a get of an id the POS does not know (%s) is "not found", never ok', async (_what, answer) => {
+    pos.reply(() => answer);
+    for (const tool of ['get_pos_location', 'get_pos_area', 'get_pos_table']) {
+      const r = await d.call(tool, { restaurant: 'Bella Vista', id: ID }, { apiKey: TEST_KEY });
+      expect({ tool, isError: r.isError, code: parse(r.text).error?.code, ok: parse(r.text).ok }).toEqual({ tool, isError: true, code: 'not_found', ok: undefined });
+    }
+  });
+
+  it('the module audit drops who did it and from where, and keeps what happened', async () => {
+    const row = { id: ID, moduleKey: 'kds', enabled: false, reason: 'closed for winter', createdAt: '2026-12-01T10:00:00Z', actorId: ID, ipAddress: '203.0.113.7', userAgent: 'curl/8' };
+    pos.reply(() => ({ status: 200, body: { items: [row], meta: { total: 1 } } }));
+    const r = await d.call('list_pos_module_audit', { restaurant: 'Bella Vista', moduleKey: 'kds' }, { apiKey: TEST_KEY });
+    expect(r.isError).toBe(false);
+    for (const gone of ['203.0.113.7', 'curl/8', 'ipAddress', 'userAgent', 'actorId']) expect(r.text).not.toContain(gone);
+    expect(parse(r.text).items[0]).toEqual({ id: ID, moduleKey: 'kds', enabled: false, reason: 'closed for winter', createdAt: '2026-12-01T10:00:00Z' });
+    expect(parse(r.text).meta).toEqual({ total: 1 });
+  });
 });
 
 describe('the POS key and address never come out', () => {

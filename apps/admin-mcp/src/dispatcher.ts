@@ -141,6 +141,14 @@ export function buildPath(tool: ToolDef, args: Record<string, unknown>, template
   return path;
 }
 
+function stripKeys(v: unknown, keys: readonly string[]): unknown {
+  if (Array.isArray(v)) return v.map((x) => stripKeys(x, keys));
+  if (v && typeof v === 'object') {
+    return Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([k]) => !keys.includes(k)).map(([k, x]) => [k, stripKeys(x, keys)]));
+  }
+  return v;
+}
+
 function redactBody(tool: ToolDef, body: unknown): unknown {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return body;
   const out: Record<string, unknown> = { ...(body as Record<string, unknown>) };
@@ -482,9 +490,18 @@ export class Dispatcher {
       await this.o.notifier.send(noticeText(tool.name, title, prefix, new Date(this.now())));
     }
 
+    // A read that answers with nothing (an empty body, 204 or null) found nothing: never report that as a success.
+    if (tool.method === 'GET' && (res.status === 204 || !res.text.trim() || res.json === null)) {
+      return fail('not_found', 'Nothing was found for that id.', 404);
+    }
+
     // A route without a limit: return only the first maxItems and say how many there are.
     const capped = tool.maxItems && Array.isArray(res.json) && res.json.length > tool.maxItems;
-    const body = capped ? JSON.stringify({ truncated: true, total: (res.json as unknown[]).length, returned: tool.maxItems, items: (res.json as unknown[]).slice(0, tool.maxItems) }) : res.text;
+    const body = capped
+      ? JSON.stringify({ truncated: true, total: (res.json as unknown[]).length, returned: tool.maxItems, items: (res.json as unknown[]).slice(0, tool.maxItems) })
+      : tool.strip?.length && res.json !== undefined
+        ? JSON.stringify(stripKeys(res.json, tool.strip))
+        : res.text;
     let out = res.status === 204 || !body ? JSON.stringify({ ok: true, status: res.status }) : scrubText(cleanseText(body, ctx, target));
     if (out.length > this.maxChars) {
       if (tool.method === 'GET') {
