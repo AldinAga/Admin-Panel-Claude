@@ -6,8 +6,9 @@ import type { Db } from '../../admin-api/src/db/database.module';
 import * as schema from '../../admin-api/src/db/schema';
 import { resetDb, setupTestDb, testDatabaseUrl } from '../../admin-api/test/db-harness';
 import { seedInstallation, seedSubscription } from '../../admin-api/test/license-fixtures';
+import * as alertsRun from '../../admin-api/src/alerts/alerts-run';
 import { runExpiryAlerts, runLoginFailureAlerts, runStuckOutboxAlerts } from '../../admin-api/src/alerts/alerts-run';
-import { Job, JOBS, runDueJobs } from './jobs';
+import { Job, JOBS, jobFailures, jobSucceeded, runDueJobs } from './jobs';
 import { tick } from './tick';
 
 describe('runDueJobs (real Postgres)', () => {
@@ -349,6 +350,26 @@ describe('JOBS table', () => {
     const outcome = await job!.run(undefined as never, {});
     expect(typeof outcome === 'object' && outcome.changed === 0 && typeof outcome.afterCommit).toBe('function');
     expect(JOBS.indexOf(job!)).toBeLessThan(JOBS.findIndex((j) => j.name === 'external-heartbeat-ping'));
+  });
+
+  // Mutant: the job passes [] (or nothing) as the unconfirmed list, so a restarted worker announces a false "Oporavljeno".
+  it('hands the job failure alert the jobs that have not succeeded since the start', async () => {
+    const job = JOBS.find((j) => j.name === 'job-failure-alerts')!;
+    const spy = jest.spyOn(alertsRun, 'runJobFailureAlerts').mockResolvedValue(undefined);
+    jobSucceeded.add('prune-nonces');
+    try {
+      const outcome = await job.run(undefined as never, {});
+      if (typeof outcome === 'number' || !outcome.afterCommit) throw new Error('expected an afterCommit');
+      await outcome.afterCommit(db, {});
+      const unconfirmed = spy.mock.calls[0][3] as string[];
+      expect(spy.mock.calls[0][2]).toBe(jobFailures);
+      expect(unconfirmed).toContain('job-failure-alerts');
+      expect(unconfirmed).toContain('invoice-reminders');
+      expect(unconfirmed).not.toContain('prune-nonces');
+    } finally {
+      jobSucceeded.delete('prune-nonces');
+      spy.mockRestore();
+    }
   });
 
   // Mutant: removing the job from JOBS leaves repeated failed operator logins unreported while every other test stays green.
