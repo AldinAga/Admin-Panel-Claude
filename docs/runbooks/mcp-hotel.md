@@ -85,3 +85,13 @@ Spisak od 14 otvorenih ruta i tabela odbijenih ruta su u snimku ugovora (`apps/a
 ## 7. Prva instanca
 
 Povezati hotel iz staginga: napraviti ključ, upisati ga kao drugi unos iz primera, pa probati `list_hotels`, `list_hotel_units` i jednu izmenu (npr. `set_hotel_unit_cleanliness`), uz potvrdu.
+
+## 7. Podaci koje model dobija pri čitanju
+
+Alati za čitanje vraćaju odgovor hotela modelu u celini. Vlasnik treba da zna šta to znači pre nego što ih uključi:
+
+- Račun gosta (`get_hotel_folio`, `list_hotel_folio_documents`, `get_hotel_folio_document`): stavke, uplate, povraćaji i saldo.
+- Podaci firmi (`list_hotel_companies`, `get_hotel_company`): nazivi, poreski brojevi i adrese. Spisak firmi hotel ne ograničava, pa server vraća prvih 100 i navodi ukupan broj.
+- Kontakt gostiju: ime, telefon i e-pošta (`list_hotel_booking_requests`, `list_hotel_reservation_messages`, a i rezervacije i pretraga gostiju).
+
+Čitanje je dozvoljeno samo metodom GET: ista putanja ne otvara POST, PUT, PATCH ni DELETE.

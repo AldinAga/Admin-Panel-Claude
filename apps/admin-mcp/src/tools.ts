@@ -57,6 +57,8 @@ export interface ToolDef {
   pos?: PosMeta;
   // A tool of a hotel (hotel-tools.ts): takes a `hotel` name, the route is the hotel API's own (no prefix).
   hotel?: PosMeta;
+  // A read whose route has no limit: when the answer is a JSON array longer than this, only the first maxItems are returned.
+  maxItems?: number;
 }
 
 export const MAX_LIST_LIMIT = 50;
@@ -111,6 +113,7 @@ export interface Spec {
   notice?: ToolDef['notice'];
   pos?: PosMeta;
   hotel?: PosMeta;
+  maxItems?: number;
 }
 
 const SUB_STATUS = z.enum(['trial', 'active', 'past_due', 'suspended', 'cancelled']);
@@ -685,6 +688,7 @@ export function build(name: string, spec: Spec): ToolDef {
     ...(spec.notice ? { notice: spec.notice } : {}),
     ...(spec.pos ? { pos: spec.pos } : {}),
     ...(spec.hotel ? { hotel: spec.hotel } : {}),
+    ...(spec.maxItems ? { maxItems: spec.maxItems } : {}),
   };
 }
 

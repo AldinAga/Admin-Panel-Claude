@@ -485,3 +485,25 @@ describe('over the MCP protocol', () => {
     expect(results).toEqual({ with: TOOLS.length + HOTEL_TOOLS.length, without: TOOLS.length });
   });
 });
+
+describe('list_hotel_companies has no limit at the hotel, so the answer is cut here', () => {
+  it('returns the first 100 and the total, and a short list unchanged', async () => {
+    const rows = Array.from({ length: 150 }, (_, i) => ({ id: `c${i}`, name: `Firma ${i}` }));
+    hotel.reply(() => ({ status: 200, body: rows }));
+    const big = parse((await d.call('list_hotel_companies', { hotel: 'Hotel Park' }, { apiKey: TEST_KEY })).text);
+    expect({ truncated: big.truncated, total: big.total, returned: big.returned, n: big.items.length, last: big.items[99].id }).toEqual({ truncated: true, total: 150, returned: 100, n: 100, last: 'c99' });
+    hotel.reply(() => ({ status: 200, body: rows.slice(0, 3) }));
+    const small = await d.call('list_hotel_companies', { hotel: 'Hotel Park' }, { apiKey: TEST_KEY });
+    expect(parse(small.text)).toHaveLength(3);
+  });
+});
+
+describe('a read path never opens a change', () => {
+  it('sends nothing to the hotel for POST, PUT or DELETE on a read path (dispatcher check)', async () => {
+    const { assertSafePath } = await import('./dispatcher');
+    for (const p of ['/companies', '/stays/x/folio', '/folio-documents/x', '/booking-requests', '/legal-profile']) {
+      for (const m of ['POST', 'PUT', 'DELETE']) expect(() => assertSafePath(p, 'hotel', m)).toThrow('path_not_allowed');
+    }
+    expect(hotel.seen).toHaveLength(0);
+  });
+});

@@ -87,25 +87,39 @@ const POS_AREAS = new Set(['catalog', 'inventory', 'areas', 'tables', 'roster', 
 
 // The hotel API has no prefix. Only the routes of hotel-tools.ts (the ones a hotel lets its key use) may be built:
 // no /auth, /mcp-keys, /users, /licence, settings, publish, payments, SEF, devices, links; folio, companies and the like only as the GET reads listed last.
-const HOTEL_PATHS = [
-  /^\/unit-types(\/[^/]+)?$/,
-  /^\/units(\/[^/]+(\/cleanliness)?)?$/,
-  /^\/rate-plans(\/[^/]+(\/days)?)?$/,
-  /^\/reservations(\/[^/]+(\/cancel|\/messages)?)?$/,
-  /^\/guests(\/[^/]+)?$/,
-  /^\/site(\/pages(\/[^/]+(\/blocks)?)?)?$/,
-  /^\/(calendar|business-day|front-desk\/board|housekeeping\/board|reports\/(occupancy|revenue|daily|tourist-tax))$/,
-  // Read-only routes a key may GET (no writes are built on them: the tool table has none). Folio: only the stay's folio and its documents, never /payments.
-  /^\/(booking-requests(\/count)?|business-days(\/[^/]+)?|companies(\/[^/]+)?|maintenance\/issues|legal-profile|folio-documents\/[^/]+|stays\/[^/]+\/folio(\/documents)?)$/,
+// Each entry binds a path to the methods the tool table uses on it: a path allowed for GET is not allowed for POST/PUT/PATCH/DELETE.
+const HOTEL_PATHS: Array<[RegExp, readonly string[]]> = [
+  [/^\/unit-types$/, ['GET', 'POST']],
+  [/^\/unit-types\/[^/]+$/, ['PATCH']],
+  [/^\/units$/, ['GET', 'POST']],
+  [/^\/units\/[^/]+$/, ['PATCH']],
+  [/^\/units\/[^/]+\/cleanliness$/, ['PUT']],
+  [/^\/rate-plans$/, ['GET', 'POST']],
+  [/^\/rate-plans\/[^/]+$/, ['PATCH']],
+  [/^\/rate-plans\/[^/]+\/days$/, ['GET', 'PUT']],
+  [/^\/reservations$/, ['GET', 'POST']],
+  [/^\/reservations\/[^/]+$/, ['GET']],
+  [/^\/reservations\/[^/]+\/cancel$/, ['POST']],
+  [/^\/reservations\/[^/]+\/messages$/, ['GET']],
+  [/^\/guests$/, ['GET']],
+  [/^\/guests\/[^/]+$/, ['PATCH']],
+  [/^\/site$/, ['GET']],
+  [/^\/site\/pages$/, ['POST']],
+  [/^\/site\/pages\/[^/]+$/, ['PUT']],
+  [/^\/site\/pages\/[^/]+\/blocks$/, ['PUT']],
+  [/^\/(calendar|business-day|front-desk\/board|housekeeping\/board|reports\/(occupancy|revenue|daily|tourist-tax))$/, ['GET']],
+  // Read-only routes a key may GET (no writes are built on them). Folio: only the stay's folio and its documents, never /payments.
+  [/^\/(booking-requests(\/count)?|business-days(\/[^/]+)?|companies(\/[^/]+)?|maintenance\/issues|legal-profile|folio-documents\/[^/]+|stays\/[^/]+\/folio(\/documents)?)$/, ['GET']],
 ];
 
 // Everything an operator route lives under; keys and sign-in never. Checked on the final path, after encoding.
 // A POS path must be under /api/v1 and in one of the POS areas above. A hotel path (kind 'hotel') must match HOTEL_PATHS.
-export function assertSafePath(path: string, kind?: 'hotel'): void {
+// A hotel path is checked together with its method (required: without it the hotel check refuses).
+export function assertSafePath(path: string, kind?: 'hotel', method?: string): void {
   const segments = path.split('/');
   const dots = segments.some((p) => p === '.' || p === '..');
   if (kind === 'hotel') {
-    if (dots || !HOTEL_PATHS.some((re) => re.test(path))) throw new Error('path_not_allowed');
+    if (dots || !method || !HOTEL_PATHS.some(([re, ms]) => re.test(path) && ms.includes(method))) throw new Error('path_not_allowed');
     return;
   }
   const admin = path.startsWith('/admin/v1/') && !FORBIDDEN_PATH.test(path);
@@ -124,7 +138,7 @@ export function buildPath(tool: ToolDef, args: Record<string, unknown>, template
       if (typeof v !== 'string' || !PATH_PARAM_RE.test(v)) throw new Error('bad_path_param');
       return encodeURIComponent(v);
     });
-  assertSafePath(path, tool.hotel ? 'hotel' : undefined);
+  assertSafePath(path, tool.hotel ? 'hotel' : undefined, tool.method);
   return path;
 }
 
@@ -374,7 +388,7 @@ export class Dispatcher {
     base: string = this.base,
     kind?: 'hotel',
   ): Promise<UpstreamResult> {
-    assertSafePath(pathAndQuery.split('?')[0], kind);
+    assertSafePath(pathAndQuery.split('?')[0], kind, method);
     const headers: Record<string, string> = { authorization: `Bearer ${apiKey}`, accept: 'application/json' };
     if (body !== undefined) headers['content-type'] = 'application/json';
     if (typeof totp === 'string') headers['x-totp'] = totp;
@@ -469,7 +483,10 @@ export class Dispatcher {
       await this.o.notifier.send(noticeText(tool.name, title, prefix, new Date(this.now())));
     }
 
-    let out = res.status === 204 || !res.text ? JSON.stringify({ ok: true, status: res.status }) : scrubText(cleanseText(res.text, ctx, target));
+    // A route without a limit: return only the first maxItems and say how many there are.
+    const capped = tool.maxItems && Array.isArray(res.json) && res.json.length > tool.maxItems;
+    const body = capped ? JSON.stringify({ truncated: true, total: (res.json as unknown[]).length, returned: tool.maxItems, items: (res.json as unknown[]).slice(0, tool.maxItems) }) : res.text;
+    let out = res.status === 204 || !body ? JSON.stringify({ ok: true, status: res.status }) : scrubText(cleanseText(body, ctx, target));
     if (out.length > this.maxChars) {
       if (tool.method === 'GET') {
         return fail('response_too_large', `The answer has ${out.length} characters, over the ${this.maxChars} limit. Repeat with a smaller limit or a narrower filter.`);
