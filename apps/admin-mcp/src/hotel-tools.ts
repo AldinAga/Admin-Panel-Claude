@@ -247,7 +247,7 @@ const SPECS: Record<string, Spec> = {
     required: ['source', 'holder', 'stays'],
     notice: BOOK_NOTICE,
   }),
-  cancel_hotel_reservation: change('Cancel a reservation', 'Cancels a reservation and gives its nights back. version is the one from get_hotel_reservation; a stale version is refused.', 'POST', '/reservations/:id/cancel', {
+  cancel_hotel_reservation: change('Cancel a reservation', 'Cancels a reservation and gives its nights back. version is the one from get_hotel_reservation; a stale version is refused. The hotel answers 409 and changes nothing when the folio holds a payment: relay its message to the human, staff settle the money at the hotel. This tool never refunds.', 'POST', '/reservations/:id/cancel', {
     fields: { version: int('Version of the reservation, from get_hotel_reservation.', 1, Number.MAX_SAFE_INTEGER) },
     required: ['version'],
     before: '/reservations/:id',

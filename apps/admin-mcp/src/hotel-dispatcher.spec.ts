@@ -186,6 +186,13 @@ describe('the caller must pass their own admin key first, and be the owner for a
     expect(hotel.seen).toHaveLength(0);
   });
 
+  it('shows the hotel 409 for a reservation with a payment as it is, with its code and message', async () => {
+    hotel.reply((r: { method: string }) => (r.method === 'POST' ? { status: 409, body: { code: 'reservation_has_payment', message: 'The folio holds a payment; settle it at the front desk first.' } } : { status: 200, body: {} }));
+    const r = await d.call('cancel_hotel_reservation', cancel, { apiKey: TEST_KEY, elicit: accept });
+    expect(r.isError).toBe(true);
+    expect(parse(r.text).error).toMatchObject({ status: 409, code: 'reservation_has_payment', message: 'The folio holds a payment; settle it at the front desk first.' });
+  });
+
   it('never forwards the admin key to a hotel or a hotel key to admin-api', async () => {
     await d.call('cancel_hotel_reservation', cancel, { apiKey: TEST_KEY, elicit: accept });
     expect(hotel.seen.every((s) => s.headers.authorization === `Bearer ${HOTEL_KEY}`)).toBe(true);
