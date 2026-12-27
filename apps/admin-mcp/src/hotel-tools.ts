@@ -132,6 +132,36 @@ const BLOCKS_VIEW = (current: unknown, p: Record<string, unknown>): unknown => {
   return { siteVersion: current.version ?? null, slug: page.slug ?? null, blocks };
 };
 
+// assign_hotel_stay_unit: the room and the booking in words, not ids. Only identifying fields are taken (unit name, reservation
+// number, holder name, dates, the stay's current unit); the folio is read ONLY to find its reservationId, never its amounts.
+type Reader = (path: string) => Promise<unknown>;
+const unitName = async (read: Reader, id: unknown): Promise<unknown> => {
+  const units = await read('/units');
+  const u = Array.isArray(units) ? units.find((x) => isObj(x) && x.id === id) : undefined;
+  if (!isObj(u) || typeof u.name !== 'string') throw new Error('unit_unknown');
+  return { name: u.name, ...(typeof u.active === 'boolean' ? { active: u.active } : {}) };
+};
+const ASSIGN_LOOKUPS: ToolDef['lookups'] = {
+  unit: (p, read) => unitName(read, p.unitId),
+  stay: async (p, read) => {
+    const folio = await read(`/stays/${encodeURIComponent(String(p.id))}/folio`);
+    if (!isObj(folio) || typeof folio.reservationId !== 'string') throw new Error('stay_unknown');
+    const r = await read(`/reservations/${encodeURIComponent(folio.reservationId)}`);
+    if (!isObj(r)) throw new Error('reservation_unknown');
+    const stay = Array.isArray(r.stays) ? r.stays.find((x) => isObj(x) && x.id === p.id) : undefined;
+    const h = isObj(r.holder) ? r.holder : {};
+    const guest = [h.firstName, h.lastName].filter((x) => typeof x === 'string' && x).join(' ');
+    let currentUnit: unknown = null;
+    if (isObj(stay) && typeof stay.unitId === 'string') currentUnit = await unitName(read, stay.unitId).catch(() => ({ unavailable: true }));
+    return {
+      reservationNumber: r.number ?? null,
+      guest: guest || null,
+      ...(isObj(stay) ? { arrival: stay.arrival ?? null, departure: stay.departure ?? null } : {}),
+      currentUnit,
+    };
+  },
+};
+
 const daysQuery = (p: Record<string, unknown>): string => {
   const scope = p.scope as { kind: string; id: string };
   return new URLSearchParams({ scope: `${scope.kind}:${scope.id}`, from: String(p.from), to: String(p.to) }).toString();
@@ -258,6 +288,7 @@ const SPECS: Record<string, Spec> = {
   assign_hotel_stay_unit: change('Assign a unit to a stay', 'Puts an expected stay on a unit of its own type (room assignment). id is the STAY id (a stay of a reservation), not the reservation id. version is the reservation version from get_hotel_reservation; a stale version is refused. The hotel refuses a guest already in the house, a unit of another type and a unit that is taken. Writes only the unit of the stay: no charge, payment or folio change.', 'POST', '/stays/:id/assign-unit', {
     fields: { unitId: uuid('The unit to put the stay on.'), version: int('Version of the reservation, from get_hotel_reservation.', 1, Number.MAX_SAFE_INTEGER) },
     required: ['unitId', 'version'],
+    lookups: ASSIGN_LOOKUPS,
   }),
   update_hotel_guest: change('Update a guest', 'Changes the given fields of a guest: name, phone, language, note. The e-mail cannot be changed through a key.', 'PATCH', '/guests/:id', {
     fields: GUEST,

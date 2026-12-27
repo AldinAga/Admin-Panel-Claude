@@ -54,6 +54,9 @@ export interface ToolDef {
   // A sentence for the human in the preview, for effects the route does not show (for example an e-mail the
   // hotel sends). `current` is the scrubbed "before" answer, undefined when it could not be read.
   notice?: (params: Record<string, unknown>, current: unknown) => string | undefined;
+  // Extra read-only GETs for the preview, shown under "details" (for example a room name instead of an id). `read`
+  // fetches an allowed GET path with the same key as "before" and returns the scrubbed answer; a throw shows "unavailable".
+  lookups?: Record<string, (params: Record<string, unknown>, read: (path: string) => Promise<unknown>) => Promise<unknown>>;
   pos?: PosMeta;
   // A tool of a hotel (hotel-tools.ts): takes a `hotel` name, the route is the hotel API's own (no prefix).
   hotel?: PosMeta;
@@ -111,6 +114,7 @@ export interface Spec {
   beforeQuery?: ToolDef['beforeQuery'];
   beforeView?: ToolDef['beforeView'];
   notice?: ToolDef['notice'];
+  lookups?: ToolDef['lookups'];
   pos?: PosMeta;
   hotel?: PosMeta;
   maxItems?: number;
@@ -686,6 +690,7 @@ export function build(name: string, spec: Spec): ToolDef {
     ...(spec.beforeQuery ? { beforeQuery: spec.beforeQuery } : {}),
     ...(spec.beforeView ? { beforeView: spec.beforeView } : {}),
     ...(spec.notice ? { notice: spec.notice } : {}),
+    ...(spec.lookups ? { lookups: spec.lookups } : {}),
     ...(spec.pos ? { pos: spec.pos } : {}),
     ...(spec.hotel ? { hotel: spec.hotel } : {}),
     ...(spec.maxItems ? { maxItems: spec.maxItems } : {}),

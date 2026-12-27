@@ -327,6 +327,7 @@ export class Dispatcher {
         before = { unavailable: true };
       }
     }
+    const details = tool.lookups ? await this.lookups(tool, params, ctx, target) : undefined;
     const after = redactBody(tool, req.body);
     let notice: string | undefined;
     try {
@@ -340,10 +341,37 @@ export class Dispatcher {
       ...(target ? { [tool.hotel ? 'hotel' : 'restaurant']: target.name } : {}),
       route: `${tool.method} ${req.path}${req.query ? `?${req.query}` : ''}`,
       before,
+      ...(details ? { details } : {}),
       after: after ?? null,
       ...(notice ? { notice } : {}),
       'class': tool.cls,
     });
+  }
+
+  // The tool's own read-only lookups, each on its own: one that fails says "unavailable" and never breaks the preview.
+  // Answers are read once per path, with the same key and the same path check as every other call.
+  private async lookups(tool: ToolDef, params: Record<string, unknown>, ctx: CallContext, target?: PosUpstream): Promise<Record<string, unknown>> {
+    const cache = new Map<string, Promise<unknown>>();
+    const read = (path: string): Promise<unknown> => {
+      let hit = cache.get(path);
+      if (!hit) {
+        hit = this.upstream('GET', path, undefined, target?.key ?? ctx.apiKey, undefined, target?.url, tool.hotel ? 'hotel' : undefined).then((res) => {
+          if (res.status < 200 || res.status >= 300) throw new Error('lookup_failed');
+          return scrubValue(cleanse(res.json, ctx, target));
+        });
+        cache.set(path, hit);
+      }
+      return hit;
+    };
+    const out: Record<string, unknown> = {};
+    for (const [name, fn] of Object.entries(tool.lookups ?? {})) {
+      try {
+        out[name] = await fn(params, read);
+      } catch {
+        out[name] = { unavailable: true };
+      }
+    }
+    return out;
   }
 
   private pickBefore(tool: ToolDef, current: unknown, params: Record<string, unknown>): unknown {
