@@ -171,6 +171,23 @@ const SPECS: Record<string, Spec> = {
   }, { required: ['from', 'to'] }),
   get_hotel_daily_report: read('Daily report', 'One row per day for a period of at most 366 days.', '/reports/daily', { from: day('First day'), to: day('Last day plus one') }, { required: ['from', 'to'] }),
   get_hotel_site: read('Get the website draft', 'The website content of the hotel: look, pages and blocks, with the version that replace_hotel_site_blocks needs.', '/site'),
+  list_hotel_booking_requests: read('List booking requests', 'Requests from the website and the booking widget that wait for the hotel.', '/booking-requests', { status: text('Only this status.', 30) }),
+  get_hotel_booking_request_count: read('Count booking requests', 'How many booking requests wait for the hotel.', '/booking-requests/count'),
+  list_hotel_business_days: read('List closed business days', 'Closed business days of a period.', '/business-days', { from: day('First day'), to: day('Last day plus one') }),
+  get_hotel_closed_business_day: read('Get a closed business day', 'One closed business day (day is YYYY-MM-DD).', '/business-days/:day'),
+  list_hotel_companies: read('List companies', 'Companies that pay on account, with their billing data.', '/companies'),
+  get_hotel_company: read('Get a company', 'One company with its billing data.', '/companies/:id'),
+  get_hotel_folio: read('Get a folio', 'The folio of a stay: charges, payments, refunds and balance, in minor units (para). id is the stay id.', '/stays/:id/folio'),
+  list_hotel_folio_documents: read('List folio documents', 'Documents (non-fiscal bills) issued for a stay. id is the stay id.', '/stays/:id/folio/documents'),
+  get_hotel_folio_document: read('Get a folio document', 'One folio document with its lines.', '/folio-documents/:id'),
+  get_hotel_tourist_tax_report: read('Tourist tax report', 'Tourist tax for a period.', '/reports/tourist-tax', {
+    from: day('First day'),
+    to: day('Last day plus one'),
+    granularity: z.enum(['day', 'month']).describe('Default day.'),
+  }, { required: ['from', 'to'] }),
+  list_hotel_maintenance_issues: read('List maintenance issues', 'Reported problems in units and their status.', '/maintenance/issues'),
+  get_hotel_legal_profile: read('Get the legal profile', 'Legal and tax data of the hotel (name, tax id, address), read only.', '/legal-profile'),
+  list_hotel_reservation_messages: read('List reservation messages', 'E-mails sent to the guest of a reservation and whether they were delivered. id is the reservation id.', '/reservations/:id/messages'),
 
   // ---------------------------------------------------------------- units and unit types
   create_hotel_unit_type: change('Create a unit type', 'Creates a unit type (room category).', 'POST', '/unit-types', {

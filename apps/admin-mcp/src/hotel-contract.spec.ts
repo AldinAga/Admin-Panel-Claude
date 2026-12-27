@@ -49,7 +49,20 @@ const MINIMAL_READ: Record<string, Record<string, unknown>> = {
   get_hotel_occupancy_report: { from: '2027-01-01', to: '2027-02-01' },
   get_hotel_revenue_report: { from: '2027-01-01', to: '2027-02-01', granularity: 'month' },
   get_hotel_daily_report: { from: '2027-01-01', to: '2027-02-01' },
+  list_hotel_booking_requests: { status: 'new' },
+  list_hotel_business_days: { from: '2027-01-01', to: '2027-02-01' },
+  get_hotel_closed_business_day: { day: '2027-01-05' },
+  get_hotel_company: { id: A },
+  get_hotel_folio: { id: A },
+  list_hotel_folio_documents: { id: A },
+  get_hotel_folio_document: { id: A },
+  get_hotel_tourist_tax_report: { from: '2027-01-01', to: '2027-02-01', granularity: 'month' },
+  list_hotel_reservation_messages: { id: A },
 };
+
+// The 13 read-only routes a key may GET although their path starts like something a key may never change (folio,
+// companies, booking requests, messages, maintenance, legal profile). Exact routes: any write tool there still fails.
+const READ_ONLY_PATHS = new Set(['/booking-requests', '/booking-requests/count', '/business-days', '/business-days/:day', '/companies', '/companies/:id', '/stays/:id/folio', '/stays/:id/folio/documents', '/folio-documents/:id', '/reports/tourist-tax', '/maintenance/issues', '/legal-profile', '/reservations/:id/messages']);
 
 // The same schema the dispatcher parses with for hotel tools (dispatcher.ts: z.object(shapeOf(tool)).strict()).
 const dispatcherSchema = (t: Parameters<typeof shapeOf>[0]) => z.object(shapeOf(t)).strict();
@@ -118,7 +131,8 @@ describe('hotel tools and routes', () => {
   it('has no tool for what a key can never or not yet do: payments, check-in or out, publishing, settings, keys, users, links', () => {
     const forbidden = ['/auth', '/setup', '/licence', '/users', '/mcp-keys', '/settings', '/stays', '/folio', '/folio-lines', '/payments', '/documents', '/gallery', '/cleaners', '/hub', '/ical', '/pos', '/legal-profile', '/companies', '/booking-requests', '/messages', '/maintenance', '/housekeeping/tasks', '/site/publish', '/site/rollback', '/site/settings', '/reservations/quote', '/business-day/close', '/public'];
     for (const t of HOTEL_TOOLS.filter((x) => !x.hotel?.local)) {
-      expect({ name: t.name, bad: forbidden.some((f) => t.path === f || t.path.startsWith(`${f}/`)) }).toEqual({ name: t.name, bad: false });
+      const readOnly = t.cls === 'read' && t.method === 'GET' && READ_ONLY_PATHS.has(t.path);
+      expect({ name: t.name, bad: !readOnly && forbidden.some((f) => t.path === f || t.path.startsWith(`${f}/`)) }).toEqual({ name: t.name, bad: false });
       expect({ name: t.name, method: t.method === 'DELETE' }).toEqual({ name: t.name, method: false });
       expect({ name: t.name, bad: /\/blocks$/.test(t.path) && !t.path.startsWith('/site/pages/') }).toEqual({ name: t.name, bad: false });
       expect({ name: t.name, bad: /\/(company|card-link|portal-link|check-in|check-out|change-dates|assign-unit|move-unit|publish)\b/.test(t.path) }).toEqual({ name: t.name, bad: false });
@@ -133,7 +147,7 @@ describe('hotel tools and routes', () => {
       expect(() => assertSafePath(buildPath(t, filled), 'hotel')).not.toThrow();
       expect(buildPath(t, filled).startsWith('/admin/v1') || buildPath(t, filled).startsWith('/api/v1')).toBe(false);
     }
-    for (const p of ['/auth/login', '/mcp-keys', '/users', '/licence', '/settings/online', '/site/publish', '/site/rollback', '/site/settings', '/stays/x/check-in', '/stays/x/folio/payments', '/units/x/blocks', '/reservations/x/company', '/reservations/x/card-link', '/gallery/photos', '/hub/pair', '/admin/v1/dashboard', '/api/v1/catalog/products', '/unit-types/../auth/login', '/reports/tourist-tax', '/reservations/a/b/c']) {
+    for (const p of ['/auth/login', '/mcp-keys', '/users', '/licence', '/settings/online', '/site/publish', '/site/rollback', '/site/settings', '/stays/x/check-in', '/stays/x/folio/payments', '/units/x/blocks', '/reservations/x/company', '/reservations/x/card-link', '/gallery/photos', '/hub/pair', '/admin/v1/dashboard', '/api/v1/catalog/products', '/unit-types/../auth/login', '/stays/x/folio/payments', '/companies/x/archive', '/booking-requests/x/accept', '/legal-profile/x', '/reservations/x/messages/send', '/reservations/a/b/c']) {
       expect({ p, refused: (() => { try { assertSafePath(p, 'hotel'); return false; } catch { return true; } })() }).toEqual({ p, refused: true });
     }
   });
