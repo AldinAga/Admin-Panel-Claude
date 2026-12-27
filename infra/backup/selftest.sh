@@ -99,7 +99,8 @@ mkdir -p "$T/remote/b/daily" "$T/local/.work.old" "$T/local/.drill.old" "$T/loca
 echo secret > "$T/local/.work.old/x"; touch -d '3 days ago' "$T/local/.work.old" "$T/local/.drill.old"
 for i in $(seq -w 1 20); do touch "$T/remote/b/daily/db-202001${i}T000000Z.dump.age" "$T/remote/b/daily/keys-202001${i}T000000Z.tar.age" "$T/remote/b/daily/manifest-202001${i}T000000Z.txt.age"; done
 touch "$T/remote/b/daily/README.txt"
-rl; "$HERE/backup.sh" > "$T/out1" 2>&1; t "backup exits 0" $? 0
+rl; BACKUP_STATUS_DIR="$T/status" "$HERE/backup.sh" > "$T/out1" 2>&1; t "backup exits 0" $? 0
+t "a verified run writes last-success.json with a UTC stamp" "$(grep -c '^{"lastSuccessAt":"20[2-9][0-9]-[01][0-9]-[0-3][0-9]T[0-9:]*Z"}$' "$T/status/last-success.json" 2> /dev/null)" 1
 t "retention keeps 14 sets (db)" "$(cnt db)" 14
 t "retention keeps 14 sets (keys)" "$(cnt keys)" 14
 t "retention keeps 14 sets (manifest)" "$(cnt manifest)" 14
@@ -128,10 +129,14 @@ t "empty database sends no dead-man ping" "$(calls http://ping/ok)" 0
 FAKE_ROWS_license=0 bak; t "empty license table alone is refused" "$(nz $?)" yes
 FAKE_IDS="" bak; t "no signing_key ids alone is refused" "$(nz $?)" yes
 t "failed upload (files already copied) exits non-zero" "$(FAKE_RCLONE_FAIL=copy bak; nz $?)" yes
-rl; FAKE_CORRUPT=1 bak; t "remote copy differing by one byte exits non-zero" "$(nz $?)" yes
+rl; FAKE_CORRUPT=1 BACKUP_STATUS_DIR="$T/status_fail" bak; t "remote copy differing by one byte exits non-zero" "$(nz $?)" yes
+t "a failed check writes no status file" "$([ -e "$T/status_fail/last-success.json" ] && echo yes || echo no)" no
 t "mismatch calls the fail url, not the ping" "$(calls http://ping/fail)$(calls http://ping/ok)" 10
 t "failed upload or mismatch prunes nothing" "$([ "$(ls "$T/remote/b/daily" | wc -l)" -ge "$before" ] && echo yes)" yes
 t "no plaintext work dir after failures" "$(ls -a "$T/local" | grep -c '^\.work')" 0
+# The upload-failure status check comes after the fail-url count above, which needs the log to hold the mismatch run only.
+rl; FAKE_RCLONE_FAIL=copy BACKUP_STATUS_DIR="$T/status_fail" bak
+t "a failed upload writes no status file" "$([ -e "$T/status_fail/last-success.json" ] && echo yes || echo no)" no
 
 # A failed delete after a verified upload must not fail the backup.
 rl; FAKE_RCLONE_FAIL=deletefile bak; t "failed prune still exits 0" $? 0
@@ -184,6 +189,8 @@ t "drill says schema_migrations is empty" "$(grep -c 'schema_migrations is empty
 mut() { rm -rf "$T/mut"; cp -r "$HERE" "$T/mut"; sed -i "$1" "$T/mut/$2"; }
 mut 's/|| fail "remote copy in \$t differs from local"/|| true/' backup.sh
 sleep 1; FAKE_CORRUPT=1 "$T/mut/backup.sh" > "$T/o" 2>&1; t "mutant without the rclone check guard passes (test is live)" $? 0
+mut '/^write_status || /d' backup.sh
+sleep 1; BACKUP_STATUS_DIR="$T/status_mut" "$T/mut/backup.sh" > "$T/o" 2>&1; t "mutant without the write_status call writes no status file (test is live)" "$([ -e "$T/status_mut/last-success.json" ] && echo yes || echo no)" no
 mut 's/|| fail "upload to \$t failed"/|| true/' backup.sh
 sleep 1; FAKE_RCLONE_FAIL=copy "$T/mut/backup.sh" > "$T/o" 2>&1; t "mutant without the upload guard passes (test is live)" $? 0
 mut 's/|| fail "table \$t is empty in the dump[^"]*"/|| true/' backup.sh

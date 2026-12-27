@@ -135,6 +135,13 @@ export default function DashboardPage() {
           <PeriodSwitch value={period} onChange={setPeriod} />
         </div>
       </div>
+      {/* Outside DataState and the hide-panel prefs on purpose: a stale backup must show even when the summary fails to load or
+          the operator hid the key panel. */}
+      {backup?.configured && (
+        <Panel title="Backup Centralnog admina" subtitle="Poslednji proveren noćni backup" className="dash-backup">
+          <BackupCard status={backup} />
+        </Panel>
+      )}
       <DataState isLoading={isLoading} error={error} isEmpty={!data} onRetry={() => void refetch()}>
         {data && (
           <>
@@ -268,11 +275,6 @@ export default function DashboardPage() {
                   {shows('key') && (
                     <Panel title="Ključ za potpisivanje" subtitle="Aktivni ključ licenci">
                       <KeyCard activeKeyId={data.keys.activeKeyId} lastRotationAt={data.keys.lastRotationAt} />
-                    </Panel>
-                  )}
-                  {shows('key') && backup?.configured && (
-                    <Panel title="Backup Centralnog admina" subtitle="Poslednji proveren noćni backup">
-                      <BackupCard status={backup} />
                     </Panel>
                   )}
                   {shows('charts') && (

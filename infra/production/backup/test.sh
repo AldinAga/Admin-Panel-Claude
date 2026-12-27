@@ -558,8 +558,11 @@ if command -v tar > /dev/null 2>&1 && command -v sha256sum > /dev/null 2>&1; the
   t "remote prune is skipped when the newest copy is not visible there (keys)" "$(cnt "$T/remote/keys/daily" '^admin-central-keys-[0-9]*T[0-9]*Z\.tar\.age$')" 21
   t "the skip is reported" "$([ "$(grep -c 'remote prune skipped' "$T/o")" -ge 2 ] && echo yes)" yes
   sleep 1
-  sh "$HERE/backup.sh" > "$T/o" 2>&1; rc=$?; [ "$rc" -eq 0 ] || cat "$T/o"; t "second backup exits 0" "$rc" 0
+  BACKUP_STATUS_DIR="$T/status" sh "$HERE/backup.sh" > "$T/o" 2>&1; rc=$?; [ "$rc" -eq 0 ] || cat "$T/o"; t "second backup exits 0" "$rc" 0
   t "backup says BACKUP OK" "$(grep -c 'BACKUP OK' "$T/o")" 1
+  # Status za admin-api (PR 158): mutant bez poziva write_status ispod dokazuje da ovaj test pada kad se poziv izbaci.
+  t "a verified run writes last-success.json with a UTC stamp" "$(grep -c '^{"lastSuccessAt":"20[2-9][0-9]-[01][0-9]-[0-3][0-9]T[0-9:]*Z"}$' "$T/status/last-success.json" 2> /dev/null)" 1
+  t "the status file is world-readable (admin-api runs as another uid)" "$(ls -l "$T/status/last-success.json" | cut -c1-10)" "-rw-r--r--"
   t "age was never asked to decrypt and never got an identity" "$(grep -cE '(^| )(-d|-i)( |$)' "$T/age.log")" 0
   t "age always got the plaintext through stdin, never as a file" "$(cat "$T/age.bad" 2> /dev/null | wc -c | tr -d ' ')" 0
   t "plaintext was never found on disk under the backup folder at any step of the runs" "$(cat "$T/plaintext.seen" 2> /dev/null | wc -c | tr -d ' ')" 0
@@ -590,6 +593,9 @@ if command -v tar > /dev/null 2>&1 && command -v sha256sum > /dev/null 2>&1; the
   t "no private key text in the log" "$(grep -c PRIVATE-KEY-SECRET "$T/o")" 0
   t "no identity file on the remote" "$(ls -R "$T/remote" | grep -c 'id_')" 0
   t "no plaintext work dir is left" "$(ls -a "$T/local" | grep -c '^\.work')" 0
+  mutant '/^write_status || /d' backup.sh
+  sleep 1; BACKUP_STATUS_DIR="$T/status_mut" sh "$T/mut/backup.sh" > "$T/o" 2>&1; t "mutant without the write_status call still backs up (test is live)" "$(grep -c 'BACKUP OK' "$T/o")" 1
+  t "mutant without the write_status call writes no status file (test is live)" "$([ -e "$T/status_mut/last-success.json" ] && echo yes || echo no)" no
 
   # Neuspeh: nijedna nova kopija, jasna poruka, bez ostataka. Sve provere izlaza se dokazuju laznim pg_dump-om.
   # Pokrece se posle restore testova, jer mutacije i neuspesi ostavljaju kopije koje restore testovi ne treba da uzmu.
@@ -662,10 +668,12 @@ if command -v tar > /dev/null 2>&1 && command -v sha256sum > /dev/null 2>&1; the
 
   # Greske uploada i provere: ne prolaze, i nista se ne brise. Mutacije dokazuju da su testovi zivi.
   sleep 1
-  FAKE_COPY_FAIL=1 sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a failed upload exits non-zero with a clear message" "$(grep -c 'upload of .* failed' "$T/o")" 1
+  FAKE_COPY_FAIL=1 BACKUP_STATUS_DIR="$T/status_fail" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a failed upload exits non-zero with a clear message" "$(grep -c 'upload of .* failed' "$T/o")" 1
+  t "a failed upload writes no status file" "$([ -e "$T/status_fail/last-success.json" ] && echo yes || echo no)" no
   t "a failed upload prunes nothing" "$(grep -c 'prune' "$T/o")" 0
   sleep 1
-  FAKE_CORRUPT=1 sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a remote copy that differs exits non-zero with a clear message" "$(grep -c 'differs from local' "$T/o")" 1
+  FAKE_CORRUPT=1 BACKUP_STATUS_DIR="$T/status_fail" sh "$HERE/backup.sh" > "$T/o" 2>&1; t "a remote copy that differs exits non-zero with a clear message" "$(grep -c 'differs from local' "$T/o")" 1
+  t "a failed check writes no status file" "$([ -e "$T/status_fail/last-success.json" ] && echo yes || echo no)" no
   t "a failed check prunes nothing" "$(grep -c 'prune' "$T/o")" 0
   t "a failed upload or check sends no OK" "$(grep -c 'BACKUP OK' "$T/o")" 0
   mutant 's/ || fail "upload of \$3 to \$t failed"/ || true/' backup.sh

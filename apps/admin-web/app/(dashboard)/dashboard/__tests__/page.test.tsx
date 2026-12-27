@@ -94,16 +94,18 @@ let trends: (days: 7 | 30) => DashboardTrends;
 let permissions: string[];
 let fetchMock: ReturnType<typeof vi.fn>;
 let backup: BackupStatus;
+let dashboardFails = false;
 const noBackup: BackupStatus = { configured: false, lastSuccessAt: null, ageHours: null, stale: false, staleAfterHours: 26 };
 
 beforeEach(() => {
   backup = noBackup;
+  dashboardFails = false;
   dashboard = base;
   trends = baseTrends;
   permissions = ['outbox.manage', 'installation.read'];
   fetchMock = vi.fn().mockImplementation(async (url: string) => {
     if (url === '/api/auth/me') return new Response(JSON.stringify({ ...me, permissions }), { status: 200 });
-    if (url === '/api/admin/dashboard') return new Response(JSON.stringify(dashboard), { status: 200 });
+    if (url === '/api/admin/dashboard') return dashboardFails ? new Response('{}', { status: 500 }) : new Response(JSON.stringify(dashboard), { status: 200 });
     if (url === '/api/admin/dashboard/backup') return new Response(JSON.stringify(backup), { status: 200 });
     if (url === '/api/admin/dashboard/trends?days=7') return new Response(JSON.stringify(trends(7)), { status: 200 });
     if (url === '/api/admin/dashboard/trends?days=30') return new Response(JSON.stringify(trends(30)), { status: 200 });
@@ -115,6 +117,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
 });
 afterEach(() => {
+  window.localStorage.removeItem('ap_prefs');
   vi.unstubAllGlobals();
 });
 
@@ -428,6 +431,33 @@ describe('DashboardPage silent banner', () => {
     expect(card).toHaveAttribute('data-tone', 'warning');
     expect(card.textContent).toContain('pre 52 h');
     expect(screen.getByTestId('backup-stale').textContent).toContain('Backup je stariji od 26 h.');
+  });
+
+  const stale: BackupStatus = { configured: true, lastSuccessAt: '2026-12-25T01:30:00.000Z', ageHours: 52.2, stale: true, staleAfterHours: 26 };
+
+  it('keeps the stale backup warning when every other panel is hidden in the settings', async () => {
+    window.localStorage.setItem('ap_prefs', JSON.stringify({ hiddenPanels: ['key', 'charts', 'kpi', 'numbers', 'installations'] }));
+    backup = stale;
+    renderPage();
+    expect(await screen.findByTestId('backup-card')).toHaveAttribute('data-tone', 'warning');
+    expect(screen.getByTestId('backup-stale')).toBeVisible();
+    expect(screen.queryByText('Aktivni ključ licenci')).toBeNull();
+  });
+
+  it('shows the stale backup warning next to the key panel', async () => {
+    backup = stale;
+    renderPage();
+    expect(await screen.findByText('Aktivni ključ licenci')).toBeVisible();
+    expect(screen.getByTestId('backup-stale')).toBeVisible();
+  });
+
+  it('shows the stale backup warning even when the dashboard summary request fails', async () => {
+    dashboardFails = true;
+    backup = stale;
+    renderPage();
+    expect(await screen.findByTestId('backup-stale')).toBeVisible();
+    expect(screen.getByTestId('backup-card')).toHaveAttribute('data-tone', 'warning');
+    expect(screen.getByRole('alert')).toBeTruthy();
   });
 
   it('warns that there is no record when the status file is missing', async () => {
