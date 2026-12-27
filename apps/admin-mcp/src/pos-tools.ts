@@ -8,19 +8,20 @@ import { Spec, ToolDef, build, bool, int, s } from './tools';
 //              exactly like the sensitive admin tools. The caller's own admin key must hold the sensitive scope.
 //
 // Only routes the POS marks @AllowApiKey exist here: menu (/catalog, not tax-profiles), stock (/inventory), areas,
-// tables, roster, the discount on an order, non-core modules, and employee edit or deactivation. Left out on
-// purpose (the POS refuses them to a key anyway, see pos-contract.spec.ts): restaurant and legal-entity settings,
-// fiscal, payments and refunds, devices, roles, PIN, creating employees, delivery, notifications, key routes, sync.
+// tables, roster, non-core modules, and employee edit or deactivation. Left out on purpose: anything that touches
+// money (owner rule: MCP never charges, refunds, discounts a bill or closes a bill or a day: payments, discounts,
+// refunds, shifts, fiscal) and what the POS refuses to a key anyway (see pos-contract.spec.ts): restaurant and
+// legal-entity settings, devices, roles, PIN, creating employees, delivery, notifications, key routes, sync.
 // Also left out: photo upload (multipart; set imageUrl instead) and QR tokens.
 
 export const LIST_RESTAURANTS = 'list_pos_restaurants';
 
 // Modules the POS refuses to switch off through a key (KEY_PROTECTED_MODULE_KEYS in tenant-module.controller.ts).
 // Checked here too, so the request is never sent.
-export const PROTECTED_MODULES = ['identity', 'tenancy', 'modules', 'subscription', 'fiscalization', 'audit'];
-
-// The POS requires a tenantId in the discount body and then overwrites it with the key's tenant.
-export const DISCOUNT_TENANT_PLACEHOLDER = '00000000-0000-4000-8000-000000000000';
+// Also every module a bill depends on (owner rule: MCP never touches money, and switching these off stops charging):
+// payments, cash, receipts, orders, catalog and pos (the till itself). cash and receipts may not exist as module keys
+// in every POS version; a key that does not exist is simply refused here too.
+export const PROTECTED_MODULES = ['identity', 'tenancy', 'modules', 'subscription', 'fiscalization', 'audit', 'payments', 'cash', 'receipts', 'orders', 'catalog', 'pos'];
 
 const uuid = (d: string) => z.string().uuid().describe(d);
 const text = (d: string, max = 2000) => z.string().max(max).describe(d);
@@ -336,8 +337,8 @@ const SPECS: Record<string, Spec> = {
   }),
   delete_pos_roster_entry: change('Cancel a scheduled shift', 'Cancels a roster entry.', 'DELETE', '/roster/:id'),
 
-  // ---------------------------------------------------------------- orders and discounts
-  list_pos_orders: read('List orders', 'Orders of one location, one page. Use it to find the order a discount belongs to.', '/orders', {
+  // ---------------------------------------------------------------- orders (read only)
+  list_pos_orders: read('List orders', 'Orders of one location, one page.', '/orders', {
     locationId: uuid('The location (required).'),
     status: ORDER_STATUS.describe('Only this status.'),
     tableId: uuid('Only this table.'),
@@ -346,19 +347,6 @@ const SPECS: Record<string, Spec> = {
     offset: int('Skip this many.', 0, 1_000_000),
   }, { required: ['locationId'] }),
   get_pos_order: read('Get an order', 'One order with its items.', '/orders/:id'),
-  apply_pos_discount: change('Apply a discount to an order', 'Adds a discount to an order or to one order item: a percentage in basis points (percentBps, 1000 is 10 percent) or a fixed amount in minor units (amountMinor). Give orderId or orderItemId. This changes what the guest pays.', 'POST', '/payments/discounts', {
-    fields: {
-      orderId: uuid('The order.'),
-      orderItemId: uuid('Or one item of an order.'),
-      name: s('Name of the discount.', 200),
-      code: text('Discount code.', 100),
-      percentBps: int('Percent in basis points, 0 to 10000.', 0, 10_000),
-      amountMinor: minor('Fixed amount in minor units (para).'),
-      reason: text('Why.', 500),
-    },
-    required: ['name'],
-    fixed: { tenantId: DISCOUNT_TENANT_PLACEHOLDER },
-  }),
 
   // ---------------------------------------------------------------- employees, modules
   list_pos_employees: read('List employees', 'Employees (no PINs or hashes).', '/employees', { activeOnly: ACTIVE_ONLY.describe('Only active ones.') }),

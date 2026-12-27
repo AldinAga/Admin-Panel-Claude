@@ -3,7 +3,7 @@ import path from 'node:path';
 import { z, ZodTypeAny } from 'zod';
 import { ConfirmStore } from './confirm';
 import { Dispatcher, assertSafePath, buildPath } from './dispatcher';
-import { DISCOUNT_TENANT_PLACEHOLDER, LIST_RESTAURANTS, POS_TOOLS } from './pos-tools';
+import { LIST_RESTAURANTS, POS_TOOLS } from './pos-tools';
 import { FieldShape, PosContract, PosSource } from './pos-source-parser';
 import { PosRegistry } from './pos-upstreams';
 import { Fake, TEST_KEY, startFake } from './test-support';
@@ -29,8 +29,9 @@ const POS_KEY = 'mk_PosKeyNotReal0123456789abcdefXYZ';
 // widens it, the snapshot changes and this test fails until a person decides whether a tool is wanted).
 const EXPECTED_PREFIXES = ['/catalog/', '/inventory/', '/areas', '/tables', '/roster'];
 const EXPECTED_EXACT = ['POST /payments/discounts', 'PATCH /modules/:moduleKey', 'PUT /employees/:id', 'DELETE /employees/:id'];
-// Reachable routes with no tool: photo upload is multipart (the tools set imageUrl instead).
-const NO_TOOL = ['POST /catalog/categories/:id/image', 'POST /catalog/products/:id/image'];
+// Reachable routes with no tool: photo upload is multipart (the tools set imageUrl instead); the discount on an order
+// touches money, and the owner's rule is that MCP never touches money.
+const NO_TOOL = ['POST /catalog/categories/:id/image', 'POST /catalog/products/:id/image', 'POST /payments/discounts'];
 
 const MINIMAL: Record<string, Record<string, unknown>> = {
   create_pos_category: { code: 'PIC', name: 'Pica' },
@@ -90,7 +91,6 @@ const MINIMAL: Record<string, Record<string, unknown>> = {
   delete_pos_table: { id: A },
   create_pos_roster_entry: { locationId: A, employeeId: B, scheduledStart: '2026-01-01T08:00:00Z', scheduledEnd: '2026-01-01T16:00:00Z' },
   delete_pos_roster_entry: { id: A },
-  apply_pos_discount: { orderId: A, name: 'Osoblje', percentBps: 1000 },
   update_pos_employee: { id: A, isActive: false },
   delete_pos_employee: { id: A },
   set_pos_module: { moduleKey: 'kds', enabled: false },
@@ -163,7 +163,8 @@ describe('POS tools and routes', () => {
     const forbidden = ['/tenants', '/legal-entities', '/fiscal', '/devices', '/roles', '/delivery', '/auth', '/mcp-keys', '/sync', '/notifications', '/onboarding', '/internal'];
     for (const t of POS_TOOLS.filter((x) => !x.pos?.local)) {
       expect({ name: t.name, bad: forbidden.some((f) => t.path === f || t.path.startsWith(`${f}/`)) }).toEqual({ name: t.name, bad: false });
-      if (t.path.startsWith('/payments')) expect(routeOf(t)).toBe('POST /payments/discounts');
+      // Owner rule: MCP never touches money (no payments, discounts, refunds, shifts, fiscal, closing a bill or a day).
+      expect({ name: t.name, money: /^\/(payments|refunds|shifts|fiscal|cash)/.test(t.path) }).toEqual({ name: t.name, money: false });
       const filled = Object.fromEntries(t.pathParams.map((p) => [p, A]));
       expect(() => assertSafePath(buildPath(t, filled))).not.toThrow();
     }
@@ -171,7 +172,7 @@ describe('POS tools and routes', () => {
   });
 
   it('the dispatcher refuses a POS path outside the POS areas', () => {
-    for (const p of ['/api/v1/auth/login', '/api/v1/devices', '/api/v1/payments/methods', '/api/v1/payments/discounts/x', '/api/v1/mcp-keys', '/api/v1/tenants', '/api/v1/../auth']) {
+    for (const p of ['/api/v1/auth/login', '/api/v1/devices', '/api/v1/payments/methods', '/api/v1/payments/discounts', '/api/v1/payments/discounts/x', '/api/v1/mcp-keys', '/api/v1/tenants', '/api/v1/../auth']) {
       expect({ p, refused: (() => { try { assertSafePath(p); return false; } catch { return true; } })() }).toEqual({ p, refused: true });
     }
   });
@@ -219,12 +220,6 @@ describe('what each POS tool sends fits what the POS accepts', () => {
         }
       }
     }
-  });
-
-  it('the discount sends the placeholder tenant the POS requires and then overwrites with the key tenant', () => {
-    const t = changing.find((x) => x.name === 'apply_pos_discount')!;
-    expect(t.fixedBody).toEqual({ tenantId: DISCOUNT_TENANT_PLACEHOLDER });
-    expect(Object.keys(shapeOf(t))).not.toContain('tenantId');
   });
 
   it('an employee tool cannot reactivate, set an e-mail or touch the PIN or roles', () => {

@@ -183,7 +183,6 @@ describe('the caller must pass their own admin key first', () => {
 describe('every change needs the confirmation, like the sensitive admin tools', () => {
   it.each([
     ['a price', 'update_pos_product', price],
-    ['a discount', 'apply_pos_discount', { restaurant: 'Bella Vista', orderId: ID, name: 'Osoblje', percentBps: 1000 }],
     ['a deletion', 'delete_pos_product', { restaurant: 'Bella Vista', id: ID }],
     ['a table status', 'set_pos_table_status', { restaurant: 'Bella Vista', id: ID, status: 'closed' }],
   ])('%s: the first call changes nothing and the preview names the restaurant', async (_what, tool, args) => {
@@ -223,16 +222,15 @@ describe('every change needs the confirmation, like the sensitive admin tools', 
     for (const secret of [POS_KEY, pos.url, ID, TEST_KEY]) expect(logs.join('\n')).not.toContain(secret);
   });
 
-  it('shows the discount placeholder tenant only as the POS needs it and sends the percentage as an integer', async () => {
-    await d.call('apply_pos_discount', { restaurant: 'Bella Vista', orderId: ID, name: 'Osoblje', percentBps: 1000 }, { apiKey: TEST_KEY, elicit: async (): Promise<'accept'> => 'accept' });
-    expect(JSON.parse(posChanges()[0].body)).toEqual({ tenantId: '00000000-0000-4000-8000-000000000000', orderId: ID, name: 'Osoblje', percentBps: 1000 });
-    const frac = await d.call('apply_pos_discount', { restaurant: 'Bella Vista', orderId: ID, name: 'x', percentBps: 12.5 }, { apiKey: TEST_KEY });
-    expect(frac.isError).toBe(true);
+  it('there is no tool to discount an order any more (MCP never touches money)', async () => {
+    const r = await d.call('apply_pos_discount', { restaurant: 'Bella Vista', orderId: ID, name: 'Osoblje', percentBps: 1000 }, { apiKey: TEST_KEY });
+    expect(r.isError).toBe(true);
+    expect(pos.seen).toHaveLength(0);
   });
 });
 
 describe('modules and employees the POS key may not touch', () => {
-  it.each(['identity', 'tenancy', 'modules', 'subscription', 'fiscalization', 'audit', 'AUDIT', 'Tenancy'])('refuses to switch off %s before anything is sent', async (moduleKey) => {
+  it.each(['identity', 'tenancy', 'modules', 'subscription', 'fiscalization', 'audit', 'payments', 'cash', 'receipts', 'orders', 'catalog', 'pos', 'PAYMENTS', 'AUDIT', 'Tenancy'])('refuses to switch off %s before anything is sent', async (moduleKey) => {
     const r = await d.call('set_pos_module', { restaurant: 'Bella Vista', moduleKey, enabled: false }, { apiKey: TEST_KEY });
     expect(parse(r.text).error.code).toBe('not_allowed_for_pos_key');
     expect(pos.seen).toHaveLength(0);
@@ -251,7 +249,7 @@ describe('modules and employees the POS key may not touch', () => {
       .map((t) => t.name)
       .join(' ');
     expect(POS_TOOLS.filter((t) => t.name.includes('tax')).map((t) => `${t.method} ${t.name}`)).toEqual(['GET list_pos_tax_profiles']);
-    for (const word of ['fiscal', 'refund', 'payment', 'device', 'role', 'pin', 'tax', 'tenant', 'legal', 'delivery', 'notification', 'sync', 'qr', 'token', 'create_pos_employee']) {
+    for (const word of ['fiscal', 'refund', 'payment', 'discount', 'shift', 'device', 'role', 'pin', 'tax', 'tenant', 'legal', 'delivery', 'notification', 'sync', 'qr', 'token', 'create_pos_employee']) {
       expect({ word, found: names.includes(word) }).toEqual({ word, found: false });
     }
     expect(POS_TOOLS.some((t) => TOOLS.some((a) => a.name === t.name))).toBe(false);
