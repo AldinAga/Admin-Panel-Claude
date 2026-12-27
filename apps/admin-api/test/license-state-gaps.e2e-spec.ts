@@ -221,7 +221,10 @@ describe('licence state matrix, remaining cells (e2e)', () => {
     // Mutant: the past-grace branch of the issuer picks the key before the rotation, or drops the key id when it
     // empties modules and limits. The period ended 10 days ago (grace 7), so the new licence is signed already
     // lapsed: no modules, no limits, EXPIRED under the chained key set, locked.
-    it.each(['active', 'past_due'] as const)('%s, period ended past grace: the licence issued after a rotation carries the new key, lists no modules and is EXPIRED', async (status) => {
+    // Only past_due: a re-issue needs a reason. past_due differs from the stored status, so the GET re-signs at once.
+    // An `active` row moved past its grace in the database alone has no such reason (refreshDue skips a licence that
+    // locks), so its GET keeps serving the stored revision 1 under the old key until a status change or the sweep.
+    it.each(['past_due'] as const)('%s, period ended past grace: the licence issued after a rotation carries the new key, lists no modules and is EXPIRED', async (status) => {
       const sd = await seed();
       const inst = await activatedInstallation(db, keys, { seed: sd, remainingDays: 10 });
       const [first] = await licensesOf(inst.installationId);
@@ -236,7 +239,8 @@ describe('licence state matrix, remaining cells (e2e)', () => {
       const res = await getLicense(inst).expect(200);
       expect(res.headers['x-license-refresh-error']).toBeUndefined();
       expect(res.body.key_id).toBe(newKeyId);
-      expect(res.body.payload).toMatchObject({ revision: 2, modules: [], limits: {} });
+      expect(res.body.payload).toMatchObject({ revision: 2, modules: [] });
+      expect(res.body.payload.limits).toEqual({});
 
       const chain = await walkChain();
       expect(chain.stopped).toBe('complete');
