@@ -52,12 +52,12 @@ export async function runLoginFailureAlerts(db: Db, env: NodeJS.ProcessEnv, chan
   if (r.sent + r.failed > 0) logger.log(`Login failure alerts: ${r.sent} sent, ${r.failed} failed, ${r.gaveUp} given up`);
 }
 
-export async function runJobFailureAlerts(db: Db, env: NodeJS.ProcessEnv, failures: ReadonlyMap<string, number>, channel?: AlertChannel): Promise<void> {
+export async function runJobFailureAlerts(db: Db, env: NodeJS.ProcessEnv, failures: ReadonlyMap<string, number>, unconfirmed: Iterable<string> = [], channel?: AlertChannel): Promise<void> {
   const cfg = parseAlertConfig(env);
   channel ??= createAlertChannel(cfg);
   warnIfDisabled(channel);
   if (!channel.enabled) return;
-  const r = await sweepJobFailureAlerts(failures, channel, new PgAlertStore(db), cfg, Date.now(), retryOpts(cfg));
+  const r = await sweepJobFailureAlerts(failures, channel, new PgAlertStore(db), cfg, Date.now(), retryOpts(cfg), unconfirmed);
   if (r.sent + r.failed > 0) logger.log(`Job failure alerts: ${r.sent} sent, ${r.failed} failed, ${r.gaveUp} given up`);
 }
 

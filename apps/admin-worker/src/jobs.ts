@@ -39,7 +39,7 @@ export const JOBS: Job[] = [
   { name: 'stuck-outbox-alerts', everyMs: 60_000, run: async () => ({ changed: 0, afterCommit: runStuckOutboxAlerts }) },
   { name: 'expiry-alerts', everyMs: 3_600_000, run: async () => ({ changed: 0, afterCommit: runExpiryAlerts }) },
   { name: 'login-failure-alerts', everyMs: 60_000, run: async () => ({ changed: 0, afterCommit: runLoginFailureAlerts }) },
-  { name: 'job-failure-alerts', everyMs: 60_000, run: async () => ({ changed: 0, afterCommit: (db, env) => runJobFailureAlerts(db, env, jobFailures) }) },
+  { name: 'job-failure-alerts', everyMs: 60_000, run: async () => ({ changed: 0, afterCommit: (db, env) => runJobFailureAlerts(db, env, jobFailures, JOBS.map((j) => j.name).filter((n) => !jobSucceeded.has(n))) }) },
   { name: 'heartbeat-retention', everyMs: 3_600_000, run: sweepHeartbeatRetention },
   { name: 'crash-report-retention', everyMs: 3_600_000, run: sweepCrashReportRetention },
   { name: 'invoice-generation', everyMs: 3_600_000, run: sweepInvoiceGeneration },
@@ -54,6 +54,9 @@ export const JOBS: Job[] = [
 // Consecutive failed runs per job (a success clears it; a skipped run changes nothing). In memory like lastRun:
 // the 'job-failure-alerts' job turns it into a Telegram alert (docs/alerts.md).
 export const jobFailures = new Map<string, number>();
+// Jobs that have succeeded at least once since this worker started. After a restart the streak above is empty even for a
+// job that is still broken, so the alert holds a job's state (no false "recovered") until it is in this set.
+export const jobSucceeded = new Set<string>();
 
 // Runs every job that is due, each in its own transaction behind one advisory
 // try-lock (D14): a second worker (deploy overlap) skips the job instead of
@@ -68,6 +71,7 @@ export async function runDueJobs(
   env: NodeJS.ProcessEnv = process.env,
   now = Date.now(),
   failures: Map<string, number> = jobFailures,
+  succeeded: Set<string> = jobSucceeded,
 ): Promise<Record<string, number>> {
   const results: Record<string, number> = {};
   for (const job of jobs) {
@@ -95,6 +99,7 @@ export async function runDueJobs(
         }
       }
       failures.delete(job.name);
+      succeeded.add(job.name);
       // Name and duration only, never row contents. Jobs due every minute log at debug so they do not flood the log.
       const done = `Job ${job.name} ok in ${Date.now() - startedAt} ms`;
       if (job.everyMs >= 3_600_000) logger.log(done);

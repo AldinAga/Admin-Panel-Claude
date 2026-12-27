@@ -360,6 +360,8 @@ export const jobFailedMessage = (name: string, failures: number) =>
 export const jobRecovered = (key: string) => `Oporavljeno: posao ${key.slice('job:'.length)} u workeru ponovo uspeva.`;
 
 // One alert per failing job (key job:<name>); "Oporavljeno" once its streak is cleared.
+// `unconfirmed`: jobs that have not succeeded since this worker started. The counter is in memory, so after a restart an
+// empty streak proves nothing: those jobs are held (no recovery, no removal) until they really succeed once.
 export function sweepJobFailureAlerts(
   failures: ReadonlyMap<string, number>,
   channel: AlertChannel,
@@ -367,9 +369,11 @@ export function sweepJobFailureAlerts(
   cfg: { repeatHours: number },
   now = Date.now(),
   opts: Opts = {},
+  unconfirmed: Iterable<string> = [],
 ): Promise<SweepResult> {
   const live = [...failures].filter(([, n]) => n >= JOB_FAILURE_THRESHOLD).map(([name, n]) => ({ key: `job:${name}`, text: jobFailedMessage(name, n) }));
-  return sweep('job:', live, jobRecovered, channel, store, cfg.repeatHours, now, opts);
+  const held = [...unconfirmed].map((name) => `job:${name}`);
+  return sweep('job:', live, jobRecovered, channel, store, cfg.repeatHours, now, opts, held);
 }
 
 export const BACKUP_ALERT_KEY = 'backup:age';

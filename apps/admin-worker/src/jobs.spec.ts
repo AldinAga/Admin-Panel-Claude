@@ -125,6 +125,15 @@ describe('runDueJobs (real Postgres)', () => {
     expect(failures.has('flaky')).toBe(false);
   });
 
+  it('remembers which jobs succeeded since the start, and a failing job is not among them', async () => {
+    const good: Job = { name: 'good', everyMs: 0, run: async () => 1 };
+    const bad: Job = { name: 'bad', everyMs: 0, run: async () => { throw new Error('boom'); } };
+    const late: Job = { name: 'late', everyMs: 0, run: async () => ({ changed: 0, afterCommit: async () => { throw new Error('boom'); } }) };
+    const succeeded = new Set<string>();
+    await runDueJobs(db, [good, bad, late], new Map(), {}, 1, new Map(), succeeded);
+    expect([...succeeded]).toEqual(['good']);
+  });
+
   it('counts a failed afterCommit as a failure', async () => {
     const job: Job = { name: 'late', everyMs: 0, run: async () => ({ changed: 0, afterCommit: async () => { throw new Error('boom'); } }) };
     const failures = new Map<string, number>();

@@ -512,6 +512,35 @@ describe('worker job failure alert', () => {
   it('noop is disabled', async () => {
     expect((await run({ a: 9 }, new NoopAlertChannel() as unknown as FakeChannel, new MemoryAlertStore())).status).toBe('disabled');
   });
+
+  // After a restart the in-memory streak is empty even for a job that is still broken. Kills a sweep that treats
+  // "not in the map" as "recovered" (the false "Oporavljeno" the orchestrator found at alerts.ts:372).
+  it('a restart does not announce recovery for a job that has not succeeded since the start', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    await run({ a: 3 }, ch, st, 0);
+    await sweepJobFailureAlerts(new Map(), ch, st, cfg, HOUR, opts, ['a']);
+    expect(ch.sent).toEqual([jobFailedMessage('a', 3)]);
+    expect(st.rows.has('job:a')).toBe(true);
+  });
+
+  it('says it is back once the job really succeeded after the restart', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    await run({ a: 3 }, ch, st, 0);
+    await sweepJobFailureAlerts(new Map(), ch, st, cfg, HOUR, opts, ['a']);
+    await sweepJobFailureAlerts(new Map(), ch, st, cfg, 2 * HOUR, opts, []);
+    expect(ch.sent[1]).toBe('Oporavljeno: posao a u workeru ponovo uspeva.');
+    expect(ch.sent).toHaveLength(2);
+  });
+
+  it('a daily job keeps its alert across restarts and fires again on a new streak', async () => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    await run({ daily: 3 }, ch, st, 0);
+    for (let i = 1; i <= 3; i++) await sweepJobFailureAlerts(new Map(), ch, st, cfg, i * HOUR, opts, ['daily']);
+    expect(ch.sent).toHaveLength(1);
+  });
 });
 
 describe('worker heartbeat alert', () => {
