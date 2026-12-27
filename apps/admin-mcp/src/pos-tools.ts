@@ -18,7 +18,10 @@ export const LIST_RESTAURANTS = 'list_pos_restaurants';
 
 // Modules the POS refuses to switch off through a key (KEY_PROTECTED_MODULE_KEYS in tenant-module.controller.ts).
 // Checked here too, so the request is never sent.
-export const PROTECTED_MODULES = ['identity', 'tenancy', 'modules', 'subscription', 'fiscalization', 'audit'];
+// Also every module a bill depends on (owner rule: MCP never touches money, and switching these off stops charging):
+// payments, cash, receipts, orders, catalog and pos (the till itself). cash and receipts may not exist as module keys
+// in every POS version; a key that does not exist is simply refused here too.
+export const PROTECTED_MODULES = ['identity', 'tenancy', 'modules', 'subscription', 'fiscalization', 'audit', 'payments', 'cash', 'receipts', 'orders', 'catalog', 'pos'];
 
 const uuid = (d: string) => z.string().uuid().describe(d);
 const text = (d: string, max = 2000) => z.string().max(max).describe(d);

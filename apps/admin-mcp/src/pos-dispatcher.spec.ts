@@ -230,7 +230,7 @@ describe('every change needs the confirmation, like the sensitive admin tools', 
 });
 
 describe('modules and employees the POS key may not touch', () => {
-  it.each(['identity', 'tenancy', 'modules', 'subscription', 'fiscalization', 'audit', 'AUDIT', 'Tenancy'])('refuses to switch off %s before anything is sent', async (moduleKey) => {
+  it.each(['identity', 'tenancy', 'modules', 'subscription', 'fiscalization', 'audit', 'payments', 'cash', 'receipts', 'orders', 'catalog', 'pos', 'PAYMENTS', 'AUDIT', 'Tenancy'])('refuses to switch off %s before anything is sent', async (moduleKey) => {
     const r = await d.call('set_pos_module', { restaurant: 'Bella Vista', moduleKey, enabled: false }, { apiKey: TEST_KEY });
     expect(parse(r.text).error.code).toBe('not_allowed_for_pos_key');
     expect(pos.seen).toHaveLength(0);
