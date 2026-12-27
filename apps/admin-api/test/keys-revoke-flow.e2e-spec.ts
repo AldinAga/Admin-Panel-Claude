@@ -192,7 +192,7 @@ describe('key rotation and revocation, seen by a gateway (e2e)', () => {
     // The licence A signed, kept from before the revoke: a GET after it would already be re-signed under B
     // (license-revoked-key.e2e-spec.ts), and this step is about what a gateway does with the old one.
     const licA = licABeforeRevoke;
-    const state =(k: KeySet, e: LicenseEnvelope, i: string) => evaluateLicense({ envelope: e, installationId: i, keySet: k, memory: EMPTY_MEMORY, now: new Date() });
+    const state = (k: KeySet, e: LicenseEnvelope, i: string) => evaluateLicense({ envelope: e, installationId: i, keySet: k, memory: EMPTY_MEMORY, now: new Date() });
     expect(state(t, licB, instB.installationId).state).toBe('VALID');
 
     // (c) a bare pin taken from the latest set after A was revoked.
