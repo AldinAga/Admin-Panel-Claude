@@ -16,6 +16,7 @@
   "PUT /rate-plans/:id/days": { "module": "hotel.core", "action": "rate.manage" },
   "POST /reservations": { "module": "hotel.core", "action": "reservation.create" },
   "POST /reservations/:id/cancel": { "module": "hotel.core", "action": "reservation.cancel" },
+  "POST /stays/:id/assign-unit": { "module": "hotel.core", "action": "reservation.update" },
   "PATCH /guests/:id": { "module": "hotel.core", "action": "guest.manage" },
   "POST /site/pages": { "module": "hotel.website", "action": "site.edit" },
   "PUT /site/pages/:id": { "module": "hotel.website", "action": "site.edit" },
@@ -210,6 +211,13 @@
   "POST /reservations/:id/cancel": {
    "from": "apps/hotel-api/src/reservations/reservations.service.ts",
    "fields": {
+    "version": { "optional": false, "int": true }
+   }
+  },
+  "POST /stays/:id/assign-unit": {
+   "from": "apps/hotel-api/src/reservations/reservations.service.ts",
+   "fields": {
+    "unitId": { "optional": false },
     "version": { "optional": false, "int": true }
    }
   },
