@@ -157,8 +157,11 @@ const SPECS: Record<string, Spec> = {
 
   // ---------------------------------------------------------------- stock: reads
   list_pos_units: read('List units of measure', 'Units of measure.', '/inventory/units-of-measure', { activeOnly: ACTIVE_ONLY.describe('Only active ones.') }),
+  get_pos_unit: read('Get a unit of measure', 'One unit of measure.', '/inventory/units-of-measure/:id'),
   list_pos_warehouses: read('List warehouses', 'Warehouses.', '/inventory/warehouses'),
+  get_pos_warehouse: read('Get a warehouse', 'One warehouse.', '/inventory/warehouses/:id'),
   list_pos_suppliers: read('List suppliers', 'Suppliers (needs the procurement module).', '/inventory/suppliers'),
+  get_pos_supplier: read('Get a supplier', 'One supplier (needs the procurement module).', '/inventory/suppliers/:id'),
   list_pos_inventory_products: read('List stock items', 'Stock items (ingredients and goods), one page.', '/inventory/products', {
     category: text('Only this category label.', 200),
     activeOnly: ACTIVE_ONLY.describe('Only active ones.'),
@@ -295,7 +298,10 @@ const SPECS: Record<string, Spec> = {
 
   // ---------------------------------------------------------------- areas, tables
   list_pos_locations: read('List locations', 'Locations of the restaurant (ids for areas, warehouses and the roster).', '/locations'),
+  get_pos_location: read('Get a location', 'One location of the restaurant.', '/locations/:id'),
   list_pos_areas: read('List areas', 'Areas (rooms, zones), optionally of one location.', '/areas', { locationId: uuid('Only this location.') }),
+  get_pos_area: read('Get an area', 'One area.', '/areas/:id'),
+  get_pos_table: read('Get a table', 'One table.', '/tables/:id'),
   list_pos_tables: read('List tables', 'Tables of one area.', '/tables', { areaId: uuid('The area.'), activeOnly: ACTIVE_ONLY.describe('Only active tables.') }, { required: ['areaId'] }),
   create_pos_area: change('Create an area', 'Creates an area (room, zone) in a location.', 'POST', '/areas', {
     fields: { locationId: uuid('Location.'), name: s('Name.', 200), code: s('Unique code.', 50), type: text('Type.', 50), displayOrder: order(), settings: z.record(z.string(), z.unknown()).describe('Free-form settings.') },
@@ -356,7 +362,12 @@ const SPECS: Record<string, Spec> = {
     before: '/employees/:id',
   }),
   delete_pos_employee: change('Deactivate an employee', 'Deactivates an employee (same as isActive=false). Never an owner.', 'DELETE', '/employees/:id', { before: '/employees/:id' }),
+  list_pos_employee_roles: read('List the roles of an employee', 'Roles assigned to one employee (read only; a key cannot change roles).', '/employees/:id/roles'),
   list_pos_modules: read('List modules', 'State of every module of the restaurant.', '/modules'),
+  list_pos_module_audit: read('Audit trail of a module', 'Who switched one module on or off and when, newest first.', '/modules/:moduleKey/audit', {
+    limit: int('Page size, 1 to 200, default 50.', 1, 200),
+    offset: int('Skip this many.', 0, 1_000_000),
+  }),
   set_pos_module: change('Switch a module on or off', `Switches a non-core module off or on for the restaurant. Refused for ${PROTECTED_MODULES.join(', ')}.`, 'PATCH', '/modules/:moduleKey', {
     fields: { enabled: bool('true to enable, false to disable.'), reason: text('Why.', 500) },
     required: ['enabled'],
