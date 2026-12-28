@@ -126,6 +126,20 @@ describe('licence matrix: expired or trial, then paid (e2e)', () => {
     expect(rows.map((r) => r.revision).sort()).toEqual([1, 2]);
   });
 
+  it('T33: the heartbeat after the payment reports latestRevision 2, the licence is there to fetch, and a repeat issues nothing more', async () => {
+    const sd = await seed('past_due', -10);
+    const inst = await activatedInstallation(db, keys, { seed: sd });
+    await payNextPeriod(sd.subscriptionId, sd.clientId);
+
+    const beat = await signedCall(inst, { method: 'POST', path: '/v1/heartbeat', body: JSON.stringify({ version: '1.0.0' }) }).expect(200);
+    expect(beat.body.latestRevision).toBe(2);
+    const lic = await signedCall(inst, { path: '/v1/license' }).expect(200);
+    expect(lic.body.payload).toMatchObject({ revision: 2, subscription_status: 'active' });
+    expect((await rate(lic.body, inst.installationId)).state).toBe('VALID');
+    const again = await signedCall(inst, { method: 'POST', path: '/v1/heartbeat', body: JSON.stringify({ version: '1.0.0' }) }).expect(200);
+    expect(again.body.latestRevision).toBe(2);
+  });
+
   describe('trial', () => {
     it.each([
       ['inside grace', -3, 'active', 'GRACE'],
