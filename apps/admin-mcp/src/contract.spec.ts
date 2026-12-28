@@ -69,7 +69,6 @@ const SUB_FIELDS = ['planId', 'extraModules', 'removedModules', 'limitOverrides'
 const NO_BODY = { allowed: [], required: [] };
 
 const SUBS = { controller: 'subscriptions/subscriptions.controller.ts', service: 'subscriptions/subscriptions.service.ts', prefix: 'admin/v1/clients/:clientId/subscriptions' };
-const BILLING = { prefix: 'admin/v1' };
 
 const CONTRACT: Record<string, Contract> = {
   // ------------------------------------------------------------ clients, products, plans
@@ -161,49 +160,6 @@ const CONTRACT: Record<string, Contract> = {
     allowed: ['roles', 'status'], required: ['status'], conditional: ['status'], minimal: { id: ID, status: 'disabled', totp: '123456' }, enums: { status: ['active', 'disabled'] },
   },
   send_test_alert: { controller: 'alerts/alerts-test.ts', prefix: 'admin/v1/alerts', verb: 'Post', sub: 'test', ...NO_BODY, minimal: {} },
-
-  // ------------------------------------------------------------ billing
-  create_invoice: {
-    controller: 'billing/invoices.controller.ts', service: 'billing/invoices.service.ts', ...BILLING, verb: 'Post', sub: 'invoices',
-    allowed: ['subscriptionId', 'mode', 'force'], required: ['subscriptionId', 'mode'], minimal: { subscriptionId: ID, mode: 'next' }, enums: { mode: ['next', 'renew'] },
-  },
-  void_invoice: {
-    controller: 'billing/invoices.controller.ts', service: 'billing/invoices.service.ts', ...BILLING, verb: 'Post', sub: 'invoices/:id/void',
-    allowed: ['reason'], required: ['reason'], minimal: { id: ID, reason: 'Greska', totp: '123456' },
-  },
-  retry_invoice_delivery: {
-    controller: 'billing/invoice-delivery.controller.ts', service: 'billing/invoice-delivery.controller.ts', ...BILLING, verb: 'Post', sub: 'invoices/:id/retry-delivery',
-    allowed: ['channel', 'confirmDuplicateRisk'], required: ['channel'], minimal: { id: ID, channel: 'email' }, enums: { channel: ['sef', 'pdf', 'email'] },
-  },
-  create_credit_note: {
-    controller: 'billing/credit-notes.controller.ts', service: 'billing/credit-notes.service.ts', ...BILLING, verb: 'Post', sub: 'invoices/:id/credit-notes',
-    allowed: ['amountMinor', 'reason'], required: ['amountMinor', 'reason'], minimal: { id: ID, amountMinor: 5000, reason: 'Povrat', totp: '123456' }, integers: ['amountMinor'],
-  },
-  create_payment: {
-    controller: 'billing/payments.controller.ts', service: 'billing/payments.service.ts', ...BILLING, verb: 'Post', sub: 'payments',
-    allowed: ['clientId', 'amountMinor', 'eurMinor', 'nbsRate', 'currency', 'receivedOn', 'reference', 'note', 'allocations', 'force'],
-    // RSD: the plain amount. EUR takes eurMinor and nbsRate instead and no amountMinor.
-    required: ['clientId', 'currency', 'receivedOn', 'amountMinor'], conditional: ['amountMinor'],
-    minimal: { clientId: ID, currency: 'RSD', receivedOn: '2026-01-15', amountMinor: 100000 }, enums: { currency: ['RSD', 'EUR'] }, integers: ['amountMinor', 'eurMinor'],
-  },
-  allocate_payment: {
-    controller: 'billing/payments.controller.ts', service: 'billing/payments.service.ts', ...BILLING, verb: 'Post', sub: 'payments/:id/allocations',
-    allowed: ['invoiceId', 'amountMinor'], required: ['invoiceId', 'amountMinor'], minimal: { id: ID, invoiceId: ID2, amountMinor: 1000 }, integers: ['amountMinor'],
-  },
-  reverse_payment: {
-    controller: 'billing/payments.controller.ts', service: 'billing/payments.service.ts', ...BILLING, verb: 'Post', sub: 'payments/:id/reverse',
-    allowed: ['reason'], required: ['reason'], minimal: { id: ID, reason: 'Greska', totp: '123456' },
-  },
-  create_bank_import: {
-    controller: 'billing/bank-imports.controller.ts', service: 'billing/bank-imports.service.ts', ...BILLING, verb: 'Post', sub: 'bank-imports',
-    allowed: ['filename', 'content', 'contentBase64'], required: ['filename', 'content'], conditional: ['content'], minimal: { filename: 'izvod.csv', content: 'a;b' },
-  },
-  ignore_bank_line: { controller: 'billing/bank-imports.controller.ts', ...BILLING, verb: 'Post', sub: 'bank-imports/:id/lines/:lineId/ignore', ...NO_BODY, minimal: { id: ID, lineId: ID2 } },
-  post_bank_line: {
-    controller: 'billing/bank-line-posting.controller.ts', service: 'billing/payments.service.ts', ...BILLING, verb: 'Post', sub: 'bank-imports/:id/lines/:lineId/post',
-    allowed: ['clientId', 'allocations'], required: ['clientId'], minimal: { id: ID, lineId: ID2, clientId: ID3 },
-  },
-  post_exact_bank_lines: { controller: 'billing/bank-line-posting.controller.ts', ...BILLING, verb: 'Post', sub: 'bank-imports/:id/post-exact', ...NO_BODY, minimal: { id: ID } },
 };
 
 const changing = TOOLS.filter((t) => t.cls !== 'read');
@@ -303,7 +259,7 @@ describe('the contract still matches the admin-api source in this repository', (
 
   it('services that refuse unknown fields list every field the contract allows (and nothing the tool adds)', () => {
     for (const [name, c] of Object.entries(CONTRACT)) {
-      if (!c.service || c.service.endsWith('.controller.ts') || name === 'post_bank_line') continue;
+      if (!c.service || c.service.endsWith('.controller.ts')) continue;
       expect({ name, strict: read(c.service).includes('rejectUnknownFields(') }).toEqual({ name, strict: true });
     }
   });
