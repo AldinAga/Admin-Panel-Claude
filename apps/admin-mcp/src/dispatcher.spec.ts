@@ -198,18 +198,16 @@ describe('upstream errors', () => {
 
 describe('write tools', () => {
   it('run at once, without a confirmation', async () => {
-    const r = await d.call('create_bank_import', { filename: 'izvod.csv', content: 'a;b' }, { apiKey: TEST_KEY });
+    const r = await d.call('send_test_alert', {}, { apiKey: TEST_KEY });
     expect(r.isError).toBe(false);
-    expect(calls()).toEqual(['POST /admin/v1/bank-imports']);
-    expect(JSON.parse(upstream.seen[0].body)).toEqual({ filename: 'izvod.csv', content: 'a;b' });
+    expect(calls()).toEqual(['POST /admin/v1/alerts/test']);
     expect(notices).toEqual([]);
   });
 
-  it('creating or changing a client, and ignoring a bank line, are no longer writes: they ask for a confirmation', async () => {
+  it('creating or changing a client is no longer a write: they ask for a confirmation', async () => {
     for (const [name, args] of [
       ['create_client', { name: 'Novi' }],
       ['update_client', { id: PLAN, notes: 'x' }],
-      ['ignore_bank_line', { id: PLAN, lineId: PRODUCT }],
     ] as Array<[string, Record<string, unknown>]>) {
       upstream.seen.length = 0;
       const r = await d.call(name, args, { apiKey: TEST_KEY });
@@ -464,7 +462,7 @@ describe('notice after a sensitive action', () => {
     const token = parse((await d.call('update_plan', update, { apiKey: TEST_KEY })).text).confirm_token as string;
     await d.call('update_plan', { ...update, confirm_token: token }, { apiKey: TEST_KEY });
     await d.call('list_clients', {}, { apiKey: TEST_KEY });
-    await d.call('create_bank_import', { filename: 'izvod.csv', content: 'a' }, { apiKey: TEST_KEY });
+    await d.call('send_test_alert', {}, { apiKey: TEST_KEY });
     expect(notices).toEqual([]);
   });
 
@@ -510,7 +508,7 @@ describe('a sensitive request that gets no answer', () => {
     await dd.call('update_plan', update, { apiKey: TEST_KEY, elicit: accept });
     const timeoutDd = make({ fetchFn: timedOut });
     await timeoutDd.call('list_clients', {}, { apiKey: TEST_KEY });
-    await timeoutDd.call('create_bank_import', { filename: 'izvod.csv', content: 'a' }, { apiKey: TEST_KEY });
+    await timeoutDd.call('send_test_alert', {}, { apiKey: TEST_KEY });
     expect(notices).toEqual([]);
   });
 
@@ -521,7 +519,7 @@ describe('the key stays out of everything', () => {
     const token = parse((await d.call('update_plan', update, { apiKey: TEST_KEY })).text).confirm_token as string;
     const results = [
       await d.call('list_clients', {}, { apiKey: TEST_KEY }),
-      await d.call('create_bank_import', { filename: 'izvod.csv', content: 'a' }, { apiKey: TEST_KEY }),
+      await d.call('send_test_alert', {}, { apiKey: TEST_KEY }),
       await d.call('update_plan', { ...update, confirm_token: token }, { apiKey: TEST_KEY }),
     ];
     const all = [...results.map((r) => r.text), ...logs, ...notices].join('\n');
