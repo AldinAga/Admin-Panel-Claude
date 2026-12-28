@@ -2,7 +2,7 @@ import { Logger } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import type { Db } from '../db/database.module';
 import { silentPredicate } from '../fleet/silent';
-import { WORKER_STALE_AFTER_S } from '../health.controller';
+import { WORKER_STALE_AFTER_S } from '../worker-health';
 import { LOGIN_EMAIL_LIMIT, LOGIN_EMAIL_TTL_MS, LOGIN_IP_TTL_MS } from '../operators/login-limits';
 import { AlertRecord, AlertStore } from './alert-store';
 import type { BackupStatus } from './backup-status';

@@ -3,11 +3,10 @@ import type { Response } from 'express';
 import type { Pool } from 'pg';
 import { KeysThrottlerGuard } from './common/rate-limit';
 import { PG_POOL } from './db/database.module';
+import { WORKER_STALE_AFTER_S } from './worker-health';
 
 export const HEALTH_DB_TIMEOUT_MS = 2000;
-// The worker beats once a minute (jobs/worker-heartbeat.ts); three missed beats is stale.
-export const WORKER_BEAT_INTERVAL_S = 60;
-export const WORKER_STALE_AFTER_S = 3 * WORKER_BEAT_INTERVAL_S;
+export { WORKER_BEAT_INTERVAL_S, WORKER_STALE_AFTER_S } from './worker-health';
 
 // A query that does not answer in time counts as down. The query itself is left to finish or fail on its
 // own (its rejection is swallowed); the pool's connection timeout bounds how long it can linger.
