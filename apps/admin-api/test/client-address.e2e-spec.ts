@@ -72,13 +72,14 @@ describe('client address behind the tunnel (e2e)', () => {
     const op = await seedOperator(db, { email: 'owner@example.com', roles: ['owner'] });
     const session = await loginToken(app, op);
     const http = () => request(app.getHttpServer());
-    const wrong = (token: string, cf: string, i: number) =>
+    // A route that asks for a fresh code; guards run before body validation, so a wrong code is refused whatever the body holds.
+    const wrong = (token: string, cf: string) =>
       http()
         .post('/admin/v1/operators')
         .set('Authorization', `Bearer ${token}`)
         .set('X-TOTP', '000000')
         .set('CF-Connecting-IP', cf)
-        .send({ email: `x${i}@example.com`, name: 'X', password: 'privremena-lozinka-2', roles: ['finance'] });
+        .send({ email: 'x@example.com', name: 'X', roles: ['finance'] });
     const key = (
       await http()
         .post('/admin/v1/api-keys')
@@ -89,9 +90,9 @@ describe('client address behind the tunnel (e2e)', () => {
     ).body.key as string;
 
     // The key is revoked on its 5th miss; the 5th comes from 198.51.100.77.
-    for (let i = 0; i < 5; i++) await wrong(key, i === 4 ? '198.51.100.77' : '198.51.100.1', i).expect(401);
+    for (let i = 0; i < 5; i++) await wrong(key, i === 4 ? '198.51.100.77' : '198.51.100.1').expect(401);
     // The session is locked on its 5th miss; the 5th comes from 2001:db8:5::9.
-    for (let i = 0; i < 5; i++) await wrong(session, i === 4 ? '2001:db8:5::9' : '198.51.100.1', 10 + i).expect(401);
+    for (let i = 0; i < 5; i++) await wrong(session, i === 4 ? '2001:db8:5::9' : '198.51.100.1').expect(401);
 
     const rows = await db.select().from(schema.auditEvent);
     expect(rows.find((r) => r.action === 'api_key.revoked_totp_failures')?.ip).toBe('198.51.100.77');
