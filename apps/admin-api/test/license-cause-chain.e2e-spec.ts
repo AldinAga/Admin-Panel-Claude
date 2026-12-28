@@ -142,6 +142,33 @@ describe('licence cause per consumer, through the operator endpoints (e2e)', () 
     // (1 after the suspension, 2 after the reactivation) until the lease or the 1 h window runs out.
   });
 
+  it('three PATCHes (suspend, reactivate, cancel) before one GET: one new signed revision in the final state, and one audit row per PATCH naming who, from what, to what and why', async () => {
+    const sd = await seedActive();
+    const inst = await activatedInstallation(db, keys, { seed: sd });
+    const who = await operator('sales');
+
+    await patchStatus(who, sd.clientId, sd.subscriptionId, 'suspended', 'active').expect(200);
+    await patchStatus(who, sd.clientId, sd.subscriptionId, 'active', 'suspended').expect(200);
+    await patchStatus(who, sd.clientId, sd.subscriptionId, 'cancelled', 'active').expect(200);
+
+    // One GET after all three PATCHes: the licence follows the final state, in a single new revision.
+    const last = (await getLicense(inst).expect(200)).body;
+    expect(last.payload).toMatchObject({ revision: 2, subscription_status: 'cancelled', modules: [], limits: {} });
+    expect(verifies(last, await keySetOf())).toBe(true);
+    expect((await rate(last, inst.installationId)).state).toBe('EXPIRED');
+
+    const rows = (
+      await db.select().from(schema.auditEvent).where(eq(schema.auditEvent.entityId, sd.subscriptionId)).orderBy(schema.auditEvent.seq)
+    ).filter((r) => r.action.startsWith('subscription.') && r.action !== 'subscription.create');
+    expect(rows.map((r) => r.action)).toEqual(['subscription.update', 'subscription.update', 'subscription.cancel']);
+    const steps = [['active', 'suspended'], ['suspended', 'active'], ['active', 'cancelled']];
+    rows.forEach((r, i) => {
+      expect(r.actorId).toBe(who.op.id);
+      expect([(r.before as any).status, (r.after as any).status]).toEqual(steps[i]);
+      expect((r.after as any).reason).toBe('test');
+    });
+  });
+
   it('cancel by PATCH: signed cancelled licence on the next GET, hosted none, feed cancelled; terminal; a NEW subscription serves the client, the old installation stays cancelled', async () => {
     const sd = await seedActive();
     const inst = await activatedInstallation(db, keys, { seed: sd });
