@@ -509,11 +509,13 @@ if command -v tar > /dev/null 2>&1 && command -v sha256sum > /dev/null 2>&1; the
   t "the other two are refused by the lock" "$(cat "$T"/race?.out | grep -c 'another backup')" 2
   # Istovremeno preuzimanje zastarelog locka: tacno jedan pobednik (drzi ga 3 s da ga drugi ne preuzmu kao mrtav).
   mkdir -p "$T/local/.lock.d"; echo "999999 x:y" > "$T/local/.lock.d/pid"
+  rm -f "$T/won.txt"  # a leftover from an interrupted earlier run would count as a second winner
   for w in 1 2 3 4 5 6; do
-    ( . "$HERE/lib.sh"; if acquire_lock "$T/local"; then echo won >> "$T/won.txt"; sleep 3; fi ) &
+    ( . "$HERE/lib.sh"; if acquire_lock "$T/local"; then echo "won by worker $w" >> "$T/won.txt"; sleep 3; fi ) &
   done
   wait
   t "of six concurrent takeovers of a stale lock exactly one wins" "$(wc -l < "$T/won.txt" | tr -d ' ')" 1
+  [ "$(wc -l < "$T/won.txt" | tr -d ' ')" = 1 ] || { echo "winners:"; cat "$T/won.txt"; }
   rmtree "$T/local/.lock.d"
   rm -f "$T/won.txt"
 
