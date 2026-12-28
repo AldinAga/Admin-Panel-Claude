@@ -42,7 +42,11 @@ const CLASSIFIED: Record<string, Kind> = classify({
     'list_pos_inventory_products', 'get_pos_inventory_product', 'list_pos_stock_levels', 'list_pos_stock_movements', 'get_pos_reorder_report',
     'list_pos_purchase_orders', 'get_pos_purchase_order', 'list_pos_stock_receipts', 'list_pos_stock_counts', 'get_pos_stock_count',
     'list_pos_locations', 'get_pos_location', 'list_pos_areas', 'get_pos_area', 'get_pos_table', 'list_pos_tables', 'list_pos_roster',
-    'list_pos_orders', 'get_pos_order', 'list_pos_employees', 'get_pos_employee', 'list_pos_employee_roles', 'list_pos_modules', 'list_pos_module_audit',
+    'list_pos_orders', 'get_pos_order', 'get_pos_order_item_balances', 'list_pos_kds_stations', 'get_pos_kds_board', 'get_pos_kds_expo',
+    'list_pos_kds_items', 'list_pos_guest_requests', 'list_pos_payment_methods', 'list_pos_payments', 'get_pos_payment', 'list_pos_cash_sessions',
+    'list_pos_cash_movements', 'get_pos_cash_session_summary', 'get_pos_sales_daily', 'get_pos_sales_by_item', 'get_pos_sales_by_employee',
+    'get_pos_margin_by_item', 'get_pos_payments_by_method', 'get_pos_fiscal_summary', 'get_pos_kds_performance', 'get_pos_licence_status',
+    'list_pos_employees', 'get_pos_employee', 'list_pos_employee_roles', 'list_pos_modules', 'list_pos_module_audit',
     // hotel
     'list_hotels', 'list_hotel_unit_types', 'list_hotel_units', 'list_hotel_rate_plans', 'list_hotel_rate_days', 'list_hotel_reservations',
     'get_hotel_reservation', 'search_hotel_guests', 'get_hotel_calendar', 'get_hotel_front_desk_board', 'get_hotel_housekeeping_board',
@@ -50,6 +54,9 @@ const CLASSIFIED: Record<string, Kind> = classify({
     'list_hotel_booking_requests', 'get_hotel_booking_request_count', 'list_hotel_business_days', 'get_hotel_closed_business_day',
     'list_hotel_companies', 'get_hotel_company', 'get_hotel_folio', 'list_hotel_folio_documents', 'get_hotel_folio_document',
     'get_hotel_tourist_tax_report', 'list_hotel_maintenance_issues', 'get_hotel_legal_profile', 'list_hotel_reservation_messages',
+    'get_hotel_business_settings', 'get_hotel_check_out_preview', 'get_hotel_change_dates_preview', 'list_hotel_card_links', 'list_hotel_users',
+    'get_hotel_online_settings', 'get_hotel_portal_settings', 'list_hotel_cleaners', 'get_hotel_hub_status', 'list_hotel_ical_conflicts',
+    'list_hotel_ical_feeds', 'list_hotel_pos_devices', 'list_hotel_site_versions',
   ],
   no_money: [
     // Admin. preview_subscription_rights is cls read but a POST: it only previews rights and saves nothing.
