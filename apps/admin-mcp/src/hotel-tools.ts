@@ -223,6 +223,21 @@ const SPECS: Record<string, Spec> = {
   get_hotel_legal_profile: read('Get the legal profile', 'Legal and tax data of the hotel (name, tax id, address), read only.', '/legal-profile'),
   list_hotel_reservation_messages: read('List reservation messages', 'E-mails sent to the guest of a reservation and whether they were delivered. The model receives the guest e-mail address and the messages. id is the reservation id.', '/reservations/:id/messages'),
 
+  // ---------------------------------------------------------------- more reads (a key may GET these; none changes anything)
+  get_hotel_business_settings: read('Get the business settings', 'VAT rates, accommodation VAT, tourist tax mode and amount, no-show charge and the automatic day-close time. Money settings, read only.', '/settings/business'),
+  get_hotel_check_out_preview: read('Check-out preview', 'What a check-out of this stay would show: balance and nights not yet posted, in minor units (para). Only previews; nothing is checked out. id is the stay id.', '/stays/:id/check-out-preview'),
+  get_hotel_change_dates_preview: read('Change-dates preview', 'The price effect of moving a stay to other dates. Only previews; nothing is changed. id is the stay id.', '/stays/:id/change-dates-preview', { arrival: day('New arrival'), departure: day('New departure') }, { required: ['arrival', 'departure'] }),
+  list_hotel_card_links: read('List card payment links', 'Payment links of a reservation and their status, without the link itself. Read only. id is the reservation id.', '/reservations/:id/card-links'),
+  list_hotel_users: read('List hotel users', 'Users of the hotel: name, role and whether active. No credentials.', '/users'),
+  get_hotel_online_settings: read('Get the online booking settings', 'Allowed website origins and the public widget key of the booking widget.', '/settings/online'),
+  get_hotel_portal_settings: read('Get the guest portal settings', 'Settings of the guest portal (online check-in).', '/settings/portal'),
+  list_hotel_cleaners: read('List cleaners', 'Cleaners of the hotel. No access tokens.', '/cleaners'),
+  get_hotel_hub_status: read('Get the hub status', 'Whether the hotel is paired with its hub, connected, the last error and how many changes are pending or failed. Not the licence state.', '/hub/status'),
+  list_hotel_ical_conflicts: read('List channel conflicts', 'Conflicts between imported channel calendars and the hotel own bookings.', '/ical/conflicts', { status: text('Only this status, e.g. open.', 40) }),
+  list_hotel_ical_feeds: read('List channel feeds', 'Imported channel calendar feeds (host of the address only).', '/ical/feeds'),
+  list_hotel_pos_devices: read('List POS devices', 'POS devices linked to the hotel. No credentials.', '/pos/devices'),
+  list_hotel_site_versions: read('List website versions', 'Published versions of the hotel website.', '/site/versions'),
+
   // ---------------------------------------------------------------- units and unit types
   create_hotel_unit_type: change('Create a unit type', 'Creates a unit type (room category).', 'POST', '/unit-types', {
     fields: UNIT_TYPE,

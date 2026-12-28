@@ -7,9 +7,11 @@ cene racuna na dokumentu). Citanja su klasa `read`, svaka izmena je `sensitive` 
 
 Oznake stanja: **ima alat**, **namerno izostavljeno** (razlog), **nedostaje**.
 
-## Hotel (28 GET + 14 izmena u snapshotu)
+## Hotel (41 GET + 14 izmena u snapshotu)
 
-Svaka ruta iz snapshota ima alat. Nista ne nedostaje.
+Svaka ruta iz snapshota ima alat. Dodato 28.12.2026 (samo citanje, ruta koju kljuc sme da cita): `get_hotel_business_settings`, `get_hotel_check_out_preview`, `get_hotel_change_dates_preview`, `list_hotel_card_links`, `list_hotel_users`, `get_hotel_online_settings`, `get_hotel_portal_settings`, `list_hotel_cleaners`, `get_hotel_hub_status`, `list_hotel_ical_conflicts`, `list_hotel_ical_feeds`, `list_hotel_pos_devices`, `list_hotel_site_versions`. Novac je samo za citanje (poslovna podesavanja, pregled odjave i promene datuma, linkovi za karticu).
+
+Jos nema alata, jer hotel to kljucu ne dozvoljava ili ruta nije u hotel masteru: predracun (`POST /stays/:id/folio/documents`, kljuc dobija 403), test (trening) rezim (`/settings/training-mode` je na grani `phase-proforma-testmode`; PUT je `@RejectApiKey`, alata za upis nikad nece biti), e-Turista (`/eturista/*` na grani `phase-eturista-*`, `@RejectApiKey`), stanje licence (`/licence`, `/licence/details` su `@RejectApiKey`: treba odluka hotela, nova ruta bez te oznake). Nema ni alata za 15 hotelskih ruta za izmenu koje kljuc sme (potvrda i ponuda zahteva za rezervaciju, firme, zadaci ciscenja, blokade jedinica, kvarovi, iCal): to je posebna grupa, treba im snapshot sa hotel mastera (`hotel-contract.snapshot.json` je sa grane `phase-mcp-allow`). `GET /reservations/:id/ips-qr`, galerija, `GET /media/:sha256` i `GET /reservations/:id/online-checkin` su izostavljeni (platni nalog, binarni fajl, licni podaci gosta).
 
 | Modul | Alati | Stanje |
 |---|---|---|
@@ -32,7 +34,7 @@ MCP kljucevi, online i poslovna podesavanja, faktura firmi (`company-invoice`), 
 hub, iCal, POS uredjaji, SEF dokumenti. Novac: placanja, povrat, check-in i check-out, zatvaranje poslovnog dana
 nisu u snapshotu kao otvorene rute i nemaju alat.
 
-## POS (36 GET + 63 izmene u snapshotu)
+## POS (55 GET + 63 izmene u snapshotu)
 
 | Modul | Alati | Stanje |
 |---|---|---|
@@ -54,10 +56,17 @@ nisu u snapshotu kao otvorene rute i nemaju alat.
 | Stolovi | `list_pos_tables`, `get_pos_table`, `create_/update_/delete_pos_table`, `set_pos_table_status` | ima alat (`get_pos_table` dodat) |
 | Raspored | `list_pos_roster`, `create_pos_roster_entry`, `delete_pos_roster_entry` | ima alat |
 | Narudzbine | `list_pos_orders`, `get_pos_order` | ima alat (samo citanje) |
-| Narudzbine, stavke | `GET /orders/:id/item-balances` | namerno izostavljeno: novac (stanje naplate po stavkama racuna); `POST /orders/:id/items` POS odbija kljucu (#583) pa ga nema ni u snapshotu |
+| Narudzbine, stavke | `get_pos_order_item_balances` | ima alat (samo citanje; novac je samo za citanje). `POST /orders/:id/items` POS odbija kljucu (#583) pa ga nema ni u snapshotu |
 | Zaposleni | `list_pos_employees`, `get_pos_employee`, `list_pos_employee_roles`, `update_pos_employee`, `delete_pos_employee` | ima alat (`list_pos_employee_roles` dodat; samo deaktivacija, nikad vlasnik, e-posta, PIN, uloge, novi zaposleni) |
 | Moduli | `list_pos_modules`, `list_pos_module_audit`, `set_pos_module` | ima alat (`list_pos_module_audit` dodat; zasticeni moduli se ne gase, vidi `PROTECTED_MODULES`) |
-| Popust na narudzbinu | `POST /payments/discounts` | namerno izostavljeno: novac |
+| Kuhinja (KDS) i pozivi gostiju | `list_pos_kds_stations`, `get_pos_kds_board`, `get_pos_kds_expo`, `list_pos_kds_items`, `list_pos_guest_requests`, `get_pos_kds_performance` | ima alat (samo citanje; bump, recall i potvrda poziva gosta su rute za izmenu koje kljuc sme, jos bez alata) |
+| Placanja i kasa | `list_pos_payment_methods`, `list_pos_payments`, `get_pos_payment`, `list_pos_cash_sessions`, `list_pos_cash_movements`, `get_pos_cash_session_summary` | ima alat (samo citanje; izmena nikad) |
+| Izvestaji | `get_pos_sales_daily`, `get_pos_sales_by_item`, `get_pos_sales_by_employee`, `get_pos_margin_by_item`, `get_pos_payments_by_method`, `get_pos_fiscal_summary` | ima alat (samo citanje) |
+| Licenca | `get_pos_licence_status` | ima alat (`GET /licence/status`: stanje, kraj perioda, moduli, ogranicenja, upotreba) |
+| Popust na narudzbinu | `POST /payments/discounts` | namerno izostavljeno: novac; na POS masteru ga kljuc ni ne sme (`PaymentController` nema `@AllowApiKey`) |
+| Predracun, test (trening) rezim, e-Turista | nema | nema rute u cloud-api na masteru: predracun je lokalna stampa na gejtveju, test rezim je na gejtveju (`/fiscal/training-mode`, grana `feat/receipt-kind`), e-Turista u POS-u ne postoji |
+| Jos bez alata | `GET /analytics/export/csv`, `/analytics/fiscal/documents`, `/owner/*`, `/restaurants/*`, `/shifts*`, `/audit/*`, `/devices*`, `/legal-entities*`, `/roles*`, `/tenants*` | nije dodato: izvoz i izvestaji vlasnika, smene, revizija i podesavanja su van dozvoljenih oblasti `POS_AREAS` ili nose lične podatke; po potrebi nova grupa |
+| Izmene koje kljuc sme, a jos nemaju alat | `POST /orders`, `/orders/:id/send-to-kitchen`, `PATCH /orders/:id/status`, `POST /kds/stations`, `PATCH /kds/stations/:id`, `PATCH /kds/items/:itemId/bump`, `/recall`, `POST /guest-requests/:id/acknowledge`, `/close` | nije dodato: rade uz narudzbinu i kuhinju, traze MINIMAL unos i snapshot sa POS mastera (snapshot je sa `feat/mcp-api-keys`) |
 
 Namerno izostavljeno jer POS odbija kljucu (nema ih u snapshotu): podesavanja restorana i pravnog lica, uredjaji, uloge i
 dozvole, PIN, kreiranje zaposlenih, dostava, obavestenja, kljucevi, sinhronizacija, QR tokeni stolova. Novac nikad:

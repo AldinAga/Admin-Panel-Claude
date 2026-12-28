@@ -63,6 +63,7 @@
   "GET /documents/:id/sef"
  ],
  "gets": [
+  "gets",
   "GET /unit-types",
   "GET /units",
   "GET /rate-plans",
@@ -90,7 +91,20 @@
   "GET /reports/tourist-tax",
   "GET /maintenance/issues",
   "GET /legal-profile",
-  "GET /reservations/:id/messages"
+  "GET /reservations/:id/messages",
+  "GET /settings/business",
+  "GET /stays/:id/check-out-preview",
+  "GET /stays/:id/change-dates-preview",
+  "GET /reservations/:id/card-links",
+  "GET /users",
+  "GET /settings/online",
+  "GET /settings/portal",
+  "GET /cleaners",
+  "GET /hub/status",
+  "GET /ical/conflicts",
+  "GET /ical/feeds",
+  "GET /pos/devices",
+  "GET /site/versions"
  ],
  "bodies": {
   "POST /unit-types": {
