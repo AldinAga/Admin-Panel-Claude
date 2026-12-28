@@ -1,6 +1,6 @@
 # Go-live lista za licenciranje
 
-Stanje `master`-a na dan 2026-12-26. Stanje PR-a se proverava sa `git log origin/master --oneline`, pa red koji kaže GOTOVO sa brojem PR-a važi i kad se SHA pomeri.
+Stanje `master`-a na dan 2026-12-28 (head `e7675c1`, PR #183). Stanje PR-a se proverava sa `git log origin/master --oneline`, pa red koji kaže GOTOVO sa brojem PR-a važi i kad se SHA pomeri.
 
 Ova lista odgovara na jedno pitanje: šta mora da se uradi pre nego što prvi restoran (POS dete) dobije licencu od produkcionog Centralnog admina, i ko to radi. Ništa u njoj nije pokrenuto na produkciji. Redosled komandi i povratak po koraku su u [go-live.md](go-live.md) (engleski) i [runbooks/go-live-central-admin.md](runbooks/go-live-central-admin.md). Ovde su samo stavke, vlasnici i stvarno stanje.
 
@@ -23,7 +23,7 @@ Stanje svake stavke je jedno od: GOTOVO (spojeno u `master`, sa brojem PR-a), U 
 | Gradnja slike `admin-panel:<sha>` iz `git archive <ref>` stabla, nikad iz radnog foldera i nikad preko `infra/staging/deploy.sh` | TIM | NE POSTOJI, nije građena. |
 | Odluka gde se gradi (na NAS-u, ili na računaru pa `docker save` i `docker load`) | VLASNIK | ČEKA VLASNIKA, otvorena odluka 2 u planu (nije menjana ovim PR-om). |
 | Folder `/volume1/docker/admin-prod`, `prod.env` i `app.env` (mod 600, vrednosti generisane na serveru), NTP u DSM-u, podmreža `172.30.98.0/24` slobodna | VLASNIK | ČEKA VLASNIKA. |
-| Migracije: 25 fajlova (`0001_init` do `0025_api_key_totp_failures`), pokreće ih `admin-api` sam pri startu pod advisory lock-om, nema down migracija | TIM | GOTOVO u kodu. |
+| Migracije: 26 fajlova (`0001_init` do `0026_api_key_permissions`), pokreće ih `admin-api` sam pri startu pod advisory lock-om, nema down migracija | TIM | GOTOVO u kodu. |
 | Backup baze i ključeva pre svakog izdanja koje ima novi migracioni fajl, pa tek onda promena `IMAGE_TAG` | TIM | GOTOVO kao postupak (`infra/production/README.md`), zavisi od backupa u odeljku 7. |
 | `monitor.sh`, `notify.sh`, `release.sh` iz plana (R2) | TIM | NE POSTOJI. Upozorenja dolaze iz same aplikacije (odeljak 6), izdanja se rade ručno po planu, sekcija 10. |
 | Beleška izdanja u `releases.log` (datum, sha, ko) | TIM | NE POSTOJI, vodi se ručno. |
@@ -50,7 +50,7 @@ Stanje svake stavke je jedno od: GOTOVO (spojeno u `master`, sa brojem PR-a), U 
 | Stavka | Ko | Stanje |
 | --- | --- | --- |
 | Prvi operater: `bootstrap-owner.js` u kontejneru, lozinka od 12 ili više znakova na TTY-u, `otpauth://` odmah u Google Authenticator (prikazuje se jednom). Tek posle provere tunela iz odeljka 2 (Access ne postoji, prijava je jedina zaštita) | VLASNIK | ČEKA VLASNIKA. |
-| Drugi uređaj ili drugi vlasnik-operater pre odlaska sa stranice. Put oporavka TOTP-a ne postoji | VLASNIK | ČEKA VLASNIKA, otvorena odluka 5. |
+| Drugi uređaj ili drugi vlasnik-operater pre odlaska sa stranice. Oporavak TOTP-a postoji kao komanda na serveru (`node dist/operators/reset-totp.js --email <mejl operatera>`, [go-live.md](go-live.md) korak 2), PR #154; nema HTTP rute, jer je vlasnikov TOTP u njegovom Google nalogu. Drugi uređaj je i dalje preporuka | VLASNIK | GOTOVO u kodu (PR #154), komanda nije probana na produkciji. Drugi uređaj ČEKA VLASNIKA. |
 | Provera adrese u auditu posle prve rotacije ključa (ili u redu `operator.login` prve prijave) | TIM | Vidi odeljak 2. |
 
 ## 4. Ključevi potpisivanja
@@ -59,7 +59,7 @@ Stanje svake stavke je jedno od: GOTOVO (spojeno u `master`, sa brojem PR-a), U 
 | --- | --- | --- |
 | Prvi potpisni ključ: UI Ključevi, "Rotiraj ključ", svež TOTP kod koji nije onaj iz prijave. Prva rotacija na praznoj bazi nema prethodnika, novi ključ potpisuje sopstveni skup, to je koren koji proizvodi pinuju | VLASNIK | ČEKA VLASNIKA. Do tada `GET /v1/keys` i `POST /v1/licenses/check` vraćaju 503. |
 | Rotacija jednom godišnje, a van reda odmah kad postoji sumnja na curenje. Rotira samo vlasnik, TIM nikad ne rotira ni opoziva | VLASNIK | Vodič GOTOVO, PR #79 ([runbooks/signing-key-rotation.md](runbooks/signing-key-rotation.md)). |
-| Opoziv ključa: posle rotacije, dugme "Opozovi ključ" na ekranu Ključevi (ili API), sa drugim svežim kodom. Instalacije sa licencom starog ključa padaju dok worker ne izda novu | VLASNIK | GOTOVO u kodu. Uvežbavanje samo uz prisutnog vlasnika. |
+| Opoziv ključa: posle rotacije, dugme "Opozovi ključ" na ekranu Ključevi (ili API), sa drugim svežim kodom. Instalacije sa licencom starog ključa padaju dok worker ne izda novu | VLASNIK | GOTOVO, dugme "Opozovi ključ" na ekranu Ključevi (PR #148 i #149). Licenca potpisana opozvanim ključem se potpisuje ponovo na prvom GET-u ili heartbeatu, bez čekanja workera (PR #166). Uvežbavanje na živom gatewayu i hubu (T-013) samo uz prisutnog vlasnika. |
 | Backup odmah posle prvog ključa i posle svake rotacije, pa `restore-test-keys.sh` sa novim aktivnim `key_id` | TIM | Vidi odeljak 7. Do prvog backupa privatni ključ postoji samo na NAS-u. |
 | Gubitak ključa: vraća se `<key_id>.pem` iz šifrovane kopije ključeva, zamena se nikad ne generiše. Bez `.pem` aktivnog ključa nema novih licenci, a nova rotacija ne pomaže | VLASNIK | Postupak GOTOVO u README backupa. Potpuno nov koren poverenja NE POSTOJI, odlučuje samo vlasnik. |
 | Pin korena u POS gateway i hotel hub: goli oblik `{issued_at, keys}` iz `GET /v1/keys` (polja `payload.issued_at` i `payload.keys`), uz adresu `https://admin.ald1n.com` | TIM gradi, VLASNIK odobrava | NE POSTOJI (pin nije napravljen). Provereno u kodu 2026-12-23: POS gateway `parseRootKeySet` prima i goli oblik i potpisanu omotnicu (`apps/site-gateway/src/licensing/licence-manager.ts:116-143`), ali omotnicu samo dok je skup potpisan ključem koji je u njemu otvoren; posle prve rotacije najnoviji skup potpisuje stari ključ sa `active_until`, pa ga `acceptKeySet` odbija (`@platform/licensing` `keyset.ts:115-116`, pročitano, ne pokrenuto). Zato za POS uvek goli oblik. Ono što gateway PRIMA od centra (`keySet` pri aktivaciji, `keySets` iz `?since=`) mora biti potpisana omotnica, goli oblik se odbija (`keyset.ts:105`). Hotel hub i hotel API primaju i omotnicu posle rotacije. Gateway šeta lanac sa `?since=` (`licence-manager.ts:528-556`), hub isto (`apps/hotel-hub/src/licensing/central-admin.client.ts:290-301`). |
@@ -188,6 +188,26 @@ Ekran po ekran za ove korake (klijent, pretplata, aktivacioni kod, produženje, 
 | Spoljna provera dostupnosti | VLASNIK | ČEKA VLASNIKA, otvorena odluka 4 (izbor servisa). Monitor 2 iz [runbooks/external-monitoring.md](runbooks/external-monitoring.md) je uptime proba na javnom `GET /v1/keys`, bez koda. |
 | Otkucaj workera ka spoljnom servisu i spoljna provera javnog `GET /v1/keys` (200 dok je API živ). Pokriva pad API-ja, workera i NAS-a zajedno, što interni alarmi ne mogu | TIM piše, VLASNIK nalog i URL | GOTOVO u kodu, PR #119: worker šalje ping na `HEARTBEAT_PING_URL` samo dok je zdrav, a `admin-worker` je dobio mrežu `egress`, pa i Telegram alarmi iz workera mogu da izađu sa NAS-a. Ostaje vlasniku: napraviti dva monitora na servisu (otkucaj workera: period 5 min, grace 10 min; uptime proba na `GET /v1/keys`), upisati `HEARTBEAT_PING_URL` u `app.env`, dozvoliti `api.telegram.org` i domen monitora u Pi-hole-u i potvrditi da servis javlja "up". Nikad probano na NAS-u ([runbooks/external-monitoring.md](runbooks/external-monitoring.md)). |
 | Alarmi koji odustaju posle 5 neuspešnih slanja ponovo se bude kad slanje opet radi | TIM | GOTOVO, PR #120. Posle 5 neuspeha upozorenje se ne napušta: novi pokušaji posle 15, 30 i 60 min, pa na svakih `ALERT_RETRY_MAX_MINUTES` (podrazumevano 60). Kad poruka konačno prođe, stiže jedna napomena "Alarm kasni" po prolazu, a odustalo "Oporavljeno" se takođe ponavlja dok ne prođe. Ručno brisanje stanja iz [alerts.md](alerts.md) više nije potrebno, samo ubrzava. |
+
+## Licenciranje: stanje stavki A1 do A14 (2026-12-28)
+
+Spisak je u POS repou (`management/LICENSING-100.md`); ovde je samo ono što se tiče Centralnog admina.
+
+| Stavka | Stanje |
+| --- | --- |
+| A4 Opoziv ključa dugmetom | GOTOVO, PR #148 i #149. |
+| A5 Oporavak TOTP-a | GOTOVO, komanda `reset-totp.js` na serveru, PR #154. Nema HTTP rute, odluka orkestratora. Nije probano na produkciji. |
+| A7 Testovi matrice (clock_rollback, rotacija po stanjima, više instalacija, sweep isteka) | GOTOVO, PR #146 i #150, dopunjeno u #163, #167, #173, #176; istekla pa plaćena kroz pravu uplatu i heartbeat posle uplate u #183 (T47, T33). |
+| A13 Aktivacija ponovljiva posle izgubljenog odgovora | GOTOVO, PR #152 i #153 (ponovljeni zahtev važi 72 sata). |
+| A3 Provera licence preko cloud-api bez interneta | NE GRADI SE, odluka orkestratora. Vraća se ako cloud-api ikad stoji u lokalu. |
+| A6 Spoljni ping kad se backup ne pokrene | ČEKA VLASNIKA (nalog na servisu i `PING_URL`). Kod je gotov, PR #119 i #121. |
+| Alarm "backup stariji od 26 h" | GOTOVO u kodu, PR #158; produkcija ga nema dok se ne uradi deploy. |
+| Opozvan ključ ne drži licencu do workera | GOTOVO, PR #166. Živa proba (T-013) čeka vlasnika. |
+| Adresa u auditu | Prijava, TOTP zaključavanje i opoziv ključa upisuju adresu; poslednja dva dodaje PR #184. Prava adresa iza tunela proverava se u `/audit` posle prve izmene. |
+
+Šta čeka vlasnika: nalog za ping servis (A6), TOTP kodovi za probu rotacije, drugi uređaj ili drugi owner nalog, potpis za Setup.exe, Sandbox test, računovođa (pitanja 1 do 13), DSM raspored za staging backup, Pi-hole whitelist.
+
+Šta traži novi deploy u odnosu na staging iz 2026-12-17 (`a184614`, migracije do 0018): migracije 0019 `credit_note_sef_retry`, 0020 `worker_heartbeat`, 0021 `alert_state`, 0022 `api_key`, 0023 `subscription_discount`, 0024 `totp_lockout`, 0025 `api_key_totp_failures`, 0026 `api_key_permissions`. Zato pre deploya backup baze i ključeva, pa tek onda `IMAGE_TAG`. Trenutni sha na stagingu i na produkciji nije u repou, pa tačan spisak "na stagingu, ne u produkciji" daje onaj ko je radio deploy (chat 13).
 
 ## Bez čega prvi restoran ne sme
 
