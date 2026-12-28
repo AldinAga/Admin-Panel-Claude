@@ -78,6 +78,15 @@ describe('health and error mapping (e2e)', () => {
     expect(Object.keys(failing.body).sort()).toEqual(['gaveUp', 'status', 'undelivered']);
   });
 
+  it('GET /v1/health/alerts is 503 for an abandoned alert even with fewer than five tries, and ok again once it is cleared', async () => {
+    await db.execute(sql`DELETE FROM alert_state`);
+    await db.execute(sql`INSERT INTO alert_state (key, attempts) VALUES ('undelivered:stale:a', 1)`);
+    const res = await request(app.getHttpServer()).get('/v1/health/alerts').expect(503);
+    expect(res.body).toEqual({ status: 'failing', undelivered: 1, gaveUp: 0 });
+    await db.execute(sql`DELETE FROM alert_state`);
+    await request(app.getHttpServer()).get('/v1/health/alerts').expect(200);
+  });
+
   it('maps a DomainError to its status with { code, message }', async () => {
     const res = await request(app.getHttpServer()).get('/boom').expect(409);
     expect(res.body).toEqual({ code: 'x_code', message: 'Poruka' });

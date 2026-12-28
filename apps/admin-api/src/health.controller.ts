@@ -1,6 +1,7 @@
-import { Controller, Get, Inject, Res } from '@nestjs/common';
+import { Controller, Get, Inject, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import type { Pool } from 'pg';
+import { KeysThrottlerGuard } from './common/rate-limit';
 import { PG_POOL } from './db/database.module';
 
 export const HEALTH_DB_TIMEOUT_MS = 2000;
@@ -34,9 +35,9 @@ export function workerStatus(ageSeconds: number | null): { status: 'ok' | 'stale
 }
 
 // Pure like workerStatus: nothing waiting is ok, an alert still being retried is delayed, one that failed MAX_ATTEMPTS
-// times (alerts.ts) is failing and answers 503.
-export function alertsStatus(undelivered: number, gaveUp: number): { status: 'ok' | 'delayed' | 'failing'; undelivered: number; gaveUp: number } {
-  return { status: gaveUp > 0 ? 'failing' : undelivered > 0 ? 'delayed' : 'ok', undelivered, gaveUp };
+// times (alerts.ts) or whose problem is gone while it never got through (`abandoned`, no longer sent) is failing and answers 503.
+export function alertsStatus(undelivered: number, gaveUp: number, abandoned = 0): { status: 'ok' | 'delayed' | 'failing'; undelivered: number; gaveUp: number } {
+  return { status: gaveUp > 0 || abandoned > 0 ? 'failing' : undelivered > 0 ? 'delayed' : 'ok', undelivered, gaveUp };
 }
 
 // Public and unauthenticated (the compose healthcheck and an uptime probe call it), so a body carries a status
@@ -76,22 +77,25 @@ export class HealthController {
 // The one health route an outside probe can reach: the tunnel sends only /v1/ to the API (infra/production/docker-compose.yml),
 // so /health and /health/worker stay internal. Alerts that did not reach Telegram (state in alert_state): 200 while none gave
 // up the quick retries, 503 once one did. Counts only: no key, no text, no error. Kept alerts of a problem that is already
-// gone count too (alerts.ts abandon), until some alert is delivered.
+// gone count too (alerts.ts abandon), until some alert is delivered. Public and it runs a query, so it is rate limited like
+// GET /v1/keys (the same per-address bucket).
 @Controller('v1/health')
+@UseGuards(KeysThrottlerGuard)
 export class AlertsHealthController {
   constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
 
   @Get('alerts')
   async alerts(@Res({ passthrough: true }) res: Response): Promise<{ status: 'ok' | 'delayed' | 'failing' | 'unavailable'; undelivered?: number; gaveUp?: number }> {
-    const rows = await ask<{ undelivered: number; gave_up: number }>(
+    const rows = await ask<{ undelivered: number; gave_up: number; abandoned: number }>(
       this.pool,
-      `SELECT count(*) FILTER (WHERE attempts > 0)::int AS undelivered, count(*) FILTER (WHERE gave_up)::int AS gave_up FROM alert_state`,
+      `SELECT count(*) FILTER (WHERE attempts > 0)::int AS undelivered, count(*) FILTER (WHERE gave_up)::int AS gave_up,
+              count(*) FILTER (WHERE attempts > 0 AND starts_with(key, 'undelivered:'))::int AS abandoned FROM alert_state`,
     );
     if (rows === null) {
       res.status(503);
       return { status: 'unavailable' };
     }
-    const result = alertsStatus(rows[0]?.undelivered ?? 0, rows[0]?.gave_up ?? 0);
+    const result = alertsStatus(rows[0]?.undelivered ?? 0, rows[0]?.gave_up ?? 0, rows[0]?.abandoned ?? 0);
     if (result.status === 'failing') res.status(503);
     return result;
   }

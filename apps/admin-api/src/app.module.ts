@@ -4,6 +4,7 @@ import { AuditModule } from './audit/audit.module';
 import { AllExceptionsFilter } from './common/errors';
 import { DatabaseModule } from './db/database.module';
 import { AlertsHealthController, HealthController } from './health.controller';
+import { KeysThrottlerGuard } from './common/rate-limit';
 import { ClientsModule } from './clients/clients.module';
 import { PlansModule } from './plans/plans.module';
 import { SubscriptionsModule } from './subscriptions/subscriptions.module';
@@ -28,6 +29,6 @@ import { AlertsTestModule } from './alerts/alerts-test';
   controllers: [HealthController, AlertsHealthController],
   // Registered via APP_FILTER so every app built from AppModule (main and
   // tests) maps errors the same way without remembering to wire it.
-  providers: [{ provide: APP_FILTER, useClass: AllExceptionsFilter }],
+  providers: [{ provide: APP_FILTER, useClass: AllExceptionsFilter }, KeysThrottlerGuard],
 })
 export class AppModule {}
