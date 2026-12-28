@@ -312,7 +312,7 @@ describe('stale licence alerts', () => {
   });
 
   // A sweep that read the state before another one finished must not send the same message again.
-  const stale2 = (st: MemoryAlertStore) => ({ ...st, list: async () => [], claim: st.claim.bind(st), markSent: st.markSent.bind(st), markFailed: st.markFailed.bind(st), remove: st.remove.bind(st) });
+  const stale2 = (st: MemoryAlertStore) => ({ ...st, list: async () => [], claim: st.claim.bind(st), markSent: st.markSent.bind(st), markFailed: st.markFailed.bind(st), remove: st.remove.bind(st), abandon: st.abandon.bind(st), clearAbandoned: st.clearAbandoned.bind(st) });
 
   it('a sweep with an outdated read does not send what another sweep already sent', async () => {
     const st = new MemoryAlertStore();
@@ -330,7 +330,7 @@ describe('stale licence alerts', () => {
     const b = new FakeChannel();
     await stale([row('a')], a, st, 0);
     const snapshot = { ...st.rows.get('stale:a')! };
-    const outdated = { ...st, list: async () => [snapshot], claim: st.claim.bind(st), markSent: st.markSent.bind(st), markFailed: st.markFailed.bind(st), remove: st.remove.bind(st) };
+    const outdated = { ...st, list: async () => [snapshot], claim: st.claim.bind(st), markSent: st.markSent.bind(st), markFailed: st.markFailed.bind(st), remove: st.remove.bind(st), abandon: st.abandon.bind(st), clearAbandoned: st.clearAbandoned.bind(st) };
     await stale([], a, st, HOUR);
     await sweepStaleLicenseAlerts([], b, outdated as MemoryAlertStore, cfg, HOUR + 1, opts);
     expect(a.sent).toHaveLength(2);
