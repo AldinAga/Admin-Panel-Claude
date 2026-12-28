@@ -182,6 +182,56 @@ describe('expiry after the grace period (e2e)', () => {
       expect(await revisionsOf(live.inst.installationId)).toEqual([1, 2]);
     });
 
+    // If-None-Match when the clock alone lapses the licence (refreshDue, installation-api.service.ts: `locks`
+    // is true past grace, so neither the lease nor the hourly re-sign is due and the status has not changed).
+    // The old tag therefore stays a 304 past grace; the client holds revision 1 and its verifier says EXPIRED.
+    // At grace_until itself the licence still grants access, the hourly re-sign is due, and the same tag is a 200.
+    // Mutant: the `!locks` guard on the hourly re-sign dropped (the 1 ms row would answer 200 with revision 2),
+    // or `locks` using `<=` (the grace_until row would stay 304).
+    it('past grace by the clock only: the old tag is still 304 and nothing is issued; at grace_until the same tag is a 200', async () => {
+      const live = await liveSubscription(7);
+      const late = await liveSubscription(7);
+      const withTag = (tag: string) => getLicense(live.inst).set('If-None-Match', tag);
+
+      jest.setSystemTime(live.graceUntil);
+      const inside = await withTag('"1"');
+      expect(inside.status).toBe(200);
+      expect(inside.headers.etag).toBe('"2"');
+      expect(inside.body.payload).toMatchObject({ revision: 2, modules: MODULES });
+
+      // The second installation never fetched inside grace.
+      for (const at of [late.graceUntil + 1, late.graceUntil + 37 * DAY]) {
+        jest.setSystemTime(at);
+        const res = await getLicense(late.inst).set('If-None-Match', '"1"');
+        expect([at - late.graceUntil, res.status]).toEqual([at - late.graceUntil, 304]);
+        expect(res.text).toBe('');
+        expect(res.headers.etag).toBe('"1"');
+        // No tag: the stored licence comes back as it is, rated EXPIRED by the clock.
+        const plain = await getLicense(late.inst).expect(200);
+        expect(plain.body.payload.revision).toBe(1);
+        expect((await rate(plain.body, late.inst.installationId)).state).toBe('EXPIRED');
+      }
+      expect(await revisionsOf(late.inst.installationId)).toEqual([1]);
+    });
+
+    // The status path still wins over the tag: once the sweep writes past_due, tag "1" gets the new, empty licence.
+    // Mutant: the 304 comparison before the refresh (old tag 304 for a licence that now says past_due), or the
+    // refresh not bumping the ETag.
+    it('past grace, then the sweep marks it past_due: the old tag gets revision 2 with no modules; the new tag is 304', async () => {
+      const live = await liveSubscription(7);
+      jest.setSystemTime(live.graceUntil + 1);
+      expect((await getLicense(live.inst).set('If-None-Match', '"1"')).status).toBe(304);
+
+      await db.update(schema.subscription).set({ status: 'past_due' }).where(eq(schema.subscription.id, live.sd.subscriptionId));
+      const changed = await getLicense(live.inst).set('If-None-Match', '"1"');
+      expect(changed.status).toBe(200);
+      expect(changed.headers.etag).toBe('"2"');
+      expect(changed.body.payload).toMatchObject({ revision: 2, subscription_status: 'past_due', modules: [], limits: {} });
+      expect((await getLicense(live.inst).set('If-None-Match', '"2"')).status).toBe(304);
+      expect((await getLicense(live.inst).set('If-None-Match', '"1"')).status).toBe(200);
+      expect(await revisionsOf(live.inst.installationId)).toEqual([1, 2]);
+    });
+
     // A licence issued exactly at grace_until still lists its rights; one millisecond later it lists none.
     it('a licence issued by the outbox path: at grace_until it keeps the rights, 1 ms later it has none', async () => {
       const live = await liveSubscription(7);

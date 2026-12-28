@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { and, desc, eq, max, sql } from 'drizzle-orm';
+import { and, desc, eq, max, or, sql } from 'drizzle-orm';
 import type { LicenseEnvelope } from '@platform/licensing';
 import { DomainError } from '../common/errors';
 import { DB, Db, Tx, withTransaction } from '../db/database.module';
@@ -111,6 +111,16 @@ export class InstallationApiService {
       (row.expiryMode !== 'safe_mode' && row.periodEnd.getTime() + row.graceDays * DAY_MS < now.getTime());
     const status = (reason: 'status' | 'lease') => ({ reason, subStatus: row.status, locks, keepTerm: false });
     if (row.status !== stored.subscription_status) return status('status');
+    // Signed by a key that has left the published set (revoked, or retired by a later rotation): a gateway refuses
+    // it (unknown_key) and locks, so it is replaced now, by a GET or a heartbeat, without waiting for the outbox
+    // event of the revocation. issueLicense signs with the active key, which is never 'retired', so this cannot
+    // repeat. Only when an active key exists: without one nothing can be issued, so there is nothing to attempt
+    // (no failed refresh on every call). An unknown key id (no row) is left alone: not a state this code can fix.
+    const keyRows = await exec
+      .select({ keyId: schema.signingKey.keyId, status: schema.signingKey.status })
+      .from(schema.signingKey)
+      .where(or(eq(schema.signingKey.keyId, current.envelope.key_id), eq(schema.signingKey.status, 'active')));
+    if (keyRows.some((k) => k.keyId === current.envelope.key_id && k.status === 'retired') && keyRows.some((k) => k.status === 'active')) return status('status');
     if (LAPSED_STATUSES.includes(row.status)) return row.expiryMode !== 'safe_mode' && (stored.modules ?? []).length > 0 ? status('status') : null;
     if (statusOnly || !REFRESHABLE_STATUSES.includes(row.status)) return null;
     const { issuedAt, validUntil } = current;
