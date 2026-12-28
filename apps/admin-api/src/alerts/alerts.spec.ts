@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import { MemoryAlertStore } from './alert-store';
+import { ABANDONED_PREFIX, MemoryAlertStore } from './alert-store';
 import {
   CLAIM_TTL_MS,
   DELAYED_NOTE,
@@ -249,14 +249,15 @@ describe('stale licence alerts', () => {
     expect(st.rows.get('stale:a')?.gaveUp).toBe(false);
   });
 
-  it('a given-up alert whose problem clears is dropped without "oporavljeno"', async () => {
+  it('a given-up alert whose problem clears sends no "oporavljeno" and is kept as abandoned, so the failure stays visible', async () => {
     const ch = new FakeChannel();
     const st = new MemoryAlertStore();
     const gave = await failFiveTimes(ch, st);
     ch.fail = null;
     await stale([], ch, st, gave + 15 * MIN);
     expect(ch.sent).toEqual([]);
-    expect(st.rows.size).toBe(0);
+    // Nobody was told, so the row moves to the abandoned key instead of vanishing (it is dropped once an alert is delivered).
+    expect([...st.rows.keys()]).toEqual([ABANDONED_PREFIX + 'stale:a']);
   });
 
   it('20 delayed alerts delivered in one sweep send 20 alerts and exactly one note', async () => {
