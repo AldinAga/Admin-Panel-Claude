@@ -260,6 +260,54 @@ describe('every change needs the confirmation, like the sensitive admin tools', 
     expect(JSON.stringify(out)).not.toContain('"holder"');
   });
 
+  describe('the room assignment preview names the room and the booking', () => {
+    const RES = '0b7e6a3c-2222-4222-8333-444455556666';
+    const NEW_UNIT = '0b7e6a3c-3333-4222-8333-444455556666';
+    const OLD_UNIT = '0b7e6a3c-4444-4222-8333-444455556666';
+    const assign = { hotel: 'Hotel Park', id: ID, unitId: NEW_UNIT, version: 4 };
+    const answers = (r: { url: string }) => {
+      if (r.url === '/units') return { status: 200, body: [{ id: OLD_UNIT, name: 'Soba 101', active: true }, { id: NEW_UNIT, name: 'Soba 202', active: true }] };
+      if (r.url === `/stays/${ID}/folio`) return { status: 200, body: { stayId: ID, reservationId: RES, chargesMinor: 123456, lines: [{ description: 'Noćenje', amountMinor: 123456 }] } };
+      if (r.url === `/reservations/${RES}`) return { status: 200, body: { id: RES, number: 'R-77', version: 4, totalMinor: 999, holder: { firstName: 'Ana', lastName: 'Anić', email: 'ana.gost@example.rs' }, stays: [{ id: ID, unitId: OLD_UNIT, arrival: '2027-01-01', departure: '2027-01-03', totalMinor: 999 }] } };
+      return { status: 404, body: {} };
+    };
+
+    it('shows the new room, the current room, the guest and the reservation number, and nothing else from the folio or the holder', async () => {
+      hotel.reply(answers);
+      const r = await d.call('assign_hotel_stay_unit', assign, { apiKey: TEST_KEY });
+      const out = parse(r.text);
+      expect(out.status).toBe('confirmation_required');
+      expect(out.preview.details).toEqual({
+        unit: { name: 'Soba 202', active: true },
+        stay: { reservationNumber: 'R-77', guest: 'Ana Anić', arrival: '2027-01-01', departure: '2027-01-03', currentUnit: { name: 'Soba 101', active: true } },
+      });
+      expect(hotel.seen.every((s) => s.method === 'GET' && s.headers.authorization === `Bearer ${HOTEL_KEY}`)).toBe(true);
+      for (const hidden of ['123456', 'ana.gost@example.rs', 'Noćenje']) expect(r.text).not.toContain(hidden);
+      expect(changes()).toHaveLength(0);
+    });
+
+    it('says unavailable for a lookup that fails, still returns the preview, and shows no current room for an unassigned stay', async () => {
+      hotel.reply((r) => (r.url === '/units' ? { status: 500, body: {} } : answers(r)));
+      const out = parse((await d.call('assign_hotel_stay_unit', assign, { apiKey: TEST_KEY })).text);
+      expect(out.status).toBe('confirmation_required');
+      expect(out.preview.details.unit).toEqual({ unavailable: true });
+      expect(out.preview.details.stay).toMatchObject({ reservationNumber: 'R-77', guest: 'Ana Anić', currentUnit: { unavailable: true } });
+      hotel.reply((r) => (r.url.startsWith('/stays/') ? { status: 404, body: {} } : answers(r)));
+      const gone = parse((await d.call('assign_hotel_stay_unit', assign, { apiKey: TEST_KEY })).text);
+      expect(gone.preview.details.stay).toEqual({ unavailable: true });
+      expect(gone.preview.details.unit).toEqual({ name: 'Soba 202', active: true });
+      hotel.reply((r) => (r.url.startsWith('/reservations/') ? { status: 200, body: { number: 'R-78', holder: {}, stays: [{ id: ID, unitId: null }] } } : answers(r)));
+      const free = parse((await d.call('assign_hotel_stay_unit', assign, { apiKey: TEST_KEY })).text);
+      expect(free.preview.details.stay).toMatchObject({ reservationNumber: 'R-78', guest: null, currentUnit: null });
+    });
+
+    it('adds nothing to the preview of other tools', async () => {
+      const out = parse((await d.call('cancel_hotel_reservation', cancel, { apiKey: TEST_KEY })).text);
+      expect(out.preview.details).toBeUndefined();
+      expect(hotel.seen).toHaveLength(1);
+    });
+  });
+
   it('the cancel notice says the address is unknown when the reservation cannot be read, and that nothing is sent when the guest has none', async () => {
     hotel.reply(() => ({ status: 500, body: {} }));
     const blind = parse((await d.call('cancel_hotel_reservation', cancel, { apiKey: TEST_KEY })).text);
