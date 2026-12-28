@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import { safeErrorText } from '../../admin-api/src/common/errors';
 import { WORKER_JOBS_LOCK } from '../../admin-api/src/common/worker-locks';
 import { Db, Tx, withTransaction } from '../../admin-api/src/db/database.module';
-import { runExpiryAlerts, runLoginFailureAlerts, runStaleLicenseAlerts, runStuckOutboxAlerts } from '../../admin-api/src/alerts/alerts-run';
+import { runExpiryAlerts, runJobFailureAlerts, runLoginFailureAlerts, runStaleLicenseAlerts, runStuckOutboxAlerts } from '../../admin-api/src/alerts/alerts-run';
 import { heartbeatPingIntervalMs, runExternalHeartbeatPing } from '../../admin-api/src/alerts/external-heartbeat';
 import { sweepCrashReportRetention } from './jobs/crash-report-retention';
 import { sweepHeartbeatRetention } from './jobs/heartbeat-retention';
@@ -39,6 +39,7 @@ export const JOBS: Job[] = [
   { name: 'stuck-outbox-alerts', everyMs: 60_000, run: async () => ({ changed: 0, afterCommit: runStuckOutboxAlerts }) },
   { name: 'expiry-alerts', everyMs: 3_600_000, run: async () => ({ changed: 0, afterCommit: runExpiryAlerts }) },
   { name: 'login-failure-alerts', everyMs: 60_000, run: async () => ({ changed: 0, afterCommit: runLoginFailureAlerts }) },
+  { name: 'job-failure-alerts', everyMs: 60_000, run: async () => ({ changed: 0, afterCommit: (db, env) => runJobFailureAlerts(db, env, jobFailures, JOBS.map((j) => j.name).filter((n) => !jobSucceeded.has(n))) }) },
   { name: 'heartbeat-retention', everyMs: 3_600_000, run: sweepHeartbeatRetention },
   { name: 'crash-report-retention', everyMs: 3_600_000, run: sweepCrashReportRetention },
   { name: 'invoice-generation', everyMs: 3_600_000, run: sweepInvoiceGeneration },
@@ -49,6 +50,13 @@ export const JOBS: Job[] = [
   // Stays LAST: jobs run in order, so a slow or unreachable monitor can never delay the jobs above it.
   { name: 'external-heartbeat-ping', everyMs: heartbeatPingIntervalMs(process.env), run: async () => ({ changed: 0, afterCommit: (db, env) => runExternalHeartbeatPing(db, env) }) },
 ];
+
+// Consecutive failed runs per job (a success clears it; a skipped run changes nothing). In memory like lastRun:
+// the 'job-failure-alerts' job turns it into a Telegram alert (docs/alerts.md).
+export const jobFailures = new Map<string, number>();
+// Jobs that have succeeded at least once since this worker started. After a restart the streak above is empty even for a
+// job that is still broken, so the alert holds a job's state (no false "recovered") until it is in this set.
+export const jobSucceeded = new Set<string>();
 
 // Runs every job that is due, each in its own transaction behind one advisory
 // try-lock (D14): a second worker (deploy overlap) skips the job instead of
@@ -62,6 +70,8 @@ export async function runDueJobs(
   lastRun: Map<string, number>,
   env: NodeJS.ProcessEnv = process.env,
   now = Date.now(),
+  failures: Map<string, number> = jobFailures,
+  succeeded: Set<string> = jobSucceeded,
 ): Promise<Record<string, number>> {
   const results: Record<string, number> = {};
   for (const job of jobs) {
@@ -84,15 +94,19 @@ export async function runDueJobs(
           await outcome.afterCommit(db, env);
         } catch (err) {
           logger.error(`Job ${job.name} afterCommit failed: ${safeErrorText(err)}`);
+          failures.set(job.name, (failures.get(job.name) ?? 0) + 1);
           continue;
         }
       }
+      failures.delete(job.name);
+      succeeded.add(job.name);
       // Name and duration only, never row contents. Jobs due every minute log at debug so they do not flood the log.
       const done = `Job ${job.name} ok in ${Date.now() - startedAt} ms`;
       if (job.everyMs >= 3_600_000) logger.log(done);
       else logger.debug(done);
     } catch (err) {
       logger.error(`Job ${job.name} failed: ${safeErrorText(err)}`);
+      failures.set(job.name, (failures.get(job.name) ?? 0) + 1);
       lastRun.set(job.name, now);
     }
   }

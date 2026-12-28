@@ -112,6 +112,35 @@ describe('runDueJobs (real Postgres)', () => {
     });
   });
 
+  it('counts consecutive failures per job, and a success clears them', async () => {
+    let fail = true;
+    const flaky: Job = { name: 'flaky', everyMs: 0, run: async () => { if (fail) throw new Error('boom'); return 1; } };
+    const failures = new Map<string, number>();
+    const lastRun = new Map<string, number>();
+    await runDueJobs(db, [flaky], lastRun, {}, 1, failures);
+    await runDueJobs(db, [flaky], lastRun, {}, 2, failures);
+    expect(failures.get('flaky')).toBe(2);
+    fail = false;
+    await runDueJobs(db, [flaky], lastRun, {}, 3, failures);
+    expect(failures.has('flaky')).toBe(false);
+  });
+
+  it('remembers which jobs succeeded since the start, and a failing job is not among them', async () => {
+    const good: Job = { name: 'good', everyMs: 0, run: async () => 1 };
+    const bad: Job = { name: 'bad', everyMs: 0, run: async () => { throw new Error('boom'); } };
+    const late: Job = { name: 'late', everyMs: 0, run: async () => ({ changed: 0, afterCommit: async () => { throw new Error('boom'); } }) };
+    const succeeded = new Set<string>();
+    await runDueJobs(db, [good, bad, late], new Map(), {}, 1, new Map(), succeeded);
+    expect([...succeeded]).toEqual(['good']);
+  });
+
+  it('counts a failed afterCommit as a failure', async () => {
+    const job: Job = { name: 'late', everyMs: 0, run: async () => ({ changed: 0, afterCommit: async () => { throw new Error('boom'); } }) };
+    const failures = new Map<string, number>();
+    await runDueJobs(db, [job], new Map(), {}, 1, failures);
+    expect(failures.get('late')).toBe(1);
+  });
+
   it("rolls back a throwing job's writes", async () => {
     const seed = await seedSubscription(db, { now: new Date() });
     const inst = await seedInstallation(db, seed.subscriptionId);
@@ -310,6 +339,16 @@ describe('JOBS table', () => {
     expect(job).toBeDefined();
     expect(job!.everyMs).toBe(3_600_000);
     expect(await job!.run(undefined as never, {})).toEqual({ changed: 0, afterCommit: runExpiryAlerts });
+  });
+
+  // Mutant: removing the job from JOBS leaves a job that fails every run unreported while the worker heartbeat stays alive.
+  it('runs the job failure alert job every minute, after commit, before the external ping', async () => {
+    const job = JOBS.find((j) => j.name === 'job-failure-alerts');
+    expect(job).toBeDefined();
+    expect(job!.everyMs).toBe(60_000);
+    const outcome = await job!.run(undefined as never, {});
+    expect(typeof outcome === 'object' && outcome.changed === 0 && typeof outcome.afterCommit).toBe('function');
+    expect(JOBS.indexOf(job!)).toBeLessThan(JOBS.findIndex((j) => j.name === 'external-heartbeat-ping'));
   });
 
   // Mutant: removing the job from JOBS leaves repeated failed operator logins unreported while every other test stays green.
