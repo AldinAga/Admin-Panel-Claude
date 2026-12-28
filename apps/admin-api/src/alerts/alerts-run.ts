@@ -4,7 +4,7 @@ import { DB, Db, DatabaseModule } from '../db/database.module';
 import { alertChannelFromEnv, createAlertChannel, parseAlertConfig } from './alert-config';
 import { PgAlertStore } from './alert-store';
 import type { AlertChannel } from './telegram';
-import { findExpiringSubscriptions, findLoginFailures, findStaleInstallations, findStuckOutboxEvents, readWorkerAge, sweepExpiringSubscriptionAlerts, sweepLoginFailureAlerts, sweepBackupAlert, sweepStaleLicenseAlerts, sweepStuckOutboxAlerts, sweepWorkerHeartbeatAlert, warnIfDisabled } from './alerts';
+import { findExpiringSubscriptions, findLoginFailures, findStaleInstallations, findStuckOutboxEvents, readWorkerAge, sweepExpiringSubscriptionAlerts, sweepJobFailureAlerts, sweepLoginFailureAlerts, sweepBackupAlert, sweepStaleLicenseAlerts, sweepStuckOutboxAlerts, sweepWorkerHeartbeatAlert, warnIfDisabled } from './alerts';
 import { readBackupStatus } from './backup-status';
 
 const logger = new Logger('Alerts');
@@ -50,6 +50,15 @@ export async function runLoginFailureAlerts(db: Db, env: NodeJS.ProcessEnv, chan
   const found = await findLoginFailures(db, cfg.loginFailuresWindowMinutes);
   const r = await sweepLoginFailureAlerts(found, channel, new PgAlertStore(db), cfg, Date.now(), retryOpts(cfg));
   if (r.sent + r.failed > 0) logger.log(`Login failure alerts: ${r.sent} sent, ${r.failed} failed, ${r.gaveUp} given up`);
+}
+
+export async function runJobFailureAlerts(db: Db, env: NodeJS.ProcessEnv, failures: ReadonlyMap<string, number>, unconfirmed: Iterable<string> = [], channel?: AlertChannel): Promise<void> {
+  const cfg = parseAlertConfig(env);
+  channel ??= createAlertChannel(cfg);
+  warnIfDisabled(channel);
+  if (!channel.enabled) return;
+  const r = await sweepJobFailureAlerts(failures, channel, new PgAlertStore(db), cfg, Date.now(), retryOpts(cfg), unconfirmed);
+  if (r.sent + r.failed > 0) logger.log(`Job failure alerts: ${r.sent} sent, ${r.failed} failed, ${r.gaveUp} given up`);
 }
 
 export async function runWorkerHeartbeatAlert(db: Db, env: NodeJS.ProcessEnv): Promise<void> {
