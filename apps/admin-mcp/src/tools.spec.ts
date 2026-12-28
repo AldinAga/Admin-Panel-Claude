@@ -74,9 +74,6 @@ describe('tool table', () => {
       'rotate_signing_key',
       'revoke_signing_key',
       'update_operator',
-      'void_invoice',
-      'create_credit_note',
-      'reverse_payment',
     ];
     for (const n of mustHaveTotp) {
       const t = TOOLS.find((x) => x.name === n);
@@ -85,7 +82,7 @@ describe('tool table', () => {
   });
 
   it('money, price, status, period, discount, revoke and operator tools are sensitive', () => {
-    const sensitive = ['update_plan', 'create_plan', 'set_subscription_status', 'extend_period', 'set_subscription_discount', 'update_subscription', 'revoke_installation', 'create_payment', 'create_invoice', 'update_operator'];
+    const sensitive = ['update_plan', 'create_plan', 'set_subscription_status', 'extend_period', 'set_subscription_discount', 'update_subscription', 'revoke_installation', 'update_operator'];
     for (const n of sensitive) expect({ n, cls: TOOLS.find((t) => t.name === n)?.cls }).toEqual({ n, cls: 'sensitive' });
   });
 
@@ -98,18 +95,18 @@ describe('tool table', () => {
   });
 
   it('only these tools stay write (no confirmation)', () => {
-    expect(TOOLS.filter((t) => t.cls === 'write').map((t) => t.name).sort()).toEqual(['create_bank_import', 'create_product', 'send_test_alert'].sort());
+    expect(TOOLS.filter((t) => t.cls === 'write').map((t) => t.name).sort()).toEqual(['create_product', 'send_test_alert'].sort());
   });
 
-  it('clients and bank-line ignore are sensitive, like the API key scopes', () => {
-    for (const n of ['create_client', 'update_client', 'ignore_bank_line']) {
+  it('clients are sensitive, like the API key scopes', () => {
+    for (const n of ['create_client', 'update_client']) {
       expect({ n, cls: TOOLS.find((t) => t.name === n)?.cls }).toEqual({ n, cls: 'sensitive' });
     }
   });
 
   it('counts by class', () => {
     const by = (c: string) => TOOLS.filter((t) => t.cls === c).length;
-    expect({ all: TOOLS.length, read: by('read'), write: by('write'), sensitive: by('sensitive') }).toEqual({ all: 74, read: 40, write: 3, sensitive: 31 });
+    expect({ all: TOOLS.length, read: by('read'), write: by('write'), sensitive: by('sensitive') }).toEqual({ all: 63, read: 40, write: 2, sensitive: 21 });
   });
 
   it('list tools bound their page size', () => {

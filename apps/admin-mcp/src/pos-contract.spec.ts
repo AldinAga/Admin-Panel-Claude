@@ -164,9 +164,10 @@ describe('POS tools and routes', () => {
     for (const t of POS_TOOLS.filter((x) => !x.pos?.local)) {
       expect({ name: t.name, bad: forbidden.some((f) => t.path === f || t.path.startsWith(`${f}/`)) }).toEqual({ name: t.name, bad: false });
       // Owner rule: MCP never touches money (no payments, discounts, refunds, shifts, fiscal, closing a bill or a day).
-      expect({ name: t.name, money: /^\/(payments|refunds|shifts|fiscal|cash)/.test(t.path) }).toEqual({ name: t.name, money: false });
+      // Money is READ ONLY: a GET may read payments, cash and fiscal reports; nothing that changes them has a tool.
+      expect({ name: t.name, money: t.method !== 'GET' && /^\/(payments|refunds|shifts|fiscal|cash|analytics)/.test(t.path) }).toEqual({ name: t.name, money: false });
       const filled = Object.fromEntries(t.pathParams.map((p) => [p, A]));
-      expect(() => assertSafePath(buildPath(t, filled))).not.toThrow();
+      expect(() => assertSafePath(buildPath(t, filled), undefined, t.method)).not.toThrow();
     }
     expect(changing.map((t) => t.path)).not.toContain('/catalog/tax-profiles');
   });
@@ -175,6 +176,24 @@ describe('POS tools and routes', () => {
     for (const p of ['/api/v1/auth/login', '/api/v1/devices', '/api/v1/payments/methods', '/api/v1/payments/discounts', '/api/v1/payments/discounts/x', '/api/v1/mcp-keys', '/api/v1/tenants', '/api/v1/../auth']) {
       expect({ p, refused: (() => { try { assertSafePath(p); return false; } catch { return true; } })() }).toEqual({ p, refused: true });
     }
+  });
+
+  it('money and kitchen areas are open for GET only: every other method is refused, and so is a path with no method', () => {
+    const readOnly = ['/api/v1/payments/methods', '/api/v1/payments/x', '/api/v1/payments/cash-sessions/x/summary', '/api/v1/analytics/sales/daily', '/api/v1/kds/board', '/api/v1/guest-requests', '/api/v1/licence/status'];
+    const allowed = (p: string, m?: string) => { try { assertSafePath(p, undefined, m); return true; } catch { return false; } };
+    for (const p of readOnly) {
+      expect({ p, GET: allowed(p, 'GET') }).toEqual({ p, GET: true });
+      for (const m of ['POST', 'PUT', 'PATCH', 'DELETE', undefined]) expect({ p, m, allowed: allowed(p, m) }).toEqual({ p, m, allowed: false });
+    }
+    // Areas that stay closed even for GET: settings, devices, roles, tenants, fiscal settings, audit, shifts, keys.
+    for (const p of ['/api/v1/fiscal/storno-approval-threshold', '/api/v1/devices', '/api/v1/roles', '/api/v1/tenants', '/api/v1/audit/logs', '/api/v1/shifts', '/api/v1/mcp-keys', '/api/v1/auth/me']) {
+      expect({ p, GET: allowed(p, 'GET') }).toEqual({ p, GET: false });
+    }
+  });
+
+  it('no POS tool changes money: no non-GET tool lives under payments, cash, analytics, kds or guest-requests', () => {
+    const bad = POS_TOOLS.filter((t) => !t.pos?.local && t.method !== 'GET' && /^\/(payments|cash|analytics|kds|guest-requests|licence)(\/|$)/.test(t.path)).map((t) => t.name);
+    expect(bad).toEqual([]);
   });
 });
 

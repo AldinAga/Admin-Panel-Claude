@@ -10,7 +10,8 @@ import { Spec, ToolDef, build, bool, int, s } from './tools';
 // Only routes the POS marks @AllowApiKey exist here: menu (/catalog, not tax-profiles), stock (/inventory), areas,
 // tables, roster, non-core modules, and employee edit or deactivation. Left out on purpose: anything that touches
 // money (owner rule: MCP never charges, refunds, discounts a bill or closes a bill or a day: payments, discounts,
-// refunds, shifts, fiscal) and what the POS refuses to a key anyway (see pos-contract.spec.ts): restaurant and
+// refunds, shifts, fiscal). Money is READ ONLY here: payments, cash sessions, sales and fiscal reports have GET tools and no
+// change tool. Also left out: what the POS refuses to a key anyway (see pos-contract.spec.ts): restaurant and
 // legal-entity settings, devices, roles, PIN, creating employees, delivery, notifications, key routes, sync.
 // Also left out: photo upload (multipart; set imageUrl instead) and QR tokens.
 
@@ -353,6 +354,61 @@ const SPECS: Record<string, Spec> = {
     offset: int('Skip this many.', 0, 1_000_000),
   }, { required: ['locationId'] }),
   get_pos_order: read('Get an order', 'One order with its items.', '/orders/:id'),
+  get_pos_order_item_balances: read('Item balances of an order', 'Per line of an order: line total, what split bills already took and what remains, in minor units (para). Read only.', '/orders/:id/item-balances'),
+
+  // ---------------------------------------------------------------- kitchen display and guest calls (read only)
+  list_pos_kds_stations: read('List kitchen stations', 'Kitchen stations of a location.', '/kds/stations', { locationId: uuid('The location.'), includeInactive: ACTIVE_ONLY.describe('true to include inactive stations.') }, { required: ['locationId'] }),
+  get_pos_kds_board: read('Kitchen board', 'The board of one kitchen station for a business date. Read only: nothing is bumped.', '/kds/board', {
+    locationId: uuid('The location.'),
+    stationId: uuid('The station.'),
+    businessDate: z.string().max(10).describe('Business date, YYYY-MM-DD.'),
+  }, { required: ['locationId'] }),
+  get_pos_kds_expo: read('Expo view', 'What is ready to leave the kitchen, for one location.', '/kds/expo', {
+    locationId: uuid('The location.'),
+    businessDate: z.string().max(10).describe('Business date, YYYY-MM-DD.'),
+    orderId: uuid('Only this order.'),
+  }, { required: ['locationId'] }),
+  list_pos_kds_items: read('Kitchen line items', 'Kitchen line items with their status, one page.', '/kds/items', {
+    locationId: uuid('The location.'),
+    status: text('Only this status.', 40),
+    kitchenStation: text('Only this station name.', 200),
+    orderId: uuid('Only this order.'),
+    limit: int('Page size.', 1, 200),
+    offset: int('Skip this many.', 0, 1_000_000),
+  }, { required: ['locationId'] }),
+  list_pos_guest_requests: read('List guest calls', 'Calls from guests at the table (QR) that wait for staff. Read only.', '/guest-requests'),
+
+  // ---------------------------------------------------------------- money, READ ONLY (owner rule: MCP never changes money)
+  list_pos_payment_methods: read('List payment methods', 'Payment methods of the restaurant. Read only.', '/payments/methods', { activeOnly: ACTIVE_ONLY.describe('Only active methods.') }),
+  list_pos_payments: read('List payments', 'Payments taken, one page. The model receives amounts. Read only.', '/payments', {
+    locationId: uuid('Only this location.'),
+    orderId: uuid('Only this order.'),
+    status: text('Only this status.', 40),
+    page: int('Page, from 1.', 1, 100000),
+    pageSize: int('Page size.', 1, 200),
+  }),
+  get_pos_payment: read('Get a payment', 'One payment. Read only.', '/payments/:id'),
+  list_pos_cash_sessions: read('List cash sessions', 'Cash drawer sessions, one page. Read only.', '/payments/cash-sessions', {
+    locationId: uuid('Only this location.'),
+    status: text('Only this status.', 40),
+    page: int('Page, from 1.', 1, 100000),
+    pageSize: int('Page size.', 1, 200),
+  }),
+  list_pos_cash_movements: read('Cash movements of a session', 'Cash in and out of one drawer session, one page. Read only.', '/payments/cash-sessions/:id/movements', {
+    page: int('Page, from 1.', 1, 100000),
+    pageSize: int('Page size.', 1, 200),
+  }),
+  get_pos_cash_session_summary: read('Cash session summary', 'Totals of one drawer session. Read only.', '/payments/cash-sessions/:id/summary'),
+  get_pos_sales_daily: read('Daily sales', 'Sales per day for a location, in minor units (para). Read only.', '/analytics/sales/daily', { locationId: uuid('The location.'), from: when('From'), to: when('To') }, { required: ['locationId'] }),
+  get_pos_sales_by_item: read('Sales by item', 'Sales per menu item for a location. Read only.', '/analytics/sales/by-item', { locationId: uuid('The location.'), from: when('From'), to: when('To') }, { required: ['locationId'] }),
+  get_pos_sales_by_employee: read('Sales by employee', 'Sales per employee for a location. Read only.', '/analytics/sales/by-employee', { locationId: uuid('The location.'), from: when('From'), to: when('To') }, { required: ['locationId'] }),
+  get_pos_margin_by_item: read('Margin by item', 'Margin per menu item for a location. Read only.', '/analytics/margin-by-item', { locationId: uuid('The location.'), from: when('From'), to: when('To') }, { required: ['locationId'] }),
+  get_pos_payments_by_method: read('Payments by method', 'Payments grouped by method for a period. Read only.', '/analytics/payments/by-method', { from: when('From'), to: when('To'), employeeId: uuid('Only this employee.') }, { required: ['from', 'to'] }),
+  get_pos_fiscal_summary: read('Fiscal summary', 'Fiscal documents summary for a location and period. Read only.', '/analytics/fiscal/summary', { locationId: uuid('The location.'), from: when('From'), to: when('To') }, { required: ['locationId', 'from', 'to'] }),
+  get_pos_kds_performance: read('Kitchen performance', 'Preparation times per station for a location and period.', '/analytics/kds/performance', { locationId: uuid('The location.'), from: when('From'), to: when('To'), stationId: uuid('Only this station.') }, { required: ['locationId', 'from', 'to'] }),
+
+  // ---------------------------------------------------------------- licence state (read only)
+  get_pos_licence_status: read('Licence state of the POS', 'State of the restaurant licence as the POS sees it: state, reason when expired, period end, grace end, modules, limits and usage. Not money.', '/licence/status'),
 
   // ---------------------------------------------------------------- employees, modules
   list_pos_employees: read('List employees', 'Employees (no PINs or hashes).', '/employees', { activeOnly: ACTIVE_ONLY.describe('Only active ones.') }),

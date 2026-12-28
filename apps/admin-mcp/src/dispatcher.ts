@@ -84,6 +84,8 @@ const POS_PREFIX = '/api/v1';
 // The parts of a POS API this server may touch at all (a second line behind the tool table, which only holds
 // routes a POS key may change). No payments or discounts (MCP never touches money), no auth, devices, roles, fiscal, sync, keys.
 const POS_AREAS = new Set(['catalog', 'inventory', 'areas', 'tables', 'roster', 'modules', 'employees', 'orders', 'locations']);
+// Parts of the POS that exist here for GET only (money is read only for MCP; kitchen and licence state are read only for now).
+const POS_READ_ONLY_AREAS = new Set(['payments', 'analytics', 'kds', 'guest-requests', 'licence']);
 
 // The hotel API has no prefix. Only the routes of hotel-tools.ts (the ones a hotel lets its key use) may be built:
 // no /auth, /mcp-keys, /users, /licence, settings, publish, payments, SEF, devices, links; folio, companies and the like only as the GET reads listed last.
@@ -110,6 +112,9 @@ const HOTEL_PATHS: Array<[RegExp, readonly string[]]> = [
   [/^\/site\/pages\/[^/]+\/blocks$/, ['PUT']],
   [/^\/(calendar|business-day|front-desk\/board|housekeeping\/board|reports\/(occupancy|revenue|daily|tourist-tax))$/, ['GET']],
   // Read-only routes a key may GET (no writes are built on them). Folio: only the stay's folio and its documents, never /payments.
+  [/^\/(settings\/(business|online|portal)|users|cleaners|hub\/status|ical\/(conflicts|feeds)|pos\/devices|site\/versions)$/, ['GET']],
+  [/^\/stays\/[^/]+\/(check-out-preview|change-dates-preview)$/, ['GET']],
+  [/^\/reservations\/[^/]+\/card-links$/, ['GET']],
   [/^\/(booking-requests(\/count)?|business-days(\/[^/]+)?|companies(\/[^/]+)?|maintenance\/issues|legal-profile|folio-documents\/[^/]+|stays\/[^/]+\/folio(\/documents)?)$/, ['GET']],
 ];
 
@@ -126,7 +131,7 @@ export function assertSafePath(path: string, kind?: 'hotel', method?: string): v
   const admin = path.startsWith('/admin/v1/') && !FORBIDDEN_PATH.test(path);
   const pos =
     path.startsWith(`${POS_PREFIX}/`) &&
-    POS_AREAS.has(segments[3] ?? '');
+    (POS_AREAS.has(segments[3] ?? '') || (method === 'GET' && POS_READ_ONLY_AREAS.has(segments[3] ?? '')));
   if (dots || !(admin || pos)) throw new Error('path_not_allowed');
 }
 

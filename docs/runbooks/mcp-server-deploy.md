@@ -75,7 +75,7 @@ claude.ai (custom connector): dodati konektor sa adresom `https://mcp.ald1n.com/
 - Tokeni žive u memoriji procesa: restart servisa poništava otvorene tokene, pa se pregled traži ponovo.
 - Rute koje u admin-api-ju traže `X-TOTP` traže ga i dalje: alat ima parametar `totp` (šestocifreni kod), koji čovek daje.
 
-Potvrdu traže i pravljenje i izmena klijenta (`create_client`, `update_client`), ignorisanje reda izvoda (`ignore_bank_line`, red se posle ne može proknjižiti), postavljanje i brisanje cilja izdanja (`set_release_target`, `clear_release_target`) i promena kanala instalacije (`set_installation_channel`). Bez potvrde ostaju samo tri alata: pravljenje proizvoda (`create_product`), uvoz izvoda (`create_bank_import`) i probni alarm (`send_test_alert`). Ukupno je 74 alata: 40 za čitanje, 3 bez potvrde i 31 sa potvrdom.
+Potvrdu traže i pravljenje i izmena klijenta (`create_client`, `update_client`), postavljanje i brisanje cilja izdanja (`set_release_target`, `clear_release_target`) i promena kanala instalacije (`set_installation_channel`). Bez potvrde ostaju samo dva alata: pravljenje proizvoda (`create_product`) i probni alarm (`send_test_alert`). Ukupno je 63 alata: 40 za čitanje, 2 bez potvrde i 21 sa potvrdom.
 
 Alati koji menjaju pretplatu šalju ono što admin-api traži: promena statusa nosi `expectedStatus` i razlog (`reason`), promena plana `expectedPlanId`, promena kraja perioda `expectedPeriodEnd`, a `extend_period` nosi `expectedPeriodEnd`. Te vrednosti daje model iz prethodnog čitanja pretplate; ulaze u parametre na koje je vezan `confirm_token`, pa se posle pregleda ne mogu promeniti.
 

@@ -96,6 +96,28 @@ test('the page has the Nazad na vrh button once it is scrolled', async () => {
   await page.setViewportSize({ width: 1280, height: 900 });
 });
 
+// Owner standard: the button is at the bottom right, absent on the first screen, and a click returns to the top with
+// focus on <main>. A phone window short enough to make this page long: the dock and the drawer button share the screen.
+test('on a 390 px phone the Nazad na vrh button shows after scrolling, sits bottom right, and returns to the top', async () => {
+  await page.setViewportSize({ width: 390, height: 360 });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(page.getByRole('button', { name: 'Nazad na vrh' })).toHaveCount(0);
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  const back = page.getByRole('button', { name: 'Nazad na vrh' });
+  await expect(back).toBeVisible();
+  const box = await back.boundingBox();
+  expect(box, 'the button has a box').not.toBeNull();
+  expect(box!.x + box!.width, 'inside the window, near the right edge').toBeLessThanOrEqual(390);
+  expect(box!.x + box!.width, 'near the right edge').toBeGreaterThan(390 - 40);
+  expect(box!.y + box!.height, 'inside the window').toBeLessThanOrEqual(360);
+  expect(box!.y, 'in the lower half').toBeGreaterThan(180);
+  await back.click();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  await expect(page.locator('main')).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Nazad na vrh' })).toHaveCount(0);
+  await page.setViewportSize({ width: 1280, height: 900 });
+});
+
 test('create shows the credentials once and leaves them nowhere afterwards', async () => {
   await page.getByLabel(/Naziv/).fill('Demo Konoba');
   await createButton().click();
