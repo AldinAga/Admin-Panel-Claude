@@ -360,7 +360,9 @@ describe('JOBS table', () => {
     try {
       const outcome = await job.run(undefined as never, {});
       if (typeof outcome === 'number' || !outcome.afterCommit) throw new Error('expected an afterCommit');
-      await outcome.afterCommit(db, {});
+      const fakeDb = {} as Db; // the spy replaces runJobFailureAlerts, so nothing touches it
+      await outcome.afterCommit(fakeDb, {});
+      expect(spy.mock.calls[0][0]).toBe(fakeDb);
       const unconfirmed = spy.mock.calls[0][3] as string[];
       expect(spy.mock.calls[0][2]).toBe(jobFailures);
       expect(unconfirmed).toContain('job-failure-alerts');
