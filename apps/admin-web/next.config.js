@@ -33,6 +33,9 @@ const securityHeaders = [
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // The admin does not use next/image and ships no images to optimize. GHSA-2464-fhr4-w9xw (Image Optimizer RCE, fixed in 15.5.28):
+  // with no optimizer in use there is nothing for /_next/image to process, and SVG stays off (dangerouslyAllowSVG is not set).
+  images: { unoptimized: true },
   async headers() {
     return [{ source: '/:path*', headers: securityHeaders }];
   },
