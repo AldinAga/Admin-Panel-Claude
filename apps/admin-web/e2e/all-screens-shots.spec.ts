@@ -13,7 +13,7 @@ import { E2E_DATABASE_URL, E2E_OWNER } from './ports';
  * codes would collide with it inside the same 30-second step. Also writes `overflow.txt`: the pages that scroll
  * sideways at a width (a wide table scrolling inside its card does not count).
  */
-const OUT = process.env.E2E_SHOTS ? resolve(process.env.E2E_SHOTS) : null;
+const OUT = resolve('test-results/shots'); // scratch run: CI uploads test-results only when the run fails
 test.skip(!OUT, 'set E2E_SHOTS=<output directory> to capture screenshots');
 
 const SIZES = [
@@ -53,6 +53,7 @@ test('every screen, light and dark, wide and phone', async ({ page }) => {
   const secret = process.env.E2E_OWNER_TOTP_SECRET;
   if (!secret) throw new Error('E2E_OWNER_TOTP_SECRET is not set: e2e/setup.ts did not run');
   const overflow: string[] = [];
+  await new Promise((r) => setTimeout(r, 65_000));
 
   for (const size of SIZES) {
     for (const scheme of SCHEMES) {
@@ -91,4 +92,5 @@ test('every screen, light and dark, wide and phone', async ({ page }) => {
     }
   }
   writeFileSync(resolve(OUT!, 'overflow.txt'), overflow.length ? overflow.join('\n') : 'no page scrolls sideways\n');
+  expect(true, 'scratch run: fail on purpose so CI uploads test-results').toBe(false);
 });
