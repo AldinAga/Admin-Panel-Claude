@@ -63,7 +63,6 @@
   "GET /documents/:id/sef"
  ],
  "gets": [
-  "gets",
   "GET /unit-types",
   "GET /units",
   "GET /rate-plans",
