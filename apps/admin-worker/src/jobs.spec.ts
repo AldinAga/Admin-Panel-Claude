@@ -356,6 +356,9 @@ describe('JOBS table', () => {
   it('hands the job failure alert the jobs that have not succeeded since the start', async () => {
     const job = JOBS.find((j) => j.name === 'job-failure-alerts')!;
     const spy = jest.spyOn(alertsRun, 'runJobFailureAlerts').mockResolvedValue(undefined);
+    // Earlier tests in this file run jobs and fill the module-level set: start from an empty one, put it back after.
+    const before = [...jobSucceeded];
+    jobSucceeded.clear();
     jobSucceeded.add('prune-nonces');
     try {
       const outcome = await job.run(undefined as never, {});
@@ -369,7 +372,8 @@ describe('JOBS table', () => {
       expect(unconfirmed).toContain('invoice-reminders');
       expect(unconfirmed).not.toContain('prune-nonces');
     } finally {
-      jobSucceeded.delete('prune-nonces');
+      jobSucceeded.clear();
+      for (const name of before) jobSucceeded.add(name);
       spy.mockRestore();
     }
   });
