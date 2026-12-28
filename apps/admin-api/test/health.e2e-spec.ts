@@ -66,14 +66,14 @@ describe('health and error mapping (e2e)', () => {
     expect(Object.keys(stale.body).sort()).toEqual(['ageSeconds', 'status']);
   });
 
-  it('GET /health/alerts is 200 ok with nothing waiting, 200 delayed while an alert is retried, 503 failing once one gave up; counts only', async () => {
-    const ok = await request(app.getHttpServer()).get('/health/alerts').expect(200);
+  it('GET /v1/health/alerts (the route the tunnel reaches) is 200 ok with nothing waiting, 200 delayed while an alert is retried, 503 failing once one gave up; counts only', async () => {
+    const ok = await request(app.getHttpServer()).get('/v1/health/alerts').expect(200);
     expect(ok.body).toEqual({ status: 'ok', undelivered: 0, gaveUp: 0 });
     await db.execute(sql`INSERT INTO alert_state (key, attempts, next_try_at_ms) VALUES ('stale:a', 2, 5000)`);
-    const delayed = await request(app.getHttpServer()).get('/health/alerts').expect(200);
+    const delayed = await request(app.getHttpServer()).get('/v1/health/alerts').expect(200);
     expect(delayed.body).toEqual({ status: 'delayed', undelivered: 1, gaveUp: 0 });
     await db.execute(sql`INSERT INTO alert_state (key, attempts, gave_up, next_try_at_ms) VALUES ('job:b', 5, true, 9000)`);
-    const failing = await request(app.getHttpServer()).get('/health/alerts').expect(503);
+    const failing = await request(app.getHttpServer()).get('/v1/health/alerts').expect(503);
     expect(failing.body).toEqual({ status: 'failing', undelivered: 2, gaveUp: 1 });
     expect(Object.keys(failing.body).sort()).toEqual(['gaveUp', 'status', 'undelivered']);
   });

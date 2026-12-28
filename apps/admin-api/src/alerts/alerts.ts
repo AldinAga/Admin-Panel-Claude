@@ -151,7 +151,9 @@ async function sweep(
     // Nobody was told about it: nothing to announce as over. A recovery that failed MAX_ATTEMPTS times keeps its row (sentAt set)
     // and is retried on the same capped backoff, still one message per alert.
     if (rec.sentAt === null || !recoveredText) {
-      await store.remove(rec.key);
+      // A problem that failed to send and is gone now must not turn into "ok": the failure stays visible until an alert gets through.
+      if (rec.sentAt === null && rec.attempts > 0) await store.abandon(rec.key);
+      else await store.remove(rec.key);
       continue;
     }
     if (budget <= 0 || !retryDue(rec, now)) continue;
@@ -162,6 +164,7 @@ async function sweep(
   }
   // One note per sweep however many alerts were delayed; at most MAX_PER_SWEEP alert sends plus this one.
   if (delayed) await sendDelayedNote();
+  if (res.sent > 0) await store.clearAbandoned();
   return res;
 }
 

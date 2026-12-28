@@ -574,8 +574,8 @@ silent, silentAfterMinutes }, outbox: { pending, stuck }, keys: { activeKeyId,
 lastRotationAt }, alerts: { channel, undelivered, gaveUp } }`. `alerts.channel` je
 `off` kad je `ALERT_PROVIDER` noop (nista se ne salje), `undelivered` je broj alarma ciji
 je poslednji pokusaj slanja pao (jos se ponavlja), a `gaveUp` je podskup koji je pao
-5 puta ili vise. Isto stanje daje javni `GET /health/alerts` (`ok`, `delayed`, a `failing`
-sa 503 kad neki alarm odustane od brzih pokusaja; samo brojevi). `silent` counts active on-prem installations whose last
+5 puta ili vise. Isto stanje daje `GET /v1/health/alerts` (pod `/v1/` da ga spoljna proba dosegne preko tunela; `ok`, `delayed`, a `failing`
+sa 503 kad neki alarm odustane od brzih pokusaja; samo brojevi). Problem koji nije stigao, a nestao je, ostaje u brojevima dok neki alarm ne prodje. `silent` counts active on-prem installations whose last
 heartbeat (or, before the first one, first licence or creation) is older than
 `silentAfterMinutes` (env `SILENT_AFTER_MINUTES`, default 30).
 

@@ -71,8 +71,16 @@ export class HealthController {
     return result;
   }
 
-  // Alerts that did not reach Telegram (state in alert_state). 200 while none is stuck, 503 once one gave up the quick
-  // retries. Counts only: no key, no text, no error.
+}
+
+// The one health route an outside probe can reach: the tunnel sends only /v1/ to the API (infra/production/docker-compose.yml),
+// so /health and /health/worker stay internal. Alerts that did not reach Telegram (state in alert_state): 200 while none gave
+// up the quick retries, 503 once one did. Counts only: no key, no text, no error. Kept alerts of a problem that is already
+// gone count too (alerts.ts abandon), until some alert is delivered.
+@Controller('v1/health')
+export class AlertsHealthController {
+  constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
+
   @Get('alerts')
   async alerts(@Res({ passthrough: true }) res: Response): Promise<{ status: 'ok' | 'delayed' | 'failing' | 'unavailable'; undelivered?: number; gaveUp?: number }> {
     const rows = await ask<{ undelivered: number; gave_up: number }>(

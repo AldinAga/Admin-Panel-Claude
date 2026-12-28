@@ -73,7 +73,9 @@ Vremena u `alert_state` su milisekunde sata procesa koji pise (jedan sat po tabe
 
 ## Alarm koji nije stigao
 
-Neuspelo slanje nije tiho. Svaki pad ide u `alert_state` (`attempts`, `next_try_at_ms`, posle 5 pokusaja `gave_up`) i u log workera (`Alert <vrsta> not delivered: <kod>`, bez URL-a i tokena). Isto stanje se vidi na dva mesta: na kontrolnoj tabli (`GET /admin/v1/dashboard`, polje `alerts`; baner „N alarma nisu stigla na Telegram“, a kad je `ALERT_PROVIDER` noop poseban baner „Alarmi su iskljuceni“) i na javnom `GET /health/alerts` (200 `ok` ili `delayed`, 503 `failing` kad neki alarm odustane od brzih pokusaja; samo brojevi, bez kljuca i teksta greske). Alarm se ne napusta: ponavlja se na rastucem razmaku, a kad prodje stize i poruka „Alarm kasni“. Uptime proba moze da gleda `/health/alerts` pored `/health/worker`.
+Neuspelo slanje nije tiho. Svaki pad ide u `alert_state` (`attempts`, `next_try_at_ms`, posle 5 pokusaja `gave_up`) i u log workera (`Alert <vrsta> not delivered: <kod>`, bez URL-a i tokena). Isto stanje se vidi na dva mesta: na kontrolnoj tabli (`GET /admin/v1/dashboard`, polje `alerts`; baner „N alarma nisu stigla na Telegram“, a kad je `ALERT_PROVIDER` noop poseban baner „Alarmi su iskljuceni“) i na `GET /v1/health/alerts` (200 `ok` ili `delayed`, 503 `failing` kad neki alarm odustane od brzih pokusaja; samo brojevi, bez kljuca i teksta greske). Putanja je pod `/v1/` jer tunel salje na API samo to; `/health` i `/health/worker` ostaju interni, pa je ovo jedina health putanja koju spoljna proba (UptimeRobot, healthchecks.io) moze da gadja. Alarm se ne napusta: ponavlja se na rastucem razmaku, a kad prodje stize i poruka „Alarm kasni“.
+
+Problem koji nikad nije stigao, a u medjuvremenu je nestao (mrtav bot token, pa je problem prosao sam), ne postaje „ok“: red se premesti pod kljuc `undelivered:<kljuc>` i ostaje u brojevima na tabli i u health-u dok neki alarm ne prodje; tada se brise. Pad slanja bez ijednog pokusaja (`attempts` 0) se brise kao ranije.
 
 ## Test
 

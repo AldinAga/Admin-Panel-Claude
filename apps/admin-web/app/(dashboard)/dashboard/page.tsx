@@ -169,7 +169,7 @@ export default function DashboardPage() {
             {data.alerts.undelivered > 0 && (
               <p role="status" className="notice notice-warn" data-testid="alerts-undelivered-banner">
                 {undeliveredSentence(data.alerts.undelivered)}
-                {data.alerts.gaveUp > 0 ? `, ${data.alerts.gaveUp} od njih ne uspeva više puta zaredom` : ' (ponovni pokušaj je u toku)'}. Proveri bota i vezu; stanje je i na /health/alerts.
+                {data.alerts.gaveUp > 0 ? `, ${data.alerts.gaveUp} od njih ne uspeva više puta zaredom` : ' (ponovni pokušaj je u toku)'}. Proveri bota i vezu; stanje je i na /v1/health/alerts.
               </p>
             )}
 

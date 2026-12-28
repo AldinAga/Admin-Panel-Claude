@@ -1,11 +1,11 @@
 import type { Response } from 'express';
 import type { Pool } from 'pg';
-import { alertsStatus, HEALTH_DB_TIMEOUT_MS, HealthController, WORKER_STALE_AFTER_S, workerStatus } from './health.controller';
+import { AlertsHealthController, alertsStatus, HEALTH_DB_TIMEOUT_MS, HealthController, WORKER_STALE_AFTER_S, workerStatus } from './health.controller';
 
 function run(pool: unknown, call: 'health' | 'worker' | 'alerts' = 'health') {
   const res = { status: jest.fn() } as unknown as Response;
-  const controller = new HealthController(pool as Pool);
-  return { res, body: controller[call](res) };
+  const body = call === 'alerts' ? new AlertsHealthController(pool as Pool).alerts(res) : new HealthController(pool as Pool)[call](res);
+  return { res, body };
 }
 
 describe('HealthController without a database', () => {

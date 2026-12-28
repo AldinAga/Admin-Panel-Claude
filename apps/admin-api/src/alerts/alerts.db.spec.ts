@@ -125,6 +125,24 @@ describe('alerts (real Postgres)', () => {
     expect((await pool.query(`select gave_up from alert_state where key = 'stale:h'`)).rows).toEqual([{ gave_up: true }]);
   });
 
+  it('abandon keeps a never-delivered failure under undelivered:, and clearAbandoned drops it (and only it)', async () => {
+    const st = new PgAlertStore(db);
+    await st.claim('stale:q', 0, 10, 1000, false);
+    await st.markFailed('stale:q', 2, 5000, false);
+    await st.claim('stale:keep', 0, 10, 1000, false);
+    await st.markFailed('stale:keep', 1, 5000, false);
+    await st.abandon('stale:q');
+    const keys = async () => (await pool.query(`select key, attempts, next_try_at_ms from alert_state order by key`)).rows;
+    expect(await keys()).toEqual([
+      { key: 'stale:keep', attempts: 1, next_try_at_ms: '5000' },
+      { key: 'undelivered:stale:q', attempts: 2, next_try_at_ms: null },
+    ]);
+    await st.abandon('stale:q'); // already moved: nothing to do
+    expect((await keys()).map((r) => r.key)).toEqual(['stale:keep', 'undelivered:stale:q']);
+    await st.clearAbandoned();
+    expect((await keys()).map((r) => r.key)).toEqual(['stale:keep']);
+  });
+
   it('a retry wait is kept by the claim as well', async () => {
     const st = new PgAlertStore(db);
     await st.claim('stale:z', 0, 10, 1000, false);

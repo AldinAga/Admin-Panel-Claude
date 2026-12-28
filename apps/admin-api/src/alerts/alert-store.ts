@@ -24,7 +24,13 @@ export interface AlertStore {
   markSent(key: string, now: number): Promise<void>;
   markFailed(key: string, attempts: number, nextTryAt: number, gaveUp: boolean): Promise<void>;
   remove(key: string): Promise<void>;
+  // A problem that never got through and is gone now: the row is kept under ABANDONED_PREFIX so "not delivered" stays visible
+  // (dashboard, /v1/health/alerts) instead of turning into "ok". clearAbandoned drops those once any alert is delivered.
+  abandon(key: string): Promise<void>;
+  clearAbandoned(): Promise<void>;
 }
+
+export const ABANDONED_PREFIX = 'undelivered:';
 
 export class MemoryAlertStore implements AlertStore {
   readonly rows = new Map<string, AlertRecord>();
@@ -52,6 +58,15 @@ export class MemoryAlertStore implements AlertStore {
   }
   async remove(key: string) {
     this.rows.delete(key);
+  }
+  async abandon(key: string) {
+    const r = this.rows.get(key);
+    if (!r) return;
+    this.rows.delete(key);
+    this.rows.set(ABANDONED_PREFIX + key, { ...r, key: ABANDONED_PREFIX + key, nextTryAt: null, claimedUntil: null });
+  }
+  async clearAbandoned() {
+    for (const k of [...this.rows.keys()]) if (k.startsWith(ABANDONED_PREFIX)) this.rows.delete(k);
   }
 }
 
@@ -92,5 +107,15 @@ export class PgAlertStore implements AlertStore {
   }
   async remove(key: string) {
     await this.db.execute(sql`DELETE FROM alert_state WHERE key = ${key}`);
+  }
+  async abandon(key: string) {
+    // One statement: the row moves under the new key, so a crash cannot leave it in both places.
+    await this.db.execute(sql`
+      WITH moved AS (DELETE FROM alert_state WHERE key = ${key} RETURNING attempts, gave_up)
+      INSERT INTO alert_state (key, attempts, gave_up) SELECT ${ABANDONED_PREFIX + key}, attempts, gave_up FROM moved
+      ON CONFLICT (key) DO UPDATE SET attempts = EXCLUDED.attempts, gave_up = EXCLUDED.gave_up`);
+  }
+  async clearAbandoned() {
+    await this.db.execute(sql`DELETE FROM alert_state WHERE starts_with(key, ${ABANDONED_PREFIX})`);
   }
 }

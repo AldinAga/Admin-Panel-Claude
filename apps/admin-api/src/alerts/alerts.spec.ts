@@ -93,6 +93,18 @@ describe('stale licence alerts', () => {
     ch.fail = null;
     await stale([], ch, st, HOUR);
     expect(ch.sent).toEqual([]);
+    // The failure stays visible (not "ok") until some alert gets through.
+    expect([...st.rows.keys()]).toEqual(['undelivered:stale:a']);
+    expect(st.rows.get('undelivered:stale:a')).toMatchObject({ attempts: 1, nextTryAt: null });
+    await stale([row('b')], ch, st, 2 * HOUR);
+    expect(ch.sent).toEqual(['Upozorenje: instalacija b nije javila licencu 50 h.']);
+    expect([...st.rows.keys()]).toEqual(['stale:b']);
+  });
+
+  it('a problem that never failed to send (no attempt made) is removed as before, not kept as undelivered', async () => {
+    const st = new MemoryAlertStore();
+    st.rows.set('stale:a', { key: 'stale:a', sentAt: null, attempts: 0, nextTryAt: null, gaveUp: false, claimedUntil: null });
+    await stale([], new FakeChannel(), st, HOUR);
     expect(st.rows.size).toBe(0);
   });
 
