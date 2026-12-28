@@ -1441,6 +1441,22 @@ input[type='radio'] {
   accent-color: var(--primary);
 }
 
+/* The native file picker (CSV bank statement): its button follows the tokens instead of the browser grey. */
+input[type='file']::file-selector-button {
+  margin-right: 12px;
+  padding: 6px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+input[type='file']::file-selector-button:hover {
+  border-color: var(--primary);
+}
+
 @layer components {
   .page {
     display: grid;
