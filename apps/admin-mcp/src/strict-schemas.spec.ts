@@ -63,7 +63,7 @@ describe('every nested object in every tool schema is strict', () => {
 
   it('finds the known nested objects (so an empty walk cannot pass)', () => {
     const paths = nestedObjects().map((o) => o.path);
-    for (const p of ['upsert_pos_price_list.items[]', 'create_pos_modifier_group.modifiers[]', 'set_pos_product_ingredients.ingredients[]', 'create_pos_purchase_order.lines[]', 'create_payment.allocations[]', 'post_bank_line.allocations[]']) {
+    for (const p of ['upsert_pos_price_list.items[]', 'create_pos_modifier_group.modifiers[]', 'set_pos_product_ingredients.ingredients[]', 'create_pos_purchase_order.lines[]']) {
       expect(paths).toContain(p);
     }
   });

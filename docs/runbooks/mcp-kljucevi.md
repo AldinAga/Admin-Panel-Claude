@@ -81,7 +81,7 @@ Pregled: `GET /admin/v1/audit?entityType=api_key&entityId=<id ključa>` daje sve
 - `extend` produžava period, ne menja status: suspendovana pretplata ostaje suspendovana dok se status ne promeni posebno.
 - Popust je zasad samo podatak (naplata je isključena) i nema `expected...` preduslov: dva istovremena pisca se ne otkrivaju, važi poslednji upis. Audit čuva pre i posle.
 - Ograničenje zahteva po ključu (120 u minutu) broji se u memoriji jednog procesa API-ja; restart ga briše, a više procesa ima svaki svoj broj.
-- Uvoz izvoda (`create_bank_import`) je `write`, bez potvrde u MCP-u. Ignorisanje reda izvoda je `sensitive` jer se red posle ne može proknjižiti.
+- Fakture, uplate i bankovni izvodi se kroz MCP samo čitaju; nema alata koji ih pravi ili menja (odluka vlasnika, test `money-guard.spec.ts`).
 - `confirm_token` i sesije MCP servera su u memoriji procesa. Restart `admin-mcp` ih briše: pregled se traži ponovo, a klijent otvara novu sesiju.
 
 ## Provera posle uvođenja

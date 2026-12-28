@@ -90,8 +90,6 @@ describe('a field the tool does not know is refused over the MCP protocol, never
     ['a modifier group modifier', 'create_pos_modifier_group', { restaurant: 'Bella', code: 'g', name: 'G', modifiers: [{ name: 'Extra', priceDeltMinor: 50 }] }, 'priceDeltMinor'],
     ['a recipe ingredient', 'set_pos_product_ingredients', { restaurant: 'Bella', id: ID, ingredients: [{ ingredientId: ID, quantiti: 2 }] }, 'quantiti'],
     ['a purchase order line', 'create_pos_purchase_order', { restaurant: 'Bella', lines: [{ inventoryProductId: ID, quantity: 1, unitCostMinor: 10, unitPrice: 10 }] }, 'unitPrice'],
-    ['a payment allocation', 'create_payment', { clientId: 'c1', currency: 'RSD', receivedOn: '2027-01-01', allocations: [{ invoiceId: 'i1', amountMinor: 100, amont: 1 }] }, 'amont'],
-    ['a bank line allocation', 'post_bank_line', { id: ID, lineId: ID, clientId: 'c1', allocations: [{ invoiceId: 'i1', amountMinor: 100, invoiceNo: 'x' }] }, 'invoiceNo'],
   ] as Array<[string, string, Record<string, unknown>, string]>)('nested: %s', async (_what, tool, args, field) => {
     const r = await call(tool, args);
     const text = r.content[0].text;

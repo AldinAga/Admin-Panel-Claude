@@ -78,5 +78,5 @@ modulu nije proveravana ruta po ruta, pa "nedostaje" ovde nije utvrdjeno.
 | Izdanja | `list_releases`, `list_release_targets`, `set_release_target`, `clear_release_target` | ima alat |
 | Tokeni i kljucevi | `list_service_tokens`, `revoke_service_token`, `list_signing_keys`, `rotate_signing_key`, `revoke_signing_key` | ima alat |
 | Operateri | `list_operators`, `get_operator`, `update_operator` | ima alat |
-| Fakture, knjizne obavesti | `list_/get_invoice(s)`, `create_invoice`, `void_invoice`, `retry_invoice_delivery`, `list_/get_credit_note(s)`, `create_credit_note` | ima alat |
-| Uplate, banka | `list_payments`, `get_payment`, `create_payment`, `allocate_payment`, `reverse_payment`, `list_bank_imports`, `list_bank_import_lines`, `create_bank_import`, `ignore_bank_line`, `post_bank_line`, `post_exact_bank_lines` | ima alat (ovo je naplata Admin Panela sopstvenim klijentima, ne novac restorana ili hotela) |
+| Fakture, knjizne obavesti | `list_/get_invoice(s)`, `list_/get_credit_note(s)` | samo čitanje (vlasnik je uklonio izdavanje, storno i ponovno slanje) |
+| Uplate, banka | `list_payments`, `get_payment`, `list_bank_imports`, `list_bank_import_lines` | samo čitanje (vlasnik je uklonio knjiženje, raspodelu, poništavanje uplata i rad sa izvodom: MCP ne dira novac) |

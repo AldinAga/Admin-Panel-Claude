@@ -57,9 +57,6 @@ const CLASSIFIED: Record<string, Kind> = classify({
     'create_subscription', 'update_subscription', 'set_subscription_status', 'extend_period', 'issue_owner_invite', 'create_installation_code',
     'revoke_installation', 'set_installation_channel', 'set_release_target', 'clear_release_target', 'revoke_service_token', 'rotate_signing_key',
     'revoke_signing_key', 'update_operator',
-    // Admin billing: money-shaped, so each is also in MONEY_EXEMPT.
-    'create_invoice', 'void_invoice', 'retry_invoice_delivery', 'create_credit_note', 'create_payment', 'allocate_payment', 'reverse_payment',
-    'create_bank_import', 'ignore_bank_line', 'post_bank_line', 'post_exact_bank_lines',
     // POS
     'create_pos_category', 'update_pos_category', 'deactivate_pos_category', 'delete_pos_category', 'delete_pos_product', 'update_pos_modifier_group',
     'delete_pos_modifier_group', 'delete_pos_modifier', 'assign_pos_modifier_group', 'unassign_pos_modifier_group', 'create_pos_unit',
@@ -76,7 +73,7 @@ const CLASSIFIED: Record<string, Kind> = classify({
     'create_pos_purchase_order', 'create_pos_stock_receipt',
     // hotel
     'create_hotel_unit_type', 'update_hotel_unit_type', 'create_hotel_unit', 'update_hotel_unit', 'set_hotel_unit_cleanliness', 'book_hotel_reservation',
-    'cancel_hotel_reservation', 'update_hotel_guest', 'create_hotel_site_page', 'update_hotel_site_page', 'replace_hotel_site_blocks',
+    'cancel_hotel_reservation', 'assign_hotel_stay_unit', 'update_hotel_guest', 'create_hotel_site_page', 'update_hotel_site_page', 'replace_hotel_site_blocks',
     // hotel, money-shaped (also in MONEY_EXEMPT)
     'create_hotel_rate_plan', 'update_hotel_rate_plan', 'set_hotel_rate_days',
   ],
@@ -87,22 +84,10 @@ const CLASSIFIED: Record<string, Kind> = classify({
 const OWNER_EXEMPT_ALLOWED = ['create_plan', 'update_plan', 'set_subscription_discount'];
 
 const PRICE_REASON = 'postojeći alat podešavanja cena/nabavke, ne naplata; vlasnik da potvrdi';
-const BILLING_REASON = 'postojeći Admin alat naplate pretplate (račun, uplata, banka), ne plan/cena/popust; vlasnik da potvrdi';
 
-// A tool that changes data and reads as money, with one sentence on why it is kept.
+// A tool that changes data and reads as money, with one sentence on why it is kept. The Admin table has none:
+// the owner removed every write tool for invoices, payments and the bank (invoices and payments are read only).
 const MONEY_EXEMPT: Record<string, string> = {
-  // Admin billing (the operator's own invoices and payments for a subscription)
-  create_invoice: BILLING_REASON,
-  void_invoice: BILLING_REASON,
-  retry_invoice_delivery: `${BILLING_REASON}; samo ponovo šalje račun`,
-  create_credit_note: BILLING_REASON,
-  create_payment: BILLING_REASON,
-  allocate_payment: BILLING_REASON,
-  reverse_payment: BILLING_REASON,
-  create_bank_import: `${BILLING_REASON}; samo učitava izvod`,
-  ignore_bank_line: `${BILLING_REASON}; samo označava stavku izvoda`,
-  post_bank_line: BILLING_REASON,
-  post_exact_bank_lines: BILLING_REASON,
   // POS
   create_pos_product: PRICE_REASON,
   update_pos_product: PRICE_REASON,
@@ -230,6 +215,12 @@ describe('MCP does not touch money', () => {
     for (const n of owner) expect({ n, admin: adminNames.has(n) }).toEqual({ n, admin: true });
   });
 
+  it('the Admin table cannot issue, void or pay anything: invoices, credit notes, payments and bank lines are read only', () => {
+    const billing = TOOLS.filter((t) => /^\/(invoices|credit-notes|payments|bank-imports)(\/|$)/.test(t.path));
+    expect(billing.length).toBeGreaterThan(0); // an empty list could not fail
+    expect(billing.filter(isWrite).map((t) => t.name)).toEqual([]);
+  });
+
   it('every MONEY_EXEMPT entry has a one-sentence reason', () => {
     for (const [n, reason] of Object.entries(MONEY_EXEMPT)) expect({ n, ok: reason.trim().length > 20 }).toEqual({ n, ok: true });
   });
@@ -283,7 +274,7 @@ describe('MCP does not touch money', () => {
     it('owner_exempt on a POS or hotel tool, or on an Admin tool outside the list', () => {
       const pos = POS_TOOLS.find((t) => t.name === 'update_pos_product')!;
       const hotel = HOTEL_TOOLS.find((t) => t.name === 'set_hotel_rate_days')!;
-      const pay = TOOLS.find((t) => t.name === 'create_payment')!;
+      const pay = TOOLS.find((t) => t.name === 'update_subscription')!;
       expect(checkTool(pos, 'owner_exempt', {}, false)[0]).toContain('ne sme biti owner_exempt');
       expect(checkTool(hotel, 'owner_exempt', {}, false)[0]).toContain('ne sme biti owner_exempt');
       expect(checkTool(pay, 'owner_exempt', {}, true)[0]).toContain('ne sme biti owner_exempt');
