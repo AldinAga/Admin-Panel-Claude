@@ -66,4 +66,35 @@ describe('client address behind the tunnel (e2e)', () => {
     const rows = await db.select().from(schema.auditEvent);
     expect(rows.find((r) => r.action === 'operator.create')?.ip).toBe('2001:db8:1:2:aaaa::7');
   });
+
+  it('B8: the TOTP lock and the key revocation rows carry the address that made the last wrong code', async () => {
+    ({ app, db } = await createTestApp([], { trustProxy: TUNNEL, trustCf: true }));
+    const op = await seedOperator(db, { email: 'owner@example.com', roles: ['owner'] });
+    const session = await loginToken(app, op);
+    const http = () => request(app.getHttpServer());
+    const wrong = (token: string, cf: string, i: number) =>
+      http()
+        .post('/admin/v1/operators')
+        .set('Authorization', `Bearer ${token}`)
+        .set('X-TOTP', '000000')
+        .set('CF-Connecting-IP', cf)
+        .send({ email: `x${i}@example.com`, name: 'X', password: 'privremena-lozinka-2', roles: ['finance'] });
+    const key = (
+      await http()
+        .post('/admin/v1/api-keys')
+        .set('Authorization', `Bearer ${session}`)
+        .set('X-TOTP', await totpFor(op.totpSecret))
+        .send({ name: 'mcp', scope: ['read', 'write', 'sensitive'] })
+        .expect(201)
+    ).body.key as string;
+
+    // The key is revoked on its 5th miss; the 5th comes from 198.51.100.77.
+    for (let i = 0; i < 5; i++) await wrong(key, i === 4 ? '198.51.100.77' : '198.51.100.1', i).expect(401);
+    // The session is locked on its 5th miss; the 5th comes from 2001:db8:5::9.
+    for (let i = 0; i < 5; i++) await wrong(session, i === 4 ? '2001:db8:5::9' : '198.51.100.1', 10 + i).expect(401);
+
+    const rows = await db.select().from(schema.auditEvent);
+    expect(rows.find((r) => r.action === 'api_key.revoked_totp_failures')?.ip).toBe('198.51.100.77');
+    expect(rows.find((r) => r.action === 'operator.totp_locked')?.ip).toBe('2001:db8:5::9');
+  });
 });
