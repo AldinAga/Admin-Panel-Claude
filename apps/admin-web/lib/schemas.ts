@@ -45,6 +45,8 @@ export const dashboardSchema = z.object({
   }),
   outbox: z.object({ pending: z.number(), stuck: z.number() }),
   keys: z.object({ activeKeyId: z.string().nullable(), lastRotationAt: z.string().nullable() }),
+  /** Alerts whose last send failed (still retried), the subset that gave up the quick retries, and whether a channel is on at all. */
+  alerts: z.object({ channel: z.enum(['on', 'off']), undelivered: z.number(), gaveUp: z.number() }),
 });
 export type Dashboard = z.infer<typeof dashboardSchema>;
 

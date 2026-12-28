@@ -14,6 +14,7 @@ const base: Dashboard = {
   installations: { pending: 8, active: 42, revoked: 9, silent: 3, silentAfterMinutes: 30 },
   outbox: { pending: 11, stuck: 2 },
   keys: { activeKeyId: 'key-2026-10', lastRotationAt: '2026-09-15T08:30:00.000Z' },
+  alerts: { channel: 'on', undelivered: 0, gaveUp: 0 },
 };
 const baseTrends = (days: 7 | 30): DashboardTrends => {
   const ramp = (from: number, to: number) => Array.from({ length: days }, (_, i) => from + Math.round(((to - from) * i) / (days - 1)));
@@ -33,6 +34,7 @@ const emptyDashboard: Dashboard = {
   installations: { pending: 0, active: 0, revoked: 0, silent: 0, silentAfterMinutes: 30 },
   outbox: { pending: 0, stuck: 0 },
   keys: { activeKeyId: null, lastRotationAt: null },
+  alerts: { channel: 'on', undelivered: 0, gaveUp: 0 },
 };
 const emptyTrends = (days: 7 | 30): DashboardTrends => ({
   days,
@@ -205,6 +207,26 @@ describe('DashboardPage', () => {
     renderPage();
     expect((await screen.findByTestId('outbox-stuck')).getAttribute('data-tone')).toBe('normal');
     expect(screen.getByTestId('installations-silent').getAttribute('data-tone')).toBe('normal');
+  });
+
+  it('shows no alert banner while alerts are on and nothing is waiting', async () => {
+    renderPage();
+    await screen.findByTestId('outbox-stuck');
+    expect(screen.queryByTestId('alerts-off-banner')).toBeNull();
+    expect(screen.queryByTestId('alerts-undelivered-banner')).toBeNull();
+  });
+
+  it('says so when alerts did not reach Telegram, and separately when the channel is off', async () => {
+    dashboard = { ...base, alerts: { channel: 'on', undelivered: 3, gaveUp: 1 } };
+    const first = renderPage();
+    const banner = await screen.findByTestId('alerts-undelivered-banner');
+    expect(banner.textContent).toContain('3 alarma nisu stigla na Telegram');
+    expect(banner.textContent).toContain('1 od njih ne uspeva');
+    first.unmount();
+    dashboard = { ...base, alerts: { channel: 'off', undelivered: 1, gaveUp: 0 } };
+    renderPage();
+    expect((await screen.findByTestId('alerts-off-banner')).textContent).toContain('ništa ne stiže na Telegram');
+    expect(screen.getByTestId('alerts-undelivered-banner').textContent).toContain('1 alarm nije stigao na Telegram (ponovni pokušaj je u toku)');
   });
 
   it('a system with no clients, products or subscriptions says "Još nema podataka" instead of an empty chart', async () => {

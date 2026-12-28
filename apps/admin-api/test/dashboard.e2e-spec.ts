@@ -124,7 +124,20 @@ describe('GET /admin/v1/dashboard (e2e)', () => {
       installations: { pending: 0, active: 0, revoked: 0, silent: 0, silentAfterMinutes: 30 },
       outbox: { pending: 0, stuck: 0 },
       keys: { activeKeyId: null, lastRotationAt: null },
+      alerts: { channel: 'off', undelivered: 0, gaveUp: 0 },
     });
+  });
+
+  it('alerts: counts the alerts whose last send failed and those that gave up the quick retries, not delivered ones', async () => {
+    await db.insert(schema.alertState).values([
+      { key: 'stale:ok', sentAtMs: 1000, attempts: 0 }, // delivered
+      { key: 'stale:retrying', attempts: 2, nextTryAtMs: 5000 },
+      { key: 'job:gave-up', attempts: 5, gaveUp: true, nextTryAtMs: 9000 },
+      { key: 'stale:recovery-failed', sentAtMs: 1000, attempts: 1, nextTryAtMs: 7000 },
+    ]);
+    const res = await get();
+    expect(res.status).toBe(200);
+    expect(res.body.alerts).toEqual({ channel: 'off', undelivered: 3, gaveUp: 1 });
   });
 
   it('keys: the active key id (not a retiring one) and the latest key set issue time', async () => {

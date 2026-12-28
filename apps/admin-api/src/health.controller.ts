@@ -33,6 +33,12 @@ export function workerStatus(ageSeconds: number | null): { status: 'ok' | 'stale
   return { status: ageSeconds !== null && ageSeconds <= WORKER_STALE_AFTER_S ? 'ok' : 'stale', ageSeconds };
 }
 
+// Pure like workerStatus: nothing waiting is ok, an alert still being retried is delayed, one that failed MAX_ATTEMPTS
+// times (alerts.ts) is failing and answers 503.
+export function alertsStatus(undelivered: number, gaveUp: number): { status: 'ok' | 'delayed' | 'failing'; undelivered: number; gaveUp: number } {
+  return { status: gaveUp > 0 ? 'failing' : undelivered > 0 ? 'delayed' : 'ok', undelivered, gaveUp };
+}
+
 // Public and unauthenticated (the compose healthcheck and an uptime probe call it), so a body carries a status
 // and at most an age: never an error text, host or connection string.
 @Controller('health')
@@ -62,6 +68,23 @@ export class HealthController {
     }
     const result = workerStatus(rows[0]?.age ?? null);
     if (result.status !== 'ok') res.status(503);
+    return result;
+  }
+
+  // Alerts that did not reach Telegram (state in alert_state). 200 while none is stuck, 503 once one gave up the quick
+  // retries. Counts only: no key, no text, no error.
+  @Get('alerts')
+  async alerts(@Res({ passthrough: true }) res: Response): Promise<{ status: 'ok' | 'delayed' | 'failing' | 'unavailable'; undelivered?: number; gaveUp?: number }> {
+    const rows = await ask<{ undelivered: number; gave_up: number }>(
+      this.pool,
+      `SELECT count(*) FILTER (WHERE attempts > 0)::int AS undelivered, count(*) FILTER (WHERE gave_up)::int AS gave_up FROM alert_state`,
+    );
+    if (rows === null) {
+      res.status(503);
+      return { status: 'unavailable' };
+    }
+    const result = alertsStatus(rows[0]?.undelivered ?? 0, rows[0]?.gave_up ?? 0);
+    if (result.status === 'failing') res.status(503);
     return result;
   }
 }

@@ -66,6 +66,18 @@ describe('health and error mapping (e2e)', () => {
     expect(Object.keys(stale.body).sort()).toEqual(['ageSeconds', 'status']);
   });
 
+  it('GET /health/alerts is 200 ok with nothing waiting, 200 delayed while an alert is retried, 503 failing once one gave up; counts only', async () => {
+    const ok = await request(app.getHttpServer()).get('/health/alerts').expect(200);
+    expect(ok.body).toEqual({ status: 'ok', undelivered: 0, gaveUp: 0 });
+    await db.execute(sql`INSERT INTO alert_state (key, attempts, next_try_at_ms) VALUES ('stale:a', 2, 5000)`);
+    const delayed = await request(app.getHttpServer()).get('/health/alerts').expect(200);
+    expect(delayed.body).toEqual({ status: 'delayed', undelivered: 1, gaveUp: 0 });
+    await db.execute(sql`INSERT INTO alert_state (key, attempts, gave_up, next_try_at_ms) VALUES ('job:b', 5, true, 9000)`);
+    const failing = await request(app.getHttpServer()).get('/health/alerts').expect(503);
+    expect(failing.body).toEqual({ status: 'failing', undelivered: 2, gaveUp: 1 });
+    expect(Object.keys(failing.body).sort()).toEqual(['gaveUp', 'status', 'undelivered']);
+  });
+
   it('maps a DomainError to its status with { code, message }', async () => {
     const res = await request(app.getHttpServer()).get('/boom').expect(409);
     expect(res.body).toEqual({ code: 'x_code', message: 'Poruka' });

@@ -34,6 +34,11 @@ function silentSentence(n: number): string {
   return `${n} ${pluralSr(n, 'instalacija je utihnula', 'instalacije su utihnule', 'instalacija je utihnulo')}`;
 }
 
+/** "1 alarm nije stigao" / "3 alarma nisu stigla" / "5 alarma nije stiglo". */
+function undeliveredSentence(n: number): string {
+  return `${n} ${pluralSr(n, 'alarm nije stigao', 'alarma nisu stigla', 'alarma nije stiglo')} na Telegram`;
+}
+
 function Panel({ title, subtitle, children, className }: { title: string; subtitle?: string; children: ReactNode; className?: string }) {
   return (
     <GlassCard as="section" aria-label={title} className={`panel ${className ?? ''}`}>
@@ -153,6 +158,18 @@ export default function DashboardPage() {
                     Pogledaj flotu
                   </Link>
                 )}
+              </p>
+            )}
+
+            {data.alerts.channel === 'off' && (
+              <p role="status" className="notice notice-warn" data-testid="alerts-off-banner">
+                Alarmi su isključeni (ALERT_PROVIDER nije podešen): ništa ne stiže na Telegram.
+              </p>
+            )}
+            {data.alerts.undelivered > 0 && (
+              <p role="status" className="notice notice-warn" data-testid="alerts-undelivered-banner">
+                {undeliveredSentence(data.alerts.undelivered)}
+                {data.alerts.gaveUp > 0 ? `, ${data.alerts.gaveUp} od njih ne uspeva više puta zaredom` : ' (ponovni pokušaj je u toku)'}. Proveri bota i vezu; stanje je i na /health/alerts.
               </p>
             )}
 

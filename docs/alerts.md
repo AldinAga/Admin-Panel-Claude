@@ -71,6 +71,10 @@ Upozorenje: sledeci prolaz ponovo salje sva upozorenja za probleme koji i sada t
 Staging compose ne prosledjuje `ALERT_*` ni `TELEGRAM_*` u kontejnere: tamo je `noop`, bez slanja (staging nosi `ADMIN_DEPLOY_ENV=staging`, pa ga produkciona kapija ne proverava). Produkcija to ne sme. Za Telegram na nekom okruzenju te varijable se dodaju u env tog okruzenja za API i worker (isti fajl), uz tajnu van repoa.
 Vremena u `alert_state` su milisekunde sata procesa koji pise (jedan sat po tabeli je dovoljan jer je posao u jednom workeru i jednom API-ju).
 
+## Alarm koji nije stigao
+
+Neuspelo slanje nije tiho. Svaki pad ide u `alert_state` (`attempts`, `next_try_at_ms`, posle 5 pokusaja `gave_up`) i u log workera (`Alert <vrsta> not delivered: <kod>`, bez URL-a i tokena). Isto stanje se vidi na dva mesta: na kontrolnoj tabli (`GET /admin/v1/dashboard`, polje `alerts`; baner „N alarma nisu stigla na Telegram“, a kad je `ALERT_PROVIDER` noop poseban baner „Alarmi su iskljuceni“) i na javnom `GET /health/alerts` (200 `ok` ili `delayed`, 503 `failing` kad neki alarm odustane od brzih pokusaja; samo brojevi, bez kljuca i teksta greske). Alarm se ne napusta: ponavlja se na rastucem razmaku, a kad prodje stize i poruka „Alarm kasni“. Uptime proba moze da gleda `/health/alerts` pored `/health/worker`.
+
 ## Test
 
 Telegram se u testovima nikad ne poziva: laziran `fetch` i lokalni HTTP server na 127.0.0.1 (429, 5xx, bez odgovora). Sa Postgresom radi `alerts.db.spec.ts` (upit, prag 48 h, restart, claim).
