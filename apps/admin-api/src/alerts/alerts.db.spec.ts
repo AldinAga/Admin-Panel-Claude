@@ -151,9 +151,10 @@ describe('alerts (real Postgres)', () => {
     const opts = { sleep: async () => undefined };
     const sent: string[] = [];
     const channel: AlertChannel = { enabled: true, send: async (text) => void sent.push(text) };
-    await sender.claim(key, 0, 10, 1000, false);
-    await sender.markFailed(key, 1, 100, false);
+    expect(await sender.claim(key, 0, 10, 1000, false)).toBe(true);
     const snapshot = await sender.list('stale:');
+    // Completing an initial send changes neither retry field, so only sent_at can protect the completed row.
+    expect(snapshot).toEqual([expect.objectContaining({ key, sentAt: null, attempts: 0, nextTryAt: null })]);
     const outdated = Object.assign(Object.create(new PgAlertStore(db)), { list: async () => snapshot });
 
     expect(await sender.claim(key, 100, 1000, 1000, false)).toBe(true);

@@ -35,8 +35,8 @@ interface Opts {
   tick?: () => number;
   // Longest wait between tries once an alert has failed MAX_ATTEMPTS times (ALERT_RETRY_MAX_MINUTES).
   retryMaxMs?: number;
-  // Jobs in one tick share a cutoff so a later success keeps that tick's abandoned alerts visible.
-  clearAbandonedBefore?: number;
+  // Alert sweeps in one tick share the marker keys they wrote so a later success keeps them visible.
+  abandonedKeys?: Set<string>;
 }
 
 // Wait after the `attempts`-th failure. Telegram's own Retry-After replaces the linear wait, but after the give-up it can only lengthen the backoff.
@@ -87,6 +87,7 @@ async function sweep(
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const records = new Map<string, AlertRecord>((await store.list(prefix)).map((r) => [r.key, r] as [string, AlertRecord]));
   const liveKeys = new Set([...live.map((i) => i.key), ...held]);
+  const abandonedKeys = opts.abandonedKeys ?? new Set<string>();
   const res: SweepResult = { status: 'ok', sent: 0, failed: 0, gaveUp: 0 };
   let budget = MAX_PER_SWEEP;
   let first = true;
@@ -153,7 +154,8 @@ async function sweep(
     // Nobody was told about it: nothing to announce as over. A recovery that failed MAX_ATTEMPTS times keeps its row (sentAt set)
     // and is retried on the same capped backoff, still one message per alert.
     if (rec.sentAt === null) {
-      await store.abandon(rec, now + (tick() - started));
+      const key = await store.abandon(rec, now + (tick() - started));
+      if (key !== null) abandonedKeys.add(key);
       continue;
     }
     if (!recoveredText) {
@@ -168,7 +170,7 @@ async function sweep(
   }
   // One note per sweep however many alerts were delayed; at most MAX_PER_SWEEP alert sends plus this one.
   if (delayed) await sendDelayedNote();
-  if (res.sent > 0) await store.clearAbandoned(opts.clearAbandonedBefore ?? now);
+  if (res.sent > 0) await store.clearAbandoned(abandonedKeys);
   return res;
 }
 

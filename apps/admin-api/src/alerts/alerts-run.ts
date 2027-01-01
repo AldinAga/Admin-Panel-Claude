@@ -10,12 +10,12 @@ import { readBackupStatus } from './backup-status';
 const logger = new Logger('Alerts');
 interface AlertRunOptions {
   channel?: AlertChannel;
-  tickStartedAt?: number;
+  abandonedKeys?: Set<string>;
 }
 
-const retryOpts = (cfg: { retryMaxMinutes: number }, tickStartedAt?: number) => ({
+const sweepOpts = (cfg: { retryMaxMinutes: number }, { abandonedKeys }: AlertRunOptions) => ({
   retryMaxMs: cfg.retryMaxMinutes * 60_000,
-  clearAbandonedBefore: tickStartedAt,
+  abandonedKeys,
 });
 
 // Worker side: called by the worker's job table after the job transaction has committed (no lock, no open
@@ -26,7 +26,7 @@ export async function runStaleLicenseAlerts(db: Db, env: NodeJS.ProcessEnv, opts
   warnIfDisabled(channel);
   if (!channel.enabled) return;
   const rows = await findStaleInstallations(db, cfg.staleLicenseHours);
-  const r = await sweepStaleLicenseAlerts(rows, channel, new PgAlertStore(db), cfg, Date.now(), retryOpts(cfg, opts.tickStartedAt));
+  const r = await sweepStaleLicenseAlerts(rows, channel, new PgAlertStore(db), cfg, Date.now(), sweepOpts(cfg, opts));
   if (r.sent + r.failed > 0) logger.log(`Stale licence alerts: ${r.sent} sent, ${r.failed} failed, ${r.gaveUp} given up`);
 }
 
@@ -36,7 +36,7 @@ export async function runStuckOutboxAlerts(db: Db, env: NodeJS.ProcessEnv, opts:
   warnIfDisabled(channel);
   if (!channel.enabled) return;
   const rows = await findStuckOutboxEvents(db, cfg.stuckOutboxAfterAttempts);
-  const r = await sweepStuckOutboxAlerts(rows, channel, new PgAlertStore(db), cfg, Date.now(), retryOpts(cfg, opts.tickStartedAt));
+  const r = await sweepStuckOutboxAlerts(rows, channel, new PgAlertStore(db), cfg, Date.now(), sweepOpts(cfg, opts));
   if (r.sent + r.failed > 0) logger.log(`Stuck outbox alerts: ${r.sent} sent, ${r.failed} failed, ${r.gaveUp} given up`);
 }
 
@@ -46,7 +46,7 @@ export async function runExpiryAlerts(db: Db, env: NodeJS.ProcessEnv, opts: Aler
   warnIfDisabled(channel);
   if (!channel.enabled) return;
   const rows = await findExpiringSubscriptions(db, cfg.expiryDays);
-  const r = await sweepExpiringSubscriptionAlerts(rows, channel, new PgAlertStore(db), Date.now(), retryOpts(cfg, opts.tickStartedAt));
+  const r = await sweepExpiringSubscriptionAlerts(rows, channel, new PgAlertStore(db), Date.now(), sweepOpts(cfg, opts));
   if (r.sent + r.failed > 0) logger.log(`Expiry alerts: ${r.sent} sent, ${r.failed} failed, ${r.gaveUp} given up`);
 }
 
@@ -56,7 +56,7 @@ export async function runLoginFailureAlerts(db: Db, env: NodeJS.ProcessEnv, opts
   warnIfDisabled(channel);
   if (!channel.enabled) return;
   const found = await findLoginFailures(db, cfg.loginFailuresWindowMinutes);
-  const r = await sweepLoginFailureAlerts(found, channel, new PgAlertStore(db), cfg, Date.now(), retryOpts(cfg, opts.tickStartedAt));
+  const r = await sweepLoginFailureAlerts(found, channel, new PgAlertStore(db), cfg, Date.now(), sweepOpts(cfg, opts));
   if (r.sent + r.failed > 0) logger.log(`Login failure alerts: ${r.sent} sent, ${r.failed} failed, ${r.gaveUp} given up`);
 }
 
@@ -65,7 +65,7 @@ export async function runJobFailureAlerts(db: Db, env: NodeJS.ProcessEnv, failur
   const channel = opts.channel ?? createAlertChannel(cfg);
   warnIfDisabled(channel);
   if (!channel.enabled) return;
-  const r = await sweepJobFailureAlerts(failures, channel, new PgAlertStore(db), cfg, Date.now(), retryOpts(cfg, opts.tickStartedAt), unconfirmed);
+  const r = await sweepJobFailureAlerts(failures, channel, new PgAlertStore(db), cfg, Date.now(), sweepOpts(cfg, opts), unconfirmed);
   if (r.sent + r.failed > 0) logger.log(`Job failure alerts: ${r.sent} sent, ${r.failed} failed, ${r.gaveUp} given up`);
 }
 
@@ -73,7 +73,7 @@ export async function runWorkerHeartbeatAlert(db: Db, env: NodeJS.ProcessEnv, op
   const cfg = parseAlertConfig(env);
   const channel = createAlertChannel(cfg);
   if (!channel.enabled) return;
-  const r = await sweepWorkerHeartbeatAlert(await readWorkerAge(db), channel, new PgAlertStore(db), cfg, Date.now(), retryOpts(cfg, opts.tickStartedAt));
+  const r = await sweepWorkerHeartbeatAlert(await readWorkerAge(db), channel, new PgAlertStore(db), cfg, Date.now(), sweepOpts(cfg, opts));
   if (r.sent + r.failed > 0) logger.log(`Worker heartbeat alert: ${r.sent} sent, ${r.failed} failed, ${r.gaveUp} given up`);
 }
 
@@ -83,7 +83,7 @@ export async function runBackupAlert(db: Db, env: NodeJS.ProcessEnv, opts: Alert
   const cfg = parseAlertConfig(env);
   const channel = createAlertChannel(cfg);
   if (!channel.enabled) return;
-  const r = await sweepBackupAlert(await readBackupStatus(env), channel, new PgAlertStore(db), cfg, Date.now(), retryOpts(cfg, opts.tickStartedAt));
+  const r = await sweepBackupAlert(await readBackupStatus(env), channel, new PgAlertStore(db), cfg, Date.now(), sweepOpts(cfg, opts));
   if (r.sent + r.failed > 0) logger.log(`Backup age alert: ${r.sent} sent, ${r.failed} failed, ${r.gaveUp} given up`);
 }
 
@@ -109,7 +109,7 @@ export class WorkerAlertRunner implements OnModuleInit, OnModuleDestroy {
   async tick(): Promise<void> {
     if (this.running) return;
     this.running = true;
-    const opts = { tickStartedAt: Date.now() };
+    const opts = { abandonedKeys: new Set<string>() };
     try {
       await runWorkerHeartbeatAlert(this.db, process.env, opts);
     } catch (err) {

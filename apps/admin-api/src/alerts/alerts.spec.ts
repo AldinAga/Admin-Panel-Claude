@@ -108,7 +108,7 @@ describe('stale licence alerts', () => {
     expect(st.rows.size).toBe(0);
   });
 
-  it('clears older failures but keeps the alert abandoned in a sweep that delivered another alert', async () => {
+  it.each([0, 1000])('clears older failures and keeps a new abandonment when the clock moves back by %i ms', async (clockRollbackMs) => {
     const ch = new FakeChannel();
     const st = new MemoryAlertStore();
     ch.fail = new AlertDeliveryError('telegram_http_500');
@@ -116,8 +116,15 @@ describe('stale licence alerts', () => {
     await stale([row('new')], ch, st, HOUR);
     expect(st.rows.has('undelivered:stale:old')).toBe(true);
 
-    ch.fail = null;
-    await stale([row('live')], ch, st, 2 * HOUR);
+    let clock = 2 * HOUR;
+    const liveChannel: AlertChannel = {
+      enabled: true,
+      send: async (message) => {
+        clock -= clockRollbackMs;
+        ch.sent.push(message);
+      },
+    };
+    await stale([row('live')], liveChannel, st, clock, { ...opts, tick: () => clock });
     expect(ch.sent).toEqual([staleLicenseMessage('live', 50)]);
     expect([...st.rows.keys()]).toEqual(['stale:live', 'undelivered:stale:new']);
   });
