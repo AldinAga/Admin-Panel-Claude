@@ -53,6 +53,8 @@ describe('POST /admin/v1/alerts/test (e2e)', () => {
   }
   const fire = (token: string) => http().post('/admin/v1/alerts/test').set('Authorization', `Bearer ${token}`);
   const audits = () => db.select().from(schema.auditEvent).where(eq(schema.auditEvent.action, 'alerts.test'));
+  const abandoned = { key: 'undelivered:stale:a', attempts: 1 };
+  const alertRows = () => db.select().from(schema.alertState);
 
   it('owner with a telegram channel: 200 sent:true, one message "Probni alarm Centralni admin <time>", one audit row', async () => {
     const { channel, sent } = fakeChannel(true);
@@ -68,6 +70,7 @@ describe('POST /admin/v1/alerts/test (e2e)', () => {
   });
 
   it('noop provider: 200 sent:false, says plainly that nothing was sent, nothing is delivered, still audited', async () => {
+    await db.insert(schema.alertState).values(abandoned);
     const { channel, sent } = fakeChannel(false);
     useChannel(channel);
     const owner = await as('owner');
@@ -79,9 +82,11 @@ describe('POST /admin/v1/alerts/test (e2e)', () => {
     const rows = await audits();
     expect(rows).toHaveLength(1);
     expect(rows[0].after).toMatchObject({ sent: false, provider: 'noop' });
+    expect(await alertRows()).toEqual([expect.objectContaining(abandoned)]);
   });
 
   it('a delivery failure is sent:false with the code only, never the transport text or the token', async () => {
+    await db.insert(schema.alertState).values(abandoned);
     const { channel } = fakeChannel(true, async () => {
       throw new AlertDeliveryError('telegram_http_401');
     });
@@ -97,6 +102,7 @@ describe('POST /admin/v1/alerts/test (e2e)', () => {
     expect(res2.body.sent).toBe(false);
     expect(JSON.stringify(res2.body)).not.toContain('SECRET-TOKEN-VALUE');
     expect(JSON.stringify(await audits())).not.toContain('SECRET-TOKEN-VALUE');
+    expect(await alertRows()).toEqual([expect.objectContaining(abandoned)]);
   });
 
   it('an operator without outbox.manage gets 403 and nothing is sent or audited; no session gets 401', async () => {

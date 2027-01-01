@@ -1,6 +1,7 @@
 import { Controller, Get, Inject, Injectable, Module, Query, UseGuards } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { alertChannelFromEnv } from '../alerts/alert-config';
+import { ABANDONED_PREFIX } from '../alerts/alert-store';
 import { readBackupStatus } from '../alerts/backup-status';
 import { single } from '../common/pagination';
 import { DomainError } from '../common/errors';
@@ -20,9 +21,9 @@ export interface DashboardView {
   // STUCK_AFTER_ATTEMPTS times or more.
   outbox: { pending: number; stuck: number };
   keys: { activeKeyId: string | null; lastRotationAt: string | null };
-  // `undelivered` is every alert whose last send failed (still being retried); `gaveUp` is the subset that failed
-  // MAX_ATTEMPTS times or more. `channel` is 'off' when ALERT_PROVIDER is noop: nothing is sent at all.
-  alerts: { channel: 'on' | 'off'; undelivered: number; gaveUp: number };
+  // `undelivered` includes abandoned alerts. `gaveUp` counts alerts on the slower retry schedule.
+  // `channel` is 'off' when ALERT_PROVIDER is noop: nothing is sent at all.
+  alerts: { channel: 'on' | 'off'; undelivered: number; gaveUp: number; abandoned: number };
 }
 
 export const TREND_DAYS = [7, 30] as const;
@@ -92,14 +93,16 @@ export class DashboardService {
       this.db.execute<{ key_id: string }>(sql`
         SELECT key_id FROM signing_key WHERE status = 'active' ORDER BY active_from DESC LIMIT 1`),
       this.db.execute<{ issued_at: Date | null }>(sql`SELECT max(issued_at) AS issued_at FROM key_set`),
-      this.db.execute<{ undelivered: number; gave_up: number }>(sql`
+      this.db.execute<{ undelivered: number; gave_up: number; abandoned: number }>(sql`
         SELECT count(*) FILTER (WHERE attempts > 0)::int AS undelivered,
-               count(*) FILTER (WHERE gave_up)::int AS gave_up
+               count(*) FILTER (WHERE gave_up AND NOT starts_with(key, ${ABANDONED_PREFIX}))::int AS gave_up,
+               count(*) FILTER (WHERE attempts > 0 AND starts_with(key, ${ABANDONED_PREFIX}))::int AS abandoned
         FROM alert_state`),
     ]);
     const c = clients.rows[0];
     const i = installs.rows[0];
     const o = outbox.rows[0];
+    const a = alerts.rows[0];
     const issued = rotation.rows[0]?.issued_at ?? null;
     return {
       clients: { active: c.active, archived: c.archived },
@@ -116,7 +119,12 @@ export class DashboardService {
         activeKeyId: activeKey.rows[0]?.key_id ?? null,
         lastRotationAt: issued === null ? null : new Date(issued).toISOString(),
       },
-      alerts: { channel: alertChannelFromEnv(process.env).enabled ? 'on' : 'off', undelivered: alerts.rows[0].undelivered, gaveUp: alerts.rows[0].gave_up },
+      alerts: {
+        channel: alertChannelFromEnv(process.env).enabled ? 'on' : 'off',
+        undelivered: a.undelivered,
+        gaveUp: a.gave_up,
+        abandoned: a.abandoned,
+      },
     };
   }
 

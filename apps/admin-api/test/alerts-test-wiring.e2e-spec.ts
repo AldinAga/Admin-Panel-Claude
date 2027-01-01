@@ -3,6 +3,7 @@ import request from 'supertest';
 import { alertChannelFromEnv } from '../src/alerts/alert-config';
 import { ALERT_CHANNEL, AlertsTestService } from '../src/alerts/alerts-test';
 import { TelegramAlertChannel } from '../src/alerts/telegram';
+import { alertState } from '../src/db/schema';
 import { createTestApp, loginToken, seedOperator } from './app-harness';
 
 // No manual channel here: the app is built with a telegram environment, so what answers is the channel the
@@ -46,7 +47,10 @@ describe('test alert: the module wires the channel from the environment (e2e)', 
     expect((app.get(AlertsTestService) as unknown as { channel: unknown }).channel).toBe(wired);
   });
 
-  it('POST /admin/v1/alerts/test goes through it: sent:true, one Telegram call, token only in the request URL', async () => {
+  it('a delivered test alert makes one Telegram call and restores health when only an abandoned alert was failing', async () => {
+    const health = () => request(app.getHttpServer()).get('/v1/health/alerts');
+    await db.insert(alertState).values({ key: 'undelivered:stale:a', attempts: 1 });
+    expect((await health().expect(503)).body.status).toBe('failing');
     const op = await seedOperator(db, { email: 'wired-owner@example.com', roles: ['owner'] });
     const token = await loginToken(app, op);
     const res = await request(app.getHttpServer()).post('/admin/v1/alerts/test').set('Authorization', `Bearer ${token}`).expect(200);
@@ -56,5 +60,6 @@ describe('test alert: the module wires the channel from the environment (e2e)', 
     expect(JSON.parse(calls[0].body)).toMatchObject({ chat_id: '42' });
     expect(calls[0].body).toContain('Probni alarm Centralni admin');
     expect(JSON.stringify(res.body)).not.toContain('FAKE-WIRING-TOKEN');
+    expect((await health().expect(200)).body).toEqual({ status: 'ok', undelivered: 0, gaveUp: 0 });
   });
 });

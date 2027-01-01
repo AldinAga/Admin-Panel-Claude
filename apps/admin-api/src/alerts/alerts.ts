@@ -146,14 +146,17 @@ async function sweep(
     }
   }
 
+  const resolvedUnsent: string[] = [];
   for (const rec of records.values()) {
     if (liveKeys.has(rec.key)) continue;
     // Nobody was told about it: nothing to announce as over. A recovery that failed MAX_ATTEMPTS times keeps its row (sentAt set)
     // and is retried on the same capped backoff, still one message per alert.
-    if (rec.sentAt === null || !recoveredText) {
-      // A problem that failed to send and is gone now must not turn into "ok": the failure stays visible until an alert gets through.
-      if (rec.sentAt === null && rec.attempts > 0) await store.abandon(rec.key);
-      else await store.remove(rec.key);
+    if (rec.sentAt === null) {
+      resolvedUnsent.push(rec.key);
+      continue;
+    }
+    if (!recoveredText) {
+      await store.remove(rec.key);
       continue;
     }
     if (budget <= 0 || !retryDue(rec, now)) continue;
@@ -164,7 +167,9 @@ async function sweep(
   }
   // One note per sweep however many alerts were delayed; at most MAX_PER_SWEEP alert sends plus this one.
   if (delayed) await sendDelayedNote();
+  // Clear earlier failures before recording this sweep's abandoned alerts so those stay visible.
   if (res.sent > 0) await store.clearAbandoned();
+  for (const key of resolvedUnsent) await store.abandon(key, now);
   return res;
 }
 

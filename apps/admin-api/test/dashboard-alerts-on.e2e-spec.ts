@@ -35,11 +35,12 @@ describe('dashboard alerts with a configured channel (e2e)', () => {
     const op = await seedOperator(db, { email: 'owner@example.com', roles: ['owner'] });
     const auth = { Authorization: `Bearer ${await loginToken(app, op)}` };
     const get = () => request(app.getHttpServer()).get('/admin/v1/dashboard').set(auth);
-    expect((await get()).body.alerts).toEqual({ channel: 'on', undelivered: 0, gaveUp: 0 });
+    expect((await get()).body.alerts).toEqual({ channel: 'on', undelivered: 0, gaveUp: 0, abandoned: 0 });
     await db.insert(schema.alertState).values([
       { key: 'job:invoice-delivery', attempts: 5, gaveUp: true, nextTryAtMs: 9000 },
       { key: 'undelivered:stale:abc', attempts: 1 },
+      { key: 'undelivered:stale:def', attempts: 5, gaveUp: true },
     ]);
-    expect((await get()).body.alerts).toEqual({ channel: 'on', undelivered: 2, gaveUp: 1 });
+    expect((await get()).body.alerts).toEqual({ channel: 'on', undelivered: 3, gaveUp: 1, abandoned: 2 });
   });
 });

@@ -131,16 +131,41 @@ describe('alerts (real Postgres)', () => {
     await st.markFailed('stale:q', 2, 5000, false);
     await st.claim('stale:keep', 0, 10, 1000, false);
     await st.markFailed('stale:keep', 1, 5000, false);
-    await st.abandon('stale:q');
+    await st.abandon('stale:q', 100);
     const keys = async () => (await pool.query(`select key, attempts, next_try_at_ms from alert_state order by key`)).rows;
     expect(await keys()).toEqual([
       { key: 'stale:keep', attempts: 1, next_try_at_ms: '5000' },
       { key: 'undelivered:stale:q', attempts: 2, next_try_at_ms: null },
     ]);
-    await st.abandon('stale:q'); // already moved: nothing to do
+    await st.abandon('stale:q', 100); // already moved: nothing to do
     expect((await keys()).map((r) => r.key)).toEqual(['stale:keep', 'undelivered:stale:q']);
     await st.clearAbandoned();
     expect((await keys()).map((r) => r.key)).toEqual(['stale:keep']);
+  });
+
+  it.each([false, true])('an outdated sweep preserves an alert another worker claimed or sent (sent: %s)', async (alreadySent) => {
+    const sender = new PgAlertStore(db);
+    const key = 'stale:racing';
+    const cfg = { repeatHours: 24 };
+    const opts = { sleep: async () => undefined };
+    const sent: string[] = [];
+    const channel: AlertChannel = { enabled: true, send: async (text) => void sent.push(text) };
+    await sender.claim(key, 0, 10, 1000, false);
+    await sender.markFailed(key, 1, 100, false);
+    const snapshot = await sender.list('stale:');
+    const outdated = Object.assign(Object.create(new PgAlertStore(db)), { list: async () => snapshot });
+
+    expect(await sender.claim(key, 100, 1000, 1000, false)).toBe(true);
+    if (alreadySent) await sender.markSent(key, 110);
+    await sweepStaleLicenseAlerts([], channel, outdated, cfg, 120, opts);
+    expect(await sender.list('undelivered:')).toEqual([]);
+    expect(await sender.list('stale:')).toEqual([
+      expect.objectContaining({ key, sentAt: alreadySent ? 110 : null, claimedUntil: alreadySent ? null : 1100 }),
+    ]);
+
+    if (!alreadySent) await sender.markSent(key, 130);
+    await sweepStaleLicenseAlerts([], channel, sender, cfg, 140, opts);
+    expect(sent).toEqual(['Oporavljeno: instalacija racing ponovo javlja licencu.']);
   });
 
   it('a retry wait is kept by the claim as well', async () => {

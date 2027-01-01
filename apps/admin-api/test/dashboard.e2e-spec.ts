@@ -124,7 +124,7 @@ describe('GET /admin/v1/dashboard (e2e)', () => {
       installations: { pending: 0, active: 0, revoked: 0, silent: 0, silentAfterMinutes: 30 },
       outbox: { pending: 0, stuck: 0 },
       keys: { activeKeyId: null, lastRotationAt: null },
-      alerts: { channel: 'off', undelivered: 0, gaveUp: 0 },
+      alerts: { channel: 'off', undelivered: 0, gaveUp: 0, abandoned: 0 },
     });
   });
 
@@ -137,7 +137,7 @@ describe('GET /admin/v1/dashboard (e2e)', () => {
     ]);
     const res = await get();
     expect(res.status).toBe(200);
-    expect(res.body.alerts).toEqual({ channel: 'off', undelivered: 3, gaveUp: 1 });
+    expect(res.body.alerts).toEqual({ channel: 'off', undelivered: 3, gaveUp: 1, abandoned: 0 });
   });
 
   it('keys: the active key id (not a retiring one) and the latest key set issue time', async () => {

@@ -24,9 +24,9 @@ export interface AlertStore {
   markSent(key: string, now: number): Promise<void>;
   markFailed(key: string, attempts: number, nextTryAt: number, gaveUp: boolean): Promise<void>;
   remove(key: string): Promise<void>;
-  // A problem that never got through and is gone now: the row is kept under ABANDONED_PREFIX so "not delivered" stays visible
-  // (dashboard, /v1/health/alerts) instead of turning into "ok". clearAbandoned drops those once any alert is delivered.
-  abandon(key: string): Promise<void>;
+  // For a resolved problem that was never delivered, keep failed attempts under ABANDONED_PREFIX for health reporting.
+  // Drop unattempted rows and leave delivered rows and active claims alone, based on the current stored state.
+  abandon(key: string, now: number): Promise<void>;
   clearAbandoned(): Promise<void>;
 }
 
@@ -59,11 +59,14 @@ export class MemoryAlertStore implements AlertStore {
   async remove(key: string) {
     this.rows.delete(key);
   }
-  async abandon(key: string) {
+  async abandon(key: string, now: number) {
     const r = this.rows.get(key);
-    if (!r) return;
+    if (!r || r.sentAt !== null || (r.claimedUntil !== null && r.claimedUntil >= now)) return;
     this.rows.delete(key);
-    this.rows.set(ABANDONED_PREFIX + key, { ...r, key: ABANDONED_PREFIX + key, nextTryAt: null, claimedUntil: null });
+    if (r.attempts > 0) {
+      const abandonedKey = ABANDONED_PREFIX + key;
+      this.rows.set(abandonedKey, { ...r, key: abandonedKey, nextTryAt: null, claimedUntil: null });
+    }
   }
   async clearAbandoned() {
     for (const k of [...this.rows.keys()]) if (k.startsWith(ABANDONED_PREFIX)) this.rows.delete(k);
@@ -75,7 +78,7 @@ const num = (v: string | null) => (v === null ? null : Number(v));
 
 // Table alert_state (migration 0021). Every call is its own statement, so no transaction stays open while a message is sent.
 export class PgAlertStore implements AlertStore {
-  constructor(private readonly db: Db) {}
+  constructor(private readonly db: Pick<Db, 'execute'>) {}
 
   async list(prefix: string) {
     const { rows } = await this.db.execute<Row>(
@@ -108,11 +111,17 @@ export class PgAlertStore implements AlertStore {
   async remove(key: string) {
     await this.db.execute(sql`DELETE FROM alert_state WHERE key = ${key}`);
   }
-  async abandon(key: string) {
-    // One statement: the row moves under the new key, so a crash cannot leave it in both places.
+  async abandon(key: string, now: number) {
+    // Check the current row in the same statement so a stale sweep cannot remove another sender's work.
     await this.db.execute(sql`
-      WITH moved AS (DELETE FROM alert_state WHERE key = ${key} RETURNING attempts, gave_up)
-      INSERT INTO alert_state (key, attempts, gave_up) SELECT ${ABANDONED_PREFIX + key}, attempts, gave_up FROM moved
+      WITH moved AS (
+        DELETE FROM alert_state
+        WHERE key = ${key} AND sent_at_ms IS NULL
+          AND (claimed_until_ms IS NULL OR claimed_until_ms < ${now})
+        RETURNING attempts, gave_up
+      )
+      INSERT INTO alert_state (key, attempts, gave_up)
+      SELECT ${ABANDONED_PREFIX + key}, attempts, gave_up FROM moved WHERE attempts > 0
       ON CONFLICT (key) DO UPDATE SET attempts = EXCLUDED.attempts, gave_up = EXCLUDED.gave_up`);
   }
   async clearAbandoned() {

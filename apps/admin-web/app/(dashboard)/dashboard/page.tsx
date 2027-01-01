@@ -122,6 +122,7 @@ export default function DashboardPage() {
   const recent = installations.data?.items ?? [];
   const found = needle ? recent.filter((i) => `${i.clientName} ${i.name ?? ''}`.toLocaleLowerCase('sr-Latn').includes(needle)) : recent;
   const total = (key: 'trial' | 'active' | 'pastDue' | 'suspended') => data?.subscriptions.reduce((n, s) => n + s[key], 0) ?? 0;
+  const retryingAlerts = data?.alerts.channel === 'on' ? data.alerts.undelivered - data.alerts.abandoned : 0;
 
   return (
     <div className="dash">
@@ -168,8 +169,11 @@ export default function DashboardPage() {
             )}
             {data.alerts.undelivered > 0 && (
               <p role="status" className="notice notice-warn" data-testid="alerts-undelivered-banner">
-                {undeliveredSentence(data.alerts.undelivered)}
-                {data.alerts.gaveUp > 0 ? `, ${data.alerts.gaveUp} od njih ne uspeva više puta zaredom` : ' (ponovni pokušaj je u toku)'}. Proveri bota i vezu; stanje je i na /v1/health/alerts.
+                {undeliveredSentence(data.alerts.undelivered)}.
+                {data.alerts.abandoned > 0 && ` Za ${data.alerts.abandoned} ${pluralSr(data.alerts.abandoned, 'alarm', 'alarma', 'alarma')} nema daljih pokušaja.`}
+                {retryingAlerts > 0 && ` Ponovno slanje je zakazano za ${retryingAlerts} ${pluralSr(retryingAlerts, 'alarm', 'alarma', 'alarma')}.`}
+                {retryingAlerts > 0 && data.alerts.gaveUp > 0 && ` Slanje ${data.alerts.gaveUp} od njih nije uspelo više puta zaredom.`}
+                {' '}Proveri bota i vezu. Stanje je dostupno i na /v1/health/alerts.
               </p>
             )}
 

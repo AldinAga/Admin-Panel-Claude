@@ -6,6 +6,7 @@ import { OperatorAuthGuard, OperatorRequest } from '../operators/operator-auth.g
 import { OperatorsModule } from '../operators/operators.module';
 import { RequirePermission } from '../operators/permissions';
 import { alertChannelFromEnv } from './alert-config';
+import { PgAlertStore } from './alert-store';
 import { AlertChannel, AlertDeliveryError } from './telegram';
 
 export const ALERT_CHANNEL = 'ALERT_CHANNEL';
@@ -61,8 +62,9 @@ export class AlertsTestService {
       }
     }
 
-    await withTransaction(this.db, (tx) =>
-      this.audit.record(tx, {
+    await withTransaction(this.db, async (tx) => {
+      if (result.sent) await new PgAlertStore(tx).clearAbandoned();
+      await this.audit.record(tx, {
         actorType: 'operator',
         actorId: actor.id,
         action: 'alerts.test',
@@ -71,8 +73,8 @@ export class AlertsTestService {
         before: null,
         after: { sent: result.sent, provider, code },
         ip: actor.ip,
-      }),
-    );
+      });
+    });
     return result;
   }
 }

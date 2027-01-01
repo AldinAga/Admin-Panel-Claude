@@ -53,6 +53,8 @@ describe('workerStatus', () => {
 });
 
 describe('alerts route', () => {
+  afterEach(() => jest.restoreAllMocks());
+
   it('alertsStatus: nothing waiting is ok, a retrying alert is delayed, one that gave up is failing', () => {
     expect(alertsStatus(0, 0)).toEqual({ status: 'ok', undelivered: 0, gaveUp: 0 });
     expect(alertsStatus(2, 0)).toEqual({ status: 'delayed', undelivered: 2, gaveUp: 0 });
@@ -62,6 +64,7 @@ describe('alerts route', () => {
   });
 
   it('answers 503 { status: unavailable } when the database is down, 503 when an alert gave up, and no status call when ok', async () => {
+    jest.replaceProperty(process, 'env', { ...process.env, ALERT_PROVIDER: 'telegram' });
     const down = run({ query: jest.fn().mockRejectedValue(new Error('down')) }, 'alerts');
     expect(await down.body).toEqual({ status: 'unavailable' });
     expect(down.res.status).toHaveBeenCalledWith(503);
@@ -71,5 +74,12 @@ describe('alerts route', () => {
     const ok = run({ query: jest.fn().mockResolvedValue({ rows: [{ undelivered: 0, gave_up: 0, abandoned: 0 }] }) }, 'alerts');
     expect(await ok.body).toEqual({ status: 'ok', undelivered: 0, gaveUp: 0 });
     expect(ok.res.status).not.toHaveBeenCalled();
+  });
+
+  it('answers 503 { status: disabled } for noop even when no deliveries have failed', async () => {
+    jest.replaceProperty(process, 'env', { ...process.env, ALERT_PROVIDER: 'noop' });
+    const { res, body } = run({ query: jest.fn().mockResolvedValue({ rows: [{ undelivered: 0, gave_up: 0, abandoned: 0 }] }) }, 'alerts');
+    expect(await body).toEqual({ status: 'disabled', undelivered: 0, gaveUp: 0 });
+    expect(res.status).toHaveBeenCalledWith(503);
   });
 });

@@ -14,7 +14,7 @@ const base: Dashboard = {
   installations: { pending: 8, active: 42, revoked: 9, silent: 3, silentAfterMinutes: 30 },
   outbox: { pending: 11, stuck: 2 },
   keys: { activeKeyId: 'key-2026-10', lastRotationAt: '2026-09-15T08:30:00.000Z' },
-  alerts: { channel: 'on', undelivered: 0, gaveUp: 0 },
+  alerts: { channel: 'on', undelivered: 0, gaveUp: 0, abandoned: 0 },
 };
 const baseTrends = (days: 7 | 30): DashboardTrends => {
   const ramp = (from: number, to: number) => Array.from({ length: days }, (_, i) => from + Math.round(((to - from) * i) / (days - 1)));
@@ -34,7 +34,7 @@ const emptyDashboard: Dashboard = {
   installations: { pending: 0, active: 0, revoked: 0, silent: 0, silentAfterMinutes: 30 },
   outbox: { pending: 0, stuck: 0 },
   keys: { activeKeyId: null, lastRotationAt: null },
-  alerts: { channel: 'on', undelivered: 0, gaveUp: 0 },
+  alerts: { channel: 'on', undelivered: 0, gaveUp: 0, abandoned: 0 },
 };
 const emptyTrends = (days: 7 | 30): DashboardTrends => ({
   days,
@@ -216,17 +216,32 @@ describe('DashboardPage', () => {
     expect(screen.queryByTestId('alerts-undelivered-banner')).toBeNull();
   });
 
-  it('says so when alerts did not reach Telegram, and separately when the channel is off', async () => {
-    dashboard = { ...base, alerts: { channel: 'on', undelivered: 3, gaveUp: 1 } };
-    const first = renderPage();
-    const banner = await screen.findByTestId('alerts-undelivered-banner');
-    expect(banner.textContent).toContain('3 alarma nisu stigla na Telegram');
-    expect(banner.textContent).toContain('1 od njih ne uspeva');
-    first.unmount();
-    dashboard = { ...base, alerts: { channel: 'off', undelivered: 1, gaveUp: 0 } };
+  it('reports abandoned and retrying alerts together when both exist', async () => {
+    dashboard = { ...base, alerts: { channel: 'on', undelivered: 3, gaveUp: 1, abandoned: 1 } };
+    renderPage();
+    const { textContent } = await screen.findByTestId('alerts-undelivered-banner');
+    expect(textContent).toContain('3 alarma nisu stigla na Telegram');
+    expect(textContent).toContain('Za 1 alarm nema daljih pokušaja');
+    expect(textContent).toContain('Ponovno slanje je zakazano za 2 alarma');
+    expect(textContent).toContain('Slanje 1 od njih nije uspelo više puta zaredom');
+  });
+
+  it('reports an abandoned alert with no further retries', async () => {
+    dashboard = { ...base, alerts: { channel: 'on', undelivered: 1, gaveUp: 0, abandoned: 1 } };
+    renderPage();
+    const { textContent } = await screen.findByTestId('alerts-undelivered-banner');
+    expect(textContent).toContain('1 alarm nije stigao na Telegram');
+    expect(textContent).toContain('Za 1 alarm nema daljih pokušaja');
+    expect(textContent).not.toMatch(/ponovno slanje/i);
+  });
+
+  it('shows when the channel is off without claiming a retry is scheduled', async () => {
+    dashboard = { ...base, alerts: { channel: 'off', undelivered: 1, gaveUp: 0, abandoned: 0 } };
     renderPage();
     expect((await screen.findByTestId('alerts-off-banner')).textContent).toContain('ništa ne stiže na Telegram');
-    expect(screen.getByTestId('alerts-undelivered-banner').textContent).toContain('1 alarm nije stigao na Telegram (ponovni pokušaj je u toku)');
+    const { textContent } = await screen.findByTestId('alerts-undelivered-banner');
+    expect(textContent).toContain('1 alarm nije stigao na Telegram');
+    expect(textContent).not.toMatch(/ponovno slanje/i);
   });
 
   it('a system with no clients, products or subscriptions says "Još nema podataka" instead of an empty chart', async () => {

@@ -1,6 +1,7 @@
 import { Controller, Get, Inject, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import type { Pool } from 'pg';
+import { effectiveAlertProvider } from './alerts/alert-provider';
 import { KeysThrottlerGuard } from './common/rate-limit';
 import { PG_POOL } from './db/database.module';
 import { WORKER_STALE_AFTER_S } from './worker-health';
@@ -74,17 +75,15 @@ export class HealthController {
 }
 
 // The one health route an outside probe can reach: the tunnel sends only /v1/ to the API (infra/production/docker-compose.yml),
-// so /health and /health/worker stay internal. Alerts that did not reach Telegram (state in alert_state): 200 while none gave
-// up the quick retries, 503 once one did. Counts only: no key, no text, no error. Kept alerts of a problem that is already
-// gone count too (alerts.ts abandon), until some alert is delivered. Public and it runs a query, so it is rate limited like
-// GET /v1/keys (the same per-address bucket).
+// so /health and /health/worker stay internal. Returns 503 for a disabled channel, a failure past the quick retries, or
+// an abandoned alert. Exposes counts only and shares the per-address rate limit with GET /v1/keys.
 @Controller('v1/health')
 @UseGuards(KeysThrottlerGuard)
 export class AlertsHealthController {
   constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
 
   @Get('alerts')
-  async alerts(@Res({ passthrough: true }) res: Response): Promise<{ status: 'ok' | 'delayed' | 'failing' | 'unavailable'; undelivered?: number; gaveUp?: number }> {
+  async alerts(@Res({ passthrough: true }) res: Response): Promise<{ status: 'ok' | 'delayed' | 'failing' | 'disabled' | 'unavailable'; undelivered?: number; gaveUp?: number }> {
     const rows = await ask<{ undelivered: number; gave_up: number; abandoned: number }>(
       this.pool,
       `SELECT count(*) FILTER (WHERE attempts > 0)::int AS undelivered, count(*) FILTER (WHERE gave_up)::int AS gave_up,
@@ -95,7 +94,8 @@ export class AlertsHealthController {
       return { status: 'unavailable' };
     }
     const result = alertsStatus(rows[0]?.undelivered ?? 0, rows[0]?.gave_up ?? 0, rows[0]?.abandoned ?? 0);
-    if (result.status === 'failing') res.status(503);
-    return result;
+    const status = result.status !== 'failing' && effectiveAlertProvider(process.env) === 'noop' ? 'disabled' : result.status;
+    if (status === 'failing' || status === 'disabled') res.status(503);
+    return { ...result, status };
   }
 }
