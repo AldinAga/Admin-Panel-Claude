@@ -166,22 +166,22 @@ describe('login failure alerts (real Postgres, fake Telegram server)', () => {
       await seed(1, throttledAgo, { action: 'operator.login_throttled', after: block });
     };
     await rows(2, 1);
-    await runLoginFailureAlerts(db, short, channel());
+    await runLoginFailureAlerts(db, short, { channel: channel() });
     expect(bodies).toEqual([loginFailuresMessage(10, 5, 1)]);
     // 8 and 7 minutes old: out of the 5 minute window, the block (15 min) is still on.
     await rows(8, 7);
-    await runLoginFailureAlerts(db, short, channel());
-    await runLoginFailureAlerts(db, short, channel());
+    await runLoginFailureAlerts(db, short, { channel: channel() });
+    await runLoginFailureAlerts(db, short, { channel: channel() });
     expect(bodies).toEqual([loginFailuresMessage(10, 5, 1)]);
     expect((await pool.query(`select 1 from alert_state`)).rowCount).toBe(1);
     // 14 minutes: still blocked.
     await rows(15, 14);
-    await runLoginFailureAlerts(db, short, channel());
+    await runLoginFailureAlerts(db, short, { channel: channel() });
     expect(bodies).toHaveLength(1);
     // 16 minutes: the block is over, nothing is held any more.
     await rows(17, 16);
-    await runLoginFailureAlerts(db, short, channel());
-    await runLoginFailureAlerts(db, short, channel());
+    await runLoginFailureAlerts(db, short, { channel: channel() });
+    await runLoginFailureAlerts(db, short, { channel: channel() });
     expect(bodies).toEqual([loginFailuresMessage(10, 5, 1), loginFailuresRecovered()]);
     expect((await pool.query(`select 1 from alert_state`)).rowCount).toBe(0);
   });
@@ -214,23 +214,23 @@ describe('login failure alerts (real Postgres, fake Telegram server)', () => {
   // Mutant: hard-coding 10 / 15 in the runner ignores the environment.
   it('the worker entry point reads the threshold and the window from the environment', async () => {
     await seed(3, 10);
-    await runLoginFailureAlerts(db, env, channel());
+    await runLoginFailureAlerts(db, env, { channel: channel() });
     expect(bodies).toHaveLength(0);
-    await runLoginFailureAlerts(db, { ...env, ALERT_LOGIN_FAILURES_THRESHOLD: '3' }, channel());
+    await runLoginFailureAlerts(db, { ...env, ALERT_LOGIN_FAILURES_THRESHOLD: '3' }, { channel: channel() });
     expect(bodies).toEqual([loginFailuresMessage(3, 15, 1)]);
   });
 
   it('a narrower window ignores older rows, a wider one counts them', async () => {
     await seed(3, 10);
-    await runLoginFailureAlerts(db, { ...env, ALERT_LOGIN_FAILURES_THRESHOLD: '3', ALERT_LOGIN_FAILURES_WINDOW_MINUTES: '5' }, channel());
+    await runLoginFailureAlerts(db, { ...env, ALERT_LOGIN_FAILURES_THRESHOLD: '3', ALERT_LOGIN_FAILURES_WINDOW_MINUTES: '5' }, { channel: channel() });
     expect(bodies).toHaveLength(0);
-    await runLoginFailureAlerts(db, { ...env, ALERT_LOGIN_FAILURES_THRESHOLD: '3', ALERT_LOGIN_FAILURES_WINDOW_MINUTES: '30' }, channel());
+    await runLoginFailureAlerts(db, { ...env, ALERT_LOGIN_FAILURES_THRESHOLD: '3', ALERT_LOGIN_FAILURES_WINDOW_MINUTES: '30' }, { channel: channel() });
     expect(bodies).toEqual([loginFailuresMessage(3, 30, 1)]);
   });
 
   it('out-of-bounds settings stop the entry point instead of falling back', async () => {
-    await expect(runLoginFailureAlerts(db, { ...env, ALERT_LOGIN_FAILURES_THRESHOLD: '0' }, channel())).rejects.toThrow('ALERT_LOGIN_FAILURES_THRESHOLD');
-    await expect(runLoginFailureAlerts(db, { ...env, ALERT_LOGIN_FAILURES_WINDOW_MINUTES: '1441' }, channel())).rejects.toThrow('ALERT_LOGIN_FAILURES_WINDOW_MINUTES');
+    await expect(runLoginFailureAlerts(db, { ...env, ALERT_LOGIN_FAILURES_THRESHOLD: '0' }, { channel: channel() })).rejects.toThrow('ALERT_LOGIN_FAILURES_THRESHOLD');
+    await expect(runLoginFailureAlerts(db, { ...env, ALERT_LOGIN_FAILURES_WINDOW_MINUTES: '1441' }, { channel: channel() })).rejects.toThrow('ALERT_LOGIN_FAILURES_WINDOW_MINUTES');
   });
 
   // Mutants: removing `if (!channel.enabled) return;` from the runner reads the audit table; removing the one in sweep()
@@ -243,7 +243,7 @@ describe('login failure alerts (real Postgres, fake Telegram server)', () => {
       const ch = disabled();
       const exec = jest.spyOn(db, 'execute');
       try {
-        await runLoginFailureAlerts(db, {}, ch);
+        await runLoginFailureAlerts(db, {}, { channel: ch });
         expect(exec).not.toHaveBeenCalled();
       } finally {
         exec.mockRestore();

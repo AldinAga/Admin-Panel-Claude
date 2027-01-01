@@ -621,4 +621,5 @@ export const alertState = pgTable('alert_state', {
   nextTryAtMs: bigint('next_try_at_ms', { mode: 'number' }),
   gaveUp: boolean('gave_up').notNull().default(false),
   claimedUntilMs: bigint('claimed_until_ms', { mode: 'number' }),
+  abandonedAtMs: bigint('abandoned_at_ms', { mode: 'number' }),
 });

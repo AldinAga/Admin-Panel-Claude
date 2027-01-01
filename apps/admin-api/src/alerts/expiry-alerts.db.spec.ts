@@ -107,11 +107,11 @@ describe('expiring subscription alerts (real Postgres, fake Telegram server)', (
 
   it('the worker entry point reads ALERT_EXPIRY_DAYS: a wider window finds more', async () => {
     await sub(20);
-    await runExpiryAlerts(db, env, channel());
+    await runExpiryAlerts(db, env, { channel: channel() });
     expect(bodies).toHaveLength(0);
-    await runExpiryAlerts(db, { ...env, ALERT_EXPIRY_DAYS: '30' }, channel());
+    await runExpiryAlerts(db, { ...env, ALERT_EXPIRY_DAYS: '30' }, { channel: channel() });
     expect(bodies).toHaveLength(1);
-    await runExpiryAlerts(db, { ...env, ALERT_EXPIRY_DAYS: '30' }, channel());
+    await runExpiryAlerts(db, { ...env, ALERT_EXPIRY_DAYS: '30' }, { channel: channel() });
     expect(bodies).toHaveLength(1);
   });
 

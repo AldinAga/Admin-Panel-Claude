@@ -25,15 +25,15 @@ export interface AlertStore {
   markFailed(key: string, attempts: number, nextTryAt: number, gaveUp: boolean): Promise<void>;
   remove(key: string): Promise<void>;
   // For a resolved problem that was never delivered, keep failed attempts under ABANDONED_PREFIX for health reporting.
-  // Drop unattempted rows and leave delivered rows and active claims alone, based on the current stored state.
-  abandon(key: string, now: number): Promise<void>;
-  clearAbandoned(): Promise<void>;
+  // Drop unattempted rows and leave delivered rows, active claims and newer retry schedules alone.
+  abandon(snapshot: AlertRecord, now: number): Promise<void>;
+  clearAbandoned(before?: number): Promise<void>;
 }
 
 export const ABANDONED_PREFIX = 'undelivered:';
 
 export class MemoryAlertStore implements AlertStore {
-  readonly rows = new Map<string, AlertRecord>();
+  readonly rows = new Map<string, AlertRecord & { abandonedAt?: number }>();
   async list(prefix: string) {
     return [...this.rows.values()].filter((r) => r.key.startsWith(prefix)).map((r) => ({ ...r }));
   }
@@ -59,17 +59,19 @@ export class MemoryAlertStore implements AlertStore {
   async remove(key: string) {
     this.rows.delete(key);
   }
-  async abandon(key: string, now: number) {
+  async abandon({ key, attempts, nextTryAt }: AlertRecord, now: number) {
     const r = this.rows.get(key);
-    if (!r || r.sentAt !== null || (r.claimedUntil !== null && r.claimedUntil >= now)) return;
+    if (!r || r.sentAt !== null || (r.claimedUntil !== null && r.claimedUntil >= now) || r.attempts !== attempts || r.nextTryAt !== nextTryAt) return;
     this.rows.delete(key);
     if (r.attempts > 0) {
       const abandonedKey = ABANDONED_PREFIX + key;
-      this.rows.set(abandonedKey, { ...r, key: abandonedKey, nextTryAt: null, claimedUntil: null });
+      this.rows.set(abandonedKey, { ...r, key: abandonedKey, nextTryAt: null, claimedUntil: null, abandonedAt: now });
     }
   }
-  async clearAbandoned() {
-    for (const k of [...this.rows.keys()]) if (k.startsWith(ABANDONED_PREFIX)) this.rows.delete(k);
+  async clearAbandoned(before?: number) {
+    for (const [key, row] of this.rows) {
+      if (key.startsWith(ABANDONED_PREFIX) && (before === undefined || row.abandonedAt === undefined || row.abandonedAt < before)) this.rows.delete(key);
+    }
   }
 }
 
@@ -111,20 +113,23 @@ export class PgAlertStore implements AlertStore {
   async remove(key: string) {
     await this.db.execute(sql`DELETE FROM alert_state WHERE key = ${key}`);
   }
-  async abandon(key: string, now: number) {
+  async abandon({ key, attempts, nextTryAt }: AlertRecord, now: number) {
     // Check the current row in the same statement so a stale sweep cannot remove another sender's work.
     await this.db.execute(sql`
       WITH moved AS (
         DELETE FROM alert_state
         WHERE key = ${key} AND sent_at_ms IS NULL
           AND (claimed_until_ms IS NULL OR claimed_until_ms < ${now})
+          AND attempts = ${attempts} AND next_try_at_ms IS NOT DISTINCT FROM ${nextTryAt}
         RETURNING attempts, gave_up
       )
-      INSERT INTO alert_state (key, attempts, gave_up)
-      SELECT ${ABANDONED_PREFIX + key}, attempts, gave_up FROM moved WHERE attempts > 0
-      ON CONFLICT (key) DO UPDATE SET attempts = EXCLUDED.attempts, gave_up = EXCLUDED.gave_up`);
+      INSERT INTO alert_state (key, attempts, gave_up, abandoned_at_ms)
+      SELECT ${ABANDONED_PREFIX + key}, attempts, gave_up, ${now}::bigint FROM moved WHERE attempts > 0
+      ON CONFLICT (key) DO UPDATE SET attempts = EXCLUDED.attempts, gave_up = EXCLUDED.gave_up, abandoned_at_ms = EXCLUDED.abandoned_at_ms`);
   }
-  async clearAbandoned() {
-    await this.db.execute(sql`DELETE FROM alert_state WHERE starts_with(key, ${ABANDONED_PREFIX})`);
+  async clearAbandoned(before?: number) {
+    // Rows from before the timestamp was introduced can be cleared by any successful delivery.
+    const cutoff = before === undefined ? sql`` : sql`AND (abandoned_at_ms IS NULL OR abandoned_at_ms < ${before})`;
+    await this.db.execute(sql`DELETE FROM alert_state WHERE starts_with(key, ${ABANDONED_PREFIX}) ${cutoff}`);
   }
 }

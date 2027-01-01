@@ -35,6 +35,8 @@ interface Opts {
   tick?: () => number;
   // Longest wait between tries once an alert has failed MAX_ATTEMPTS times (ALERT_RETRY_MAX_MINUTES).
   retryMaxMs?: number;
+  // Jobs in one tick share a cutoff so a later success keeps that tick's abandoned alerts visible.
+  clearAbandonedBefore?: number;
 }
 
 // Wait after the `attempts`-th failure. Telegram's own Retry-After replaces the linear wait, but after the give-up it can only lengthen the backoff.
@@ -146,13 +148,12 @@ async function sweep(
     }
   }
 
-  const resolvedUnsent: string[] = [];
   for (const rec of records.values()) {
     if (liveKeys.has(rec.key)) continue;
     // Nobody was told about it: nothing to announce as over. A recovery that failed MAX_ATTEMPTS times keeps its row (sentAt set)
     // and is retried on the same capped backoff, still one message per alert.
     if (rec.sentAt === null) {
-      resolvedUnsent.push(rec.key);
+      await store.abandon(rec, now + (tick() - started));
       continue;
     }
     if (!recoveredText) {
@@ -167,9 +168,7 @@ async function sweep(
   }
   // One note per sweep however many alerts were delayed; at most MAX_PER_SWEEP alert sends plus this one.
   if (delayed) await sendDelayedNote();
-  // Clear earlier failures before recording this sweep's abandoned alerts so those stay visible.
-  if (res.sent > 0) await store.clearAbandoned();
-  for (const key of resolvedUnsent) await store.abandon(key, now);
+  if (res.sent > 0) await store.clearAbandoned(opts.clearAbandonedBefore ?? now);
   return res;
 }
 

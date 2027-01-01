@@ -77,7 +77,7 @@ Svaki neuspeh slanja beleži se u `alert_state` (`attempts`, `next_try_at_ms`, p
 
 Javni `GET /v1/health/alerts` vraća statuse `ok` i `delayed` uz HTTP 200. Uz 503 vraća `failing` ako je neki alarm prešao na sporije pokušaje ili je napušten. Ako je provajder noop i nema takvog alarma, vraća 503 `disabled`. Telo odgovora sadrži samo status i zbirne brojeve. Ruta deli ograničenje po adresi sa `GET /v1/keys` (`KEYS_LIMIT`). Tunel prosleđuje samo `/v1/` pa su `/health` i `/health/worker` dostupni interno.
 
-Slanje alarma za problem koji još traje ponavlja se u sve dužim razmacima, a posle uspešnog slanja nakon pet ili više neuspeha stiže i poruka „Alarm kasni“. Ako problem nestane, a alarm nikad nije stigao, neuspeh se čuva pod ključem `undelivered:<ključ>` i više se ne šalje. Uspešan probni alarm briše sačuvane neuspehe. Uspešno slanje u prolazu workera briše ranije sačuvane neuspehe, dok oni nastali u tom prolazu ostaju vidljivi. Za problem koji je nestao bez ijednog neuspeha (`attempts` 0) red se briše čim više nema aktivnog slanja.
+Slanje alarma za problem koji još traje ponavlja se u sve dužim razmacima, a posle uspešnog slanja nakon pet ili više neuspeha stiže i poruka „Alarm kasni“. Ako problem nestane, a alarm nikad nije stigao, neuspeh se čuva pod ključem `undelivered:<ključ>` i više se ne šalje. Uspešan probni alarm briše sačuvane neuspehe. Uspešno slanje briše neuspehe sačuvane pre početka ciklusa. Neuspesi sačuvani tokom ciklusa ostaju vidljivi i ako neki od narednih poslova u istom ciklusu pošalje alarm. Za problem koji je nestao bez ijednog neuspeha (`attempts` 0) red se briše čim više nema aktivnog slanja.
 
 ## Test
 

@@ -191,6 +191,36 @@ describe('runDueJobs (real Postgres)', () => {
     expect(new Set(names).size).toBe(names.length);
   });
 
+  it('preserves an alert abandoned by an earlier job in the same tick', async () => {
+    const jobs = JOBS.filter((job) => ['stale-license-alerts', 'stuck-outbox-alerts'].includes(job.name));
+    const env = { ALERT_PROVIDER: 'telegram', TELEGRAM_BOT_TOKEN: 't', TELEGRAM_CHAT_ID: '1' };
+    const lastRun = new Map<string, number>();
+    const addStuckEvent = () => db.execute(sql`
+      INSERT INTO outbox_event (kind, payload, attempts) VALUES ('subscription.changed', '{}'::jsonb, 10)`);
+    const abandonedKeys = async () => (await db.execute<{ key: string }>(sql`
+      SELECT key FROM alert_state WHERE starts_with(key, 'undelivered:') ORDER BY key`)).rows.map((row) => row.key);
+    await db.execute(sql`INSERT INTO alert_state (key, attempts) VALUES ('stale:resolved', 1), ('undelivered:stale:older', 1)`);
+    await addStuckEvent();
+
+    let clock = Date.now();
+    const now = jest.spyOn(Date, 'now').mockImplementation(() => ++clock);
+    const fetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(null, { status: 200 }));
+    try {
+      await runDueJobs(db, jobs, lastRun, env);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(await abandonedKeys()).toEqual(['undelivered:stale:resolved']);
+
+      clock += 60_000;
+      await addStuckEvent();
+      await runDueJobs(db, jobs, lastRun, env);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(await abandonedKeys()).toEqual([]);
+    } finally {
+      fetch.mockRestore();
+      now.mockRestore();
+    }
+  });
+
   describe('afterCommit (claim, send, record)', () => {
     it('runs once, after commit: a second connection already sees the job write', async () => {
       const seed = await seedSubscription(db, { now: new Date() });
