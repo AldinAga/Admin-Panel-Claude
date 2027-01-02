@@ -218,7 +218,7 @@ export class SessionsService {
   // burst of parallel requests cannot slip a correct code past a lock that was set a moment earlier. A correct code that
   // is refused because of the lock gets the same answer as a wrong one (totp_locked while locked). A missing header and
   // a reused code are not guesses and are not counted; a correct code does not reset the count.
-  async checkFreshTotp(operatorId: string, totpSecret: string | null, header: unknown): Promise<boolean> {
+  async checkFreshTotp(operatorId: string, totpSecret: string | null, header: unknown, ip?: string): Promise<boolean> {
     if (typeof header !== 'string') return false;
     const step = totpSecret ? verifyTotp(totpSecret, header) : null;
     if (step !== null) {
@@ -256,6 +256,8 @@ export class SessionsService {
           entityId: operatorId,
           before: null,
           after: { failures, lockMinutes },
+          // The address that made the locking miss: who to look at, since the operator is not the one guessing.
+          ip,
         }),
       );
     }
@@ -266,7 +268,7 @@ export class SessionsService {
   // neither the window nor a correct code resets it) and the `failures`-th miss revokes the key. The operator is never
   // locked by a key, so whoever holds a stolen key cannot keep the owner from revoking it. A correct code is consumed
   // by one UPDATE that also requires the key not to be revoked.
-  async checkKeyTotp(keyId: string, operatorId: string, totpSecret: string | null, header: unknown): Promise<boolean> {
+  async checkKeyTotp(keyId: string, operatorId: string, totpSecret: string | null, header: unknown, ip?: string): Promise<boolean> {
     if (typeof header !== 'string') return false;
     const step = totpSecret ? verifyTotp(totpSecret, header) : null;
     if (step !== null) {
@@ -299,6 +301,7 @@ export class SessionsService {
           entityId: keyId,
           before: null,
           after: { failures },
+          ip,
         }),
       );
     }

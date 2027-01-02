@@ -88,8 +88,8 @@ export class OperatorAuthGuard implements CanActivate {
       // Misses of a session lock the operator; misses of a key revoke that key (and lock nobody).
       const header = req.headers['x-totp'];
       const ok = key
-        ? await this.sessions.checkKeyTotp(key.keyId, key.operatorId, who.totpSecret, header)
-        : await this.sessions.checkFreshTotp(session!.operatorId, who.totpSecret, header);
+        ? await this.sessions.checkKeyTotp(key.keyId, key.operatorId, who.totpSecret, header, req.ip)
+        : await this.sessions.checkFreshTotp(session!.operatorId, who.totpSecret, header, req.ip);
       if (!ok) throw totpRequired();
     }
 
