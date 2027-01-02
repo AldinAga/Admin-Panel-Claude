@@ -32,6 +32,9 @@ let calls: { method: string; url: string; totp: string | null; body: unknown }[]
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 beforeEach(() => {
+  // Keep the mocked session outside the refresh window while leaving async timers real.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-31T23:00:00.000Z'));
   roles = ['owner'];
   createStatus = 201;
   calls = [];
@@ -57,6 +60,7 @@ beforeEach(() => {
   );
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
