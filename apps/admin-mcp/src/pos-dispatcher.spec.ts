@@ -75,6 +75,18 @@ describe('which restaurant a tool acts on', () => {
     expect(pos.seen.map((s) => s.headers.authorization)).toEqual([`Bearer ${POS_KEY}`, `Bearer ${POS_KEY_2}`]);
   });
 
+  it('a change needs the exact name: a part of a name is refused, the names are listed, nothing is sent', async () => {
+    const r = await d.call('update_pos_product', { ...price, restaurant: 'konob' }, { apiKey: TEST_KEY });
+    expect(r.isError).toBe(true);
+    expect(parse(r.text).error.code).toBe('restaurant_unknown');
+    expect(r.text).toContain('Bella Vista, Bella Notte, Konoba');
+    for (const secret of [POS_KEY, POS_KEY_2, pos.url]) expect(r.text).not.toContain(secret);
+    expect(pos.seen).toHaveLength(0);
+    // the same part still works for a read, and the full name in any case works for a change
+    await d.call('list_pos_products', { restaurant: 'konob' }, { apiKey: TEST_KEY });
+    expect(pos.seen).toHaveLength(1);
+  });
+
   it('lists names only, after checking the caller key', async () => {
     const r = await d.call(LIST_RESTAURANTS, {}, { apiKey: TEST_KEY });
     expect(parse(r.text)).toEqual({ restaurants: ['Bella Vista', 'Bella Notte', 'Konoba'] });

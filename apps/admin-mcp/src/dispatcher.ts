@@ -262,7 +262,9 @@ export class Dispatcher {
       const gate = await this.requireScope(ctx.apiKey, tool.cls === 'read' ? 'read' : 'sensitive', label);
       if (gate) return gate;
       if (meta.local) return { text: JSON.stringify(tool.hotel ? { hotels: registry.names() } : { restaurants: registry.names() }), isError: false };
-      const pick = registry.resolve(String(tool.hotel ? args.hotel : args.restaurant));
+      const wanted = String(tool.hotel ? args.hotel : args.restaurant);
+      // Reading may name a part of the name; writing needs the whole name so a change cannot land on the wrong object.
+      const pick = tool.cls === 'read' ? registry.resolve(wanted) : registry.resolveExact(wanted);
       if (!pick.ok) return fail(pick.code, pick.message);
       target = pick.upstream;
     }

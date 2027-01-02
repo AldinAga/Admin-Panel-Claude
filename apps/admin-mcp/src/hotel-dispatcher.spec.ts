@@ -78,6 +78,15 @@ describe('which hotel a tool acts on', () => {
     expect(hotel.seen.map((s) => s.headers.authorization)).toEqual([`Bearer ${HOTEL_KEY}`, `Bearer ${HOTEL_KEY_2}`]);
   });
 
+  it('a change needs the exact name: a part of a name is refused, the names are listed, nothing is sent', async () => {
+    const r = await d.call('cancel_hotel_reservation', { ...cancel, hotel: 'vila' }, { apiKey: TEST_KEY });
+    expect(r.isError).toBe(true);
+    expect(parse(r.text).error.code).toBe('hotel_unknown');
+    expect(r.text).toContain('Hotel Park, Hotel Palas, Vila Sunce');
+    expect(r.text).not.toContain(HOTEL_KEY);
+    expect(hotel.seen).toHaveLength(0);
+  });
+
   it('lists names only, after checking the caller key', async () => {
     const r = await d.call(LIST_HOTELS, {}, { apiKey: TEST_KEY });
     expect(parse(r.text)).toEqual({ hotels: ['Hotel Park', 'Hotel Palas', 'Vila Sunce'] });

@@ -143,4 +143,13 @@ export class PosRegistry {
     if (part.length > 1) return { ok: false, code: `${this.noun}_ambiguous`, message: `More than one ${this.noun} matches. Use the full name: ${part.map((x) => x.name).join(', ')}.` };
     return { ok: false, code: `${this.noun}_unknown`, message: `No ${this.noun} matches. ${known}` };
   }
+
+  // For tools that WRITE: the full name (any case) or nothing. A part of a name that happens to fit one entry is how a
+  // change would land on the wrong restaurant or hotel, so it is refused and the names on offer are listed.
+  resolveExact(input: string): PosPick {
+    const q = input.trim().replace(/\s+/g, ' ').toLowerCase();
+    const exact = this.list.find((x) => x.name.toLowerCase() === q);
+    if (exact) return { ok: true, upstream: exact };
+    return { ok: false, code: `${this.noun}_unknown`, message: `A change needs the exact ${this.noun} name. Nothing was sent. Known ${this.noun}s: ${this.names().join(', ')}.` };
+  }
 }
