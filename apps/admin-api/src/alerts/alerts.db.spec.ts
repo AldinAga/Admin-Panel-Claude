@@ -362,12 +362,12 @@ describe('alerts (real Postgres)', () => {
     // Mutant: runJobFailureAlerts drops the unconfirmed list, so a restart (empty streak) announces a false "Oporavljeno".
     it('job failure alert: an unconfirmed job keeps its state after a restart and recovers only once it succeeded', async () => {
       const { sent, ch } = capture();
-      await runJobFailureAlerts(db, env, new Map([['invoice-reminders', 3]]), [], ch);
+      await runJobFailureAlerts(db, env, new Map([['invoice-reminders', 3]]), [], { channel: ch });
       expect(sent).toEqual([jobFailedMessage('invoice-reminders', 3)]);
-      await runJobFailureAlerts(db, env, new Map(), ['invoice-reminders'], ch);
+      await runJobFailureAlerts(db, env, new Map(), ['invoice-reminders'], { channel: ch });
       expect(sent).toHaveLength(1);
       expect((await pool.query(`select key from alert_state`)).rows).toEqual([{ key: 'job:invoice-reminders' }]);
-      await runJobFailureAlerts(db, env, new Map(), [], ch);
+      await runJobFailureAlerts(db, env, new Map(), [], { channel: ch });
       expect(sent).toEqual([jobFailedMessage('invoice-reminders', 3), jobRecovered('job:invoice-reminders')]);
     });
 
