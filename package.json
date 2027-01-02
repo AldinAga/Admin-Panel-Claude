@@ -15,9 +15,10 @@
     }
   },
   "scripts": {
-    "test": "pnpm -r --workspace-concurrency=1 test && pnpm test:backup",
+    "test": "pnpm -r --workspace-concurrency=1 test && pnpm test:backup && pnpm test:scripts",
     "typecheck": "pnpm -r exec tsc --noEmit",
     "test:e2e": "pnpm --filter admin-web test:e2e",
-    "test:backup": "sh infra/production/backup/test.sh"
+    "test:backup": "sh infra/production/backup/test.sh",
+    "test:scripts": "node --test scripts/staging-rotation-drill.test.mjs"
   }
 }
