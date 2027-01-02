@@ -37,6 +37,15 @@ gets `403 installation_revoked`.
 Authenticated by a `hosted_service` token (`Authorization: Bearer pk_...`).
 The product is always the token's own.
 
+A `hosted_service` token is scoped to one product, not to one client. Whoever holds it can read the name, PIB,
+e-mail and address of every client that has a subscription to that product, list their ids in the change feed, and
+request an installation (with its one-time activation code) for any of them, up to the plan's installation limit.
+Another product's data stays closed: the guard refuses a `:productKey` that is not the token's. The token belongs on the
+child's server only, never in a browser, an installer or a log. If it leaks: revoke it at once with
+`DELETE /admin/v1/products/:productId/service-tokens/:tokenId`, issue a new one and give it to the child's server, then look in
+the audit trail for `installation.create` events with `requestedBy: "servisni token <ime>"` that nobody asked for and revoke
+those installations (`POST /admin/v1/installations/:id/revoke`).
+
 - `GET /v1/products/:productKey/changes?since=<seq>&limit=<1-500>`: change feed,
   `{ changes: [{ seq, kind, clientId, subscriptionId }], nextSince }`. `seq` is
   increasing in commit order but not dense; resume from `nextSince`.

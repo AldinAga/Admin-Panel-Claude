@@ -21,10 +21,13 @@ export interface AuditEventInput {
 // caught. totplaststep is a replay marker, not a secret word, so it is listed
 // separately. Callers are expected to build before/after from an explicit
 // allow-list of fields; this is the backstop for the day someone passes a whole row.
-const SECRET_FRAGMENTS = ['secret', 'token', 'password', 'private', 'totplaststep'];
+// Names that are a secret only as a WHOLE word are matched exactly: "key" or "code" as a fragment would drop
+// productKey, moduleKey, apiKeyId, errorCode, postalCode, activationCodeExpiresAt from the trail.
+const SECRET_FRAGMENTS = ['secret', 'token', 'password', 'private', 'totplaststep', 'otpauth', 'credential'];
+const SECRET_NAMES = new Set(['apikey', 'xapikey', 'authorization', 'cookie', 'setcookie', 'activationcode', 'recoverycode', 'passwd']);
 const isSecretKey = (k: string) => {
-  const n = k.replace(/_/g, '').toLowerCase();
-  return SECRET_FRAGMENTS.some((f) => n.includes(f));
+  const n = k.replace(/[_-]/g, '').toLowerCase();
+  return SECRET_NAMES.has(n) || SECRET_FRAGMENTS.some((f) => n.includes(f));
 };
 
 function scrub(value: unknown): unknown {

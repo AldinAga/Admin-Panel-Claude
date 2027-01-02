@@ -104,6 +104,30 @@ describe('AuditService.record', () => {
     expect(row.after).toEqual({ nested: [{ keep: 1 }] });
   });
 
+  it('drops whole-word secrets (api key, otpauth, authorization, activation code) but keeps ordinary key and code fields', async () => {
+    await withTransaction(db, (tx) =>
+      audit.record(
+        tx,
+        event({
+          before: {
+            apiKey: 'x', 'x-api-key': 'x', otpauthUri: 'otpauth://totp/a', Authorization: 'Bearer x', set_cookie: 'x',
+            activationCode: 'ABCD-1234', recovery_code: 'x', dbCredentials: 'x',
+          },
+          after: {
+            productKey: 'pos', module_key: 'reports', apiKeyId: 'k1', errorCode: 'E42', postalCode: '36300',
+            activationCodeExpiresAt: '2027-01-02T00:00:00.000Z', name: 'Kafe',
+          },
+        }),
+      ),
+    );
+    const [row] = await db.select().from(schema.auditEvent);
+    expect(row.before).toEqual({});
+    expect(row.after).toEqual({
+      productKey: 'pos', module_key: 'reports', apiKeyId: 'k1', errorCode: 'E42', postalCode: '36300',
+      activationCodeExpiresAt: '2027-01-02T00:00:00.000Z', name: 'Kafe',
+    });
+  });
+
   it('two events written in one transaction get increasing seq, in insert order', async () => {
     await withTransaction(db, async (tx) => {
       await audit.record(tx, event({ action: 'first' }));

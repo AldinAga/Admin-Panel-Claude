@@ -3,6 +3,7 @@ import { and, desc, eq, sql } from 'drizzle-orm';
 import { DomainError } from '../common/errors';
 import { afterCursor, parseCursor, parseLimit, single, toPage } from '../common/pagination';
 import { asRecord, optionalText, rejectUnknownFields, requiredText, unprocessable, UUID } from '../common/validation';
+import { redactText } from '../common/redact';
 import { DB, Db } from '../db/database.module';
 import * as schema from '../db/schema';
 import type { InstallationRow } from '../installation-api/installation-auth.guard';
@@ -67,6 +68,7 @@ function hasNul(v: unknown): boolean {
 const SECRET_KEY = /token|secret|password|authorization|api_?key|cookie|session|private_?key/i;
 // A POS context can carry credentials; keep the shape, drop the value.
 function scrub(v: unknown): unknown {
+  if (typeof v === 'string') return redactText(v);
   if (Array.isArray(v)) return v.map(scrub);
   if (typeof v === 'object' && v !== null) {
     return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, SECRET_KEY.test(k) ? '[redacted]' : scrub(x)]));
@@ -121,7 +123,7 @@ export class CrashReportsService {
 
     const [row] = await this.db
       .insert(schema.crashReport)
-      .values({ installationId: installation.id, product, version, occurredAt: when, message, stack, context: scrub(context) as Record<string, unknown>, reportId })
+      .values({ installationId: installation.id, product, version, occurredAt: when, message: redactText(message), stack: stack === null ? null : redactText(stack), context: scrub(context) as Record<string, unknown>, reportId })
       .onConflictDoNothing()
       .returning({ id: schema.crashReport.id });
     if (row) return { id: row.id };
@@ -168,7 +170,8 @@ export class CrashReportsService {
       version: r.version,
       occurredAt: r.occurredAt.toISOString(),
       receivedAt: r.receivedAt.toISOString(),
-      message: r.message,
+      // Rows stored before intake redacted by value are cleaned on the way out; the stored row is left as it is.
+      message: redactText(r.message),
     };
   }
 
@@ -196,6 +199,6 @@ export class CrashReportsService {
     if (!UUID.test(id)) throw notFound();
     const [r] = await this.select().where(eq(schema.crashReport.id, id));
     if (!r) throw notFound();
-    return { ...this.item(r), stack: r.stack, context: r.context as Record<string, unknown> };
+    return { ...this.item(r), stack: r.stack === null ? null : redactText(r.stack), context: scrub(r.context) as Record<string, unknown> };
   }
 }
