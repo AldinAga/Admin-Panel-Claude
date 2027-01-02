@@ -5,8 +5,8 @@ import type { Db } from '../db/database.module';
 import { resetDb, setupTestDb } from '../../test/db-harness';
 import { seedInstallation, seedSubscription } from '../../test/license-fixtures';
 import { AlertRecord, PgAlertStore } from './alert-store';
-import { findStaleInstallations, findStuckOutboxEvents, MAX_STUCK_LISTED, readWorkerAge, stuckOutboxMessage, stuckOutboxRecovered, sweepStaleLicenseAlerts, sweepWorkerHeartbeatAlert } from './alerts';
-import { runStaleLicenseAlerts, runStuckOutboxAlerts } from './alerts-run';
+import { findStaleInstallations, findStuckOutboxEvents, jobFailedMessage, jobRecovered, MAX_STUCK_LISTED, readWorkerAge, stuckOutboxMessage, stuckOutboxRecovered, sweepStaleLicenseAlerts, sweepWorkerHeartbeatAlert } from './alerts';
+import { runJobFailureAlerts, runStaleLicenseAlerts, runStuckOutboxAlerts } from './alerts-run';
 import { AlertChannel } from './telegram';
 
 describe('alerts (real Postgres)', () => {
@@ -290,6 +290,18 @@ describe('alerts (real Postgres)', () => {
       expect(sent).toEqual([stuckOutboxMessage(id, 'subscription.changed', 12), stuckOutboxRecovered(id)]);
       expect((await pool.query(`select 1 from alert_state`)).rowCount).toBe(0);
       await expect(runStuckOutboxAlerts(db, { ...env, STUCK_OUTBOX_AFTER_ATTEMPTS: '2' }, ch)).rejects.toThrow('STUCK_OUTBOX_AFTER_ATTEMPTS');
+    });
+
+    // Mutant: runJobFailureAlerts drops the unconfirmed list, so a restart (empty streak) announces a false "Oporavljeno".
+    it('job failure alert: an unconfirmed job keeps its state after a restart and recovers only once it succeeded', async () => {
+      const { sent, ch } = capture();
+      await runJobFailureAlerts(db, env, new Map([['invoice-reminders', 3]]), [], ch);
+      expect(sent).toEqual([jobFailedMessage('invoice-reminders', 3)]);
+      await runJobFailureAlerts(db, env, new Map(), ['invoice-reminders'], ch);
+      expect(sent).toHaveLength(1);
+      expect((await pool.query(`select key from alert_state`)).rows).toEqual([{ key: 'job:invoice-reminders' }]);
+      await runJobFailureAlerts(db, env, new Map(), [], ch);
+      expect(sent).toEqual([jobFailedMessage('invoice-reminders', 3), jobRecovered('job:invoice-reminders')]);
     });
 
     it('noop sends nothing and writes no state', async () => {
