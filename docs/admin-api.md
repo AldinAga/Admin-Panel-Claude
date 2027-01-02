@@ -571,7 +571,12 @@ publicKey }], latestKeySetIssuedAt }`, newest first. Only public keys.
 `client.read`. `{ clients: { active, archived }, subscriptions: [{ productKey,
 trial, active, pastDue, suspended }], installations: { pending, active, revoked,
 silent, silentAfterMinutes }, outbox: { pending, stuck }, keys: { activeKeyId,
-lastRotationAt } }`. `silent` counts active on-prem installations whose last
+lastRotationAt }, alerts: { channel, undelivered, gaveUp, abandoned } }`. `alerts.channel` je
+`off` kad je `ALERT_PROVIDER` noop. `undelivered` broji alarme čije je poslednje slanje
+bilo neuspešno. `gaveUp` broji alarme na rasporedu sporijih pokušaja posle najmanje
+pet neuspeha, a `abandoned` one koji nikada nisu stigli i čiji je problem nestao,
+pa se više ne šalju. Stanje slanja proverava i `GET /v1/health/alerts` (vidi
+[Alarm koji nije stigao](alerts.md#alarm-koji-nije-stigao)). `silent` counts active on-prem installations whose last
 heartbeat (or, before the first one, first licence or creation) is older than
 `silentAfterMinutes` (env `SILENT_AFTER_MINUTES`, default 30).
 

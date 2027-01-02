@@ -34,6 +34,11 @@ function silentSentence(n: number): string {
   return `${n} ${pluralSr(n, 'instalacija je utihnula', 'instalacije su utihnule', 'instalacija je utihnulo')}`;
 }
 
+/** "1 alarm nije stigao" / "3 alarma nisu stigla" / "5 alarma nije stiglo". */
+function undeliveredSentence(n: number): string {
+  return `${n} ${pluralSr(n, 'alarm nije stigao', 'alarma nisu stigla', 'alarma nije stiglo')} na Telegram`;
+}
+
 function Panel({ title, subtitle, children, className }: { title: string; subtitle?: string; children: ReactNode; className?: string }) {
   return (
     <GlassCard as="section" aria-label={title} className={`panel ${className ?? ''}`}>
@@ -117,6 +122,7 @@ export default function DashboardPage() {
   const recent = installations.data?.items ?? [];
   const found = needle ? recent.filter((i) => `${i.clientName} ${i.name ?? ''}`.toLocaleLowerCase('sr-Latn').includes(needle)) : recent;
   const total = (key: 'trial' | 'active' | 'pastDue' | 'suspended') => data?.subscriptions.reduce((n, s) => n + s[key], 0) ?? 0;
+  const retryingAlerts = data?.alerts.channel === 'on' ? data.alerts.undelivered - data.alerts.abandoned : 0;
 
   return (
     <div className="dash">
@@ -153,6 +159,21 @@ export default function DashboardPage() {
                     Pogledaj flotu
                   </Link>
                 )}
+              </p>
+            )}
+
+            {data.alerts.channel === 'off' && (
+              <p role="status" className="notice notice-warn" data-testid="alerts-off-banner">
+                Alarmi su isključeni (ALERT_PROVIDER nije podešen): ništa ne stiže na Telegram.
+              </p>
+            )}
+            {data.alerts.undelivered > 0 && (
+              <p role="status" className="notice notice-warn" data-testid="alerts-undelivered-banner">
+                {undeliveredSentence(data.alerts.undelivered)}.
+                {data.alerts.abandoned > 0 && ` Za ${data.alerts.abandoned} ${pluralSr(data.alerts.abandoned, 'alarm', 'alarma', 'alarma')} nema daljih pokušaja.`}
+                {retryingAlerts > 0 && ` Ponovno slanje je zakazano za ${retryingAlerts} ${pluralSr(retryingAlerts, 'alarm', 'alarma', 'alarma')}.`}
+                {retryingAlerts > 0 && data.alerts.gaveUp > 0 && ` Slanje ${data.alerts.gaveUp} od njih nije uspelo više puta zaredom.`}
+                {' '}Proveri bota i vezu. Stanje je dostupno i na /v1/health/alerts.
               </p>
             )}
 

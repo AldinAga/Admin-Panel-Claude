@@ -28,6 +28,8 @@ const CLASSIFICATION: Record<string, Isolation> = {
   // its own spec (the caller proves possession of a one-time code).
   'POST /v1/installations/activate': 'public',
   'GET /v1/keys': 'public',
+  // Alert counts and an ok/failing status for an external monitor; nothing installation- or client-specific (health.controller.ts).
+  'GET /v1/health/alerts': 'public',
   // Signed by the installation's own key; only that installation is visible.
   'GET /v1/license': 'installation',
   'POST /v1/heartbeat': 'installation',

@@ -44,6 +44,8 @@ describe('health and error mapping (e2e)', () => {
     await app.close();
   });
 
+  afterEach(() => jest.restoreAllMocks());
+
   it('GET /health returns 200 { status: ok }', async () => {
     const res = await request(app.getHttpServer()).get('/health').expect(200);
     expect(res.body).toEqual({ status: 'ok' });
@@ -64,6 +66,29 @@ describe('health and error mapping (e2e)', () => {
     expect(stale.body.status).toBe('stale');
     expect(stale.body.ageSeconds).toBeGreaterThanOrEqual(200);
     expect(Object.keys(stale.body).sort()).toEqual(['ageSeconds', 'status']);
+  });
+
+  it('GET /v1/health/alerts (the route the tunnel reaches) is 200 ok with nothing waiting, 200 delayed while an alert is retried, 503 failing once one gave up; counts only', async () => {
+    jest.replaceProperty(process, 'env', { ...process.env, ALERT_PROVIDER: 'telegram' });
+    const ok = await request(app.getHttpServer()).get('/v1/health/alerts').expect(200);
+    expect(ok.body).toEqual({ status: 'ok', undelivered: 0, gaveUp: 0 });
+    await db.execute(sql`INSERT INTO alert_state (key, attempts, next_try_at_ms) VALUES ('stale:a', 2, 5000)`);
+    const delayed = await request(app.getHttpServer()).get('/v1/health/alerts').expect(200);
+    expect(delayed.body).toEqual({ status: 'delayed', undelivered: 1, gaveUp: 0 });
+    await db.execute(sql`INSERT INTO alert_state (key, attempts, gave_up, next_try_at_ms) VALUES ('job:b', 5, true, 9000)`);
+    const failing = await request(app.getHttpServer()).get('/v1/health/alerts').expect(503);
+    expect(failing.body).toEqual({ status: 'failing', undelivered: 2, gaveUp: 1 });
+    expect(Object.keys(failing.body).sort()).toEqual(['gaveUp', 'status', 'undelivered']);
+  });
+
+  it('GET /v1/health/alerts is 503 for an abandoned alert even with fewer than five tries, and ok again once it is cleared', async () => {
+    jest.replaceProperty(process, 'env', { ...process.env, ALERT_PROVIDER: 'telegram' });
+    await db.execute(sql`DELETE FROM alert_state`);
+    await db.execute(sql`INSERT INTO alert_state (key, attempts) VALUES ('undelivered:stale:a', 1)`);
+    const res = await request(app.getHttpServer()).get('/v1/health/alerts').expect(503);
+    expect(res.body).toEqual({ status: 'failing', undelivered: 1, gaveUp: 0 });
+    await db.execute(sql`DELETE FROM alert_state`);
+    await request(app.getHttpServer()).get('/v1/health/alerts').expect(200);
   });
 
   it('maps a DomainError to its status with { code, message }', async () => {

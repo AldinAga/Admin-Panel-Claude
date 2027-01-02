@@ -71,6 +71,14 @@ Upozorenje: sledeci prolaz ponovo salje sva upozorenja za probleme koji i sada t
 Staging compose ne prosledjuje `ALERT_*` ni `TELEGRAM_*` u kontejnere: tamo je `noop`, bez slanja (staging nosi `ADMIN_DEPLOY_ENV=staging`, pa ga produkciona kapija ne proverava). Produkcija to ne sme. Za Telegram na nekom okruzenju te varijable se dodaju u env tog okruzenja za API i worker (isti fajl), uz tajnu van repoa.
 Vremena u `alert_state` su milisekunde sata procesa koji pise (jedan sat po tabeli je dovoljan jer je posao u jednom workeru i jednom API-ju).
 
+## Alarm koji nije stigao
+
+Svaki neuspeh slanja beleži se u `alert_state` (`attempts`, `next_try_at_ms`, posle pet pokušaja `gave_up`) i u logu workera (`Alert <vrsta> not delivered: <kod>`, bez URL-a i tokena). Kontrolna tabla (`GET /admin/v1/dashboard`, polje `alerts`) prikazuje koliko alarma nije stiglo, koliko se još pokušava poslati i koliko više nema pokušaja. Kada je `ALERT_PROVIDER` noop, tabla prikazuje da su alarmi isključeni.
+
+Javni `GET /v1/health/alerts` vraća statuse `ok` i `delayed` uz HTTP 200. Uz 503 vraća `failing` ako je neki alarm prešao na sporije pokušaje ili je napušten. Ako je provajder noop i nema takvog alarma, vraća 503 `disabled`. Telo odgovora sadrži samo status i zbirne brojeve. Ruta deli ograničenje po adresi sa `GET /v1/keys` (`KEYS_LIMIT`). Tunel prosleđuje samo `/v1/` pa su `/health` i `/health/worker` dostupni interno.
+
+Slanje alarma za problem koji još traje ponavlja se u sve dužim razmacima, a posle uspešnog slanja nakon pet ili više neuspeha stiže i poruka „Alarm kasni“. Ako problem nestane, a alarm nikad nije stigao, neuspeh se čuva pod ključem `undelivered:<ključ>` i više se ne šalje. Uspešan probni alarm briše sačuvane neuspehe. Pri uspešnom redovnom slanju brišu se sačuvani neuspesi uz izuzetak ključeva napuštenih u tekućem ciklusu. Oni ostaju vidljivi i ako neki od narednih poslova u istom ciklusu pošalje alarm. Za problem koji je nestao bez ijednog neuspeha (`attempts` 0) red se briše čim više nema aktivnog slanja.
+
 ## Test
 
 Telegram se u testovima nikad ne poziva: laziran `fetch` i lokalni HTTP server na 127.0.0.1 (429, 5xx, bez odgovora). Sa Postgresom radi `alerts.db.spec.ts` (upit, prag 48 h, restart, claim).

@@ -20,7 +20,7 @@ const logger = new Logger('WorkerJobs');
 
 // A job returns the number of rows it changed, or that number plus work to run after its
 // transaction has committed (claim, send, record: provider calls never run inside the lock, B17).
-export type JobOutcome = number | { changed: number; afterCommit?: (db: Db, env: NodeJS.ProcessEnv) => Promise<void> };
+export type JobOutcome = number | { changed: number; afterCommit?: (db: Db, env: NodeJS.ProcessEnv, tick?: { abandonedKeys: Set<string> }) => Promise<void> };
 
 export interface Job {
   name: string;
@@ -39,7 +39,7 @@ export const JOBS: Job[] = [
   { name: 'stuck-outbox-alerts', everyMs: 60_000, run: async () => ({ changed: 0, afterCommit: runStuckOutboxAlerts }) },
   { name: 'expiry-alerts', everyMs: 3_600_000, run: async () => ({ changed: 0, afterCommit: runExpiryAlerts }) },
   { name: 'login-failure-alerts', everyMs: 60_000, run: async () => ({ changed: 0, afterCommit: runLoginFailureAlerts }) },
-  { name: 'job-failure-alerts', everyMs: 60_000, run: async () => ({ changed: 0, afterCommit: (db, env) => runJobFailureAlerts(db, env, jobFailures, JOBS.map((j) => j.name).filter((n) => !jobSucceeded.has(n))) }) },
+  { name: 'job-failure-alerts', everyMs: 60_000, run: async () => ({ changed: 0, afterCommit: (db, env, tick) => runJobFailureAlerts(db, env, jobFailures, JOBS.map((j) => j.name).filter((n) => !jobSucceeded.has(n)), tick) }) },
   { name: 'heartbeat-retention', everyMs: 3_600_000, run: sweepHeartbeatRetention },
   { name: 'crash-report-retention', everyMs: 3_600_000, run: sweepCrashReportRetention },
   { name: 'invoice-generation', everyMs: 3_600_000, run: sweepInvoiceGeneration },
@@ -74,6 +74,7 @@ export async function runDueJobs(
   succeeded: Set<string> = jobSucceeded,
 ): Promise<Record<string, number>> {
   const results: Record<string, number> = {};
+  const tick = { abandonedKeys: new Set<string>() };
   for (const job of jobs) {
     const last = lastRun.get(job.name);
     if (last !== undefined && now - last < job.everyMs) continue;
@@ -91,7 +92,7 @@ export async function runDueJobs(
       // After commit and after the advisory lock is released; a failure here must not undo or hide the job.
       if (typeof outcome !== 'number' && outcome.afterCommit) {
         try {
-          await outcome.afterCommit(db, env);
+          await outcome.afterCommit(db, env, tick);
         } catch (err) {
           logger.error(`Job ${job.name} afterCommit failed: ${safeErrorText(err)}`);
           failures.set(job.name, (failures.get(job.name) ?? 0) + 1);

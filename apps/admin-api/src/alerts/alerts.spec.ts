@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import { MemoryAlertStore } from './alert-store';
+import { ABANDONED_PREFIX, MemoryAlertStore } from './alert-store';
 import {
   CLAIM_TTL_MS,
   DELAYED_NOTE,
@@ -93,7 +93,40 @@ describe('stale licence alerts', () => {
     ch.fail = null;
     await stale([], ch, st, HOUR);
     expect(ch.sent).toEqual([]);
+    // The failure stays visible (not "ok") until some alert gets through.
+    expect([...st.rows.keys()]).toEqual(['undelivered:stale:a']);
+    expect(st.rows.get('undelivered:stale:a')).toMatchObject({ attempts: 1, nextTryAt: null });
+    await stale([row('b')], ch, st, 2 * HOUR);
+    expect(ch.sent).toEqual(['Upozorenje: instalacija b nije javila licencu 50 h.']);
+    expect([...st.rows.keys()]).toEqual(['stale:b']);
+  });
+
+  it('a problem that never failed to send (no attempt made) is removed as before, not kept as undelivered', async () => {
+    const st = new MemoryAlertStore();
+    st.rows.set('stale:a', { key: 'stale:a', sentAt: null, attempts: 0, nextTryAt: null, gaveUp: false, claimedUntil: null });
+    await stale([], new FakeChannel(), st, HOUR);
     expect(st.rows.size).toBe(0);
+  });
+
+  it.each([0, 1000])('clears older failures and keeps a new abandonment when the clock moves back by %i ms', async (clockRollbackMs) => {
+    const ch = new FakeChannel();
+    const st = new MemoryAlertStore();
+    ch.fail = new AlertDeliveryError('telegram_http_500');
+    await stale([row('old')], ch, st, 0);
+    await stale([row('new')], ch, st, HOUR);
+    expect(st.rows.has('undelivered:stale:old')).toBe(true);
+
+    let clock = 2 * HOUR;
+    const liveChannel: AlertChannel = {
+      enabled: true,
+      send: async (message) => {
+        clock -= clockRollbackMs;
+        ch.sent.push(message);
+      },
+    };
+    await stale([row('live')], liveChannel, st, clock, { ...opts, tick: () => clock });
+    expect(ch.sent).toEqual([staleLicenseMessage('live', 50)]);
+    expect([...st.rows.keys()]).toEqual(['stale:live', 'undelivered:stale:new']);
   });
 
   it('a provider failure is failed, not sent; the retry waits and the log has only the code', async () => {
@@ -237,14 +270,15 @@ describe('stale licence alerts', () => {
     expect(st.rows.get('stale:a')?.gaveUp).toBe(false);
   });
 
-  it('a given-up alert whose problem clears is dropped without "oporavljeno"', async () => {
+  it('a given-up alert whose problem clears sends no "oporavljeno" and is kept as abandoned, so the failure stays visible', async () => {
     const ch = new FakeChannel();
     const st = new MemoryAlertStore();
     const gave = await failFiveTimes(ch, st);
     ch.fail = null;
     await stale([], ch, st, gave + 15 * MIN);
     expect(ch.sent).toEqual([]);
-    expect(st.rows.size).toBe(0);
+    // Nobody was told, so the row moves to the abandoned key instead of vanishing (it is dropped once an alert is delivered).
+    expect([...st.rows.keys()]).toEqual([ABANDONED_PREFIX + 'stale:a']);
   });
 
   it('20 delayed alerts delivered in one sweep send 20 alerts and exactly one note', async () => {
@@ -300,7 +334,7 @@ describe('stale licence alerts', () => {
   });
 
   // A sweep that read the state before another one finished must not send the same message again.
-  const stale2 = (st: MemoryAlertStore) => ({ ...st, list: async () => [], claim: st.claim.bind(st), markSent: st.markSent.bind(st), markFailed: st.markFailed.bind(st), remove: st.remove.bind(st) });
+  const stale2 = (st: MemoryAlertStore) => ({ ...st, list: async () => [], claim: st.claim.bind(st), markSent: st.markSent.bind(st), markFailed: st.markFailed.bind(st), remove: st.remove.bind(st), abandon: st.abandon.bind(st), clearAbandoned: st.clearAbandoned.bind(st) });
 
   it('a sweep with an outdated read does not send what another sweep already sent', async () => {
     const st = new MemoryAlertStore();
@@ -318,7 +352,7 @@ describe('stale licence alerts', () => {
     const b = new FakeChannel();
     await stale([row('a')], a, st, 0);
     const snapshot = { ...st.rows.get('stale:a')! };
-    const outdated = { ...st, list: async () => [snapshot], claim: st.claim.bind(st), markSent: st.markSent.bind(st), markFailed: st.markFailed.bind(st), remove: st.remove.bind(st) };
+    const outdated = { ...st, list: async () => [snapshot], claim: st.claim.bind(st), markSent: st.markSent.bind(st), markFailed: st.markFailed.bind(st), remove: st.remove.bind(st), abandon: st.abandon.bind(st), clearAbandoned: st.clearAbandoned.bind(st) };
     await stale([], a, st, HOUR);
     await sweepStaleLicenseAlerts([], b, outdated as MemoryAlertStore, cfg, HOUR + 1, opts);
     expect(a.sent).toHaveLength(2);

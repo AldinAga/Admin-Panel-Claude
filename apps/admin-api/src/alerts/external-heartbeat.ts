@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
 import type { Db } from '../db/database.module';
-import { WORKER_STALE_AFTER_S } from '../health.controller';
+import { WORKER_STALE_AFTER_S } from '../worker-health';
 import { readWorkerAge } from './alerts';
 
 const logger = new Logger('ExternalHeartbeat');

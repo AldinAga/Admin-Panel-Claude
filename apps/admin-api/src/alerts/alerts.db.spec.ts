@@ -125,12 +125,79 @@ describe('alerts (real Postgres)', () => {
     expect((await pool.query(`select gave_up from alert_state where key = 'stale:h'`)).rows).toEqual([{ gave_up: true }]);
   });
 
+  it('abandon keeps a never-delivered failure under undelivered:, and clearAbandoned drops it (and only it)', async () => {
+    const st = new PgAlertStore(db);
+    await st.claim('stale:q', 0, 10, 1000, false);
+    await st.markFailed('stale:q', 2, 5000, false);
+    await st.claim('stale:keep', 0, 10, 1000, false);
+    await st.markFailed('stale:keep', 1, 5000, false);
+    const [snapshot] = await st.list('stale:q');
+    await st.abandon(snapshot, 100);
+    const keys = async () => (await pool.query(`select key, attempts, next_try_at_ms from alert_state order by key`)).rows;
+    expect(await keys()).toEqual([
+      { key: 'stale:keep', attempts: 1, next_try_at_ms: '5000' },
+      { key: 'undelivered:stale:q', attempts: 2, next_try_at_ms: null },
+    ]);
+    await st.abandon(snapshot, 100); // already moved: nothing to do
+    expect((await keys()).map((r) => r.key)).toEqual(['stale:keep', 'undelivered:stale:q']);
+    await st.clearAbandoned();
+    expect((await keys()).map((r) => r.key)).toEqual(['stale:keep']);
+  });
+
+  it.each([false, true])('an outdated sweep preserves an alert another worker claimed or sent (sent: %s)', async (alreadySent) => {
+    const sender = new PgAlertStore(db);
+    const key = 'stale:racing';
+    const cfg = { repeatHours: 24 };
+    const opts = { sleep: async () => undefined };
+    const sent: string[] = [];
+    const channel: AlertChannel = { enabled: true, send: async (text) => void sent.push(text) };
+    expect(await sender.claim(key, 0, 10, 1000, false)).toBe(true);
+    const snapshot = await sender.list('stale:');
+    // Completing an initial send changes neither retry field, so only sent_at can protect the completed row.
+    expect(snapshot).toEqual([expect.objectContaining({ key, sentAt: null, attempts: 0, nextTryAt: null })]);
+    const outdated = Object.assign(Object.create(new PgAlertStore(db)), { list: async () => snapshot });
+
+    expect(await sender.claim(key, 100, 1000, 1000, false)).toBe(true);
+    if (alreadySent) await sender.markSent(key, 110);
+    await sweepStaleLicenseAlerts([], channel, outdated, cfg, 120, opts);
+    expect(await sender.list('undelivered:')).toEqual([]);
+    expect(await sender.list('stale:')).toEqual([
+      expect.objectContaining({ key, sentAt: alreadySent ? 110 : null, claimedUntil: alreadySent ? null : 1100 }),
+    ]);
+
+    if (!alreadySent) await sender.markSent(key, 130);
+    await sweepStaleLicenseAlerts([], channel, sender, cfg, 140, opts);
+    expect(sent).toEqual(['Oporavljeno: instalacija racing ponovo javlja licencu.']);
+  });
+
   it('a retry wait is kept by the claim as well', async () => {
     const st = new PgAlertStore(db);
     await st.claim('stale:z', 0, 10, 1000, false);
     await st.markFailed('stale:z', 1, 5000, false);
     expect(await st.claim('stale:z', 4999, 10, 1000, false)).toBe(false);
     expect(await st.claim('stale:z', 5000, 10, 1000, false)).toBe(true);
+  });
+
+  it('an outdated sweep preserves a retry recorded after its read', async () => {
+    const sender = new PgAlertStore(db);
+    const key = 'stale:racing';
+    const cfg = { repeatHours: 24 };
+    const opts = { sleep: async () => undefined };
+    const sent: string[] = [];
+    const channel: AlertChannel = { enabled: true, send: async (text) => void sent.push(text) };
+    await sender.claim(key, 0, 10, 1000, false);
+    await sender.markFailed(key, 1, 100, false);
+    const snapshot = await sender.list('stale:');
+    const outdated = Object.assign(Object.create(new PgAlertStore(db)), { list: async () => snapshot });
+
+    expect(await sender.claim(key, 100, 1000, 1000, false)).toBe(true);
+    await sender.markFailed(key, 2, 5000, false);
+    await sweepStaleLicenseAlerts([], channel, outdated, cfg, 120, opts);
+
+    expect(await sender.list('undelivered:')).toEqual([]);
+    expect(await sender.list('stale:')).toEqual([expect.objectContaining({ key, attempts: 2, nextTryAt: 5000 })]);
+    await sweepStaleLicenseAlerts([{ id: 'racing', stale_hours: 50 }], channel, sender, cfg, 4999, opts);
+    expect(sent).toEqual([]);
   });
 
   it('recovery claim: needs a delivered problem of the same episode, one holder at a time, never creates a row', async () => {
@@ -203,8 +270,8 @@ describe('alerts (real Postgres)', () => {
     const sent: string[] = [];
     const ch: AlertChannel = { enabled: true, send: async (t) => void sent.push(t) };
     const env = { ALERT_PROVIDER: 'telegram', TELEGRAM_BOT_TOKEN: 't', TELEGRAM_CHAT_ID: '1' };
-    await runStaleLicenseAlerts(db, env, ch);
-    await runStaleLicenseAlerts(db, env, ch);
+    await runStaleLicenseAlerts(db, env, { channel: ch });
+    await runStaleLicenseAlerts(db, env, { channel: ch });
     expect(sent).toEqual([`Upozorenje: instalacija ${id} nije javila licencu 60 h.`]);
     expect((await pool.query(`select key from alert_state`)).rows).toEqual([{ key: `stale:${id}` }]);
   });
@@ -263,11 +330,11 @@ describe('alerts (real Postgres)', () => {
     it('the job sends nothing at 9 attempts and exactly one message at 10, none on the next run', async () => {
       const { sent, ch } = capture();
       await event(9);
-      await runStuckOutboxAlerts(db, env, ch);
+      await runStuckOutboxAlerts(db, env, { channel: ch });
       expect(sent).toEqual([]);
       const id = await event(10);
-      await runStuckOutboxAlerts(db, env, ch);
-      await runStuckOutboxAlerts(db, env, ch);
+      await runStuckOutboxAlerts(db, env, { channel: ch });
+      await runStuckOutboxAlerts(db, env, { channel: ch });
       expect(sent).toEqual([stuckOutboxMessage(id, 'subscription.changed', 10)]);
       expect(sent[0]).not.toContain('SECRETTEXT');
       expect((await pool.query(`select key from alert_state`)).rows).toEqual([{ key: `outbox:${id}` }]);
@@ -276,31 +343,31 @@ describe('alerts (real Postgres)', () => {
     it('STUCK_OUTBOX_AFTER_ATTEMPTS moves the threshold', async () => {
       const { sent, ch } = capture();
       await event(5);
-      await runStuckOutboxAlerts(db, { ...env, STUCK_OUTBOX_AFTER_ATTEMPTS: '5' }, ch);
+      await runStuckOutboxAlerts(db, { ...env, STUCK_OUTBOX_AFTER_ATTEMPTS: '5' }, { channel: ch });
       expect(sent).toHaveLength(1);
     });
 
     it('sends one "Oporavljeno" after the event is processed, and a bad threshold stops the job', async () => {
       const { sent, ch } = capture();
       const id = await event(12);
-      await runStuckOutboxAlerts(db, env, ch);
+      await runStuckOutboxAlerts(db, env, { channel: ch });
       await db.execute(sql`UPDATE outbox_event SET processed_at = now() WHERE id = ${id}`);
-      await runStuckOutboxAlerts(db, env, ch);
-      await runStuckOutboxAlerts(db, env, ch);
+      await runStuckOutboxAlerts(db, env, { channel: ch });
+      await runStuckOutboxAlerts(db, env, { channel: ch });
       expect(sent).toEqual([stuckOutboxMessage(id, 'subscription.changed', 12), stuckOutboxRecovered(id)]);
       expect((await pool.query(`select 1 from alert_state`)).rowCount).toBe(0);
-      await expect(runStuckOutboxAlerts(db, { ...env, STUCK_OUTBOX_AFTER_ATTEMPTS: '2' }, ch)).rejects.toThrow('STUCK_OUTBOX_AFTER_ATTEMPTS');
+      await expect(runStuckOutboxAlerts(db, { ...env, STUCK_OUTBOX_AFTER_ATTEMPTS: '2' }, { channel: ch })).rejects.toThrow('STUCK_OUTBOX_AFTER_ATTEMPTS');
     });
 
     // Mutant: runJobFailureAlerts drops the unconfirmed list, so a restart (empty streak) announces a false "Oporavljeno".
     it('job failure alert: an unconfirmed job keeps its state after a restart and recovers only once it succeeded', async () => {
       const { sent, ch } = capture();
-      await runJobFailureAlerts(db, env, new Map([['invoice-reminders', 3]]), [], ch);
+      await runJobFailureAlerts(db, env, new Map([['invoice-reminders', 3]]), [], { channel: ch });
       expect(sent).toEqual([jobFailedMessage('invoice-reminders', 3)]);
-      await runJobFailureAlerts(db, env, new Map(), ['invoice-reminders'], ch);
+      await runJobFailureAlerts(db, env, new Map(), ['invoice-reminders'], { channel: ch });
       expect(sent).toHaveLength(1);
       expect((await pool.query(`select key from alert_state`)).rows).toEqual([{ key: 'job:invoice-reminders' }]);
-      await runJobFailureAlerts(db, env, new Map(), [], ch);
+      await runJobFailureAlerts(db, env, new Map(), [], { channel: ch });
       expect(sent).toEqual([jobFailedMessage('invoice-reminders', 3), jobRecovered('job:invoice-reminders')]);
     });
 

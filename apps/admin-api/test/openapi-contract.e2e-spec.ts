@@ -23,6 +23,8 @@ import { seedSubscription } from './license-fixtures';
 // The service-token routes are not in the document (they are described in docs/admin-api.md). They are listed here so
 // that adding any /v1 route forces a decision: document it in the OpenAPI file or list it as a service route.
 const SERVICE_ROUTES = [
+  // Public and rate limited like /v1/keys: counts and a status, no client or installation data (health.controller.ts).
+  'GET /v1/health/alerts',
   'GET /v1/products/:productKey/changes',
   'GET /v1/products/:productKey/clients/:clientId',
   'GET /v1/products/:productKey/subscriptions/:subscriptionId/owner-invite',
