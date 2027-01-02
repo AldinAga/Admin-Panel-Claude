@@ -94,6 +94,14 @@ describe('loading the file', () => {
 describe('choosing a restaurant by name', () => {
   const reg = new PosRegistry(parsePosUpstreams(list(entry(), entry({ name: 'Bella Notte', url: 'https://notte.example', key: K2 }), entry({ name: 'Konoba', url: 'https://konoba.example', key: K2 }))));
 
+  it('resolveExact takes the full name in any case and refuses a part, listing the names', () => {
+    expect(reg.resolveExact('  bella VISTA ')).toMatchObject({ ok: true, upstream: { name: 'Bella Vista' } });
+    const part = reg.resolveExact('notte');
+    expect(part).toMatchObject({ ok: false, code: 'restaurant_unknown' });
+    expect(part.ok ? '' : part.message).toContain('Bella Vista, Bella Notte, Konoba');
+    expect(reg.resolveExact('')).toMatchObject({ ok: false });
+  });
+
   it('matches a full name in any case and a part that fits exactly one restaurant', () => {
     expect(reg.resolve('bella vista')).toMatchObject({ ok: true, upstream: { name: 'Bella Vista' } });
     expect(reg.resolve('  KONOBA ')).toMatchObject({ ok: true, upstream: { name: 'Konoba' } });
